@@ -180,7 +180,9 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
     {blockedCommit && <div className="queue-error publication-blocked" role="alert" aria-label="Commit bloqueado na Pasta do projeto">
       <b>Commit bloqueado na Pasta do projeto</b>
       <p>{operatorErrorMessage(summary.commit?.reason ?? '', '')}</p>
-      {blockedCommit.expected_branch && <p>Branch esperada: {blockedCommit.expected_branch}. Branch atual: {blockedCommit.current_branch ?? 'HEAD solto'}.</p>}
+      {blockedCommit.expected_branch && (summary.commit?.reason === 'PROJECT_FOLDER_BRANCH_CHANGED' && blockedCommit.current_branch
+        ? <p>A branch em checkout mudou: esperada {blockedCommit.expected_branch}, atual {blockedCommit.current_branch}.</p>
+        : <p>Branch esperada: {blockedCommit.expected_branch}. Branch atual: {blockedCommit.current_branch ?? 'HEAD solto'}.</p>)}
       {blockedCommit.paths.length > 0 && <>
         <p>{blockedCommit.path_count > blockedCommit.paths.length ? `Primeiros ${blockedCommit.paths.length} de ${blockedCommit.path_count} caminhos:` : 'Caminhos envolvidos:'}</p>
         <ul className="blocked-paths">{blockedCommit.paths.map(path => <li key={path}><code>{path}</code></li>)}</ul>

@@ -117,3 +117,13 @@ export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository
   };
 }
 export type ProjectFolderWorkspace = ReturnType<typeof createProjectFolderWorkspace>;
+/**
+ * Why a Pasta do projeto cannot receive a delivery, before any agent runs: not a clone of this repository, unreadable, or in detached HEAD.
+ * A remote or Git context that cannot be confirmed is reported by the origin inspection instead.
+ */
+export function projectFolderBlocker(folder: ProjectFolderInspection): 'PROJECT_FOLDER_INVALID' | 'PROJECT_FOLDER_DETACHED_HEAD' | null {
+  if (folder.clone === 'not_clone' || folder.clone === 'other_repository' || folder.diagnostic === 'FOLDER_UNAVAILABLE') return 'PROJECT_FOLDER_INVALID';
+  if (folder.checkout?.kind === 'detached') return 'PROJECT_FOLDER_DETACHED_HEAD';
+  if (folder.clone === 'same_repository' && folder.checkout === null) return 'PROJECT_FOLDER_INVALID';
+  return null;
+}

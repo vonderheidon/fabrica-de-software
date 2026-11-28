@@ -41,9 +41,18 @@ export function withPublicationIssueProjections<T extends Pick<GitHub, 'getIssue
 export async function publicationFixture(composed = true, mode: 'icr' | 'commit' | 'pr' = 'icr', hasDelta = true,
   options: { baseBranch?: string; temporaryRoot?: string; correctionLimit?: number; baseSha?: string; deliveryBranch?: ProjectConfiguration['delivery_branch']; recordCleanInitialization?: boolean; inheritPreviousAttempt?: boolean; sourceKind?: 'local' | 'github'; projectFolder?: string;
     /** The Preparar choice for this attempt; the project default applies when absent. */
-    preparationBranch?: PreparationChoices['overrides']['delivery_branch']; folderBranches?: string[] } = {}) {
+    preparationBranch?: PreparationChoices['overrides']['delivery_branch']; folderBranches?: string[];
+    /** Branch the Pasta do projeto has in checkout, and its tip, observed locally; `main` at the base otherwise. */
+    checkout?: { name: string; sha: string } } = {}) {
   const f = await attemptFixture(options.temporaryRoot, options.baseSha, undefined, undefined, options.recordCleanInitialization ?? false, options.sourceKind, options.projectFolder); await f.pipeline.close();
   if (options.folderBranches) f.workspaces.projectFolderBranches.mockResolvedValue(options.folderBranches);
+  if (options.checkout) {
+    const { name, sha } = options.checkout;
+    f.workspaces.inspectProjectFolder.mockImplementation(async location => ({ location, clone: 'same_repository', repository: 'test-org/repo',
+      checkout: { kind: 'branch', name }, diagnostic: null, observed_at_ms: 1 }));
+    f.workspaces.inspectOrigin.mockImplementation(async request => ({ ...structuredClone(f.observation),
+      base: request.baseBranch === name ? { branch: name, sha, observedFrom: 'local' } : structuredClone(f.observation.base) }));
+  }
   if (options.correctionLimit !== undefined || options.deliveryBranch !== undefined) {
     const current = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _project, revision: _revision, created_at_ms: _time, ...configuration } = current.view.configuration;

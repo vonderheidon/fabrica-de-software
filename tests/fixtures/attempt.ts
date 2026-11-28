@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { vi } from 'vitest';
-import type { DeliveryMode, GitHubProjectDetails, GitHubQueryResult, IssueContext, OriginInspection, PreparationChoices, PreparedWorkspace, StartAttempt, ToolObservation } from '#contracts';
+import type { DeliveryMode, GitHubProjectDetails, GitHubQueryResult, IssueContext, OriginInspection, OriginRequest, PreparationChoices, PreparedWorkspace, ProjectFolderInspection, StartAttempt, ToolObservation } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import type { GitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createPreparations, type PreparationDependencies } from '../../apps/controller/src/modules/projects/index.js';
@@ -86,8 +86,11 @@ export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.rep
     getProject: vi.fn(async () => complete(structuredClone(project))), listProjectItems: vi.fn(async () => complete([])),
     getRateLimitSnapshot: vi.fn(() => null),
   };
-  const workspaces = { inspectOrigin: vi.fn(async () => structuredClone(observation)),
+  const workspaces = { inspectOrigin: vi.fn(async (_request: OriginRequest) => structuredClone(observation)),
     projectFolderBranches: vi.fn(async (): Promise<string[] | null> => ['main']),
+    /** The Pasta do projeto is a clone of the repository with `main` in checkout unless a test says otherwise. */
+    inspectProjectFolder: vi.fn(async (location: string): Promise<ProjectFolderInspection> => ({ location, clone: 'same_repository', repository: 'test-org/repo',
+      checkout: { kind: 'branch', name: 'main' }, diagnostic: null, observed_at_ms: 1 })),
     prepareAttempt: vi.fn(async (input: Parameters<import('../../apps/controller/src/modules/workspaces/index.js').Workspaces['prepareAttempt']>[0]): Promise<PreparedWorkspace> => {
       const comparisonBase = input.inheritedBaseSha !== null ? 'b'.repeat(40) : input.baseSha;
       return { state: 'prepared' as const, attemptId: input.attemptId, workspace: input.workspace, baseSha: input.baseSha, branch: `factory/${input.issueNumber}/${input.attemptId}`,

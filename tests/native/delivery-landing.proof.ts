@@ -952,3 +952,41 @@ it('never cuts a branch nova from a stale base: a base branch that moved after i
   expect(await absent(f,'refs/heads/feat/login')).toBe(true);
   expect(await f.git(f.folder,'symbolic-ref','HEAD')).toBe('refs/heads/feature/elsewhere');
 }, 120_000);
+
+it('stacks a second issue on the branch em checkout a first issue created as branch nova, and blocks while the operator has another branch checked out', async () => {
+  const f = await fixture({ deliveryBranch:{ kind:'new',name:'feat/login',name_origin:'typed',suggested_name:suggestedBranch } });
+  const first = await f.land();
+  expect(first).toMatchObject({ state:'confirmed',receipt:{ branchRef:'refs/heads/feat/login',parentSha:f.baseSha } });
+  const tip = first.receipt!.id;
+  // The second attempt started from the tip of feat/login, the branch em checkout recorded in its Preparar.
+  await f.git(f.folder,'push',f.bare,'refs/heads/feat/login:refs/heads/feat/login');
+  await f.git(f.seed,'fetch',f.bare,'refs/heads/feat/login'); await f.git(f.seed,'checkout','-q','-b','approved-2',tip);
+  await writeFile(join(f.seed,'second.txt'),'second issue\n'); await f.git(f.seed,'add','--','second.txt'); await f.git(f.seed,'commit','-m','second');
+  const commitSha = await f.git(f.seed,'rev-parse','HEAD'); const contentIdentity = await f.git(f.seed,'rev-parse','HEAD^{tree}');
+  const attemptId = randomUUID(); const deliveryId = randomUUID(); const approvedRef = 'refs/factory/deliveries/' + deliveryId;
+  await f.git(f.seed,'push',f.bare,commitSha + ':' + approvedRef);
+  const retainedRepo = join(f.data,'git',attemptId + '.git'); await f.git(f.root,'clone','--bare',f.bare,retainedRepo);
+  await writeFile(join(retainedRepo,'factory-owner'),attemptId); await f.git(retainedRepo,'fetch',f.bare,approvedRef + ':' + approvedRef);
+  const delivery: Delivery = { ...f.delivery,id:deliveryId,attemptId,producerPassageId:randomUUID(),baseSha:tip,gitRef:approvedRef,repositoryRelative:'git/' + attemptId + '.git',contentIdentity,commitSha };
+  const task = { ...f.task,attemptId,approvedRef,contentIdentity,repositoryRelative:delivery.repositoryRelative,baseBranch:'feat/login',baseSha:tip,deliveryBranch:{ kind:'existing' as const,name:'feat/login' } };
+  const plan = await f.workspaces.inspectDeliveryTarget(f.folder,task,{ approvedRef,contentIdentity,baseSha:tip });
+  expect(plan).toMatchObject({ branch_ref:'refs/heads/feat/login',local_identity:{ branch_kind:'existing',base_branch:'feat/login',base_sha:tip } });
+  const targetOperationId = randomUUID();
+  const target = { ...f.target,operation_id:targetOperationId,delivery_id:deliveryId,attempt_id:attemptId,local_identity:plan.local_identity,branch_ref:plan.branch_ref,
+    task_type:plan.task_type,task_description:plan.task_description,base_branch:'feat/login',base_sha:tip,approved_ref:approvedRef,content_identity:contentIdentity };
+  const effect: EffectView = { ...f.effect,operationId:randomUUID(),attemptId,deliveryId,scopeKey:deliveryId,
+    expectedIdentity:{ ...f.effect.expectedIdentity,contentIdentity,parentSha:tip,branchRef:plan.branch_ref,branchKind:'existing',targetOperationId,taskType:plan.task_type,taskDescription:plan.task_description } };
+  await f.git(f.folder,'switch','-q','main');
+  expect(await f.workspaces.createLocalCommit(delivery,effect,target,f.authorize)).toMatchObject({ state:'failed_known',reason:'PROJECT_FOLDER_BRANCH_CHANGED',
+    block:{ expectedBranch:'feat/login',currentBranch:'main' } });
+  expect(await f.git(f.folder,'rev-parse','refs/heads/feat/login')).toBe(tip);
+  await f.git(f.folder,'switch','-q','feat/login');
+  const second = await f.workspaces.createLocalCommit(delivery,effect,target,f.authorize);
+  expect(second).toMatchObject({ state:'confirmed',receipt:{ branchRef:'refs/heads/feat/login',parentSha:tip } });
+  expect(await f.git(f.folder,'symbolic-ref','HEAD')).toBe('refs/heads/feat/login');
+  expect(await f.git(f.folder,'rev-parse','HEAD^')).toBe(tip);
+  expect(await f.git(f.folder,'rev-list','--count','refs/heads/main..refs/heads/feat/login')).toBe('2');
+  expect(await readFile(join(f.folder,'second.txt'),'utf8')).toBe('second issue\n');
+  expect(await readFile(join(f.folder,'tracked.txt'),'utf8')).toBe('approved change\n');
+  expect(await f.git(f.folder,'rev-parse','refs/heads/main')).toBe(f.baseSha);
+}, 120_000);

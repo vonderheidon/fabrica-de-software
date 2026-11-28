@@ -704,6 +704,22 @@ describe('durable scheduler', () => {
     expect(f.execution.startPassage).not.toHaveBeenCalled();
   });
 
+  it.each([['detached', 'PROJECT_FOLDER_DETACHED_HEAD'], ['other repository', 'PROJECT_FOLDER_INVALID']] as const)('keeps a Commit project out of dispatch with a visible reason when the Pasta do projeto is %s', async (_state, code) => {
+    const { f } = await fixture(true);
+    const c = f.storage.getConfiguration(f.projectId); const { id: _id, project_id: _project, revision: _revision, created_at_ms: _created, ...configuration } = c.view.configuration;
+    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: c.etag, projectId: f.projectId,
+      body: { project_changes: { default_delivery_mode: 'commit' } }, configuration: { ...configuration, default_delivery_mode: 'commit' }, globalChanges: {} });
+    f.workspaces.inspectProjectFolder.mockImplementation(async location => ({ location, repository: 'test-org/repo', diagnostic: null, observed_at_ms: 1,
+      ...(code === 'PROJECT_FOLDER_DETACHED_HEAD' ? { clone: 'same_repository' as const, checkout: { kind: 'detached' as const } } : { clone: 'other_repository' as const, checkout: { kind: 'branch' as const, name: 'main' } }) }));
+    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
+    const observed = await queue.observe({ projectId: f.projectId });
+    expect(observed.observation.diagnostics).toContainEqual(expect.objectContaining({ code, message: expect.stringContaining('Pasta do projeto') }));
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.storage.listAttempts({}).items).toHaveLength(0);
+    expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
+    expect(f.execution.startPassage).not.toHaveBeenCalled();
+  });
+
   it.each(['remote', 'published_base', 'board'] as const)('does not dispatch an already enabled Ready issue while %s readiness is missing', async missing => {
     const { f } = await fixture(true);
     if (missing === 'remote') {

@@ -6,7 +6,7 @@ import {
 } from '#contracts';
 import { assessIssueReadiness, type GitHub } from '../github/index.js';
 import { OperationError, type PreparationCommand, type Storage } from '../storage/index.js';
-import { nextFreeBranch, suggestDeliveryBranch, validBranch, type Workspaces } from '../workspaces/index.js';
+import { nextFreeBranch, projectFolderBlocker, suggestDeliveryBranch, validBranch, type Workspaces } from '../workspaces/index.js';
 import { validateProjectConfiguration, type CommandContext } from './index.js';
 import { interpretIssue, preparationDigest, issueContentPrerequisite } from '../pipeline/index.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
@@ -16,7 +16,7 @@ type PreparationObservation = Omit<Preparation, 'issue'> & { issue: IssueContext
 export interface PreparationDependencies {
   storage: Storage;
   github: Pick<GitHub, 'getIdentity' | 'getProject' | 'listProjectItems' | 'getIssueContextById'>;
-  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'projectFolderBranches'>>;
+  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'projectFolderBranches' | 'inspectProjectFolder'>>;
 }
 function fail(status: 400 | 404 | 409 | 412 | 428 | 503, code: string, message: string): never { throw new OperationError(status, code, message); }
 function prerequisite(code: string): Prerequisite {
@@ -28,6 +28,12 @@ function prerequisite(code: string): Prerequisite {
   if (code === 'PROJECT_FOLDER_MISSING') return { code,
     message: 'Este projeto não tem uma Pasta do projeto local confirmada para Commit local ou Pull request.',
     recovery: 'Em Configurar projeto, selecione a pasta que contém o clone deste repositório, salve e revise o resumo novamente.' };
+  if (code === 'PROJECT_FOLDER_INVALID') return { code,
+    message: 'A Pasta do projeto não é um clone deste repositório ou não pôde ser lida.',
+    recovery: 'Em Configurar projeto, selecione a pasta que contém o clone deste repositório, salve e revise o resumo novamente.' };
+  if (code === 'PROJECT_FOLDER_DETACHED_HEAD') return { code,
+    message: 'A Pasta do projeto está em detached HEAD, sem branch em checkout para receber a entrega.',
+    recovery: 'Faça checkout de uma branch local na Pasta do projeto e revise o resumo novamente.' };
   if (code === 'DELIVERY_BRANCH_EXISTS') return { code,
     message: 'Já existe uma branch com o nome digitado para a branch nova na Pasta do projeto.',
     recovery: 'Digite outro nome, volte ao nome sugerido ou escolha Branch em checkout para gravar o commit na branch existente.' };
@@ -104,17 +110,19 @@ function effective(view: ConfigurationView, choices: PreparationChoices): { conf
       artifact_policy: overrides.artifact_policy ? 'preparation' : 'global', guidance: choices.guidance ? 'preparation' : 'project', delivery_mode: 'preparation' },
   } };
 }
+/** Branch de entrega kind of the attempt: none in ICR, always a branch nova in PR, else the Preparar choice or the project default. */
+function deliveryKind(choices: PreparationChoices, config: EffectiveConfiguration['configuration']): DeliveryBranchChoice['kind'] | null {
+  if (choices.delivery_mode === 'icr') return null;
+  return choices.delivery_mode === 'pr' ? 'new' : choices.overrides.delivery_branch?.kind ?? config.delivery_branch?.kind ?? 'new';
+}
 /**
- * Branch de entrega of the attempt: ICR has none, PR always creates a branch nova, Commit follows the Preparar choice or the project default.
+ * Branch de entrega of the attempt. The branch em checkout is the one the Pasta do projeto has checked out now; the attempt starts from its tip.
  * A suggested name in use moves to the next free suffix; a typed one in use blocks the start.
  */
-function deliveryBranch(choices: PreparationChoices, config: EffectiveConfiguration['configuration'], issue: { number: number; title: string },
-  branches: readonly string[] | null, reasons: string[]): DeliveryBranchChoice | null {
-  if (choices.delivery_mode === 'icr') return null;
+function deliveryBranch(choices: PreparationChoices, kind: DeliveryBranchChoice['kind'], checkout: string | null, config: EffectiveConfiguration['configuration'],
+  issue: { number: number; title: string }, branches: readonly string[] | null, reasons: string[]): DeliveryBranchChoice {
   const override = choices.overrides.delivery_branch;
-  const kind = choices.delivery_mode === 'pr' ? 'new' : override?.kind ?? config.delivery_branch?.kind ?? 'new';
-  // Until the branch em checkout is read from the folder, it is the project's base branch, where the attempt starts.
-  if (kind === 'existing') return { kind, name: config.base_branch };
+  if (kind === 'existing') return { kind, name: checkout ?? config.base_branch };
   const suggested = suggestDeliveryBranch(issue.number, issue.title);
   const typed = override?.kind === 'new' ? override.name?.trim() : undefined;
   if (!typed) return { kind, name: nextFreeBranch(suggested, branches ?? []), name_origin: 'suggested', suggested_name: suggested };
@@ -138,16 +146,25 @@ function effects(mode: PreparationChoices['delivery_mode']): Preparation['effect
 export function createPreparations({ storage, github, workspaces }: PreparationDependencies) {
   async function observe(record: PreparationRecord, view: ConfigurationView): Promise<PreparationObservation> {
     const resolved = effective(view, record); const config = resolved.configuration.configuration;
+    const kind = deliveryKind(record, config);
+    const lands = kind !== null && config.source.kind === 'local';
+    // Invalid or detached Pasta do projeto stops the start before any agent runs; the branch em checkout is the attempt's base.
+    const folder = lands && config.source.repository_id && config.source.repository_url && workspaces.inspectProjectFolder
+      ? await workspaces.inspectProjectFolder(config.source.location, config.source.repository_id, config.source.repository_url) : null;
+    const checkout = folder?.checkout?.kind === 'branch' ? folder.checkout.name : null;
+    const originBranch = kind === 'existing' && checkout ? checkout : config.base_branch;
     const [identity, issueResult, origin, project] = await Promise.all([
       github.getIdentity(), github.getIssueContextById(record.issue_id),
-      workspaces.inspectOrigin({ source: { kind: config.source.kind, location: config.source.location }, baseBranch: config.base_branch }),
+      workspaces.inspectOrigin({ source: { kind: config.source.kind, location: config.source.location }, baseBranch: originBranch }),
       config.github_project ? github.getProject(config.github_project.id) : Promise.resolve(null),
     ]);
     const issue = issueResult.state === 'complete' && issueResult.data && 'repository' in issueResult.data ? issueResult.data : null;
     const reasons = [...resolved.reasons];
-    const branches = record.delivery_mode !== 'icr' && config.source.kind === 'local' ? await workspaces.projectFolderBranches?.(config.source.location) ?? null : null;
-    if (issue) resolved.configuration.delivery_branch = deliveryBranch(record, config, issue, branches, reasons);
-    if (config.source.kind === 'github' && record.delivery_mode !== 'icr') reasons.push('PROJECT_FOLDER_MISSING');
+    const folderBlocker = folder && projectFolderBlocker(folder);
+    if (folderBlocker) reasons.push(folderBlocker);
+    const branches = lands ? await workspaces.projectFolderBranches?.(config.source.location) ?? null : null;
+    if (issue) resolved.configuration.delivery_branch = kind === null ? null : deliveryBranch(record, kind, checkout, config, issue, branches, reasons);
+    if (config.source.kind === 'github' && kind !== null) reasons.push('PROJECT_FOLDER_MISSING');
     if (view.prerequisites.some(item => item.code === 'PROJECT_DELETION_PENDING')) reasons.push('PROJECT_DELETION_PENDING');
     if (!view.settings.account_id) reasons.push('ACCOUNT_UNOBSERVED');
     if (identity.state !== 'complete' || !identity.data || issueResult.state !== 'complete') reasons.push('READ_INCOMPLETE');
@@ -157,8 +174,8 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
     const remoteConfirmed = origin.state === 'identified' && Boolean(origin.remote?.confirmed && origin.remote.repository && config.source.repository_id &&
       origin.remote.repository.id === config.source.repository_id && !origin.remote.repository.isArchived);
     if (!remoteConfirmed) reasons.push('REMOTE_UNCONFIRMED');
-    const basePublished = remoteConfirmed && Boolean(origin.base && (origin.base.observedFrom === 'local' || origin.remote?.branch && origin.base.branch === config.base_branch &&
-      origin.remote.branch.name === config.base_branch && origin.remote.branch.repositoryId === config.source.repository_id &&
+    const basePublished = remoteConfirmed && Boolean(origin.base && (origin.base.observedFrom === 'local' || origin.remote?.branch && origin.base.branch === originBranch &&
+      origin.remote.branch.name === originBranch && origin.remote.branch.repositoryId === config.source.repository_id &&
       origin.remote.branch.sha === origin.base.sha));
     if (remoteConfirmed && !basePublished) reasons.push('CODE_NOT_PUBLISHED');
     for (const diagnostic of origin.diagnostics) {

@@ -5,12 +5,12 @@ import { QueueCommand, QueueQuery, QueueReason, type GitHubAccount, type GitHubQ
 import type { Static } from '@sinclair/typebox';
 import { OperationError, type Storage } from '../storage/index.js';
 import { assessIssueReadiness, type GitHub, type GitHubRateLimitSnapshot, type IssueQueueContext } from '../github/index.js';
-import type { Workspaces } from '../workspaces/index.js';
+import { projectFolderBlocker, type Workspaces } from '../workspaces/index.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 import { interpretIssue } from '../pipeline/index.js';
 
 type QueueGitHub = Pick<GitHub, 'getIdentity' | 'getProject' | 'listProjectItems' | 'getIssueContextById'> & Partial<Pick<GitHub, 'getRateLimitSnapshot'>>;
-type QueueDependencies = { storage: Storage; github: QueueGitHub; workspaces: Pick<Workspaces, 'inspectOrigin'>; hostName?: string };
+type QueueDependencies = { storage: Storage; github: QueueGitHub; workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'inspectProjectFolder'>>; hostName?: string };
 export interface QueueResult { observation: QueueObservation; etag: string; items: readonly QueueItem[] }
 export class QueueSummaryChanged extends OperationError {
   constructor(readonly current: QueueResult) { super(409, 'QUEUE_SUMMARY_CHANGED', 'The queue observation changed. Review the updated summary before enabling.'); }
@@ -160,6 +160,19 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
         complete = false;
         blockedProjects.push(projectSummary.id);
         diagnostics.push({ code: 'CODE_NOT_PUBLISHED', message: `${projectSummary.name}: o commit da branch-base não está publicado e confirmado no GitHub.`, recovery: 'Publique a branch-base configurada e confira se o commit remoto corresponde ao commit observado na origem.' });
+        continue;
+      }
+      // A Commit or PR delivery lands in the Pasta do projeto: an invalid or detached folder keeps the project out of dispatch, with the reason shown.
+      const source = configuration.source;
+      const folder = configuration.default_delivery_mode !== 'icr' && source.kind === 'local' && source.repository_id && source.repository_url && workspaces.inspectProjectFolder
+        ? await workspaces.inspectProjectFolder(source.location, source.repository_id, source.repository_url) : null;
+      const folderBlocker = folder && projectFolderBlocker(folder);
+      if (folderBlocker) {
+        complete = false;
+        blockedProjects.push(projectSummary.id);
+        diagnostics.push(folderBlocker === 'PROJECT_FOLDER_DETACHED_HEAD'
+          ? { code: folderBlocker, message: `${projectSummary.name}: a Pasta do projeto está em detached HEAD, sem branch em checkout para receber a entrega.`, recovery: 'Faça checkout de uma branch local na Pasta do projeto; a fila consulta de novo no próximo ciclo.' }
+          : { code: folderBlocker, message: `${projectSummary.name}: a Pasta do projeto não é um clone deste repositório ou não pôde ser lida.`, recovery: 'Em Configurar projeto, selecione a pasta que contém o clone deste repositório.' });
         continue;
       }
       if (deferred || identity.state !== 'complete' || !identity.data) continue;

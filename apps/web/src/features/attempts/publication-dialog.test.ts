@@ -115,6 +115,16 @@ it('lists the files that block the commit in the Pasta do projeto and retries th
   expect(JSON.parse(send.mock.calls[0]![1].body)).toMatchObject({ delivery_id:version,authorized:true });
 });
 
+it('says which branch em checkout was expected when the operator switched branches during the attempt',async () => {
+  reads(); const value = delivery();
+  value.publication = { ...value.publication,mode:'commit',commit:{ state:'failed_known',sha:null,reason:'PROJECT_FOLDER_BRANCH_CHANGED',operation_id:null,branch_ref:'refs/heads/feat/login',task_type:'fix',task_description:'Corrigir',
+    blocked:{ paths:[],path_count:0,expected_branch:'feat/login',current_branch:'main' } } } as typeof value.publication;
+  value.authorizations = { captured_mode:'commit',authorized_mode:'commit' } as typeof value.authorizations;
+  value.capabilities = { complete_publication:available,reconcile_publication:unavailable } as typeof value.capabilities;
+  await mount(value);
+  expect(container.textContent).toContain('A branch em checkout mudou: esperada feat/login, atual main.');
+});
+
 it('shows blocked paths and reconciles when local_commit is unknown after a partial repair failure', async () => {
   reads(); const value = delivery();
   value.publication = { ...value.publication,mode:'commit',commit:{ state:'unknown',sha:null,reason:'PROJECT_FOLDER_REPAIR_FAILED',operation_id:null,branch_ref:'refs/heads/main',task_type:'fix',task_description:'Corrigir',

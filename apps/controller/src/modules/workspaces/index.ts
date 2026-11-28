@@ -39,7 +39,7 @@ export { WorkspacePreparationError } from './prepare.js';
 
 export type { GitContext } from './git.js';
 export { gitSafety } from './git.js';
-export { ProjectFolderError } from './project-folder.js';
+export { ProjectFolderError, projectFolderBlocker } from './project-folder.js';
 export type { FolderReservation } from './project-folder.js';
 export type { DeliveryTaskInput, DeliveryTargetInspection, TargetCommitResult } from './delivery-target.js';
 export { nextFreeBranch, suggestDeliveryBranch } from './delivery-target.js';
