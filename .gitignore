@@ -41,6 +41,7 @@ Desktop.ini
 .playwright-mcp/
 .codegraph/
 .lionclaw
+.claude/
 
 # Browser test evidence
 tests/browser/evidence/
