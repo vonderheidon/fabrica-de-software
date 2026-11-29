@@ -24,7 +24,8 @@ function database(): Database.Database {
     CREATE TABLE publication_requests (attempt_id TEXT, state TEXT, diagnostic TEXT);
     CREATE TABLE attempts (
       id TEXT, account_id TEXT, project_id TEXT, issue_id TEXT, issue_number INTEGER, issue_title TEXT,
-      phase TEXT, result TEXT, suspension TEXT, diagnostic TEXT, revision INTEGER, created_at_ms INTEGER, updated_at_ms INTEGER
+      phase TEXT, result TEXT, suspension TEXT, diagnostic TEXT, revision INTEGER, created_at_ms INTEGER, updated_at_ms INTEGER,
+      capture_json TEXT NOT NULL DEFAULT '{}', workspace_cleanup TEXT, workspace_cleanup_reason TEXT
     );
   `);
   db.prepare(`INSERT INTO factory_settings VALUES (

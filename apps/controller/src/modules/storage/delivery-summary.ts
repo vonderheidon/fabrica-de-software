@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { DeliverySummaryView, PublicationSummary } from '#contracts';
-import { readAttempt } from './attempts.js';
+import { readAttempt, readWorkspaceCleanup } from './attempts.js';
 import { readDelivery } from './deliveries.js';
 import { OperationError } from './operations.js';
 
@@ -77,5 +77,6 @@ export function readDeliverySummary(db: Database.Database, attemptId: string, de
     checkout_updated:confirmedCommit && Boolean(commit.landed),pending_effects:pending,limitations,criteria_satisfied:satisfied,criteria_total:total,
     resolved_findings:resolved,details_url:`/api/v1/deliveries/${deliveryId}`,
     publication_failure:publicationFailure,
+    workspace_cleanup:readWorkspaceCleanup(db,attemptId),
   };
 }

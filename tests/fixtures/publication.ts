@@ -43,7 +43,9 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     /** The Preparar choice for this attempt; the project default applies when absent. */
     preparationBranch?: PreparationChoices['overrides']['delivery_branch']; folderBranches?: string[];
     /** Branch the Pasta do projeto has in checkout, and its tip, observed locally; `main` at the base otherwise. */
-    checkout?: { name: string; sha: string } } = {}) {
+    checkout?: { name: string; sha: string };
+    /** Project default for the Limpeza do ambiente, and the Preparar choice for this attempt. */
+    cleanupWorkspace?: boolean; preparationCleanup?: boolean } = {}) {
   const f = await attemptFixture(options.temporaryRoot, options.baseSha, undefined, undefined, options.recordCleanInitialization ?? false, options.sourceKind, options.projectFolder); await f.pipeline.close();
   if (options.folderBranches) f.workspaces.projectFolderBranches.mockResolvedValue(options.folderBranches);
   if (options.checkout) {
@@ -53,12 +55,13 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     f.workspaces.inspectOrigin.mockImplementation(async request => ({ ...structuredClone(f.observation),
       base: request.baseBranch === name ? { branch: name, sha, observedFrom: 'local' } : structuredClone(f.observation.base) }));
   }
-  if (options.correctionLimit !== undefined || options.deliveryBranch !== undefined) {
+  if (options.correctionLimit !== undefined || options.deliveryBranch !== undefined || options.cleanupWorkspace !== undefined) {
     const current = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _project, revision: _revision, created_at_ms: _time, ...configuration } = current.view.configuration;
+    const changes = { ...(options.correctionLimit === undefined ? {} : { correction_limit:options.correctionLimit }),...(options.deliveryBranch === undefined ? {} : { delivery_branch:options.deliveryBranch }),
+      ...(options.cleanupWorkspace === undefined ? {} : { cleanup_workspace:options.cleanupWorkspace }) };
     f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId: f.projectId,
-      body: { project_changes: { ...(options.correctionLimit === undefined ? {} : { correction_limit:options.correctionLimit }),...(options.deliveryBranch === undefined ? {} : { delivery_branch:options.deliveryBranch }) } },
-      configuration: { ...configuration,...(options.correctionLimit === undefined ? {} : { correction_limit:options.correctionLimit }),...(options.deliveryBranch === undefined ? {} : { delivery_branch:options.deliveryBranch }) }, globalChanges: {} });
+      body: { project_changes: changes }, configuration: { ...configuration,...changes }, globalChanges: {} });
   }
   const verifyRetainedDelivery = vi.fn(async () => {});
   const folderCapability = vi.fn(async () => ({ available: false, reason: 'NATIVE_OPEN_UNAVAILABLE' }));
@@ -121,7 +124,9 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
       return { state: 'confirmed',receipt: { id: e.expectedIdentity.commitSha!,commitSha: e.expectedIdentity.commitSha!,branchRef: e.expectedIdentity.branchRef!,repositoryId: e.expectedIdentity.repositoryId!, ...targetIdentity },reason: null }; }),
     reconcilePush: vi.fn<Workspaces['reconcilePush']>(async () => ({ state: 'unknown',receipt: null,reason: 'REMOTE_REF_NOT_OBSERVED' })),
     captureDelivery: vi.fn(async (input: { deliveryId: string }) => ({ gitRef: `refs/factory/deliveries/${input.deliveryId}`, contentIdentity: digest(input).slice(0,40), commitSha: digest({ commit: input }).slice(0,40), hasDelta, warnings: [] })),
-    materializeReview: vi.fn(async (d: { attemptId: string }, id: string) => join(f.directory,'work',d.attemptId,'reviews',id,'checkout')) };
+    materializeReview: vi.fn(async (d: { attemptId: string }, id: string) => join(f.directory,'work',d.attemptId,'reviews',id,'checkout')),
+    inspectEnvironment: vi.fn<NonNullable<Workspaces['inspectEnvironment']>>(async () => ({ exists: true, contentSafe: true, stamp: 'filesystem-identity', reason: null, fileCount: 3, bytes: 30 })),
+    removeEnvironment: vi.fn<NonNullable<Workspaces['removeEnvironment']>>(async (_id,_deliveries,_stamp,gate) => { gate(); }) };
   const pipeline = createPipeline({ ...f.dependencies, github, workspaces, ...(composed ? { publication: { github, workspaces } } : {}) });
   if (options.baseBranch) { f.observation.base!.branch = options.baseBranch; f.observation.remote!.branch!.name = options.baseBranch; }
   let predecessorId: string | undefined;
@@ -132,7 +137,7 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     confirmTerminalStops(f,predecessorId);
     f.db.prepare("UPDATE attempts SET phase='finished',result='interrupted' WHERE id=?").run(predecessorId);
   }
-  const prepare = await f.prepare(f.projectId,mode,options.baseBranch,predecessorId,options.preparationBranch); const op = await pipeline.startAttempt(prepare.body,prepare.context); await pipeline.drain();
+  const prepare = await f.prepare(f.projectId,mode,options.baseBranch,predecessorId,options.preparationBranch,options.preparationCleanup); const op = await pipeline.startAttempt(prepare.body,prepare.context); await pipeline.drain();
   const attemptId = op.resource.id;
   const status = () => f.storage.getAttempt(attemptId);
   const context = () => ({ operationId: randomUUID(), expectedRevision: `"${attemptId}:${status().revision}"` });

@@ -171,6 +171,8 @@ export const ProjectConfiguration = Type.Object({
   correction_limit: Type.Integer({ minimum: 0, maximum: 5 }),
   default_delivery_mode: DeliveryMode, automation_enabled: Type.Boolean(), queue_order: QueueOrder,
   guidance: Type.String({ maxLength: 8192 }),
+  /** Limpeza do ambiente by default after a successful Commit or PR delivery; off when absent. */
+  cleanup_workspace: Type.Optional(Type.Boolean()),
 }, closed);
 export type ProjectConfiguration = Static<typeof ProjectConfiguration>;
 export const ProjectChanges = Type.Partial(Type.Object({

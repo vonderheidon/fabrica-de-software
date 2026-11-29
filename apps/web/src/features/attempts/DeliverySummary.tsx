@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { DeliverySummaryView } from '#contracts';
 import { deliveryModeLabel } from '../../app/delivery-modes.js';
-import { operatorErrorMessage } from '../../app/operator-language.js';
+import { operatorCodeLabel, operatorErrorMessage } from '../../app/operator-language.js';
 
 const outcomeLabel: Record<DeliverySummaryView['outcome'], string> = {
   pending:'Entrega pendente',blocked:'Entrega impedida',icr_approved:'ICR aprovado',partial:'Entrega parcial',complete:'Entrega concluída',unavailable:'Versão indisponível',
@@ -32,6 +32,16 @@ export function DeliverySummary({ value, stale = false }: { value: DeliverySumma
       {value.commit_sha && <div><dt>Commit confirmado</dt><dd><code title={value.commit_sha}>{value.commit_sha.slice(0,12)}</code></dd></div>}
       {value.approved_ref && <div className="delivery-fact-wide"><dt>Referência fixa aprovada</dt><dd className="delivery-reference"><code>{value.approved_ref}</code><button type="button" onClick={() => void copy(value.approved_ref!)}>Copiar referência</button></dd></div>}
     </dl>
+    {value.workspace_cleanup && value.workspace_cleanup.state !== 'not_requested' && <WorkspaceCleanupNotice value={value.workspace_cleanup} />}
     {copyState && <p role="status">{copyState}</p>}
   </section>;
+}
+
+/** Limpeza do ambiente of the attempt: a pending cleanup keeps the delivery and points to Remover ambiente. */
+function WorkspaceCleanupNotice({ value }: { value: NonNullable<DeliverySummaryView['workspace_cleanup']> }) {
+  if (value.state === 'pending') return <div className="notice" role="status"><b>Limpeza do ambiente pendente</b>
+    <p>A entrega continua concluída. {value.reason ? `${operatorCodeLabel(value.reason)}.` : ''} Resolva o motivo e use <b>Remover ambiente</b> em Ambiente e terminais; a fábrica não tenta de novo sozinha.</p></div>;
+  return <p className="muted" role="status">{value.state === 'completed'
+    ? 'Limpeza do ambiente concluída: a pasta de trabalho da issue foi apagada; versões aprovadas, evidências, sessões e histórico continuam guardados.'
+    : 'Limpeza do ambiente agendada para depois da publicação bem-sucedida.'}</p>;
 }

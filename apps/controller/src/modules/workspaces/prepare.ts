@@ -15,6 +15,9 @@ const within = (root: string, path: string) => {
   return part !== '' && !isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`);
 };
 const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+const alreadyExists = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'EEXIST';
+/** What a removed issue workspace leaves behind: the retained history, per-attempt records and the factory's own metadata. */
+const retainedIssueEntries: readonly string[] = ['history.git', 'attempts', '.factory', '.factory-workspace-owner.json'];
 
 /** Reuses only the issue-owned checkout after the prior attempt's writers are confirmed stopped. */
 export function createWorkspacePreparer(dataDirectory?: string, git?: GitReader, canonicalize: (path: string) => Promise<string> = realpath,
@@ -80,17 +83,23 @@ export function createWorkspacePreparer(dataDirectory?: string, git?: GitReader,
         stage = 'WORKSPACE_PARENT_UNAVAILABLE';
         const issues = resolve(data, 'issues');
         for (const path of [issues, issueDirectory]) {
-          try { await mkdir(path); } catch (error) { if (!missing(error) && !(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error; }
+          try { await mkdir(path); } catch (error) { if (!missing(error) && !alreadyExists(error)) throw error; }
           await plainDirectory(path, canonicalize);
         }
-        if ((await readdir(issueDirectory)).length > 0) return failure('WORKSPACE_ALREADY_EXISTS');
+        // After a Limpeza do ambiente only factory-retained entries remain; anything else may be foreign content and is never adopted.
+        const entries = await readdir(issueDirectory);
+        if (entries.some(name => !retainedIssueEntries.includes(name))) return failure('WORKSPACE_ALREADY_EXISTS');
         stage = 'WORKSPACE_OWNER_UNAVAILABLE';
-        await writeFile(marker, markerText, { flag: 'wx' }); owned = true;
+        if (entries.includes('.factory-workspace-owner.json')) {
+          if ((await metadataBytes(marker, 2048)).toString('utf8') !== markerText) return failure('WORKSPACE_ALREADY_EXISTS');
+        } else await writeFile(marker, markerText, { flag: 'wx' });
+        owned = true;
         const factoryData = resolve(issueDirectory, '.factory');
-        try { await mkdir(factoryData); } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error; }
+        try { await mkdir(factoryData); } catch (error) { if (!alreadyExists(error)) throw error; }
         await plainDirectory(factoryData, canonicalize);
-        await mkdir(hooks);
+        try { await mkdir(hooks); } catch (error) { if (!alreadyExists(error)) throw error; }
         await plainDirectory(hooks, canonicalize);
+        if ((await readdir(hooks)).length > 0) return failure('WORKSPACE_ALREADY_EXISTS');
         stage = 'CLONE_FAILED';
         const clone = await git(issueDirectory, ['-c', `core.hooksPath=${hooks}`, '-c', 'init.templateDir=', '-c', 'protocol.ext.allow=never',
           'clone', '--no-local', '--no-hardlinks', '--no-checkout', '--no-recurse-submodules', '--template=',
@@ -101,7 +110,7 @@ export function createWorkspacePreparer(dataDirectory?: string, git?: GitReader,
         if (!await matchesOrigin(implementation)) return failure('WORKSPACE_REPOSITORY_MISMATCH');
         try { await noBorrowedObjects(metadata); } catch { return failure('CLONE_DEPENDENCY_UNSUPPORTED'); }
         const info = resolve(metadata, 'info');
-        try { await mkdir(info); } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error; }
+        try { await mkdir(info); } catch (error) { if (!alreadyExists(error)) throw error; }
         await plainDirectory(info, canonicalize);
         await writeFile(resolve(info, 'exclude'), '\n/.factory-evidence/\n', { flag: 'wx' });
         stage = 'BASE_COMMIT_UNAVAILABLE';

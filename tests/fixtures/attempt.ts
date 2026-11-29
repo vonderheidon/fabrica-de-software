@@ -146,9 +146,11 @@ export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.rep
   const observeTools = vi.fn(async () => structuredClone(tools)); const logFailure = vi.fn();
   const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, hostName: 'test-host', logFailure };
   const pipeline = createPipeline(dependencies);
-  async function prepare(target = projectId, deliveryMode: DeliveryMode = 'icr', baseBranch?: string, previousAttemptId?: string, deliveryBranch?: PreparationChoices['overrides']['delivery_branch']) {
+  async function prepare(target = projectId, deliveryMode: DeliveryMode = 'icr', baseBranch?: string, previousAttemptId?: string, deliveryBranch?: PreparationChoices['overrides']['delivery_branch'],
+    cleanupWorkspace?: boolean) {
     const saved = await preparations.createPreparation(target, { issue_id: issue.id, delivery_mode: deliveryMode, guidance: '',
-      overrides: { ...(baseBranch ? { base_branch: baseBranch } : {}), ...(deliveryBranch ? { delivery_branch: deliveryBranch } : {}) },
+      overrides: { ...(baseBranch ? { base_branch: baseBranch } : {}), ...(deliveryBranch ? { delivery_branch: deliveryBranch } : {}),
+        ...(cleanupWorkspace === undefined ? {} : { cleanup_workspace: cleanupWorkspace }) },
       ...(previousAttemptId ? { previous_attempt_id: previousAttemptId } : {}) }, { operationId: randomUUID(), expectedRevision: undefined });
     const p = saved.view.preparation;
     const body: StartAttempt = { preparationId: p.id, preparationRevision: p.revision, authorizedSummaryHash: p.summary_hash, authorized: true };

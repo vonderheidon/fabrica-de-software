@@ -5,7 +5,7 @@ import { Value } from '@sinclair/typebox/value';
 import { CancelAttempt, RemoveResource, EmptyBody, OperationId, AttemptResource, type Delivery } from '#contracts';
 import { digest, eventCursor, guarded } from './configuration-reads.js';
 import { readSettings } from './settings.js';
-import { readAttempt, readCapture } from './attempts.js';
+import { attemptEvent, readAttempt, readCapture } from './attempts.js';
 import { readDelivery } from './deliveries.js';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { createExecutionPersistence } from './execution.js';
@@ -120,7 +120,13 @@ export function finishRecovery(db: Database.Database, operationId: string, outco
     const removal = db.prepare<[string], { resource_id: string; state: string }>('SELECT resource_id,state FROM resource_removals WHERE operation_id=?').get(operationId);
     if (removal && removal.state !== 'accepted') return;
     if (removal?.state === 'accepted') {
-      if (outcome === 'confirmed') db.prepare('UPDATE resources SET removed=1 WHERE id=?').run(removal.resource_id);
+      if (outcome === 'confirmed') {
+        db.prepare('UPDATE resources SET removed=1 WHERE id=?').run(removal.resource_id);
+        // A manual Remover ambiente resolves a pending Limpeza do ambiente of the same attempt.
+        const cleaned = db.prepare<[number, string], { id: string }>(`UPDATE attempts SET workspace_cleanup='completed',workspace_cleanup_reason=NULL,revision=revision+1,updated_at_ms=?
+          WHERE workspace_cleanup='pending' AND id=(SELECT attempt_id FROM resources WHERE id=?) RETURNING id`).get(Date.now(), removal.resource_id);
+        if (cleaned) attemptEvent(db, cleaned.id, 'attempt.workspace-cleanup-completed');
+      }
       else db.prepare('UPDATE resources SET revision=revision+1 WHERE id=?').run(removal.resource_id);
       db.prepare('UPDATE resource_removals SET state=?,diagnostic=? WHERE operation_id=?').run(outcome === 'confirmed' ? 'removed' : outcome,
         outcome === 'confirmed' ? null : 'REMOVAL_INCOMPLETE', operationId);

@@ -30,6 +30,8 @@ type PublicationGitHub = Pick<GitHubClient, 'getIdentity' | 'getIssueContextById
   Partial<Pick<GitHub, 'reconcilePullRequest'>> & { mutateEffect: (input: GitHubEffectRequest) => Promise<GitHubMutationResult> };
 export interface PublicationDependencies {
   reconcileResources?: (attemptId: string) => Promise<void>;
+  /** Limpeza do ambiente once a Commit or PR delivery completed; it records its own outcome and never throws. */
+  cleanupAfterDelivery?: (attemptId: string) => Promise<void>;
   storage: Storage;
   github: PublicationGitHub;
   workspaces: Pick<Workspaces, 'verifyRetainedDelivery' | 'folderCapability'> & Partial<Pick<Workspaces, 'createLocalCommit' | 'reconcileLocalCommit' | 'createTargetCommit' | 'reconcileTargetCommit' | 'verifyDeliveryTarget' | 'pushApproved' | 'reconcilePush' | 'inspectDeliveryTarget' | 'inspectIntegrationTarget'>>;
@@ -598,6 +600,10 @@ export function createPublication(deps: PublicationDependencies) {
         }
         const unknown = storage.getEffects(command.attemptId).some(e => ['running','unknown'].includes(e.state));
         storage.finishPublicationRequest(command.operationId, unknown ? 'unknown' : 'succeeded', unknown ? 'EFFECT_UNRESOLVED' : null);
+        // Only a confirmed commit (Commit) or an opened PR (PR) reaches here; the sealed choice is always off in ICR.
+        if (!unknown && command.kind === 'publication.complete' && storage.getAttempt(command.attemptId).result === 'delivered') {
+          await deps.cleanupAfterDelivery?.(command.attemptId);
+        }
       } catch (error) {
         const code = error instanceof OperationError || error instanceof CaptureError ? error.code : 'PUBLICATION_FAILED';
         if (code === 'INTEGRATION_REVIEW_PENDING') {

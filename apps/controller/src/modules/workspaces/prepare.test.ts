@@ -84,6 +84,18 @@ describe('independent owned attempt workspace with controlled Git', () => {
     expect(again).toMatchObject({ state: 'failed', diagnostic: { code: 'WORKSPACE_ALREADY_EXISTS' } });
     expect(f.calls.filter(call => call.args.includes('clone'))).toHaveLength(1);
   });
+  it('recreates the workspace beside the retained history after a Limpeza do ambiente, but never beside foreign content', async () => {
+    const f = await fixture(); await f.prepare(f.input);
+    const issue = join(f.data, 'issues', '17');
+    await rm(f.implementation, { recursive: true }); await mkdir(join(issue, 'history.git')); await mkdir(join(issue, 'attempts', f.input.attemptId), { recursive: true });
+    const next = await f.prepare({ ...f.input, attemptId: randomUUID(), predecessorAttemptId: f.input.attemptId });
+    expect(next).toMatchObject({ state: 'prepared', resource: { owned: true }, snapshot: { initial_state: { kind: 'base_checkout', content_identity: sha } } });
+    expect(f.calls.filter(call => call.args.includes('clone'))).toHaveLength(2);
+    await rm(f.implementation, { recursive: true }); await writeFile(join(issue, 'notes.txt'), 'operator file');
+    const foreign = await f.prepare({ ...f.input, attemptId: randomUUID(), predecessorAttemptId: f.input.attemptId });
+    expect(foreign).toMatchObject({ state: 'failed', resource: { owned: false }, diagnostic: { code: 'WORKSPACE_ALREADY_EXISTS' } });
+    expect(await readFile(join(issue, 'notes.txt'), 'utf8')).toBe('operator file');
+  });
   it.each(['clone', 'checkout'] as const)('preserves and identifies its own resource on partial %s failure', async (fail) => {
     const f = await fixture({ fail }); const result = await f.prepare(f.input);
     expect(result).toMatchObject({ state: 'failed', attemptId: f.input.attemptId, resource: { owned: true }, diagnostic: { code: fail === 'clone' ? 'CLONE_FAILED' : 'CHECKOUT_FAILED' } });

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import { AttemptListQuery, AttemptDetailQuery, DeliveryDetailQuery, DetailItem, OperationId, type AttemptPage, type AttemptDetail, type DeliveryDetail, type DetailPage, type DetailSection, type HistoricalEffectiveProfile } from '#contracts';
-import { readAttempt, readCapture } from './attempts.js';
+import { readAttempt, readCapture, workspaceCleanupColumns, workspaceCleanupView, type WorkspaceCleanupRow } from './attempts.js';
 import { deliveryView, readDelivery } from './deliveries.js';
 import { digest, eventCursor } from './configuration-reads.js';
 import { readSettings } from './settings.js';
@@ -94,7 +94,7 @@ export function readAttemptPage(db: Database.Database, query: AttemptListQuery):
     a.issue_number AS issueNumber,a.issue_title AS issueTitle,a.phase,a.result,a.suspension,a.diagnostic,a.revision,
     a.created_at_ms AS createdAtMs,a.updated_at_ms AS updatedAtMs,
     (SELECT CASE WHEN a.result IS NULL AND l.state IN ('failed','unknown') THEN l.diagnostic END FROM publication_requests l
-      WHERE l.attempt_id=a.id ORDER BY l.rowid DESC LIMIT 1) AS publicationFailure,${pageKey} AS pageKey
+      WHERE l.attempt_id=a.id ORDER BY l.rowid DESC LIMIT 1) AS publicationFailure,${workspaceCleanupColumns},${pageKey} AS pageKey
     FROM attempts a WHERE ${[...clauses, ...(after ? ['(a.created_at_ms<@afterAt OR (a.created_at_ms=@afterAt AND a.id<@afterId))'] : [])].join(' AND ')}
     ORDER BY a.created_at_ms DESC,a.id DESC LIMIT @batch`);
   const firstPageStatement = buildStatement(false);
@@ -124,14 +124,15 @@ export function readAttemptPage(db: Database.Database, query: AttemptListQuery):
     if (!hasMore && rows.length < bindings.batch) exhausted = true;
   }
   return {
-    items: selected.map(({ pageKey: _key, ...row }) => row), has_more: hasMore,
+    items: selected.map(({ pageKey: _key, cleanupRequested, cleanupState, cleanupReason, ...row }) =>
+      ({ ...row, workspaceCleanup: workspaceCleanupView({ cleanupRequested, cleanupState, cleanupReason }) })), has_more: hasMore,
     next_cursor: hasMore ? encodeCursor(fingerprint, cursor.ceiling, resumeAfter) : null,
     event_cursor: eventCursor(db),
   };
 }
 
 interface AttemptPagePosition { createdAtMs: number; id: string; key: string }
-type AttemptPageRow = AttemptPage['items'][number] & { pageKey: string };
+type AttemptPageRow = Omit<AttemptPage['items'][number], 'workspaceCleanup'> & WorkspaceCleanupRow & { pageKey: string };
 interface AttemptPageBindings {
   account: string | null; ceiling: number; batch: number; project?: string; result?: string; issueNumber?: number;
   fromMs?: number; untilMs?: number; afterAt?: number; afterId?: string;

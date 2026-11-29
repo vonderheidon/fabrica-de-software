@@ -108,6 +108,8 @@ function effective(view: ConfigurationView, choices: PreparationChoices): { conf
       correction_limit: overrides.correction_limit !== undefined ? 'preparation' : 'project',
       time_defaults: overrides.time_defaults ? 'preparation' : 'global',
       artifact_policy: overrides.artifact_policy ? 'preparation' : 'global', guidance: choices.guidance ? 'preparation' : 'project', delivery_mode: 'preparation' },
+    // Limpeza do ambiente only follows a Commit or PR delivery; ICR keeps the workspace with the undelivered files.
+    cleanup_workspace: choices.delivery_mode !== 'icr' && (overrides.cleanup_workspace ?? project.cleanup_workspace ?? false),
   } };
 }
 /** Branch de entrega kind of the attempt: none in ICR, always a branch nova in PR, else the Preparar choice or the project default. */

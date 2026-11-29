@@ -1,4 +1,4 @@
-import { DeliverySummaryView } from '../delivery-summary.js';
+import { DeliverySummaryView, WorkspaceCleanup } from '../delivery-summary.js';
 import { FindingDispute } from './disputes.js';
 // HTTP DTOs only. Private captures and native executor protocols retain their versioned representation.
 import { FindingAssessment, AttemptBlock } from './progress.js';
@@ -37,6 +37,7 @@ export const AttemptSummary = Type.Object({
     phase: AttemptStatus.properties.phase, result: AttemptStatus.properties.result, suspension: AttemptStatus.properties.suspension,
     revision: Type.Integer(), created_at_ms: Type.Integer(), updated_at_ms: Type.Integer(),
     publication_failure: Type.Optional(nullable(Type.String({ maxLength: 128 }))),
+    workspace_cleanup: Type.Optional(WorkspaceCleanup),
 }, closed);
 export type AttemptSummary = Static<typeof AttemptSummary>;
 export const AttemptPage = Page(AttemptSummary);

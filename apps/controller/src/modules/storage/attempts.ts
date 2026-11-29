@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { AttemptCapture, AttemptStatus, AttemptWorkspaceBinding, AttemptWorkspaceSnapshot, attemptSessionDirectoryReference, managedWorkspaceReference, OperationId, StartAttempt, type RoleResourceReference } from '#contracts';
+import { AttemptCapture, AttemptStatus, AttemptWorkspaceBinding, AttemptWorkspaceSnapshot, attemptSessionDirectoryReference, managedWorkspaceReference, OperationId, StartAttempt, type RoleResourceReference, type WorkspaceCleanup } from '#contracts';
 import { configurationETag, digest, eventCursor, guarded, readConfiguration } from './configuration-reads.js';
 import { readPreparation } from './preparations.js';
 import { readSettings } from './settings.js';
@@ -143,6 +143,35 @@ export function attemptEvent(db: Database.Database, id: string, type: string, pa
   db.prepare(`INSERT INTO events(entity_type,entity_id,project_id,attempt_id,operation_id,event_type,entity_revision,facts_json,occurred_at_ms,context_round,context_role)
     VALUES ('attempt',?,?,?,?,?,?,'{}',?,?,?)`).run(id, row.project_id, id, row.operation_id, type, row.revision, Date.now(),
       passage?.round ?? db.prepare<[string], { round: number }>('SELECT max(round_number) AS round FROM rounds WHERE attempt_id=?').get(id)?.round ?? null, passage?.role ?? null);
+}
+/** Columns of `attempts a` that make up the light Limpeza do ambiente state; see {@link workspaceCleanupView}. */
+export const workspaceCleanupColumns = `json_extract(a.capture_json,'$.configuration.cleanupWorkspace') AS cleanupRequested,
+  a.workspace_cleanup AS cleanupState,a.workspace_cleanup_reason AS cleanupReason`;
+export interface WorkspaceCleanupRow { cleanupRequested: number | null; cleanupState: 'completed' | 'pending' | null; cleanupReason: string | null }
+export function workspaceCleanupView(row: WorkspaceCleanupRow): WorkspaceCleanup {
+  if (row.cleanupState === 'pending') return { state: 'pending', reason: row.cleanupReason };
+  if (row.cleanupState === 'completed') return { state: 'completed', reason: null };
+  return { state: row.cleanupRequested === 1 ? 'scheduled' : 'not_requested', reason: null };
+}
+export function readWorkspaceCleanup(db: Database.Database, id: string): WorkspaceCleanup {
+  const row = db.prepare<[string], WorkspaceCleanupRow>(`SELECT ${workspaceCleanupColumns} FROM attempts a WHERE a.id=?`).get(id);
+  if (!row) throw new OperationError(404, 'ATTEMPT_NOT_FOUND', 'Attempt not found.');
+  return workspaceCleanupView(row);
+}
+/** Records the outcome of the automatic cleanup; a completed cleanup is final, so a late pending outcome never replaces it. */
+export function recordWorkspaceCleanup(db: Database.Database, id: string, state: 'completed' | 'pending', reason: string | null): void {
+  guarded(() => db.transaction(() => {
+    const updated = db.prepare(`UPDATE attempts SET workspace_cleanup=?,workspace_cleanup_reason=?,revision=revision+1,updated_at_ms=?
+      WHERE id=? AND workspace_cleanup IS NOT 'completed'`).run(state, state === 'pending' ? reason : null, Date.now(), id);
+    if (updated.changes) attemptEvent(db, id, `attempt.workspace-cleanup-${state}`);
+  }).immediate());
+}
+/** Delivered attempts of the current account whose sealed Limpeza do ambiente has not run yet, with no publication still in flight. */
+export function workspaceCleanupCandidates(db: Database.Database): string[] {
+  return db.prepare<[string | null], { id: string }>(`SELECT a.id FROM attempts a WHERE a.account_id IS ? AND a.result='delivered'
+    AND a.workspace_cleanup IS NULL AND json_extract(a.capture_json,'$.configuration.cleanupWorkspace')=1
+    AND NOT EXISTS (SELECT 1 FROM publication_requests r WHERE r.attempt_id=a.id AND r.state IN ('accepted','running'))
+    ORDER BY a.updated_at_ms,a.id LIMIT 20`).all(readSettings(db).account_id).map(row => row.id);
 }
 export function createAttempt(db: Database.Database, input: CreateAttempt): { created: boolean; operation: StoredOperation } {
   return guarded(() => db.transaction(() => {

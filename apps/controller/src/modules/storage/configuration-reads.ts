@@ -178,6 +178,7 @@ export function readConfiguration(db: Database.Database, projectId: string): Con
     implementer_profile_id: r.implementer_profile_id, reviewer_profile_id: r.reviewer_profile_id,
     correction_limit: r.correction_limit, default_delivery_mode: r.default_delivery_mode,
     automation_enabled: r.automation_enabled === 1, queue_order: readQueueOrderJson(JSON.parse(String(r.queue_order_json)) as unknown), guidance: r.guidance,
+    cleanup_workspace: r.cleanup_workspace === 1,
   };
   if (!Value.Check(ProjectRevision, configuration)) throw new StorageError('PROJECT_DATA_INVALID');
   const locations = db.prepare<[string], { id: string; location_key: string; layout_version: number; root_relative: string; is_current: number; verified_at_ms: number }>(

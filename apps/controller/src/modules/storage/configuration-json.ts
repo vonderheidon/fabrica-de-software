@@ -27,7 +27,7 @@ export const projectConfigurationJson = Type.Object({
   implementerProfileId: Type.Union([OperationId, Type.Null()]), reviewerProfileId: Type.Union([OperationId, Type.Null()]),
   correctionLimit: Type.Integer({ minimum: 0, maximum: 5 }),
   defaultDeliveryMode: DeliveryMode, automationEnabled: Type.Boolean(), queueOrder: queueOrderJson,
-  guidance: Type.String({ maxLength: 8192 }),
+  guidance: Type.String({ maxLength: 8192 }), cleanupWorkspace: Type.Optional(Type.Boolean()),
 }, closed);
 const profileChoice = Type.Union([
   Type.Object({ kind: Type.Literal('reference'), id: OperationId, revision }, closed),
@@ -37,7 +37,7 @@ export const preparationOverridesJson = Type.Partial(Type.Object({
   baseBranch: projectConfigurationJson.properties.baseBranch,
   implementerProfile: profileChoice, reviewerProfile: profileChoice,
   correctionLimit: projectConfigurationJson.properties.correctionLimit,
-  timeDefaults: storedTimeDefaults, artifactPolicy: storedArtifactPolicy, deliveryBranch: DeliveryBranchOverride,
+  timeDefaults: storedTimeDefaults, artifactPolicy: storedArtifactPolicy, deliveryBranch: DeliveryBranchOverride, cleanupWorkspace: Type.Boolean(),
 }, closed));
 export const preparationChoicesJson = Type.Object({
   issueId: GitHubId, deliveryMode: DeliveryMode, guidance: Type.String({ maxLength: 8192 }), overrides: preparationOverridesJson,
@@ -60,6 +60,7 @@ export const effectiveConfigurationJson = Type.Object({
   deliveryBranch: Type.Optional(Type.Union([Type.Null(),
     Type.Object({ kind: Type.Literal('existing'), name: text(1024) }, closed),
     Type.Object({ kind: Type.Literal('new'), name: text(1024), nameOrigin: Type.Union([Type.Literal('suggested'), Type.Literal('typed')]), suggestedName: text(1024) }, closed)])),
+  cleanupWorkspace: Type.Optional(Type.Boolean()),
 }, closed);
 export const criterionJson = Type.Object({ id: Type.String({ pattern: '^ac-[1-9][0-9]*$', maxLength: 128 }), text: Type.String({ minLength: 1, maxLength: 65536 }), occurrenceIndex: revision, explicit: Type.Boolean() }, closed);
 
@@ -140,6 +141,7 @@ export function readProjectConfiguration(value: Static<typeof projectConfigurati
     automation_enabled: value.automationEnabled,
     queue_order: readQueueOrder(value.queueOrder),
     guidance: value.guidance,
+    ...(value.cleanupWorkspace === undefined ? {} : { cleanup_workspace: value.cleanupWorkspace }),
   };
 }
 
@@ -156,6 +158,7 @@ export function storeProjectConfiguration(value: ProjectConfiguration): Static<t
     automationEnabled: value.automation_enabled,
     queueOrder: storeQueueOrder(value.queue_order),
     guidance: value.guidance,
+    ...(value.cleanup_workspace === undefined ? {} : { cleanupWorkspace: value.cleanup_workspace }),
   };
 }
 
@@ -227,6 +230,7 @@ export function readEffectiveConfiguration(value: Static<typeof effectiveConfigu
     ...(value.deliveryBranch === undefined ? {} : { delivery_branch: value.deliveryBranch === null ? null : value.deliveryBranch.kind === 'existing'
       ? { kind: 'existing', name: value.deliveryBranch.name }
       : { kind: 'new', name: value.deliveryBranch.name, name_origin: value.deliveryBranch.nameOrigin, suggested_name: value.deliveryBranch.suggestedName } }),
+    ...(value.cleanupWorkspace === undefined ? {} : { cleanup_workspace: value.cleanupWorkspace }),
   };
 }
 
@@ -244,6 +248,7 @@ export function storeEffectiveConfiguration(value: EffectiveConfiguration): Stat
     ...(value.delivery_branch === undefined ? {} : { deliveryBranch: value.delivery_branch === null ? null : value.delivery_branch.kind === 'existing'
       ? { kind: 'existing', name: value.delivery_branch.name }
       : { kind: 'new', name: value.delivery_branch.name, nameOrigin: value.delivery_branch.name_origin, suggestedName: value.delivery_branch.suggested_name } }),
+    ...(value.cleanup_workspace === undefined ? {} : { cleanupWorkspace: value.cleanup_workspace }),
   };
 }
 export function readOverrides(value: Static<typeof preparationOverridesJson>): PreparationChoices['overrides'] {
@@ -255,6 +260,7 @@ export function readOverrides(value: Static<typeof preparationOverridesJson>): P
     ...(value.timeDefaults === undefined ? {} : { time_defaults: readTimeDefaults(value.timeDefaults) }),
     ...(value.artifactPolicy === undefined ? {} : { artifact_policy: readArtifactPolicy(value.artifactPolicy) }),
     ...(value.deliveryBranch === undefined ? {} : { delivery_branch: value.deliveryBranch }),
+    ...(value.cleanupWorkspace === undefined ? {} : { cleanup_workspace: value.cleanupWorkspace }),
   };
 }
 
@@ -267,6 +273,7 @@ export function storeOverrides(value: PreparationChoices['overrides']): Static<t
     ...(value.time_defaults === undefined ? {} : { timeDefaults: storeTimeDefaults(value.time_defaults) }),
     ...(value.artifact_policy === undefined ? {} : { artifactPolicy: storeArtifactPolicy(value.artifact_policy) }),
     ...(value.delivery_branch === undefined ? {} : { deliveryBranch: value.delivery_branch }),
+    ...(value.cleanup_workspace === undefined ? {} : { cleanupWorkspace: value.cleanup_workspace }),
   };
 }
 export function readChoices(value: Static<typeof preparationChoicesJson>): PreparationChoices {

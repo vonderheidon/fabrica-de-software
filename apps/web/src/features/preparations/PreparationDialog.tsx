@@ -1,4 +1,5 @@
 import { DeliveryBranchCards, deliveryPreview } from '../delivery/DeliveryBranchCards.js';
+import { WorkspaceCleanupField } from '../delivery/WorkspaceCleanupField.js';
 import { CustomSelect } from '../../app/CustomSelect.js';
 import { BranchSelector } from '../projects/BranchSelector.js';
 import { deliveryModeLabel, deliveryModeDescription } from '../../app/delivery-modes.js';
@@ -373,7 +374,9 @@ export function PreparationDialog({ projectId, initialIssueId = null, previousAt
     {draft && <ConditionNotices items={draft.current.prerequisites.filter((item) => !issueBlockers.includes(item.code))} section="issue" projectId={projectId} />}
     </section>
     {draft && configuration && <PreparationDelivery mode={draft.choices.delivery_mode} configuration={configuration} prerequisites={draft.current.prerequisites} projectId={projectId}
-      override={draft.choices.overrides.delivery_branch} onChange={value => updateChoices(current => ({ ...current, overrides: { ...current.overrides, delivery_branch: value } }))} />}
+      override={draft.choices.overrides.delivery_branch} onChange={value => updateChoices(current => ({ ...current, overrides: { ...current.overrides, delivery_branch: value } }))}
+      cleanup={draft.choices.overrides.cleanup_workspace ?? configuration.configuration.cleanup_workspace ?? false}
+      onCleanupChange={value => updateChoices(current => ({ ...current, overrides: { ...current.overrides, cleanup_workspace: value } }))} />}
 
     {!draft && saveError && <div className="queue-error" role="alert"><p>{saveError}</p><p>Não foi possível reler a preparação salva. Consulte novamente antes de iniciar outra.</p><button type="button" onClick={() => { setSaveError(null); setIssueReload(value => value + 1); }}>Consultar preparação salva</button></div>}
     {!draft && <div className="preparation-actions dialog-actions"><p>{issueLoading ? 'Aguarde a consulta da issue.' : issueLoadError ? 'Tente consultar a issue novamente.' : 'Selecione uma issue elegível para revisar a tentativa.'}</p><button type="button" className="primary" disabled>Revisar e autorizar</button></div>}
@@ -448,14 +451,16 @@ function limitLabel(value: { state: 'configured'; value: number; unit: string } 
 /** Pasta do projeto problems shown at the top of the Entrega block; the server keeps them as start blockers. */
 const projectFolderBlockers = ['PROJECT_FOLDER_INVALID', 'PROJECT_FOLDER_DETACHED_HEAD', 'PROJECT_FOLDER_MISSING'];
 /** Bloco Entrega: Branch de entrega da tentativa, marcada com o padrão do projeto, e o que acontece na Pasta do projeto ao aprovar. */
-function PreparationDelivery({ mode, configuration, prerequisites, projectId, override, onChange }: {
+function PreparationDelivery({ mode, configuration, prerequisites, projectId, override, onChange, cleanup, onCleanupChange }: {
   mode: DeliveryMode; configuration: Preparation['effective_configuration']; prerequisites: Preparation['prerequisites']; projectId: string;
   override: PreparationChoices['overrides']['delivery_branch']; onChange: (value: NonNullable<PreparationChoices['overrides']['delivery_branch']>) => void;
+  cleanup: boolean; onCleanupChange: (value: boolean) => void;
 }) {
   const base = configuration.configuration.base_branch;
   const resolved = configuration.delivery_branch;
   if (mode === 'icr') return <section className="card preparation-section delivery-block"><div className="eyebrow">Entrega</div>
-    <p className="muted">ICR não faz commit na Pasta do projeto. A versão aprovada fica guardada e pode ser publicada depois.</p></section>;
+    <p className="muted">ICR não faz commit na Pasta do projeto. A versão aprovada fica guardada e pode ser publicada depois.</p>
+    <WorkspaceCleanupField icr checked={false} onChange={onCleanupChange} /></section>;
   const folderProblems = prerequisites.filter(item => projectFolderBlockers.includes(item.code));
   const folderNotice = folderProblems.length > 0 && <div className="queue-error" role="alert" aria-label="Pasta do projeto indisponível para a entrega">
     {folderProblems.map(item => <p key={item.code}><b>{item.message}</b> {item.recovery}</p>)}
@@ -475,5 +480,6 @@ function PreparationDelivery({ mode, configuration, prerequisites, projectId, ov
       name={{ value: typed ?? suggested, notice, onChange: value => onChange(value === suggested ? { kind: 'new' } : { kind: 'new', name: value }) }} />
     {resolved && resolved.kind === kind && folderProblems.length === 0 && <div className="delivery-preview"><span className="eyebrow">Na Pasta do projeto, ao aprovar</span>
       <span>{deliveryPreview(mode, resolved.kind, resolved.name, base)}</span><span className="muted">{configuration.configuration.source.location}</span></div>}
+    <WorkspaceCleanupField checked={cleanup} onChange={onCleanupChange} />
   </section>;
 }

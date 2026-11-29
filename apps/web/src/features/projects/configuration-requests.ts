@@ -14,6 +14,7 @@ export function configurationCommand(projectChanges: ProjectChanges | null, chan
   if (projectChanges.default_delivery_mode !== undefined) fields.default_delivery_mode = projectChanges.default_delivery_mode;
   if (projectChanges.automation_enabled !== undefined) fields.automation_enabled = projectChanges.automation_enabled;
   if (projectChanges.guidance !== undefined) fields.guidance = projectChanges.guidance;
+  if (projectChanges.cleanup_workspace !== undefined) fields.cleanup_workspace = projectChanges.cleanup_workspace;
   const queue_order = projectChanges.queue_order;
   const cleanQueueOrder = queue_order === undefined ? undefined : queue_order.use_board_position === undefined ? {} : { use_board_position: queue_order.use_board_position };
   return { project_changes: { ...fields, ...(cleanQueueOrder === undefined ? {} : { queue_order: cleanQueueOrder }) },

@@ -323,9 +323,12 @@ export function createPipeline(deps: PipelineDependencies) {
         throw new OperationError(409, 'QUEUE_SELECTION_CHANGED', 'The first eligible queue item changed before attempt acceptance.');
       }
     }
-    const workspaceAvailable = p.previous_attempt_id && workspaces.resolveAttemptWorkspace
+    // A removed environment (Limpeza do ambiente or Remover ambiente) is recreated from the base chosen in the Preparar, not inherited.
+    const predecessorRemoved = p.previous_attempt_id
+      ? storage.getResources(p.previous_attempt_id).entries.some(resource => resource.kind === 'implementation' && resource.removed) : false;
+    const workspaceAvailable = p.previous_attempt_id && !predecessorRemoved && workspaces.resolveAttemptWorkspace
       ? await lstat(dirname(await workspaces.resolveAttemptWorkspace(p.previous_attempt_id))).then(() => true, error => (error as NodeJS.ErrnoException).code !== 'ENOENT')
-      : true;
+      : !predecessorRemoved;
     const accepted = storage.createAttempt({ command, capture, configurationETag: config.etag, preparationETag: current.etag,
       ...(workspaceAvailable ? {} : { workspaceAvailable: false }), ...(queueCycle ? { queueCycle } : {}) });
     if (accepted.created) schedule(accepted.operation.resource.id);
@@ -396,6 +399,8 @@ export function createPipeline(deps: PipelineDependencies) {
       // Expiration revokes advancement. The executor records the actual stop receipt separately.
       await cancelAttemptAndUpdateProgress(attemptId, randomUUID());
     }
+    // A Limpeza do ambiente interrupted by a restart, or a delivery completed by reconciliation, still runs once.
+    if (publication) for (const attemptId of storage.getWorkspaceCleanupCandidates()) enqueue(() => recovery.cleanupAfterDelivery(attemptId));
     if (scopePolling) return;
     if (deps.github && Date.now() - lastScopePoll >= storage.getSettings().time_defaults.polling_interval_ms) {
       scopePolling = true; lastScopePoll = Date.now();
@@ -423,6 +428,7 @@ export function createPipeline(deps: PipelineDependencies) {
   const recovery = createRecovery(deps, enqueue, revoke, () => closed,
     attemptId => updateIssueProgress(attemptId, 'attempt_cancelled'));
   const publication = deps.publication ? createPublication({ ...deps.publication, storage, enqueue, isClosed: () => closed, logFailure: deps.logFailure,
+    cleanupAfterDelivery: id => recovery.cleanupAfterDelivery(id),
     reconcileResources: async id => {
       if (!['delivered', 'interrupted'].includes(storage.getAttempt(id).result ?? '')) return;
       const resources = storage.getResources(id).entries;

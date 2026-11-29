@@ -20,6 +20,7 @@ function projectChanges(value: ProjectChanges) {
       ...(order.use_board_position === undefined ? {} : { useBoardPosition: order.use_board_position }),
     } }),
     ...(value.guidance === undefined ? {} : { guidance: value.guidance }),
+    ...(value.cleanup_workspace === undefined ? {} : { cleanupWorkspace: value.cleanup_workspace }),
   };
 }
 export function registrationCommandJson(value: ProjectRegistration, githubProject?: NonNullable<import('#contracts').ProjectConfiguration['github_project']>) {
@@ -70,6 +71,7 @@ function preparationChanges(value: PreparationUpdate['changes']) {
       ...(overrides.correction_limit === undefined ? {} : { correctionLimit: overrides.correction_limit }),
       ...(overrides.time_defaults === undefined ? {} : { timeDefaults: overrides.time_defaults }),
       ...(overrides.artifact_policy === undefined ? {} : { artifactPolicy: overrides.artifact_policy }),
+      ...(overrides.cleanup_workspace === undefined ? {} : { cleanupWorkspace: overrides.cleanup_workspace }),
     } }),
   };
 }

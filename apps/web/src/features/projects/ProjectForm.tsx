@@ -2,6 +2,7 @@ import { deliveryModeLabel } from '../../app/delivery-modes.js';
 import { CustomSelect } from '../../app/CustomSelect.js';
 import { BranchSelector } from './BranchSelector.js';
 import { DeliveryBranchCards } from '../delivery/DeliveryBranchCards.js';
+import { WorkspaceCleanupField } from '../delivery/WorkspaceCleanupField.js';
 import { ProjectFolderField, repositoryLabel } from './ProjectFolderField.js';
 import { ProjectImportPanel } from './ProjectImportPanel.js';
 import { readProjectImportSession } from './project-import-model.js';
@@ -85,7 +86,7 @@ function readPath(source: Record<string, unknown>, path: readonly string[]): unk
 const currentProjectDraftFields = new Set([
   'source', 'base_branch', 'delivery_branch', 'github_project', 'implementer_profile_id',
   'reviewer_profile_id', 'correction_limit', 'default_delivery_mode', 'automation_enabled',
-  'queue_order', 'guidance',
+  'queue_order', 'guidance', 'cleanup_workspace',
 ]);
 const currentGlobalDraftFields = new Set(['projects_root', 'automation_enabled', 'time_defaults', 'artifact_policy']);
 
@@ -494,7 +495,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     }
     const projectChanges: ProjectChanges = {};
     if (!revalidateProjectsRoot && projectId && isConfigurationView(baseline) && draft.project) {
-      for (const key of ['source', 'base_branch', 'delivery_branch', 'implementer_profile_id', 'reviewer_profile_id', 'correction_limit', 'default_delivery_mode', 'automation_enabled', 'queue_order', 'guidance'] as const) {
+      for (const key of ['source', 'base_branch', 'delivery_branch', 'implementer_profile_id', 'reviewer_profile_id', 'correction_limit', 'default_delivery_mode', 'automation_enabled', 'queue_order', 'guidance', 'cleanup_workspace'] as const) {
         if (!same(baseline.configuration[key], draft.project[key])) Object.assign(projectChanges, { [key]: draft.project[key] });
       }
       const nextMapping = draft.project.github_project;
@@ -704,6 +705,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
           <DeliveryBranchCards label="Branch de entrega padrão (Commit)" value={draft.project.delivery_branch?.kind ?? 'new'} baseBranch={draft.project.base_branch}
             onChange={kind => updateProject(current => ({ ...current, delivery_branch: { kind } }))} />
           <p className="muted">No PR a fábrica sempre cria uma branch nova; no ICR nada é gravado na Pasta do projeto. O nome da branch nova é sugerido a cada issue e pode ser trocado no Preparar.</p>
+          <WorkspaceCleanupField checked={draft.project.cleanup_workspace ?? false} onChange={value => updateProject(current => ({ ...current, cleanup_workspace: value }))} />
         </div>
         <ProjectConditions diagnostic={projectDiagnostic} section="origin" projectId={projectId} />
         <SelectField label="Perfil implementador" value={implementerProfileAvailable ? draft.project.implementer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, implementer_profile_id: value || null }))} options={implementerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />

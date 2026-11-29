@@ -338,12 +338,12 @@ export function insertRevision(db: Database.Database, projectId: string, revisio
   if (!hasBranchChoice && c.delivery_branch != null) throw new OperationError(409, 'MIGRATION_REQUIRED', 'Atualize o banco antes de escolher a branch de destino.');
   const columns = ['id', 'project_id', 'revision_number', 'source_kind', 'source_location', 'repository_id', 'repository_url', 'base_branch',
     'github_project_id', 'github_project_owner_id', 'status_field_id', 'status_options_json', 'implementer_profile_id', 'reviewer_profile_id',
-    'correction_limit', 'default_delivery_mode', 'automation_enabled', 'queue_order_json', 'guidance', 'origin_notes_json', 'created_at_ms'];
+    'correction_limit', 'default_delivery_mode', 'automation_enabled', 'queue_order_json', 'guidance', 'origin_notes_json', 'created_at_ms', 'cleanup_workspace'];
   const values: Array<string | number | null> = [revisionId, projectId, revision, c.source.kind, c.source.location, c.source.repository_id ?? null,
     c.source.repository_url ?? null, c.base_branch, c.github_project?.id ?? null, c.github_project?.owner_id ?? null,
     c.github_project?.status_field_id ?? null, JSON.stringify(c.github_project ? storeStatusOptions(c.github_project.status_option_ids) : {}),
     c.implementer_profile_id, c.reviewer_profile_id, c.correction_limit, c.default_delivery_mode, Number(c.automation_enabled),
-    JSON.stringify(storeQueueOrder(c.queue_order)), c.guidance, JSON.stringify(notes), Date.now()];
+    JSON.stringify(storeQueueOrder(c.queue_order)), c.guidance, JSON.stringify(notes), Date.now(), Number(c.cleanup_workspace ?? false)];
   if (hasBranchChoice) {
     columns.push('delivery_branch_json');
     values.push(c.delivery_branch === undefined ? null : JSON.stringify(c.delivery_branch));

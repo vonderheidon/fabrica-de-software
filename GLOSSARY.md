@@ -108,7 +108,7 @@ Perda do acompanhamento necessário para continuar automaticamente, sem presumir
 _Avoid_: Recursos parados, retomada automática
 
 **Limpeza do ambiente**:
-Remoção da área de trabalho do ambiente da issue depois da entrega, preservando as versões aprovadas, as evidências e o histórico das tentativas. Pode ser automática, depois de uma publicação com commit bem-sucedida, ou manual. Uma falha na limpeza não desfaz a entrega.
+Remoção da área de trabalho do ambiente da issue depois da entrega, preservando as versões aprovadas, as evidências e o histórico das tentativas. Pode ser automática, depois de commit confirmado (Commit) ou PR aberta (PR), ou manual; no ICR é só manual. Uma falha na limpeza não desfaz a entrega: a limpeza fica pendente com o motivo até o operador remover o ambiente.
 _Avoid_: Exclusão da issue, cancelamento, remoção do histórico
 
 **Cancelamento**:

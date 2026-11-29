@@ -32,6 +32,8 @@ export const PreparationOverrides = Type.Partial(Type.Object({
   correction_limit: ProjectConfiguration.properties.correction_limit,
   time_defaults: TimeDefaults, artifact_policy: ArtifactPolicy,
   delivery_branch: DeliveryBranchOverride,
+  /** Limpeza do ambiente for this attempt only; ignored in ICR. */
+  cleanup_workspace: Type.Boolean(),
 }, closed));
 export type PreparationOverrides = Static<typeof PreparationOverrides>;
 export const PreparationChoices = Type.Object({
@@ -67,6 +69,8 @@ export const EffectiveConfiguration = Type.Object({
   guidance: Type.String({ maxLength: 16385 }),
   origins: ChoiceOrigins,
   delivery_branch: Type.Optional(Type.Union([DeliveryBranchChoice, Type.Null()])),
+  /** Limpeza do ambiente sealed for the attempt; always false in ICR. */
+  cleanup_workspace: Type.Optional(Type.Boolean()),
 }, closed);
 export type EffectiveConfiguration = Static<typeof EffectiveConfiguration>;
 export const PreparationEffect = Type.Object({

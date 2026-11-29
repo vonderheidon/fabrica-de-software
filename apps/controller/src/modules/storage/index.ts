@@ -39,7 +39,7 @@ import { assertDatabaseSnapshotUnchanged, assertNoOrphanedDatabaseSidecars, capt
 import { initializeSchema, inspectHistory, loadSchemaRecognitionResources, upgradeRecognizedSchema, type DatabaseRecognition } from './migrations.js';
 import { captureLocalHost, readGitHubExecutablePath, readLinkedGitHubAccount, readSettings, recordToolPreferenceValidation, seedSettings } from './settings.js';
 import { hasUncertainAccountCleanup, OperationError, readOperation, readCompletedProjectDeletion, saveTimeDefaults, settingsETag, type SaveTimeDefaults, type StoredOperation } from './operations.js';
-import { attemptEvent, createAttempt, interruptAttempts, readAttempt, readAttemptProjectId, readAttemptWorkspaceBinding, readAttemptWorkspaceReference, readCapture, recordImplementationBlocked, recordDispatchFailure, recordWorkspace, recordWorkspaceSnapshot, recoverAttempt, type AttemptCommand, type CreateAttempt } from './attempts.js';
+import { attemptEvent, createAttempt, interruptAttempts, readAttempt, readAttemptProjectId, readAttemptWorkspaceBinding, readAttemptWorkspaceReference, readCapture, readWorkspaceCleanup, recordImplementationBlocked, recordDispatchFailure, recordWorkspace, recordWorkspaceCleanup, recordWorkspaceSnapshot, recoverAttempt, workspaceCleanupCandidates, type AttemptCommand, type CreateAttempt } from './attempts.js';
 import { terminalRecoveryCandidates, reconcileTerminalAvailability, type TerminalRecoveryCandidate } from './terminal-recovery.js';
 import { createExecutionPersistence } from './execution.js';
 import { acceptRecovery, recoverRecovery, finishRecovery, readResources, readOwnedPassage, resourceSnapshot, validatePreviousAttempt, type RecoveryCommand, type ResourceSnapshot } from './recovery.js';
@@ -172,6 +172,9 @@ export interface Storage {
   assertPublicationEligible(attemptId: string, deliveryId: string, explicit: boolean): void;
   recordAuthority(id: string, stamp: string, observation: AuthorityObservation): void;
   finalizeICR(id: string, deliveryId: string, stamp: string, explicit: boolean): void;
+  getWorkspaceCleanup(id: string): import('#contracts').WorkspaceCleanup;
+  recordWorkspaceCleanup(id: string, state: 'completed' | 'pending', reason: string | null): void;
+  getWorkspaceCleanupCandidates(): string[];
   recoverPublication(command: PublicationCommand): StoredOperation | null;
   acceptPublication(command: PublicationCommand): ReturnType<typeof acceptPublication>;
   finishPublicationRequest(id: string, state: 'succeeded' | 'failed' | 'unknown', diagnostic: string | null): void;
@@ -371,6 +374,9 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       assertPublicationEligible: (id, deliveryId, explicit) => guarded(() => connection.transaction(() => assertPublicationEligible(connection, id, deliveryId, explicit))()),
       recordAuthority: (id, stamp, observation) => recordAuthority(connection, id, stamp, observation),
       finalizeICR: (id, deliveryId, stamp, explicit) => finalizeICR(connection, id, deliveryId, stamp, explicit),
+      getWorkspaceCleanup: (id) => guarded(() => readWorkspaceCleanup(connection, id)),
+      recordWorkspaceCleanup: (id, state, reason) => recordWorkspaceCleanup(connection, id, state, reason),
+      getWorkspaceCleanupCandidates: () => guarded(() => workspaceCleanupCandidates(connection)),
       recoverPublication: command => guarded(() => connection.transaction(() => recoverPublication(connection, command))()),
       acceptPublication: command => acceptPublication(connection, command),
       finishPublicationRequest: (id, state, diagnostic) => finishPublicationRequest(connection, id, state, diagnostic),

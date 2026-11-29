@@ -1,5 +1,5 @@
 import { StageActivity } from './stage-activity.js';
-import { DeliverySummaryView } from './delivery-summary.js';
+import { DeliverySummaryView, WorkspaceCleanup } from './delivery-summary.js';
 import { FindingDispute } from './disputes.js';
 import { FindingAssessment, AttemptBlock } from './progress.js';
 import { AttemptDecisionView } from './decisions.js';
@@ -38,6 +38,7 @@ export const AttemptSummary = Type.Object({
   phase: AttemptStatus.properties.phase, result: AttemptStatus.properties.result, suspension: AttemptStatus.properties.suspension,
   revision: Type.Integer(), createdAtMs: Type.Integer(), updatedAtMs: Type.Integer(),
   publicationFailure: Type.Optional(nullable(Type.String({ maxLength: 128 }))),
+  workspaceCleanup: Type.Optional(WorkspaceCleanup),
 }, closed);
 export type AttemptSummary = Static<typeof AttemptSummary>;
 export const AttemptPage = Page(AttemptSummary);
