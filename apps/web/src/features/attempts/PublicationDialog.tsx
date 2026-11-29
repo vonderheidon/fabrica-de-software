@@ -6,6 +6,8 @@ import { isLocalCommitFolderBlockReason, type HttpDeliveryDetail as DeliveryDeta
 import { HttpError, requestJson, requestJsonWithMetadata } from '../../api/http.js';
 import { readUncertainOperations, recordUncertainOperation, resolveUncertainOperation } from '../../api/uncertain-operations.js';
 import { DeliverySummary } from './DeliverySummary.js';
+import { DeliveryLine } from './DeliveryLine.js';
+import { ElevationDialog, type ElevationBranch } from './ElevationDialog.js';
 import { deliveryModeLabel as modeLabel } from '../../app/delivery-modes.js';
 import { operatorErrorMessage, operatorState } from '../../app/operator-language.js';
 
@@ -16,6 +18,10 @@ type Props = {
   delivery: DeliveryDetail;
   current: boolean;
   onRefresh: () => void;
+  /** Whether the issue workspace is still on disk, so the Limpeza step can offer Remover ambiente. */
+  environmentKept?: boolean;
+  /** Opens the Remover ambiente plan of the issue workspace, where the operator confirms the losses. */
+  onRemoveEnvironment?: () => void;
 };
 type Action = 'complete' | 'reconcile' | 'upgrade';
 type PublicationAction = { kind: Action; id: string; accepted: OperationAccepted | null; view: OperationView | null; uncertain: boolean; submitting?: boolean; targetMode?: DeliveryMode };
@@ -30,7 +36,7 @@ function messageFor(error: unknown): string {
   return error instanceof HttpError ? error.message : 'Não foi possível confirmar a resposta. Consulte a operação original antes de qualquer nova ação.';
 }
 
-export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery, current, onRefresh }: Props) {
+export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery, current, onRefresh, environmentKept = true, onRemoveEnvironment }: Props) {
   const deletionRestricted = useProjectDeletionRestriction(projectId);
   const [projectChecked, setProjectChecked] = useState(false);
   useEffect(() => {
@@ -51,6 +57,7 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
   const sentFingerprint = useRef<string | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [elevating, setElevating] = useState(false);
 
   const effectFingerprint = useMemo(() => JSON.stringify({
     deliveryId,
@@ -132,7 +139,7 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
     return () => { mounted = false; window.clearTimeout(timer); };
   }, [operationId, attemptId, onRefresh]);
 
-  async function send(kind: Action, targetMode?: DeliveryMode): Promise<void> {
+  async function send(kind: Action, targetMode?: DeliveryMode, deliveryBranch?: ElevationBranch): Promise<void> {
     if (!current || error || restoring || sending.current || !projectChecked || !summaryMatchesAuthorization || !attemptEtag || knownProjectDeletion(projectId)) return;
     const selectedUpgrade = upgrades.find(item => item.target_mode === targetMode);
     if (kind === 'upgrade' && !selectedUpgrade?.capability.available || kind === 'complete' && !canComplete || kind === 'reconcile' && !canReconcile) return;
@@ -149,7 +156,7 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
     const upgrade = upgrades.find((item) => item.target_mode === targetMode);
     if (kind === 'upgrade' && (!targetMode || !upgrade)) { sending.current = false; setAction(null); resolveSafely(id); return; }
     const body = kind === 'reconcile' ? reconcilePublicationBody(deliveryId)
-      : kind === 'upgrade' && targetMode && upgrade ? authorizeUpgradeBody(deliveryId, authorizedMode, targetMode, upgrade.summary_hash)
+      : kind === 'upgrade' && targetMode && upgrade ? authorizeUpgradeBody(deliveryId, authorizedMode, targetMode, upgrade.summary_hash, deliveryBranch)
         : completePublicationBody(deliveryId, authorizedMode);
     try {
       const headers: Record<string, string> = { 'Idempotency-Key': id };
@@ -170,39 +177,33 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
   const actionState = action?.submitting ? 'submitting' : action?.uncertain ? 'unknown' : action?.view?.state ?? (action?.accepted ? 'accepted' : undefined);
   const busy = Boolean(error) || restoring || !current || !attemptEtag || ['submitting','accepted','running','unknown','succeeded'].includes(actionState ?? '');
   const actionLabel = action?.kind === 'complete' ? 'Conclusão do modo' : action?.kind === 'reconcile' ? 'Reconciliação' : `Autorização de ${action?.targetMode ? modeLabel[action.targetMode] : 'modo superior'}`;
+  const blockedActions = busy || deletionRestricted || !projectChecked;
+  const commitRetryKind = commitFailure?.state === 'unknown' ? 'reconcile' : 'complete';
+  const prUpgrade = authorizedMode === 'commit' ? upgrades.find(item => item.target_mode === 'pr') : undefined;
 
   return <section className="card publication-panel" aria-label="Entrega da versão selecionada">
     <DeliverySummary value={delivery.delivery_summary} stale={!current} />
     {(deletionRestricted || !projectChecked) && <p role="status">Publicação indisponível até confirmar o cadastro. Consulte a configuração do projeto.</p>}
-    <h4>Continuar entrega</h4>
     {!summaryMatchesAuthorization && <div className="queue-error" role="alert"><p>O resumo da publicação e o modo autorizado diferem. Atualize a tentativa e a versão antes de iniciar qualquer efeito.</p><button type="button" onClick={onRefresh}>Atualizar dados selecionados</button></div>}
     {error && <div className="queue-error" role="alert"><p>{error}</p><button type="button" onClick={() => { setError(null); onRefresh(); }}>Atualizar antes de revisar</button></div>}
-    {blockedCommit && <div className="queue-error publication-blocked" role="alert" aria-label="Commit bloqueado na Pasta do projeto">
-      <b>Commit bloqueado na Pasta do projeto</b>
-      <p>{operatorErrorMessage(summary.commit?.reason ?? '', '')}</p>
-      {blockedCommit.expected_branch && (summary.commit?.reason === 'PROJECT_FOLDER_BRANCH_CHANGED' && blockedCommit.current_branch
-        ? <p>A branch em checkout mudou: esperada {blockedCommit.expected_branch}, atual {blockedCommit.current_branch}.</p>
-        : <p>Branch esperada: {blockedCommit.expected_branch}. Branch atual: {blockedCommit.current_branch ?? 'HEAD solto'}.</p>)}
-      {blockedCommit.paths.length > 0 && <>
-        <p>{blockedCommit.path_count > blockedCommit.paths.length ? `Primeiros ${blockedCommit.paths.length} de ${blockedCommit.path_count} caminhos:` : 'Caminhos envolvidos:'}</p>
-        <ul className="blocked-paths">{blockedCommit.paths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
-      </>}
-      <button type="button" className="primary" disabled={busy || deletionRestricted || !projectChecked || !(commitFailure?.state === 'unknown' ? canReconcile : canComplete)} onClick={() => void send(commitFailure?.state === 'unknown' ? 'reconcile' : 'complete')}>Tentar de novo</button>
-    </div>}
-    <div className="delivery-continuation">
-      {upgrades.map(upgrade => <div className="publication-upgrade" key={upgrade.target_mode}>
-        <p>Branch de entrega: {upgrade.delivery_branch?.kind === 'existing' ? 'branch em checkout' : 'branch nova com o nome sugerido pela issue'}.</p>
-        <p>{upgrade.additional_effects.map(kind => effectLabel[kind]).join(' · ')}.</p>
-        {!upgrade.capability.available && <p>Há pré-requisitos pendentes. Atualize a tentativa antes de continuar.</p>}
-        <button type="button" className="primary" disabled={busy || deletionRestricted || !projectChecked || !summaryMatchesAuthorization || !upgrade.capability.available}
-          onClick={() => void send('upgrade',upgrade.target_mode)}>{upgrade.target_mode === 'pr' ? authorizedMode === 'commit' ? 'Publicar branch e abrir PR' : 'Integrar, criar commit e abrir PR' : 'Integrar e criar commit'}</button>
-      </div>)}
+    <DeliveryLine delivery={delivery} blockedCommit={blockedCommit} environmentKept={environmentKept}
+      retry={commitFailure || blockedCommit ? { label: 'Tentar de novo', primary: true, onClick: () => void send(commitRetryKind),
+        disabled: blockedActions || !(commitRetryKind === 'reconcile' ? canReconcile : canComplete) } : null}
+      publish={authorizedMode === 'icr' && upgrades.length > 0 ? { label: 'Publicar…', primary: true, onClick: () => setElevating(true),
+        disabled: blockedActions || !summaryMatchesAuthorization || !upgrades.some(item => item.capability.available) } : null}
+      openPr={prUpgrade ? { label: 'Publicar branch e abrir PR', onClick: () => void send('upgrade','pr'),
+        disabled: blockedActions || !summaryMatchesAuthorization || !prUpgrade.capability.available } : null}
+      removeEnvironment={environmentKept && onRemoveEnvironment ? { label: 'Remover ambiente', onClick: onRemoveEnvironment, disabled: !current } : null} />
+    {elevating && <ElevationDialog upgrades={upgrades} busy={blockedActions}
+      onClose={() => setElevating(false)}
+      onSubmit={(targetMode, branch) => { setElevating(false); void send('upgrade', targetMode, branch); }} />}
+    {(controls.complete_publication.available || canReconcile) && <div className="delivery-continuation">
       {controls.complete_publication.available && <div className="publication-completion">
         <p>Executar somente o que falta: {delivery.delivery_summary.pending_effects.map(kind => effectLabel[kind as EffectView['kind']] ?? 'efeito da entrega').join(' · ') || 'conferir os recibos e concluir o registro'}.</p>
-        <button type="button" className="primary" disabled={busy || deletionRestricted || !projectChecked || !canComplete} onClick={() => void send('complete')}>Concluir modo autorizado</button>
+        <button type="button" className="primary" disabled={blockedActions || !canComplete} onClick={() => void send('complete')}>Concluir modo autorizado</button>
       </div>}
-      {canReconcile && <button type="button" onClick={() => void send('reconcile')} disabled={busy || deletionRestricted || !projectChecked}>Reconciliar efeitos desta versão</button>}
-    </div>
+      {canReconcile && <button type="button" onClick={() => void send('reconcile')} disabled={blockedActions}>Reconciliar efeitos desta versão</button>}
+    </div>}
     {action && <div className={actionState === 'unknown' || actionState === 'failed' ? 'queue-error' : 'notice'} role="status" aria-busy={['submitting','accepted','running'].includes(actionState ?? '')}>
       <b>{actionLabel} · {actionState === 'submitting' ? 'Enviando solicitação' : ['accepted','running'].includes(actionState ?? '') ? 'Em andamento' : effectStateLabel(actionState ?? 'unknown')}</b>
       {actionState === 'submitting' && <p>Enviando autorização. Aguarde a confirmação do controlador.</p>}

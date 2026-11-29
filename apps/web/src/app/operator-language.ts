@@ -325,6 +325,7 @@ const errorCopy: Readonly<Record<string, string>> = {
   DELIVERY_BRANCH_INVALID: 'Informe um nome Git válido para a branch nova.',
   DELIVERY_BRANCH_EXISTS: 'Já existe uma branch com o nome digitado para a branch nova. Digite outro nome ou escolha Branch em checkout.',
   DELIVERY_BRANCH_COLLISION: 'A branch nova já existe na Pasta do projeto; a fábrica nunca grava numa branch existente. Use outro nome ou escolha Branch em checkout.',
+  DELIVERY_BRANCH_PR_REQUIRES_NEW: 'A PR sempre parte de uma branch nova. Escolha Branch nova para publicar como PR.',
   PUSH_NOT_AUTHORIZED: 'O controlador não reconheceu a autorização para enviar a versão aprovada. Verifique se o controlador está atualizado e consulte novamente a tentativa.',
   MUTATION_NOT_AUTHORIZED: 'O controlador não reconheceu a autorização para publicar no GitHub. Verifique se o controlador está atualizado e consulte novamente a tentativa.',
   VALIDATION_FAILED: 'Revise os campos destacados e corrija os valores informados.',

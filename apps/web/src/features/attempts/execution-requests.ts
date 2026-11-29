@@ -12,8 +12,10 @@ export function completePublicationBody(deliveryId: string, authorizedMode: Deli
   return { delivery_id: deliveryId, authorized_mode: authorizedMode, authorized: true };
 }
 export function reconcilePublicationBody(deliveryId: string): HttpReconcilePublication { return { delivery_id: deliveryId }; }
-export function authorizeUpgradeBody(deliveryId: string, currentMode: DeliveryMode, targetMode: DeliveryMode, summaryHash: string): HttpAuthorizeUpgrade {
-  return { delivery_id: deliveryId, current_mode: currentMode, target_mode: targetMode, authorized_additional_effects_hash: summaryHash, authorized: true };
+export function authorizeUpgradeBody(deliveryId: string, currentMode: DeliveryMode, targetMode: DeliveryMode, summaryHash: string,
+  deliveryBranch?: HttpAuthorizeUpgrade['delivery_branch']): HttpAuthorizeUpgrade {
+  return { delivery_id: deliveryId, current_mode: currentMode, target_mode: targetMode, authorized_additional_effects_hash: summaryHash, authorized: true,
+    ...(deliveryBranch ? { delivery_branch: deliveryBranch } : {}) };
 }
 export function setAttemptSelection(query: URLSearchParams, roundId: string | null, deliveryId: string | null): void {
   if (roundId) query.set('round_id', roundId);

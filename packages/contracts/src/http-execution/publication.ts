@@ -3,6 +3,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { Capability, DeliveryMode, OperationId } from "../base.js";
 import { GitHubId } from "../github.js";
 import { ProjectConfiguration } from '../projects.js';
+import { DeliveryBranchOverride } from '../preparations.js';
 const closed = { additionalProperties: false } as const;
 const text = Type.String({ minLength: 1, maxLength: 4096 });
 const nullable = <T extends import('@sinclair/typebox').TSchema>(schema: T) => Type.Union([schema, Type.Null()]);
@@ -46,10 +47,12 @@ export type CompletePublication = Static<typeof CompletePublication>;
 export const ReconcilePublication = Type.Object({ delivery_id: OperationId }, closed);
 export type ReconcilePublication = Static<typeof ReconcilePublication>;
 export const AuthorizeUpgrade = Type.Object({ delivery_id: OperationId, current_mode: DeliveryMode, target_mode: DeliveryMode,
-    authorized_additional_effects_hash: Type.String({ pattern: '^[a-f0-9]{64}$' }), authorized: Type.Literal(true) }, closed);
+    authorized_additional_effects_hash: Type.String({ pattern: '^[a-f0-9]{64}$' }), authorized: Type.Literal(true),
+    delivery_branch: Type.Optional(DeliveryBranchOverride) }, closed);
 export type AuthorizeUpgrade = Static<typeof AuthorizeUpgrade>;
 export const ModeUpgradeSummary = Type.Object({ target_mode: DeliveryMode, additional_effects: Type.Array(EffectView.properties.kind),
     delivery_branch: ProjectConfiguration.properties.delivery_branch,
+    suggested_branch: Type.String({ minLength: 1, maxLength: 1024 }), base_branch: Type.String({ minLength: 1, maxLength: 1024 }),
     summary_hash: Type.String({ pattern: '^[a-f0-9]{64}$' }), capability: Capability }, closed);
 export type ModeUpgradeSummary = Static<typeof ModeUpgradeSummary>;
 export const LocalCommitBlock = Type.Object({

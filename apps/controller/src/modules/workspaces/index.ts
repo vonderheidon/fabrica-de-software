@@ -42,7 +42,6 @@ export { gitSafety } from './git.js';
 export { ProjectFolderError, projectFolderBlocker } from './project-folder.js';
 export type { FolderReservation } from './project-folder.js';
 export type { DeliveryTaskInput, DeliveryTargetInspection, TargetCommitResult } from './delivery-target.js';
-export { nextFreeBranch, suggestDeliveryBranch } from './delivery-target.js';
 export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; resolveContext?: () => GitContext | undefined; dataDirectory?: string; openFolder?: (path: string) => Promise<void>; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; historyMigration?: RetainedHistoryMigrationStore }
 export function createWorkspaces(options: WorkspaceOptions) {
   const resolveContext = options.resolveContext;

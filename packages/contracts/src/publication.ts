@@ -2,6 +2,7 @@ import { Type, type Static } from '@sinclair/typebox';
 import { Capability, DeliveryMode, OperationId } from './base.js';
 import { GitHubId } from './github.js';
 import { ProjectConfiguration } from './projects.js';
+import { DeliveryBranchOverride } from './preparations.js';
 
 const closed = { additionalProperties: false } as const;
 const text = Type.String({ minLength: 1, maxLength: 4096 });
@@ -46,11 +47,15 @@ export const CompletePublication = Type.Object({ deliveryId: OperationId, author
 export type CompletePublication = Static<typeof CompletePublication>;
 export const ReconcilePublication = Type.Object({ deliveryId: OperationId }, closed);
 export type ReconcilePublication = Static<typeof ReconcilePublication>;
+/** Elevation to Commit or PR. `deliveryBranch` is the Branch de entrega chosen in the dialog, only from ICR; PR always takes a branch nova. */
 export const AuthorizeUpgrade = Type.Object({ deliveryId: OperationId, currentMode: DeliveryMode, targetMode: DeliveryMode,
-  authorizedAdditionalEffectsHash: Type.String({ pattern: '^[a-f0-9]{64}$' }), authorized: Type.Literal(true) }, closed);
+  authorizedAdditionalEffectsHash: Type.String({ pattern: '^[a-f0-9]{64}$' }), authorized: Type.Literal(true),
+  deliveryBranch: Type.Optional(DeliveryBranchOverride) }, closed);
 export type AuthorizeUpgrade = Static<typeof AuthorizeUpgrade>;
+/** `deliveryBranch` is the default marked in the elevation dialog; `suggestedBranch` and `baseBranch` fill its branch nova card. */
 export const ModeUpgradeSummary = Type.Object({ targetMode: DeliveryMode, additionalEffects: Type.Array(EffectView.properties.kind),
   deliveryBranch: ProjectConfiguration.properties.delivery_branch,
+  suggestedBranch: Type.String({ minLength: 1, maxLength: 1024 }), baseBranch: Type.String({ minLength: 1, maxLength: 1024 }),
   summaryHash: Type.String({ pattern: '^[a-f0-9]{64}$' }), capability: Capability }, closed);
 export type ModeUpgradeSummary = Static<typeof ModeUpgradeSummary>;
 /** Why the local commit could not land in the Pasta do projeto; bounded so a dirty folder never inflates the summary. */

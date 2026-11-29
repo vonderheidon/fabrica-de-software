@@ -2,7 +2,7 @@ import { serializeOperationReceipt } from './common-json.js';
 import { assertAttemptProjectAvailable, assertProjectAvailable, deletionOperation } from './project-deletion-barrier.js';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { CompletePublication, ReconcilePublication, AuthorizeUpgrade, OperationId, type EffectView, type PublicationSummary } from '#contracts';
+import { CompletePublication, ReconcilePublication, AuthorizeUpgrade, OperationId, type DeliveryBranchChoice, type EffectView, type PublicationSummary } from '#contracts';
 import { attemptEvent, readAttempt, readCapture } from './attempts.js';
 import { readDelivery, publicationBaseSha } from './deliveries.js';
 import { configurationETag, digest, guarded, readConfiguration } from './configuration-reads.js';
@@ -10,12 +10,14 @@ import { readSettings } from './settings.js';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { StorageError } from './errors.js';
 import { effectView, splitEffectReason } from './effects.js';
-import { authorizedMode, upgradeSummaries } from './publication-modes.js';
+import { authorizedMode, upgradeDeliveryBranch, upgradeSummaries } from './publication-modes.js';
 
 export interface PublicationCommand {
   operationId: string; attemptId: string; expectedRevision: string | undefined;
   kind: 'publication.complete' | 'publication.reconcile' | 'publication.authorize-upgrade' | 'attempt.revalidate';
   body: CompletePublication | ReconcilePublication | AuthorizeUpgrade | Record<string, never>;
+  /** Branch de entrega of an ICR elevation, resolved against the Pasta do projeto when it was authorized; kept out of the request hash. */
+  deliveryBranch?: DeliveryBranchChoice | null;
 }
 export const authorityReasons = ['ACCOUNT_CHANGED','AUTHORITY_UNAVAILABLE','ASSIGNEE_CHANGED','KANBAN_DIVERGENCE','PUBLICATION_CONFIGURATION_CHANGED','ISSUE_INELIGIBLE'] as const;
 export interface AuthorityObservation { reason: typeof authorityReasons[number] | null; observedAccountId: string | null; expectedStatusId: string | null; observedStatusId: string | null }
@@ -33,7 +35,8 @@ export function publicationSnapshot(db: Database.Database, attemptId: string, de
   const effects = effectsFor(db, attemptId);
   const authority = db.prepare<[string], { reason: string | null; expected_status_id: string | null; observed_status_id: string | null; observed_at_ms: number }>('SELECT reason,expected_status_id,observed_status_id,observed_at_ms FROM attempt_authority WHERE attempt_id=?').get(attemptId) ?? null;
   const stamp = digest([status.id,status.revision,configurationETag(configuration),delivery?.id,delivery?.revision,effects.map(e => [e.operationId,e.revision])]);
-  return { status, capture, settings, configuration, delivery, publicationBaseSha: delivery ? publicationBaseSha(db,delivery.id) : null, review, effects, authority, stamp, mode: authorizedMode(db,attemptId) };
+  return { status, capture, settings, configuration, delivery, publicationBaseSha: delivery ? publicationBaseSha(db,delivery.id) : null, review, effects, authority, stamp, mode: authorizedMode(db,attemptId),
+    upgradeDeliveryBranch: upgradeDeliveryBranch(db,attemptId) };
 }
 /** Local eligibility uses scalar projections; polling never deserializes the captured task or evidence. */
 function publicationBlockReason(db: Database.Database, attemptId: string, deliveryId: string, explicit: boolean): string | null {
@@ -62,7 +65,9 @@ function publicationBlockReason(db: Database.Database, attemptId: string, delive
     db.prepare("SELECT id FROM capture_runs WHERE delivery_id=? AND state='running'").get(deliveryId))) {
     return 'RESOURCES_NOT_RECONCILED';
   }
-  if (mode === 'icr' && !db.prepare("SELECT id FROM resources WHERE attempt_id=? AND kind='implementation' AND owned=1 AND removed=0 AND launch_state='ready'").get(attemptId)) return 'ICR_ENVIRONMENT_UNAVAILABLE';
+  // ICR completion needs the workspace with the undelivered files; once its result is recorded, an elevation publishes from the retained history alone.
+  if (mode === 'icr' && !db.prepare("SELECT operation_id FROM effects WHERE attempt_id=? AND delivery_id=? AND kind='issue_comment' AND state IN ('confirmed','not_applicable')").get(attemptId,deliveryId) &&
+    !db.prepare("SELECT id FROM resources WHERE attempt_id=? AND kind='implementation' AND owned=1 AND removed=0 AND launch_state='ready'").get(attemptId)) return 'ICR_ENVIRONMENT_UNAVAILABLE';
   return null;
 }
 export function assertPublicationEligible(db: Database.Database, attemptId: string, deliveryId: string, explicit: boolean): void {
@@ -118,8 +123,8 @@ export function acceptPublication(db: Database.Database, c: PublicationCommand):
     db.prepare(`INSERT INTO publication_requests(operation_id,attempt_id,delivery_id,kind,authorized_mode,state,created_at_ms) VALUES (?,?,?,?,?,'accepted',?)`)
       .run(c.operationId, a.id, deliveryId, c.kind, c.kind === 'publication.complete' && 'authorizedMode' in c.body ? c.body.authorizedMode : c.kind === 'publication.authorize-upgrade' && 'targetMode' in c.body ? c.body.targetMode : null, Date.now());
     if (c.kind === 'publication.authorize-upgrade' && 'targetMode' in c.body) {
-      db.prepare('INSERT INTO publication_upgrades(operation_id,attempt_id,delivery_id,current_mode,target_mode,summary_hash,created_at_ms) VALUES (?,?,?,?,?,?,?)')
-        .run(c.operationId,a.id,deliveryId,c.body.currentMode,c.body.targetMode,c.body.authorizedAdditionalEffectsHash,Date.now());
+      db.prepare('INSERT INTO publication_upgrades(operation_id,attempt_id,delivery_id,current_mode,target_mode,summary_hash,created_at_ms,delivery_branch_json) VALUES (?,?,?,?,?,?,?,?)')
+        .run(c.operationId,a.id,deliveryId,c.body.currentMode,c.body.targetMode,c.body.authorizedAdditionalEffectsHash,Date.now(),c.deliveryBranch ? JSON.stringify(c.deliveryBranch) : null);
     }
     db.prepare(`INSERT INTO events(entity_type,entity_id,attempt_id,operation_id,event_type,entity_revision,facts_json,occurred_at_ms)
       VALUES ('attempt',?,?,?, ?,?,'{}',?)`).run(a.id, a.id, c.operationId, `${c.kind}.accepted`, revision, Date.now());

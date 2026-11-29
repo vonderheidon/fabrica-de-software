@@ -139,11 +139,12 @@ export function toHttpReconcilePublication(value: Static<typeof ReconcilePublica
 }
 
 export function toHttpAuthorizeUpgrade(value: Static<typeof AuthorizeUpgrade>): Static<typeof HttpAuthorizeUpgrade> {
-  return { delivery_id: value.deliveryId, current_mode: value.currentMode, target_mode: value.targetMode, authorized_additional_effects_hash: value.authorizedAdditionalEffectsHash, authorized: value.authorized };
+  return { delivery_id: value.deliveryId, current_mode: value.currentMode, target_mode: value.targetMode, authorized_additional_effects_hash: value.authorizedAdditionalEffectsHash, authorized: value.authorized, ...(value.deliveryBranch === undefined ? {} : { delivery_branch: value.deliveryBranch }) };
 }
 
 export function toHttpModeUpgradeSummary(value: Static<typeof ModeUpgradeSummary>): Static<typeof HttpModeUpgradeSummary> {
-  return { target_mode: value.targetMode, additional_effects: value.additionalEffects, ...(value.deliveryBranch === undefined ? {} : { delivery_branch:value.deliveryBranch }), summary_hash: value.summaryHash, capability: value.capability };
+  return { target_mode: value.targetMode, additional_effects: value.additionalEffects, ...(value.deliveryBranch === undefined ? {} : { delivery_branch:value.deliveryBranch }),
+    suggested_branch: value.suggestedBranch, base_branch: value.baseBranch, summary_hash: value.summaryHash, capability: value.capability };
 }
 
 export function toHttpPublicationSummary(value: Static<typeof PublicationSummary>): Static<typeof HttpPublicationSummary> {
@@ -269,7 +270,7 @@ export function fromHttpReconcilePublication(value: Static<typeof HttpReconcileP
 }
 
 export function fromHttpAuthorizeUpgrade(value: Static<typeof HttpAuthorizeUpgrade>): Static<typeof AuthorizeUpgrade> {
-  return { deliveryId: value.delivery_id, currentMode: value.current_mode, targetMode: value.target_mode, authorizedAdditionalEffectsHash: value.authorized_additional_effects_hash, authorized: value.authorized };
+  return { deliveryId: value.delivery_id, currentMode: value.current_mode, targetMode: value.target_mode, authorizedAdditionalEffectsHash: value.authorized_additional_effects_hash, authorized: value.authorized, ...(value.delivery_branch === undefined ? {} : { deliveryBranch: value.delivery_branch }) };
 }
 
 export function fromHttpAttemptListQuery(value: Static<typeof HttpAttemptListQuery>): Static<typeof AttemptListQuery> {

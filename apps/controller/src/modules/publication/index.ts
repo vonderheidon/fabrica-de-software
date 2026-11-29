@@ -1,17 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { canAdaptLocalCommitIntegration, canFinishLocalCommit, isLocalCommitFolderBlockReason, type AttemptCapture, type AuthorizeUpgrade, type CompletePublication, type DeliveryBranchChoice, type DeliveryMode, type EffectIdentity, type EffectView, type GitHubMutationResult, type ReconcilePublication } from '#contracts';
+import { canAdaptLocalCommitIntegration, canFinishLocalCommit, isLocalCommitFolderBlockReason, nextFreeBranch, suggestDeliveryBranch, type AttemptCapture, type AuthorizeUpgrade, type CompletePublication, type DeliveryBranchChoice, type DeliveryMode, type EffectIdentity, type EffectView, type GitHubMutationResult, type ReconcilePublication } from '#contracts';
 import type { GitHub, GitHubBeforeSendContext, GitHubClient, GitHubEffectRequest } from '../github/index.js';
 import { OperationError, type AuthorityObservation, type PublicationCommand, type Storage } from '../storage/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import type { DeliveryTargetPlan } from '../storage/index.js';
-import { CaptureError, suggestDeliveryBranch, type TargetCommitResult } from '../workspaces/index.js';
+import { CaptureError, projectFolderBlocker, validBranch, type TargetCommitResult } from '../workspaces/index.js';
 import { markCriteria } from '../pipeline/index.js';
 
 /**
- * The Branch de entrega sealed when the attempt started. ICR upgrades and older captures carry none:
- * they use the project default, and PR always creates a branch nova with the suggested name.
+ * The Branch de entrega of the publication: the one chosen when an ICR was elevated, else the one sealed when the attempt started.
+ * Older captures and upgrades carry none: they use the project default, and PR always creates a branch nova with the suggested name.
  */
-function sealedDeliveryBranch(capture: AttemptCapture, mode: DeliveryMode): DeliveryBranchChoice | null {
+function publicationDeliveryBranch(capture: AttemptCapture, mode: DeliveryMode, elevated: DeliveryBranchChoice | null): DeliveryBranchChoice | null {
+  if (elevated) return elevated;
   const sealed = capture.configuration.delivery_branch;
   if (sealed && !(mode === 'pr' && sealed.kind === 'existing')) return sealed;
   const kind = mode === 'pr' ? 'new' : capture.configuration.configuration.delivery_branch?.kind;
@@ -34,7 +35,7 @@ export interface PublicationDependencies {
   cleanupAfterDelivery?: (attemptId: string) => Promise<void>;
   storage: Storage;
   github: PublicationGitHub;
-  workspaces: Pick<Workspaces, 'verifyRetainedDelivery' | 'folderCapability'> & Partial<Pick<Workspaces, 'createLocalCommit' | 'reconcileLocalCommit' | 'createTargetCommit' | 'reconcileTargetCommit' | 'verifyDeliveryTarget' | 'pushApproved' | 'reconcilePush' | 'inspectDeliveryTarget' | 'inspectIntegrationTarget'>>;
+  workspaces: Pick<Workspaces, 'verifyRetainedDelivery' | 'folderCapability'> & Partial<Pick<Workspaces, 'createLocalCommit' | 'reconcileLocalCommit' | 'createTargetCommit' | 'reconcileTargetCommit' | 'verifyDeliveryTarget' | 'pushApproved' | 'reconcilePush' | 'inspectDeliveryTarget' | 'inspectIntegrationTarget' | 'inspectProjectFolder' | 'projectFolderBranches'>>;
   cancelAttempt: (id: string) => Promise<void>;
   enqueue: (task: () => Promise<void>) => void;
   isClosed: () => boolean;
@@ -375,7 +376,7 @@ export function createPublication(deps: PublicationDependencies) {
     return body;
   }
   async function completeLocalCommit(snapshot: Snapshot, command: PublicationCommand): Promise<void> {
-    const deliveryBranch = sealedDeliveryBranch(snapshot.capture, snapshot.mode);
+    const deliveryBranch = publicationDeliveryBranch(snapshot.capture, snapshot.mode, snapshot.upgradeDeliveryBranch);
     const delivery = snapshot.delivery!;
     const previous = snapshot.effects.find(e => e.kind === 'local_commit' && e.deliveryId === delivery.id);
     if (previous && ['confirmed','not_applicable'].includes(previous.state)) {
@@ -615,6 +616,33 @@ export function createPublication(deps: PublicationDependencies) {
       } finally { active.delete(command.attemptId); }
     });
   }
+  /**
+   * Branch de entrega of an ICR elevation, read from the Pasta do projeto now: the branch em checkout by name, or a branch nova
+   * (PR always) with the typed name or the next free suggested one. Commit to PR keeps the branch its commit already landed on.
+   */
+  async function elevationBranch(capture: AttemptCapture, body: AuthorizeUpgrade): Promise<DeliveryBranchChoice | null> {
+    const requested = body.deliveryBranch;
+    if (body.currentMode !== 'icr') {
+      if (requested) throw new OperationError(409,'MODE_UPGRADE_NOT_ALLOWED','Only an ICR elevation chooses the Branch de entrega.');
+      return null;
+    }
+    if (body.targetMode === 'pr' && requested?.kind === 'existing') throw new OperationError(409,'DELIVERY_BRANCH_PR_REQUIRES_NEW','A PR always starts from a branch nova.');
+    const config = capture.configuration.configuration;
+    const kind = body.targetMode === 'pr' ? 'new' : requested?.kind ?? config.delivery_branch?.kind ?? 'new';
+    const { location, repository_id: repositoryId, repository_url: repositoryUrl } = config.source;
+    const folder = repositoryId && repositoryUrl && deps.workspaces.inspectProjectFolder
+      ? await deps.workspaces.inspectProjectFolder(location,repositoryId,repositoryUrl) : null;
+    const folderBlocker = folder && projectFolderBlocker(folder);
+    if (folderBlocker) throw new OperationError(409,folderBlocker,'The Pasta do projeto cannot receive the delivery.');
+    if (kind === 'existing') return { kind, name: folder?.checkout?.kind === 'branch' ? folder.checkout.name : config.base_branch };
+    const branches = await deps.workspaces.projectFolderBranches?.(location) ?? [];
+    const suggested = suggestDeliveryBranch(capture.issue.number,capture.issue.title);
+    const typed = requested?.kind === 'new' ? requested.name?.trim() : undefined;
+    if (!typed) return { kind, name: nextFreeBranch(suggested,branches), name_origin: 'suggested', suggested_name: suggested };
+    if (!validBranch(typed)) throw new OperationError(409,'DELIVERY_BRANCH_INVALID','The branch name is invalid.');
+    if (branches.some(branch => branch.toLowerCase() === typed.toLowerCase())) throw new OperationError(409,'DELIVERY_BRANCH_EXISTS','The branch nova already exists.');
+    return { kind, name: typed, name_origin: 'typed', suggested_name: suggested };
+  }
   function accept(command: PublicationCommand) {
     const old = storage.recoverPublication(command); if (old) return old;
     supported(); const accepted = storage.acceptPublication(command);
@@ -648,8 +676,9 @@ export function createPublication(deps: PublicationDependencies) {
       try {
         await deps.workspaces.verifyRetainedDelivery(storage.getDelivery(body.deliveryId).delivery);
       } catch { deps.logFailure('UPGRADE_VERSION_UNAVAILABLE'); throw new OperationError(409,'PUBLICATION_BLOCKED','The retained version cannot be verified.'); }
+      const deliveryBranch = await elevationBranch(storage.getAttemptCapture(attemptId),body);
       if (!await observeAuthority(attemptId)) blocked('PUBLICATION_BLOCKED');
-      return accept(command);
+      return accept({ ...command,deliveryBranch });
     },
     revalidate: (attemptId: string, context: { operationId: string; expectedRevision: string | undefined }) => accept({ ...context, attemptId, body: {}, kind: 'attempt.revalidate' }),
     async publishApproved(deliveryId: string): Promise<void> {

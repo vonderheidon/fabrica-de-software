@@ -13,7 +13,7 @@ export function createDistribution() {
   for (const file of ['dist/apps/controller/src/main.js', 'dist/web/index.html', 'dist/web/favicon.ico',
     'dist/packages/contracts/src/index.js', 'dist/resources/roles/implementer.v1.json',
     'dist/resources/roles/reviewer.v1.json', 'dist/resources/templates/catalog.v1.json',
-    'dist/resources/storage/060_workspace_cleanup.sql', 'dist/resources/storage/initial-schema.v61.sql',
+    'dist/resources/storage/061_upgrade_delivery_branch.sql', 'dist/resources/storage/initial-schema.v62.sql',
     'dist/resources/storage/schema-recognition.v1.json']) {
     if (!existsSync(join(root, file))) throw new Error('DISTRIBUTION_BUILD_REQUIRED');
   }

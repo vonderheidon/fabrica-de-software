@@ -1,12 +1,12 @@
 import { Value } from '@sinclair/typebox/value';
 import {
-  CatalogQuery, PreparationChoices, PreparationUpdate,
+  CatalogQuery, PreparationChoices, PreparationUpdate, nextFreeBranch, suggestDeliveryBranch,
   type ConfigurationView, type DeliveryBranchChoice, type EffectiveConfiguration, type IssueOptions, type Preparation, type StartAttempt, type StoredExecutionProfile,
   type PreparationRecord, type Prerequisite, type IssueContext,
 } from '#contracts';
 import { assessIssueReadiness, type GitHub } from '../github/index.js';
 import { OperationError, type PreparationCommand, type Storage } from '../storage/index.js';
-import { nextFreeBranch, projectFolderBlocker, suggestDeliveryBranch, validBranch, type Workspaces } from '../workspaces/index.js';
+import { projectFolderBlocker, validBranch, type Workspaces } from '../workspaces/index.js';
 import { validateProjectConfiguration, type CommandContext } from './index.js';
 import { interpretIssue, preparationDigest, issueContentPrerequisite } from '../pipeline/index.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';

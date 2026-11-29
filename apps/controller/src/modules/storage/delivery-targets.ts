@@ -7,6 +7,7 @@ import { assertProjectAvailable } from './project-deletion-barrier.js';
 import { assertDeletionPathsAvailable } from './project-deletion-barrier.js';
 import { OperationError } from './operations.js';
 import { guarded } from './configuration-reads.js';
+import { upgradeDeliveryBranch } from './publication-modes.js';
 export interface DeliveryTargetPlan {
   operation_id: string; delivery_id: string; attempt_id: string; repository_id: string;
   local_path: string; local_identity: DeliveryTargetValue['local_identity']; branch_ref: string; task_type: DeliveryTargetValue['task_type'];
@@ -20,7 +21,8 @@ export function sealDeliveryTarget(db: Database.Database, plan: DeliveryTargetPl
     }
     const attempt = readAttempt(db,plan.attempt_id); const capture = readCapture(db,plan.attempt_id);
     const delivery = readDelivery(db,plan.delivery_id); assertProjectAvailable(db,attempt.projectId); assertDeletionPathsAvailable(db,[plan.local_path]);
-    const chosenBranch = capture.configuration.delivery_branch;
+    // An ICR elevation carries the Branch de entrega chosen in its dialog; any other publication follows the one sealed at the start.
+    const chosenBranch = upgradeDeliveryBranch(db,plan.attempt_id) ?? capture.configuration.delivery_branch;
     // PR never lands on the branch em checkout: a sealed `existing` choice becomes a branch nova with the suggested name there.
     if (chosenBranch && plan.local_identity.branch_kind !== chosenBranch.kind && !(chosenBranch.kind === 'existing' && plan.local_identity.branch_kind === 'new')) {
       throw new OperationError(409,'DELIVERY_TARGET_AUTHORIZATION_INVALID','A branch de destino diverge da escolha capturada no início.');

@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
-import { Delivery, DeliveryTarget, type DeliveryBranchChoice, type DeliveryTarget as SealedTarget, EffectView, type EffectReceipt, type LocalCommitBlock } from '#contracts';
+import { Delivery, DeliveryTarget, deliveryTaskIdentity, nextFreeBranch, type DeliveryBranchChoice, type DeliveryTarget as SealedTarget, EffectView, type EffectReceipt, type LocalCommitBlock } from '#contracts';
 import type { GitHub } from '../github/index.js';
 import { CaptureError, managedRoot, metadataBytes, noBorrowedObjects, plainDirectory, verifyRetained } from './capture.js';
 import type { GitReader } from './git.js';
@@ -22,47 +22,12 @@ export interface DeliveryTargetInspection {
 export interface SelectedDeliveryPath { path: string; rootIdentity: string | null; selectionOperationId: string | null }
 export interface TargetCommitResult { state: 'confirmed' | 'not_applicable' | 'failed_known' | 'unknown'; receipt: EffectReceipt | null; reason: string | null; block?: LocalCommitBlock }
 
-type TaskType = SealedTarget['task_type'];
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const targetError = (code: string): never => { throw new CaptureError(code); };
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 /** Failures that mean the registered folder is no longer a usable clone of the project's repository. */
 const invalidFolderCodes: readonly string[] = ['DELIVERY_TARGET_PATH_INVALID','DELIVERY_TARGET_ROOT_MISMATCH','DELIVERY_TARGET_NOT_WORKTREE','DELIVERY_TARGET_REMOTE_INVALID',
   'DELIVERY_TARGET_REPOSITORY_MISMATCH','DELIVERY_TARGET_CHANGED','DELIVERY_TARGET_GIT_FAILED','MANAGED_PATH_INVALID'];
-function taskIdentity(title: string,changedPaths: readonly string[] = []): { type: TaskType; description: string; slug: string } {
-  const allowed: TaskType[] = ['feat','fix','docs','refactor','test','chore','perf','build','ci','revert'];
-  const prefix = /^\s*(feat|fix|docs|refactor|test|chore|perf|build|ci|revert)\s*[:/-]\s*/iu.exec(title);
-  const clean = title.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/gu,' ').trim();
-  let type: TaskType = prefix && allowed.includes(prefix[1]!.toLowerCase() as TaskType) ? prefix[1]!.toLowerCase() as TaskType : 'feat';
-  if (!prefix && /\b(corrigir|corre[cç][aã]o|bug|erro|falha|fix)\b/iu.test(clean)) type = 'fix';
-  else if (!prefix && /\b(documenta[cç][aã]o|documentar|docs?)\b/iu.test(clean)) type = 'docs';
-  else if (!prefix && /\b(refatorar|refatora[cç][aã]o|refactor)\b/iu.test(clean)) type = 'refactor';
-  else if (!prefix && /\b(testes?|tests?|specs?)\b/iu.test(clean)) type = 'test';
-  else if (!prefix && /\b(desempenho|performance|perf)\b/iu.test(clean)) type = 'perf';
-  else if (!prefix && /\b(build|compila[cç][aã]o)\b/iu.test(clean)) type = 'build';
-  else if (!prefix && /\b(ci|integra[cç][aã]o cont[ií]nua|workflow)\b/iu.test(clean)) type = 'ci';
-  else if (!prefix && /\b(depend[eê]ncia|configura[cç][aã]o|manuten[cç][aã]o)\b/iu.test(clean)) type = 'chore';
-  else if (!prefix && changedPaths.length && changedPaths.every(path => path.startsWith('docs/') || /\.(?:md|mdx|rst|adoc)$/iu.test(path))) type = 'docs';
-  else if (!prefix && changedPaths.length && changedPaths.every(path => /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|\.(?:test|spec)\.[^.]+$/iu.test(path))) type = 'test';
-  else if (!prefix && changedPaths.length && changedPaths.every(path => path.startsWith('.github/workflows/'))) type = 'ci';
-  const description = (prefix ? clean.replace(/^\s*(?:feat|fix|docs|refactor|test|chore|perf|build|ci|revert)\s*[:/-]\s*/iu,'') : clean)
-    .slice(0,256).trim().replace(/[.\s]+$/u,'');
-  const slug = description.normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/ß/gu,'ss').replace(/æ/giu,'ae').replace(/œ/giu,'oe')
-    .toLowerCase().replace(/[^a-z0-9]+/gu,'-').replace(/^-+|-+$/gu,'').slice(0,72).replace(/-+$/u,'') || `issue-${title.length}`;
-  return { type,description: description || 'melhoria aprovada',slug };
-}
-/** Suggested name of a branch nova: `<tipo>/<N>-<slug>`, derived from the issue. */
-export function suggestDeliveryBranch(issueNumber: number,issueTitle: string): string {
-  const identity = taskIdentity(issueTitle);
-  return `${identity.type}/${issueNumber}-${identity.slug}`;
-}
-/** `name` when no local branch uses it, else the first free `-2`, `-3`…; refs compare case-insensitively, as on Windows. */
-export function nextFreeBranch(name: string,existing: readonly string[]): string {
-  const taken = new Set(existing.map(branch => branch.toLowerCase()));
-  let candidate = name;
-  for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${name}-${n}`;
-  return candidate;
-}
 async function objectIdentity(path: string): Promise<string> {
   const s = await lstat(path,{ bigint: true });
   if (!s.isDirectory() || s.isSymbolicLink()) targetError('DELIVERY_TARGET_CHANGED');
@@ -188,7 +153,7 @@ export function createDeliveryTargetWorkspace(github: Pick<GitHub,'getRepository
     if ((await metadataBytes(resolve(retained,'factory-owner'),64)).toString('utf8') !== retainedRepositoryOwner(task.attemptId,task.repositoryRelative)) targetError('RETAINED_REPOSITORY_INVALID');
     const diff = await isolated!(retained,['--git-dir=' + retained,'diff-tree','--no-commit-id','--name-only','--no-renames','-r','-z',task.baseSha,approved.approvedRef]);
     if (diff.exitCode !== 0) targetError('DELIVERY_APPROVED_VERSION_INVALID');
-    const identity = taskIdentity(task.issueTitle,nul(diff.stdout));
+    const identity = deliveryTaskIdentity(task.issueTitle,nul(diff.stdout));
     const candidate = (description: string) => `${identity.type}/${task.issueNumber}-${description}`;
     const suffix = task.attemptId.replaceAll('-','').slice(0,8);
     let branch = task.deliveryBranch?.name ?? candidate(identity.slug);

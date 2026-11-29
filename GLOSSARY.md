@@ -92,8 +92,16 @@ Implement -> Code-review: Implementação, validações técnicas pertinentes re
 _Avoid_: Código integrado, PR criada
 
 **Branch de entrega**:
-Opção dos modos com commit que define onde o commit aterrissa na pasta do projeto: na branch em checkout, que serve de base da tentativa e permite empilhar várias issues numa mesma branch, ou em uma branch nova, criada a partir da branch base e que passa a ser a branch em checkout. O padrão pertence ao projeto, é o que a fila usa, e pode ser trocado na tentativa; o modo com PR sempre usa branch nova.
+Opção dos modos com commit que define onde o commit aterrissa na pasta do projeto: na branch em checkout, que serve de base da tentativa e permite empilhar várias issues numa mesma branch, ou em uma branch nova, criada a partir da branch base e que passa a ser a branch em checkout. O padrão pertence ao projeto, é o que a fila usa, e pode ser trocado na tentativa ou na elevação de ICR; o modo com PR sempre usa branch nova.
 _Avoid_: Quarto modo de entrega, branch base
+
+**Elevação de ICR**:
+Publicação posterior de um ICR aprovado como Commit ou PR, com a Branch de entrega escolhida nesse momento, a partir da versão aprovada guardada no histórico da issue e sem nova revisão; funciona depois da limpeza do ambiente, e uma base que avançou leva à rodada de integração.
+_Avoid_: Nova tentativa, nova revisão
+
+**Linha da entrega**:
+Etapas da entrega no detalhe da tentativa (Versão aprovada, Commit, PR aberta, Limpeza), cada uma com estado ok, atenção ou inativo e a ação que resolve o problema no lugar.
+_Avoid_: Destino de publicação por tentativa
 
 **Publicação**:
 Efeitos de entrega executados pelo controlador conforme o modo escolhido, separados da aprovação técnica.

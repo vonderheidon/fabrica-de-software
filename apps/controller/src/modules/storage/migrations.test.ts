@@ -15,59 +15,58 @@ function directory(): string {
   mkdirSync(join(value, 'var', 'factory'), { recursive: true });
   return value;
 }
-function seedDirect(db: Database.Database, version: 59 | 60): void {
+function seedDirect(db: Database.Database, version: 60 | 61): void {
   db.pragma('foreign_keys = ON');
   db.exec(readFileSync(resolve(`resources/storage/initial-schema.v${version}.sql`), 'utf8'));
   db.pragma(`application_id = ${applicationId}`);
   db.pragma(`user_version = ${version}`);
   seedSettings(db);
 }
-const cleanupTables = (db: Database.Database) => db.prepare<[], { type: string; name: string; sql: string | null }>(
-  "SELECT type,name,sql FROM sqlite_schema WHERE name IN ('project_revisions','attempts') ORDER BY name").all();
+const upgradeTable = (db: Database.Database) => db.prepare<[], { type: string; name: string; sql: string | null }>(
+  "SELECT type,name,sql FROM sqlite_schema WHERE name='publication_upgrades'").all();
 const columns = (db: Database.Database, table: string) => db.prepare<[], { name: string }>(`PRAGMA table_info('${table}')`).all().map(column => column.name);
 afterEach(() => {
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-describe('schema 61 workspace cleanup', () => {
-  it('upgrades a direct schema 60 fixture to the same cleanup columns as a fresh install, without replacing settings', () => {
+describe('schema 62 upgrade delivery branch', () => {
+  it('upgrades a direct schema 61 fixture to the same publication_upgrades table as a fresh install, without replacing settings', () => {
     const upgraded = new Database(':memory:'); const fresh = new Database(':memory:');
     try {
-      seedDirect(upgraded, 60);
+      seedDirect(upgraded, 61);
       const settingsBefore = upgraded.prepare('SELECT * FROM factory_settings').all();
-      expect(columns(upgraded, 'attempts')).not.toContain('workspace_cleanup');
-      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 61 });
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(61);
-      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v61.sql'), 'utf8'));
-      expect(columns(upgraded, 'project_revisions')).toContain('cleanup_workspace');
-      expect(columns(upgraded, 'attempts')).toEqual(expect.arrayContaining(['workspace_cleanup', 'workspace_cleanup_reason']));
-      expect(cleanupTables(upgraded)).toEqual(cleanupTables(fresh));
+      expect(columns(upgraded, 'publication_upgrades')).not.toContain('delivery_branch_json');
+      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 62 });
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(62);
+      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v62.sql'), 'utf8'));
+      expect(columns(upgraded, 'publication_upgrades')).toContain('delivery_branch_json');
+      expect(upgradeTable(upgraded)).toEqual(upgradeTable(fresh));
       expect(upgraded.prepare('SELECT * FROM factory_settings').all()).toEqual(settingsBefore);
       expect(upgraded.prepare('SELECT * FROM schema_migrations').all()).toEqual([]);
       expect(upgraded.pragma('foreign_key_check')).toEqual([]);
     } finally { upgraded.close(); fresh.close(); }
   });
 
-  it('advances the schema 59 ledger through migration 060 without losing earlier entries', () => {
+  it('advances the schema 60 ledger through migration 061 without losing earlier entries', () => {
     const legacy = new Database(':memory:');
     legacy.pragma('foreign_keys = ON');
-    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 59), () => seedSettings(legacy));
+    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 60), () => seedSettings(legacy));
     const before = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
     try {
-      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 60 });
-      expect(legacy.pragma('user_version', { simple: true })).toBe(60);
+      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 61 });
+      expect(legacy.pragma('user_version', { simple: true })).toBe(61);
       const ledger = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
-      expect(ledger).toHaveLength(60);
-      expect(ledger.slice(0, 59)).toEqual(before);
-      expect(ledger[59]).toMatchObject({ version: 60, name: '060_workspace_cleanup.sql' });
+      expect(ledger).toHaveLength(61);
+      expect(ledger.slice(0, 60)).toEqual(before);
+      expect(ledger[60]).toMatchObject({ version: 61, name: '061_upgrade_delivery_branch.sql' });
       expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { legacy.close(); }
   });
 
-  it('refuses schema 59 without modifying its database file', () => {
+  it('refuses schema 60 without modifying its database file', () => {
     const install = directory(); const dataDirectory = join(install, 'var', 'factory');
     const filename = join(dataDirectory, 'factory.sqlite'); const legacy = new Database(filename);
-    seedDirect(legacy, 59); legacy.close();
+    seedDirect(legacy, 60); legacy.close();
     const before = readFileSync(filename);
     expect(() => openStorage({ dataDirectory })).toThrowError(expect.objectContaining({ code: 'DATABASE_SCHEMA_INCOMPATIBLE' }));
     expect(readFileSync(filename)).toEqual(before);
@@ -79,7 +78,7 @@ describe('schema 60 project imports', () => {
     const db = new Database(':memory:');
     try {
       db.pragma('foreign_keys = OFF');
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v61.sql'), 'utf8'));
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v62.sql'), 'utf8'));
       const insert = db.prepare(`INSERT INTO project_imports(id,operation_id,installation_id,name,repository_url,projects_root,destination,step,state,created_at_ms,updated_at_ms)
         VALUES (?,?,'installation','name','https://github.com/o/r','C:/root',?,'repository','accepted',1,1)`);
       insert.run('a', 'op-a', 'C:/root/r');

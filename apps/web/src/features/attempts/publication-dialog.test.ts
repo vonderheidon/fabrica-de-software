@@ -13,7 +13,8 @@ const available = { available:true }, unavailable = { available:false };
 function delivery(): HttpDeliveryDetail {
   return { delivery:{ id:version,capture_state:'captured',diagnostic:null },authorizations:{ captured_mode:'icr',authorized_mode:'icr' },
     publication:{ mode:'icr',review_state:'approved',local_state:'completed',confirmed_effects:1,pending_effects:0,unknown_effects:0,
-      upgrades:[{ target_mode:'commit',summary_hash:'a'.repeat(64),additional_effects:['local_commit'],capability:available }] },
+      upgrades:[{ target_mode:'commit',summary_hash:'a'.repeat(64),additional_effects:['local_commit'],delivery_branch:{ kind:'existing' },suggested_branch:'feat/17-executable-issue',base_branch:'main',capability:available },
+        { target_mode:'pr',summary_hash:'c'.repeat(64),additional_effects:['local_commit','push','pull_request'],delivery_branch:{ kind:'new' },suggested_branch:'feat/17-executable-issue',base_branch:'main',capability:available }] },
     capabilities:{ complete_publication:unavailable,reconcile_publication:unavailable },
     delivery_summary:{ attempt_id:id,delivery_id:version,original_mode:'icr',authorized_mode:'icr',review_state:'approved',outcome:'icr_approved',
       content_identity:'b'.repeat(40),approved_ref:'refs/factory/deliveries/'+version,code_location:'C:/work/attempt',local_repository:null,
@@ -23,12 +24,19 @@ function delivery(): HttpDeliveryDetail {
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLDivElement;
 const refresh = vi.fn();
-async function mount(value = delivery(), current = true) {
+async function mount(value = delivery(), current = true, extra: { environmentKept?: boolean; onRemoveEnvironment?: () => void } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   if (!root) { container = document.createElement('div'); document.body.append(container); root = createRoot(container); }
-  await act(async () => root!.render(createElement(PublicationDialog,{ projectId:id,attemptId:id,attemptEtag:'"attempt:1"',delivery:value,current,onRefresh:refresh })));
+  await act(async () => root!.render(createElement(PublicationDialog,{ projectId:id,attemptId:id,attemptEtag:'"attempt:1"',delivery:value,current,onRefresh:refresh,...extra })));
 }
 function button(label: string) { const node = [...container.querySelectorAll('button')].find(item => item.textContent === label); if (!node) throw new Error(label); return node; }
+function step(label: string) { return [...container.querySelectorAll<HTMLLIElement>('.delivery-step')].find(item => item.getAttribute('aria-label')?.toLowerCase().startsWith(label.toLowerCase()))!; }
+/** Opens Publicar… and confirms the elevation dialog with its defaults, or after `choose` changes them. */
+async function elevate(choose?: () => void) {
+  await act(async () => button('Publicar…').click());
+  if (choose) await act(async () => choose());
+  await act(async () => button('Publicar').click());
+}
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.replaceChildren(); window.sessionStorage.clear(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 function reads() { read.mockImplementation(async (path: string) => path.includes('/projects/') ? { deletion:null } : Promise.reject(new Error('Response lost'))); }
 
@@ -40,48 +48,49 @@ it('authorizes on one click, blocks a synchronous duplicate and presents 202 as 
   expect(container.textContent).toContain('Revisão independente');
   expect(container.textContent).toContain('Referência fixa aprovada');
   expect(container.textContent).not.toContain('Checks aprovados');
-  await act(async () => { button('Integrar e criar commit').click(); button('Integrar e criar commit').click(); });
+  await act(async () => button('Publicar…').click());
+  await act(async () => { button('Publicar').click(); button('Publicar').click(); });
   expect(send).toHaveBeenCalledOnce();
   expect(container.textContent).toContain('Enviando solicitação');
   expect(container.textContent).not.toContain('Sem confirmação');
   expect(container.querySelector('[role="status"][aria-busy="true"]')).not.toBeNull();
   expect(read.mock.calls.some(([path]) => String(path).includes('/operations/'))).toBe(false);
-  expect(JSON.parse(send.mock.calls[0]![1].body)).toMatchObject({ authorized:true,authorized_additional_effects_hash:'a'.repeat(64),delivery_id:version });
+  expect(JSON.parse(send.mock.calls[0]![1].body)).toEqual({ authorized:true,authorized_additional_effects_hash:'a'.repeat(64),delivery_id:version,current_mode:'icr',target_mode:'commit',delivery_branch:{ kind:'existing' } });
   await act(async () => release({}));
   expect(container.textContent).not.toContain('Enviando solicitação'); expect(container.textContent).not.toContain('Entrega concluída');
-  expect(button('Integrar e criar commit').disabled).toBe(true);
+  expect(button('Publicar…').disabled).toBe(true);
 });
 
 it('shows accepted work as in progress while automatically observing the original operation', async () => {
   read.mockImplementation(async (path: string) => path.includes('/projects/') ? { deletion: null } : { resource: { type: 'attempt', id }, state: 'running' });
   send.mockImplementation(async (_path: string, init: RequestInit) => ({ data: { operation_id: (init.headers as Record<string, string>)['Idempotency-Key'] } }));
   await mount();
-  await act(async () => button('Integrar e criar commit').click());
+  await elevate();
   expect(container.textContent).toContain('Em andamento');
   expect(container.textContent).toContain('Acompanhando a operação automaticamente');
   expect(container.textContent).not.toContain('Resposta sem confirmação');
-  expect(button('Integrar e criar commit').disabled).toBe(true);
+  expect(button('Publicar…').disabled).toBe(true);
 });
 
 it('retains an uncertain command across reopening without replaying the mutation',async () => {
   reads(); send.mockRejectedValue(new Error('Response lost')); await mount();
-  await act(async () => button('Integrar e criar commit').click());
+  await elevate();
   const stored = JSON.parse(window.sessionStorage.getItem('factory.uncertain-operations.v1')!);
   expect(stored[0]).toMatchObject({ attemptId:id,deliveryId:version,kind:'delivery-publish' });
   await act(async () => root!.unmount()); root = null; await mount();
   expect(send).toHaveBeenCalledOnce(); expect(container.textContent).toContain('Consultar operação original');
-  expect(button('Integrar e criar commit').disabled).toBe(true);
+  expect(button('Publicar…').disabled).toBe(true);
 });
 
 it('uses the consolidated outcome and disables effects for stale data',async () => {
   reads(); const value = delivery(); value.delivery_summary.outcome = 'partial'; value.delivery_summary.commit_sha = null;
   await mount(value,false); expect(container.querySelector('h3')?.textContent).toBe('Entrega parcial');
-  expect(button('Integrar e criar commit').disabled).toBe(true); expect(container.textContent).toContain('Última consulta'); expect(send).not.toHaveBeenCalled();
+  expect(button('Publicar…').disabled).toBe(true); expect(container.textContent).toContain('Última consulta'); expect(send).not.toHaveBeenCalled();
 });
 
 it('does not attach an uncertain command from another version',async () => {
   reads(); window.sessionStorage.setItem('factory.uncertain-operations.v1',JSON.stringify([{ operationId:id,kind:'delivery-publish',recordedAt:1,attemptId:id,deliveryId:id }]));
-  await mount(); expect(button('Integrar e criar commit').disabled).toBe(false);
+  await mount(); expect(button('Publicar…').disabled).toBe(false);
   expect(read.mock.calls.every(([path]) => !String(path).includes('/operations/'))).toBe(true);
 });
 
@@ -109,7 +118,8 @@ it('lists the files that block the commit in the Pasta do projeto and retries th
   expect(container.textContent).toContain('Commit bloqueado na Pasta do projeto');
   expect([...container.querySelectorAll('.blocked-paths code')].map(node => node.textContent)).toEqual(['src/a.ts','b.txt']);
   expect(container.textContent).toContain('alterações não salvas em commit');
-  await act(async () => button('Tentar de novo').click());
+  expect(step('commit').dataset.state).toBe('attention');
+  await act(async () => step('commit').querySelector<HTMLButtonElement>('.delivery-step-action button')!.click());
   expect(send).toHaveBeenCalledOnce();
   expect(String(send.mock.calls[0]![0])).toContain('/publication/complete');
   expect(JSON.parse(send.mock.calls[0]![1].body)).toMatchObject({ delivery_id:version,authorized:true });
@@ -139,4 +149,54 @@ it('shows blocked paths and reconciles when local_commit is unknown after a part
   expect(send).toHaveBeenCalledOnce();
   expect(String(send.mock.calls[0]![0])).toContain('/publication/reconcile');
   expect(JSON.parse(send.mock.calls[0]![1].body)).toEqual({ delivery_id:version });
+});
+
+it('shows each step of the Linha da entrega with its state and the final branch name', async () => {
+  reads(); const value = delivery();
+  value.authorizations = { captured_mode:'commit',authorized_mode:'commit' } as typeof value.authorizations;
+  value.publication = { ...value.publication,mode:'commit',upgrades:[],commit:{ state:'confirmed',sha:'d'.repeat(40),reason:null,operation_id:null,branch_ref:'refs/heads/feat/17-executable-issue-2',task_type:'feat',task_description:'Executable issue' } } as typeof value.publication;
+  value.delivery_summary = { ...value.delivery_summary,authorized_mode:'commit',outcome:'complete',commit_sha:'d'.repeat(40),local_repository:'C:/projetos/repo',branch_ref:'refs/heads/feat/17-executable-issue-2',
+    workspace_cleanup:{ state:'completed',reason:null } };
+  await mount(value,true,{ environmentKept:false });
+  expect(step('Versão aprovada').dataset.state).toBe('ok');
+  expect(step('commit').dataset.state).toBe('ok');
+  expect(step('commit').textContent).toContain('Commit em feat/17-executable-issue-2');
+  expect(step('commit').textContent).toContain('dddddddddddd · C:/projetos/repo');
+  expect(step('PR aberta').dataset.state).toBe('inactive');
+  expect(step('Limpeza').dataset.state).toBe('ok');
+  expect(step('Limpeza').querySelector('button')).toBeNull();
+});
+
+it('offers Remover ambiente in the Limpeza step when it is pending with its reason and when the environment was kept', async () => {
+  reads(); const remove = vi.fn(); const value = delivery();
+  value.delivery_summary = { ...value.delivery_summary,workspace_cleanup:{ state:'pending',reason:'EBUSY' } };
+  await mount(value,true,{ environmentKept:true,onRemoveEnvironment:remove });
+  expect(step('Limpeza').dataset.state).toBe('attention');
+  expect(step('Limpeza').textContent).toContain('Arquivo em uso por outro programa');
+  await act(async () => step('Limpeza').querySelector<HTMLButtonElement>('button')!.click());
+  expect(remove).toHaveBeenCalledOnce();
+  value.delivery_summary = { ...value.delivery_summary,workspace_cleanup:{ state:'not_requested',reason:null } };
+  await mount(value,true,{ environmentKept:true,onRemoveEnvironment:remove });
+  expect(step('Limpeza').dataset.state).toBe('inactive');
+  expect(step('Limpeza').textContent).toContain('Ambiente mantido');
+  expect(step('Limpeza').querySelector('button')?.textContent).toBe('Remover ambiente');
+});
+
+it('elevates an ICR from the "Sem commit (ICR)" step to a PR on a typed branch nova, with the branch em checkout card unavailable', async () => {
+  reads(); send.mockImplementation(async (_path: string, init: RequestInit) => ({ data:{ operation_id:(init.headers as Record<string,string>)['Idempotency-Key'] } }));
+  await mount();
+  expect(step('Sem commit (ICR)').dataset.state).toBe('inactive');
+  expect(step('Sem commit (ICR)').querySelector('button')?.textContent).toBe('Publicar…');
+  await act(async () => button('Publicar…').click());
+  await act(async () => container.querySelector<HTMLInputElement>('input[name="elevation-mode"][value="pr"]')!.click());
+  const existing = container.querySelector<HTMLInputElement>('.delivery-branch-card input[value="existing"]')!;
+  expect(existing.disabled).toBe(true);
+  expect(container.querySelector<HTMLInputElement>('.delivery-branch-card input[value="new"]')!.checked).toBe(true);
+  const name = container.querySelector<HTMLInputElement>('.delivery-branch-name input')!;
+  expect(name.value).toBe('feat/17-executable-issue');
+  await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!; setter.call(name,'feat/login'); name.dispatchEvent(new Event('input',{ bubbles:true })); });
+  await act(async () => button('Publicar').click());
+  expect(send).toHaveBeenCalledOnce();
+  expect(String(send.mock.calls[0]![0])).toContain('/publication/authorize-upgrade');
+  expect(JSON.parse(send.mock.calls[0]![1].body)).toMatchObject({ target_mode:'pr',authorized_additional_effects_hash:'c'.repeat(64),delivery_branch:{ kind:'new',name:'feat/login' } });
 });

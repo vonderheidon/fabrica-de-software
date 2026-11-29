@@ -14,7 +14,7 @@ const data = mkdtempSync(join(root, '.cache', 'distribution dados-'));
 assert(!existsSync(join(directory, 'apps/controller/src')));
 assert(!existsSync(join(directory, 'dist/apps/controller/src/modules/storage/migrations')));
 assert.deepEqual(readdirSync(join(directory, 'dist/resources/storage')).sort(), [
-  '060_workspace_cleanup.sql', 'initial-schema.v61.sql', 'schema-recognition.v1.json',
+  '061_upgrade_delivery_branch.sql', 'initial-schema.v62.sql', 'schema-recognition.v1.json',
 ]);
 assert(!existsSync(join(directory, '.agents')));
 assert(!existsSync(join(directory, 'node_modules/typescript')));

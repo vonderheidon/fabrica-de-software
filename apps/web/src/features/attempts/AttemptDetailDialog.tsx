@@ -194,6 +194,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
   const currentCaptured = deliveryState === 'ready' && delivery?.delivery.capture_state === 'captured';
   const producerPassage = delivery ? passageItems.map(asRecord).find((item) => item.id === delivery.delivery.producer_passage_id) : undefined;
   const producerResult = actions.producerResult;
+  const implementationResource = actions.resources?.entries.find((resource: AttemptResource) => resource.kind === 'implementation' && resource.owned);
   const captureRetryEligible = Boolean(delivery && attempt && producerResult && producerResult.binding.attempt_id === attemptId && producerResult.binding.passage_id === delivery.delivery.producer_passage_id && producerResult.binding.delivery_version === delivery.delivery.id && producerResult.result.writes_stopped && producerPassage?.state === 'ready' && producerPassage.tracking === 'tracked' && delivery.delivery.capture_state === 'failed' && !['CAPTURE_CONTINUITY_REVOKED', 'CAPTURE_REF_CONFLICT', 'DELIVERY_INTEGRITY_FAILED'].includes(delivery.delivery.diagnostic ?? '') && attempt.phase === 'verifying' && attempt.result === null && attempt.tracking === 'tracked' && (attempt.suspension === null || attempt.suspension === 'CAPTURE_FAILED') && (attempt.pending_question_id === null || attempt.pending_question_id === undefined));
 
   return <section className="attempt-detail" aria-label="Detalhe histórico da tentativa">
@@ -209,6 +210,13 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
         delivery={delivery}
         current={selectionCurrent && !attemptError && deliveryState === 'ready'}
         onRefresh={refreshDetail}
+        environmentKept={implementationResource?.removed !== true}
+        {...(implementationResource && !implementationResource.removed ? { onRemoveEnvironment: () => {
+          // Remover ambiente keeps its plan and confirmation in Ambiente e terminais; the line takes the operator there.
+          const plan = document.getElementById(`removal-plan-${implementationResource.id}`);
+          const details = plan?.closest('details'); if (details) details.open = true;
+          plan?.scrollIntoView({ block: 'nearest' }); plan?.querySelector<HTMLInputElement>('input[type=checkbox]')?.focus();
+        } } : {})}
       />}
 
       {attempt.result && actions.resources && actions.resources.entries.some(resource => resource.kind === 'terminal' && !resource.removed && resource.stop_state !== 'confirmed') && <aside className="attempt-terminal-notice" role="status"><div><h3>Encerramento dos terminais pendente</h3><p>Parada de {actions.resources.entries.filter(resource => resource.kind === 'terminal' && !resource.removed && resource.stop_state !== 'confirmed').length} terminais sem confirmação.</p></div><button type="button" onClick={() => { const summary = document.getElementById("attempt-environment"); const details = summary?.closest("details"); if (details) details.open = true; summary?.scrollIntoView({ block: "nearest" }); summary?.focus(); }}>Consultar ambiente e terminais</button></aside>}
@@ -305,7 +313,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
               {folder && <><button type="button" aria-label="Copiar local da pasta" onClick={() => void actions.copyReference(`folder:${resource.id}`, folder.location_display)}>Copiar local</button>{actions.copied === `folder:${resource.id}` && <span className="success" role="status">Local copiado.</span>}
                 <button type="button" onClick={() => actions.openFolder(resource.id)} disabled={!folder.open_capability.available || actions.busy} title={folder.open_capability.available ? undefined : 'Abertura da pasta indisponível'}>Abrir pasta</button></>}
               {folder && !folder.open_capability.available && <><p className="muted">Não foi possível abrir a pasta nesta sessão do host.</p></>}
-              {plan && <div className="attempt-removal-plan">
+              {plan && <div className="attempt-removal-plan" id={`removal-plan-${resource.id}`}>
                 <h4>Plano de remoção</h4>
                 <div className="attempt-evidence-columns"><div><b>Será perdido</b><ul>{plan.value.losses.map((item) => <li key={item}>{item}</li>)}</ul></div><div><b>Será preservado</b><ul>{plan.value.preserved_references.map((item) => <li key={item}>{item}</li>)}</ul></div></div>
                 {!plan.value.capability.available && <><p className="muted">A remoção não está disponível: {plan.value.capability.reason ? operatorCodeLabel(plan.value.capability.reason) : 'pré-requisitos não confirmados'}.</p></>}
