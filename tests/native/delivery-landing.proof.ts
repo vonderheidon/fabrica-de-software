@@ -150,7 +150,7 @@ async function fixture(options: FixtureOptions = {}) {
       commitTime:1_798_000_000,targetOperationId,taskType:plan.task_type,taskDescription:plan.task_description,repositoryOwner:'org',repositoryName:'repo',baseBranch:'main' },
     confirmedIdentity:null,receipt:null,reason:null,authorized:true,revision:2,sentAtMs:1,confirmedAtMs:null };
   const authorize = vi.fn(async () => {});
-  return { root,bare,seed,folder,data,retainedRepo,operatorGlobal,reader,run,git,workspaces,delivery,task,plan,target,effect,authorize,baseSha,commitSha,approvedRef,contentIdentity,marker,
+  return { root,bare,seed,folder,data,retainedRepo,operatorGlobal,reader,run,git,github,workspaces,delivery,task,plan,target,effect,authorize,baseSha,commitSha,approvedRef,contentIdentity,marker,
     land: (state: EffectView['state'] = 'running'): Promise<TargetCommitResult> => workspaces.createLocalCommit(delivery,{ ...effect,state },target,authorize),
     reconcile: (extra: Partial<EffectView> = {}): Promise<TargetCommitResult> => workspaces.reconcileLocalCommit(delivery,{ ...effect,state:'unknown',...extra },target) };
 }
@@ -951,6 +951,18 @@ it('never cuts a branch nova from a stale base: a base branch that moved after i
   expect(await f.land()).toMatchObject({ state:'failed_known',reason:'DELIVERY_BASE_CHANGED' });
   expect(await absent(f,'refs/heads/feat/login')).toBe(true);
   expect(await f.git(f.folder,'symbolic-ref','HEAD')).toBe('refs/heads/feature/elsewhere');
+}, 120_000);
+
+it('blocks a PR before any write when the base branch on GitHub is not at the local base the branch nova starts from', async () => {
+  const f = await fixture({ deliveryBranch:{ kind:'new',name:'feat/login',name_origin:'typed',suggested_name:suggestedBranch } });
+  const task = { ...f.task,opensPullRequest:true };
+  // Commit mode never consults GitHub for a local source; a PR needs the same base there.
+  f.github.resolveBranch.mockResolvedValue(complete({ repositoryId:'R_target',name:'main',sha:'e'.repeat(40) }));
+  await expect(f.workspaces.inspectDeliveryTarget(f.folder,task,f.task)).rejects.toMatchObject({ code:'PR_BASE_MISMATCH' });
+  await expect(f.workspaces.inspectDeliveryTarget(f.folder,f.task,f.task)).resolves.toMatchObject({ branch_ref:'refs/heads/feat/login' });
+  f.github.resolveBranch.mockResolvedValue(complete({ repositoryId:'R_target',name:'main',sha:f.baseSha }));
+  await expect(f.workspaces.inspectDeliveryTarget(f.folder,task,f.task)).resolves.toMatchObject({ branch_ref:'refs/heads/feat/login' });
+  expect(await absent(f,'refs/heads/feat/login')).toBe(true);
 }, 120_000);
 
 it('stacks a second issue on the branch em checkout a first issue created as branch nova, and blocks while the operator has another branch checked out', async () => {

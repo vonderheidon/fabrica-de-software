@@ -302,6 +302,7 @@ const errorCopy: Readonly<Record<string, string>> = {
   INTEGRATION_LIMIT: 'A base Git do destino mudou e a integração exige outra rodada de validação, mas o limite de correções desta tentativa foi atingido. A versão aprovada foi preservada. Prepare uma nova tentativa para adaptar a entrega.',
   INTEGRATION_REVIEW_PENDING: 'A base Git do destino mudou. A integração está em uma nova rodada e precisa de validação e revisão antes da entrega.',
   DELIVERY_BASE_CHANGED: 'A base Git do destino difere da base de publicação prevista. Consulte o estado da integração antes de tentar novamente.',
+  PR_BASE_MISMATCH: 'A branch base no GitHub não está no mesmo commit da branch base local de onde a branch nova parte (por exemplo, commits locais ainda sem push). Publique ou atualize a branch base na Pasta do projeto e tente concluir a entrega de novo.',
   DELIVERY_BRANCH_IN_USE: 'A branch de destino também está aberta em outra worktree. Troque a branch dessa worktree e tente concluir a entrega novamente.',
   PROJECT_FOLDER_DIRTY: 'A Pasta do projeto tem alterações não salvas em commit. Faça commit, guarde ou descarte esses arquivos e use "Tentar de novo".',
   PROJECT_FOLDER_UNTRACKED_CONFLICT: 'A Pasta do projeto tem arquivos que a entrega precisa escrever. Mova ou remova esses arquivos e use "Tentar de novo".',

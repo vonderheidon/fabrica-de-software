@@ -425,7 +425,8 @@ export function createPublication(deps: PublicationDependencies) {
       const task = { attemptId:snapshot.status.id,approvedRef:delivery.gitRef!,
         contentIdentity:delivery.contentIdentity!,issueNumber:snapshot.capture.issue.number,issueTitle:snapshot.capture.issue.title,
         repositoryRelative:delivery.repositoryRelative,repositoryId:snapshot.capture.issue.repository.id,repositoryUrl:snapshot.capture.issue.repository.url,
-        baseBranch:deliveryBranch?.kind === 'existing' ? deliveryBranch.name : snapshot.capture.configuration.configuration.base_branch,baseSha:snapshot.publicationBaseSha!, sourceKind:source.kind, deliveryBranch };
+        baseBranch:deliveryBranch?.kind === 'existing' ? deliveryBranch.name : snapshot.capture.configuration.configuration.base_branch,baseSha:snapshot.publicationBaseSha!, sourceKind:source.kind, deliveryBranch,
+        opensPullRequest:snapshot.mode === 'pr' };
       let inspected;
       try { inspected = await deps.workspaces.inspectDeliveryTarget(localPath,task,task); }
       catch (error) {

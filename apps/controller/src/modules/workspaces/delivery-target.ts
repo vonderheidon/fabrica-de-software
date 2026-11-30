@@ -13,6 +13,8 @@ import { createCheckoutLanding, LandingBlocked, type LandingPlan, type OperatorC
 
 export interface DeliveryTaskInput {
   sourceKind?: 'local' | 'github' | undefined; deliveryBranch?: DeliveryBranchChoice | null | undefined;
+  /** The delivery ends in a PR: the base branch on GitHub must already be at the local base the branch nova starts from. */
+  opensPullRequest?: boolean | undefined;
   attemptId: string; approvedRef: string; contentIdentity: string; repositoryRelative: string; issueNumber: number; issueTitle: string; repositoryId: string; repositoryUrl: string; baseBranch: string; baseSha: string;
 }
 export interface DeliveryTargetInspection {
@@ -102,6 +104,11 @@ export function createDeliveryTargetWorkspace(github: Pick<GitHub,'getRepository
       if (task.sourceKind !== 'local' && task.deliveryBranch?.kind !== 'existing') {
         const remoteBase = await github.resolveBranch({ owner: matches[0]!.owner,name: matches[0]!.repo },task.baseBranch);
         if (remoteBase.state !== 'complete' || remoteBase.data?.repositoryId !== task.repositoryId || remoteBase.data.sha !== approved.baseSha) targetError('DELIVERY_BASE_CHANGED');
+      } else if (task.opensPullRequest) {
+        // Checked before any write: a local base with unpublished commits (or behind GitHub) would only fail later, at the PR.
+        const remoteBase = await github.resolveBranch({ owner: matches[0]!.owner,name: matches[0]!.repo },task.baseBranch);
+        if (remoteBase.state !== 'complete' || remoteBase.data?.repositoryId !== task.repositoryId) targetError('DELIVERY_TARGET_UNAVAILABLE');
+        if (remoteBase.data!.sha !== approved.baseSha) targetError('PR_BASE_MISMATCH');
       }
     }
     if (!oid.test(approved.baseSha) || !oid.test(approved.contentIdentity) || !/^refs\/factory\/deliveries\/[a-f0-9-]{36}$/u.test(approved.approvedRef) ||
