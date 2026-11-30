@@ -94,6 +94,14 @@ it('does not attach an uncertain command from another version',async () => {
   expect(read.mock.calls.every(([path]) => !String(path).includes('/operations/'))).toBe(true);
 });
 
+it('says why Publicar… is unavailable while a GitHub write of the closing ICR awaits confirmation',async () => {
+  reads(); const value = delivery();
+  for (const upgrade of value.publication.upgrades ?? []) upgrade.capability = { available:false,reason_code:'EFFECT_UNRESOLVED' };
+  await mount(value);
+  expect(button('Publicar…').disabled).toBe(true);
+  expect(container.textContent).toContain('ainda aguarda confirmação');
+});
+
 it('keeps the same version visible after refresh failure and discards it on selection change',async () => {
   const value = delivery(); send.mockResolvedValueOnce({ data:value });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true); container = document.createElement('div'); document.body.append(container); root = createRoot(container);

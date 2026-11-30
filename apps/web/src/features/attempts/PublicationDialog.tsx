@@ -180,6 +180,8 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
   const blockedActions = busy || deletionRestricted || !projectChecked;
   const commitRetryKind = commitFailure?.state === 'unknown' ? 'reconcile' : 'complete';
   const prUpgrade = authorizedMode === 'commit' ? upgrades.find(item => item.target_mode === 'pr') : undefined;
+  // A disabled Publicar… says why: e.g. the Status write of the closing ICR is still awaiting its readback.
+  const upgradeBlock = authorizedMode === 'icr' && upgrades.length > 0 && !upgrades.some(item => item.capability.available) ? upgrades[0]!.capability.reason_code ?? null : null;
 
   return <section className="card publication-panel" aria-label="Entrega da versão selecionada">
     <DeliverySummary value={delivery.delivery_summary} stale={!current} />
@@ -194,6 +196,7 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
       openPr={prUpgrade ? { label: 'Publicar branch e abrir PR', onClick: () => void send('upgrade','pr'),
         disabled: blockedActions || !summaryMatchesAuthorization || !prUpgrade.capability.available } : null}
       removeEnvironment={environmentKept && onRemoveEnvironment ? { label: 'Remover ambiente', onClick: onRemoveEnvironment, disabled: !current } : null} />
+    {upgradeBlock && <p role="status">Publicação ainda indisponível: {operatorErrorMessage(upgradeBlock, '')}</p>}
     {elevating && <ElevationDialog upgrades={upgrades} busy={blockedActions}
       onClose={() => setElevating(false)}
       onSubmit={(targetMode, branch) => { setElevating(false); void send('upgrade', targetMode, branch); }} />}
