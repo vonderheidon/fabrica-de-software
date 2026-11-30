@@ -271,6 +271,7 @@ export function PreparationDialog({ projectId, initialIssueId = null, previousAt
       safelyResolveOperation(command.operationId);
       startCommandRef.current = null;
       setStartState({ status: 'accepted', operation: data });
+      memory.delete(identity); creationPromises.delete(identity);
       try { window.localStorage.removeItem(referenceKey(identity)); } catch { /* No server write. */ }
       if (data.resource.type === 'attempt') onOpenAttempt(data.resource.id);
     } catch (error) {
