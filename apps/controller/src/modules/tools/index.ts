@@ -27,6 +27,9 @@ const versionPatterns: Record<FixedTool, RegExp> = {
   maestri: /^(\S.*)$/u,
 };
 
+/** Diagnostic of an OMP that works but could not be updated when the controller was started. */
+export const ompUpdateFailedCause = 'OMP_UPDATE_FAILED';
+
 class ToolProbeError extends Error {
   constructor(readonly code: string) { super(code); }
 }
@@ -55,6 +58,8 @@ export interface ToolObserverDependencies {
   paths?: ToolPaths;
   run?: Runner;
   clock?: () => number;
+  /** The `omp update` that `fabrica` runs before the controller starts failed. OMP stays usable, so it stays `observed`, with this diagnostic. */
+  ompUpdateFailed?: boolean;
 }
 
 export interface ToolObserver {
@@ -91,9 +96,9 @@ export function createToolObserver(dependencies: ToolObserverDependencies = {}):
       const observedAtMs = clock();
       return tools.map((tool, index): ToolObservation => {
         const result = results[index]!;
-        return 'version' in result
-          ? { tool, state: 'observed', version: result.version, cause: null, affectedRequirements: [], observedAtMs }
-          : { tool, state: 'unavailable', version: null, cause: result.cause, affectedRequirements: unavailableRequirements, observedAtMs };
+        if (!('version' in result)) return { tool, state: 'unavailable', version: null, cause: result.cause, affectedRequirements: unavailableRequirements, observedAtMs };
+        const cause = tool === 'omp' && dependencies.ompUpdateFailed ? ompUpdateFailedCause : null;
+        return { tool, state: 'observed', version: result.version, cause, affectedRequirements: [], observedAtMs };
       });
     },
   };

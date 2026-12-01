@@ -1,0 +1,12 @@
+# Configuração inicial do OMP, copiada para $PI_CODING_AGENT_DIR/config.yml uma única vez pelo comando `fabrica`.
+# Depois disso o arquivo é do aluno e nunca é sobrescrito. Sem modelRoles: os modelos por Papel vêm do
+# catálogo `omp models --json` e dos perfis da Fábrica.
+startup:
+  setupWizard: false
+update:
+  auto: false
+symbolPreset: unicode
+theme:
+  dark: titanium
+  light: light
+hideThinkingBlock: true

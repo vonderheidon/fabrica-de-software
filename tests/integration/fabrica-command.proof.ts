@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -18,8 +18,27 @@ function home() {
   directories.push(directory);
   mkdirSync(resolve(directory, 'dist/apps/controller/src'), { recursive: true });
   // Stand-in for the compiled controller: proves the exec and that the token only travels in the environment.
-  writeFileSync(resolve(directory, 'dist/apps/controller/src/main.js'), "console.log(JSON.stringify({ started: true, argv: process.argv.slice(2), token: process.env.MAESTRI_TOKEN }));\n");
+  writeFileSync(resolve(directory, 'dist/apps/controller/src/main.js'), "console.log(JSON.stringify({ started: true, argv: process.argv.slice(2), token: process.env.MAESTRI_TOKEN, update: process.env.FABRICA_OMP_UPDATE, agentDir: process.env.PI_CODING_AGENT_DIR }));\n");
   return directory;
+}
+/** An OMP volume plus an image seed: the stand-in OMP records each call and exits with FAKE_OMP_EXIT. */
+function omp({ seed = true, volume = false }: { seed?: boolean; volume?: boolean } = {}) {
+  const base = mkdtempSync(resolve(home(), 'omp-'));
+  const agentDir = resolve(base, 'volume');
+  const seedDir = resolve(base, 'seed');
+  const fake = (name: string) => `#!/bin/sh\necho "${name} $*" >> "\${PI_CODING_AGENT_DIR}/calls"\ncommand -v omp > "\${PI_CODING_AGENT_DIR}/resolved"\nexit "\${FAKE_OMP_EXIT:-0}"\n`;
+  mkdirSync(seedDir, { recursive: true });
+  if (seed) {
+    writeFileSync(resolve(seedDir, 'omp'), fake('seed'));
+    chmodSync(resolve(seedDir, 'omp'), 0o755);
+    writeFileSync(resolve(seedDir, 'config.yml'), 'startup:\n  setupWizard: false\n');
+  }
+  if (volume) {
+    mkdirSync(resolve(agentDir, 'bin'), { recursive: true });
+    writeFileSync(resolve(agentDir, 'bin/omp'), fake('volume'));
+    chmodSync(resolve(agentDir, 'bin/omp'), 0o755);
+  }
+  return { agentDir, env: { PI_CODING_AGENT_DIR: agentDir, FABRICA_OMP_SEED: seedDir } };
 }
 function run(environment: Record<string, string>, fabricaHome = home()) {
   const result = spawnSync('bash', [script], { env: { PATH: process.env.PATH ?? '', FABRICA_HOME: fabricaHome, ...environment }, encoding: 'utf8', cwd: process.cwd() });
@@ -28,9 +47,10 @@ function run(environment: Record<string, string>, fabricaHome = home()) {
 
 describe.skipIf(process.platform === 'win32')('fabrica anchor validation', () => {
   it('starts the controller from a valid Bridge anchor without putting the token in argv', () => {
-    const result = run(anchor);
+    const volume = omp();
+    const result = run({ ...anchor, ...volume.env });
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ started: true, argv: [], token });
+    expect(JSON.parse(result.stdout)).toEqual({ started: true, argv: [], token, update: 'ok', agentDir: volume.agentDir });
   });
   it('refuses outside the anchor and says what to do', () => {
     const result = run({});
@@ -62,6 +82,40 @@ describe.skipIf(process.platform === 'win32')('fabrica anchor validation', () =>
     expect(result.stderr).toContain('Terminal-âncora');
     expect(result.stderr + result.stdout).not.toContain(token);
     expect(result.stderr + result.stdout).not.toContain('has space');
+  });
+  it('copies the image OMP and the initial config to the volume, then updates the volume OMP once', () => {
+    const volume = omp();
+    const result = run({ ...anchor, ...volume.env });
+    expect(result.status).toBe(0);
+    expect(readFileSync(resolve(volume.agentDir, 'config.yml'), 'utf8')).toContain('setupWizard: false');
+    // The seed copy is what ran `update`: exactly one call, before the controller started.
+    expect(readFileSync(resolve(volume.agentDir, 'calls'), 'utf8')).toBe('seed update\n');
+    expect(JSON.parse(result.stdout).update).toBe('ok');
+  });
+  it('keeps an existing volume OMP and a config the student already changed', () => {
+    const volume = omp({ volume: true });
+    writeFileSync(resolve(volume.agentDir, 'config.yml'), 'theme:\n  dark: mine\n');
+    const result = run({ ...anchor, ...volume.env });
+    expect(result.status).toBe(0);
+    expect(readFileSync(resolve(volume.agentDir, 'config.yml'), 'utf8')).toBe('theme:\n  dark: mine\n');
+    expect(readFileSync(resolve(volume.agentDir, 'calls'), 'utf8')).toBe('volume update\n');
+    // `omp update` finds its own binary through PATH, so the volume directory must resolve `omp` first.
+    expect(readFileSync(resolve(volume.agentDir, 'resolved'), 'utf8').trim()).toBe(resolve(volume.agentDir, 'bin/omp'));
+    expect(existsSync(resolve(volume.agentDir, 'bin')) && readFileSync(resolve(volume.agentDir, 'bin/omp'), 'utf8')).toContain('volume');
+  });
+  it('starts anyway when omp update fails and tells the controller', () => {
+    const volume = omp();
+    const result = run({ ...anchor, ...volume.env, FAKE_OMP_EXIT: '3' });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ started: true, update: 'failed' });
+    expect(result.stderr).toContain('omp update falhou (código 3)');
+  });
+  it('starts anyway, reporting the failed update, when there is no OMP at all', () => {
+    const volume = omp({ seed: false });
+    const result = run({ ...anchor, ...volume.env });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ started: true, update: 'failed' });
+    expect(result.stderr).toContain('omp update não rodou');
   });
   it('reports an incomplete image instead of failing opaquely', () => {
     const result = run(anchor, resolve('.cache/does-not-exist'));

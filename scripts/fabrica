@@ -53,4 +53,55 @@ done
 
 [[ -f "$entry" ]] || fail "o controlador compilado não foi encontrado em $root/dist." 'A imagem está incompleta; reconstrua com "docker compose build".'
 
+# OMP no volume: o binário da imagem vira o do volume só se ainda não existir (depois disso quem o
+# troca é o `omp update`), e a configuração inicial é criada uma única vez, sem sobrescrever o aluno.
+omp_dir="${PI_CODING_AGENT_DIR:-/data/omp}"
+omp_seed="${FABRICA_OMP_SEED:-/opt/omp-seed}"
+omp_bin="$omp_dir/bin/omp"
+export PI_CODING_AGENT_DIR="$omp_dir"
+
+warn() { printf 'fabrica: aviso: %s\n' "$1" >&2; }
+
+# Grava num temporário e publica com `mv -n`: nunca substitui um destino que já exista.
+copy_once() {
+  local source="$1" destination="$2" mode="$3" temporary status
+  [[ -e "$destination" ]] && return 0
+  temporary="$(mktemp "$destination.XXXXXX")" || return 1
+  cp "$source" "$temporary" && chmod "$mode" "$temporary" && mv -n "$temporary" "$destination"
+  status=$?
+  rm -f "$temporary"
+  return "$status"
+}
+
+if ! mkdir -p "$omp_dir/bin"; then
+  warn "não foi possível criar $omp_dir/bin; o OMP pode ficar indisponível."
+else
+  if [[ ! -e "$omp_bin" ]]; then
+    if [[ -f "$omp_seed/omp" ]]; then
+      copy_once "$omp_seed/omp" "$omp_bin" 755 || warn "não foi possível copiar o OMP da imagem para $omp_bin."
+    else
+      warn "o OMP inicial não está na imagem ($omp_seed/omp) e não há OMP em $omp_bin."
+    fi
+  fi
+  if [[ -f "$omp_seed/config.yml" ]]; then
+    copy_once "$omp_seed/config.yml" "$omp_dir/config.yml" 644 || warn "não foi possível criar $omp_dir/config.yml."
+  fi
+fi
+
+# Atualiza o OMP uma vez por execução, antes de qualquer agente. Falha ou demora não impedem o início:
+# o controlador recebe o resultado em FABRICA_OMP_UPDATE e o mostra no diagnóstico da tela Ferramentas.
+FABRICA_OMP_UPDATE=failed
+if [[ -x "$omp_bin" ]]; then
+  printf 'fabrica: atualizando o OMP...\n' >&2
+  # `omp update` localiza o próprio binário pelo PATH: o diretório do volume vai na frente só neste comando.
+  if PATH="$omp_dir/bin:$PATH" timeout "${FABRICA_OMP_UPDATE_TIMEOUT:-180}" "$omp_bin" update </dev/null >&2; then
+    FABRICA_OMP_UPDATE=ok
+  else
+    warn "omp update falhou (código $?); o início segue com a versão atual do OMP."
+  fi
+else
+  warn "omp update não rodou: $omp_bin não existe ou não é executável."
+fi
+export FABRICA_OMP_UPDATE
+
 exec node "$entry"

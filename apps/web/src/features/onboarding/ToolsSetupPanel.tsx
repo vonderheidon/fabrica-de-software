@@ -49,7 +49,7 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
       return <article key={tool} className="tool-summary" data-state={item?.state}>
         <div><b>{labels[tool]}</b><span className="tool-status">{!item ? 'Aguardando leitura' : item.state === 'observed' ? 'Disponível' : 'Não disponível'}</span></div>
         {item?.version && <p className="tool-path">Versão <small>{item.version}</small></p>}
-        {item?.state === 'unavailable' && item.diagnostic && <p className="tool-hint">{item.diagnostic}</p>}
+        {item?.diagnostic && <p className="tool-hint">{item.state === 'observed' && item.diagnostic === 'OMP_UPDATE_FAILED' ? `A atualização do OMP ao iniciar falhou; a versão acima continua em uso (${item.diagnostic}).` : item.diagnostic}</p>}
       </article>;
     })}</div>
     {connection && <p className="tool-hint" data-state={connection.state}>Conexão com o Maestri: <b>{connectionLabels[connection.state]}</b>{connection.state === 'unavailable' && connection.diagnostic ? ` (${connection.diagnostic})` : ''}</p>}

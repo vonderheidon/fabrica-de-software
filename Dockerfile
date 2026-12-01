@@ -58,6 +58,22 @@ RUN set -eu; \
     tar -xzf "${archive}" --strip-components=2 -C /usr/local/bin "gh_${version}_linux_amd64/bin/gh"; \
     rm -f "${archive}" checksums.txt; \
     /usr/local/bin/gh --version
+# OMP inicial em /opt/omp-seed (somente leitura): o `fabrica` o copia para o volume (/data/omp/bin) só se ainda
+# não existir, e a partir daí o `omp update` o troca no próprio volume. Conferido pelo digest sha256 que a API da
+# release publica para o asset (o SHA256SUMS.txt da release não é servido de forma confiável).
+RUN set -eu; \
+    release_json="$(curl -fsSL https://api.github.com/repos/can1357/oh-my-pi/releases/latest)"; \
+    tag="$(printf '%s' "$release_json" | jq -r .tag_name)"; \
+    digest="$(printf '%s' "$release_json" | jq -r '.assets[] | select(.name == "omp-linux-x64") | .digest' | sed 's/^sha256://')"; \
+    printf '%s' "$digest" | grep -Eq '^[a-f0-9]{64}$'; \
+    cd /tmp; \
+    curl -fsSLo omp-linux-x64 "https://github.com/can1357/oh-my-pi/releases/download/${tag}/omp-linux-x64"; \
+    echo "${digest}  omp-linux-x64" | sha256sum -c -; \
+    mkdir -p /opt/omp-seed; \
+    install -m 755 omp-linux-x64 /opt/omp-seed/omp; \
+    rm -f omp-linux-x64; \
+    /opt/omp-seed/omp --version
+COPY config/container/omp-config.yml /opt/omp-seed/config.yml
 # O Git autentica pelo gh (credential helper) e confia nas pastas de /projetos.
 COPY config/container/gitconfig /etc/gitconfig
 ENV NODE_ENV=production \
@@ -65,7 +81,8 @@ ENV NODE_ENV=production \
     FACTORY_PORT=4310 \
     FACTORY_STATE_DIR=/data \
     FABRICA_HOME=/app \
-    GH_CONFIG_DIR=/data/gh
+    GH_CONFIG_DIR=/data/gh \
+    PI_CODING_AGENT_DIR=/data/omp
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist

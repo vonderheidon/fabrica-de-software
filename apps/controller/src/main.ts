@@ -38,7 +38,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
   try {
     storage.captureLocalHost();
     const toolPaths = hostContext.toolPaths ?? resolveToolPaths();
-    const toolObserver = dependencies.toolObserver ?? createToolObserver({ paths: toolPaths });
+    const toolObserver = dependencies.toolObserver ?? createToolObserver({ paths: toolPaths, ompUpdateFailed: process.env.FABRICA_OMP_UPDATE === 'failed' });
     const githubAccess = hostContext.githubAccess ?? (hostContext.github ? { kind: hostContext.github.kind, cwd: hostContext.github.cwd }
       : undefined);
     // The gh path and the Git path are fixed by the image: the capability comes only from the trusted composition, never from a binary on disk.

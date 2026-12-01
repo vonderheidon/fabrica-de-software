@@ -45,6 +45,19 @@ describe('tool observer', () => {
     expect(observed.filter(item => item.state === 'observed').map(item => item.tool)).toEqual(['git', 'gh', 'maestri']);
   });
 
+  it('keeps OMP observed, with its version, and flags only OMP when the update at startup failed', async () => {
+    const run = async (path: string) => answers[path]!;
+    const observed = await createToolObserver({ paths, run, ompUpdateFailed: true }).observe();
+    expect(observed.find(item => item.tool === 'omp')).toMatchObject({ state: 'observed', version: '14.2.1', cause: 'OMP_UPDATE_FAILED' });
+    expect(observed.filter(item => item.tool !== 'omp').map(item => item.cause)).toEqual([null, null, null]);
+  });
+
+  it('does not mask an unavailable OMP with the update diagnostic', async () => {
+    const run = async (path: string) => { if (path === paths.omp) throw new Error('boom'); return answers[path]!; };
+    const observed = await createToolObserver({ paths, run, ompUpdateFailed: true }).observe();
+    expect(observed.find(item => item.tool === 'omp')).toMatchObject({ state: 'unavailable', cause: 'TOOL_VERSION_UNAVAILABLE' });
+  });
+
   it('runs the real binary without a shell and names a missing one TOOL_NOT_FOUND', async () => {
     child.execFile.mockImplementation((path: string, _args: string[], _options: object, callback: (error: Error | null, stdout?: string) => void) => {
       if (path === '/nonexistent-dir/omp') callback(Object.assign(new Error('spawn'), { code: 'ENOENT' }));

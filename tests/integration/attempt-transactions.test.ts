@@ -176,6 +176,13 @@ describe('atomic attempt acceptance', () => {
     await expect(f.pipeline.startAttempt(c.body, c.context)).rejects.toMatchObject({ code: 'CAPTURE_INVALID' });
     expect(f.storage.getOperation(c.context.operationId)).toBeNull(); expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
   });
+  it('starts the Attempt with the OMP version when OMP is observed but its update at startup failed', async () => {
+    const f = await fixture(); const c = await f.prepare();
+    f.tools.find(t => t.tool === 'omp')!.cause = 'OMP_UPDATE_FAILED';
+    const operation = await f.pipeline.startAttempt(c.body, c.context);
+    expect(f.storage.getAttemptCapture(operation.resource.id).tools.find(t => t.tool === 'omp')).toMatchObject({ state: 'observed', version: '18.11.1', cause: 'OMP_UPDATE_FAILED' });
+    await f.pipeline.drain();
+  });
   it('refuses a partial historical schema without changing the database bytes', () => {
     const directory = mkdtempSync(join(tmpdir(), 'factory-attempt-partial-schema-'));
     const filename = join(directory, 'factory.sqlite');
