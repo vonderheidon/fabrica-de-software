@@ -130,7 +130,7 @@ describe('production startup ordering', () => {
     expect(result.json()).toMatchObject({ maestri_connection: { state: 'unavailable', diagnostic: 'CONTEXT_STALE' } });
   });
   it('rejects configuration before creating storage or checking native context', async () => {
-    environment(); vi.stubEnv('FACTORY_BIND_HOST', '0.0.0.0');
+    environment(); vi.stubEnv('FACTORY_BIND_HOST', '::1');
     const executionFactory = factory(vi.fn());
     await expect(startController({}, { executionFactory })).rejects.toMatchObject({ code: 'CONFIGURATION_INVALID' });
     expect(executionFactory).not.toHaveBeenCalled();

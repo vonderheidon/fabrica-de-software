@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Comando `fabrica`: confere a âncora do Bridge do Maestri e inicia o controlador no contêiner.
+# Mensagens citam só nomes de variáveis, nunca valores; o token não passa por argv, log nem banco.
+set +x
+set -u
+
+root="${FABRICA_HOME:-/app}"
+entry="$root/dist/apps/controller/src/main.js"
+
+fail() {
+  printf 'fabrica: %s\n' "$1" >&2
+  shift
+  for line in "$@"; do printf '  %s\n' "$line" >&2; done
+  exit 1
+}
+
+how_to=(
+  'Abra no Maestri o terminal conectado ao contêiner "fabrica" (o Terminal-âncora) e digite fabrica ali.'
+  'Um shell comum, como "docker exec", não tem a conexão do Bridge e não serve.'
+)
+
+uuid='^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
+
+missing=()
+for name in MAESTRI_HOST MAESTRI_TOKEN MAESTRI_TERMINAL_ID MAESTRI_WORKSPACE_ID; do
+  [[ -n "${!name:-}" ]] || missing+=("$name")
+done
+if ((${#missing[@]})); then
+  fail "esta não é a âncora do Bridge do Maestri (faltam: ${missing[*]})." "${how_to[@]}"
+fi
+
+# Pipe nomeado e executáveis .exe são do Maestri no Windows; no contêiner só vale o Bridge.
+if [[ -n "${MAESTRI_PIPE:-}" ]]; then
+  fail 'MAESTRI_PIPE está definida: ela pertence a um terminal do Maestri no Windows, não ao Bridge.' "${how_to[@]}"
+fi
+bad=()
+while IFS='=' read -r name value; do
+  [[ "$name" == MAESTRI_* && "$name" != MAESTRI_TOKEN ]] || continue
+  if [[ "$value" =~ ^[A-Za-z]:[\\/] || "$value" == *'\'* || "${value,,}" == *.exe ]]; then bad+=("$name"); fi
+done < <(env)
+if ((${#bad[@]})); then
+  fail "valores que não são caminhos POSIX do contêiner (sem pipe, barra invertida nem .exe): ${bad[*]}." "${how_to[@]}"
+fi
+
+[[ "$MAESTRI_HOST" =~ ^(https?://)?[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$ ]] \
+  || fail 'MAESTRI_HOST não é um endereço de Bridge válido (host, host:porta ou URL http).' "${how_to[@]}"
+[[ "$MAESTRI_TOKEN" =~ ^[^[:space:][:cntrl:]]+$ ]] \
+  || fail 'MAESTRI_TOKEN é inválido (vazio, com espaços ou caracteres de controle).' "${how_to[@]}"
+for name in MAESTRI_TERMINAL_ID MAESTRI_WORKSPACE_ID; do
+  [[ "${!name}" =~ $uuid ]] || fail "$name não é um UUID." "${how_to[@]}"
+done
+[[ "$PWD" == /* ]] || fail 'o diretório atual não é um caminho POSIX.' "${how_to[@]}"
+
+[[ -f "$entry" ]] || fail "o controlador compilado não foi encontrado em $root/dist." 'A imagem está incompleta; reconstrua com "docker compose build".'
+
+exec node "$entry"

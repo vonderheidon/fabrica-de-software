@@ -21,6 +21,14 @@ Acesse http://127.0.0.1:4310. O launcher procura Git, Maestri, OMP, PowerShell e
 
 O endpoint http://127.0.0.1:4310/api/v1/health verifica a disponibilidade HTTP e SQLite. Ele não comprova integração com Maestri, OMP ou providers.
 
+## Executar no contêiner Linux x64
+
+```bash
+docker compose up -d
+```
+
+O `compose.yaml` publica o painel só em `127.0.0.1:${FACTORY_PORT:-4310}` (para outra porta: `FACTORY_PORT=4320 docker compose up -d`). No Terminal-âncora (terminal do Maestri conectado ao contêiner `fabrica`) digite `fabrica` e abra http://127.0.0.1:4310. O contêiner reinicia junto com o Docker; o banco e o estado ficam no volume `/data` e sobrevivem à recriação, e os projetos ficam em `./projetos`. Veja [Fábrica em contêiner](docs/operation/README.md#fábrica-em-contêiner).
+
 Consulte o [manual de operação](docs/operation/README.md) para configuração, modos de entrega, revisão web, recuperação e encerramento.
 
 ## Validar alterações

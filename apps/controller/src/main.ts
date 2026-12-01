@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ConfigurationError, loadConfiguration } from './config.js';
+import { ConfigurationError, loadConfiguration, PortInUseError } from './config.js';
 import { createApp } from './http/app.js';
 import { acquireControllerLock, openStorage, StorageError, OperationError } from './modules/storage/index.js';
 import { httpLimits } from './http/security/index.js';
@@ -166,6 +166,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     await app.listen({ host: configuration.host, port: configuration.port });
   } catch (error) {
     await app.close();
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'EADDRINUSE') throw new PortInUseError(configuration.port);
     throw error;
   }
   if (closing) { await app.close(); return app; }
@@ -175,8 +176,12 @@ export async function startController(hostContext: ControllerHostContext = {}, d
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   void startController().catch((error: unknown) => {
-    const code = error instanceof StorageError || error instanceof ConfigurationError || error instanceof ExecutionError || error instanceof OperationError ? error.code : 'STARTUP_FAILED';
-    console.error(JSON.stringify({ level: 'error', code, message: 'Controller startup failed.' }));
+    if (error instanceof PortInUseError) {
+      console.error(`Erro: a porta ${error.port} já está em uso. Defina outra porta em FACTORY_PORT ou encerre o processo que a ocupa.`);
+    } else {
+      const code = error instanceof StorageError || error instanceof ConfigurationError || error instanceof ExecutionError || error instanceof OperationError ? error.code : 'STARTUP_FAILED';
+      console.error(JSON.stringify({ level: 'error', code, message: 'Controller startup failed.' }));
+    }
     process.exitCode = 1;
   });
 }

@@ -1,0 +1,29 @@
+# Fábrica em contêiner Linux x64. Uso:
+#   docker compose up -d
+# Depois, no Terminal-âncora (terminal do Maestri conectado ao contêiner "fabrica"), digite `fabrica`
+# e abra http://127.0.0.1:4310. Para outra porta: FACTORY_PORT=4320 docker compose up -d
+name: fabrica
+services:
+  fabrica:
+    container_name: fabrica
+    build:
+      context: .
+      target: runtime
+    image: fabrica:local
+    platform: linux/amd64
+    init: true
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Dentro do contêiner o controlador escuta em todas as interfaces; quem restringe o acesso
+      # ao loopback do computador é a publicação da porta abaixo (127.0.0.1 no lado do host).
+      FACTORY_BIND_HOST: "0.0.0.0"
+      FACTORY_PORT: "${FACTORY_PORT:-4310}"
+    ports:
+      - "127.0.0.1:${FACTORY_PORT:-4310}:${FACTORY_PORT:-4310}"
+    volumes:
+      - ./projetos:/projetos
+      - fabrica-data:/data
+volumes:
+  fabrica-data:

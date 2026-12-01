@@ -1,10 +1,10 @@
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
 const Environment = Type.Object({
   NODE_ENV: Type.Union([Type.Literal('production'), Type.Literal('development'), Type.Literal('test')]),
-  FACTORY_BIND_HOST: Type.Union([Type.Literal('127.0.0.1'), Type.Literal('::1')]),
+  FACTORY_BIND_HOST: Type.Union([Type.Literal('127.0.0.1'), Type.Literal('0.0.0.0')]),
   FACTORY_PORT: Type.String({ pattern: '^[1-9][0-9]{0,4}$' }),
   FACTORY_LOG_LEVEL: Type.Union(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'].map((level) => Type.Literal(level))),
 }, { additionalProperties: false });
@@ -15,12 +15,26 @@ export class ConfigurationError extends Error {
   constructor() { super('Invalid controller configuration'); }
 }
 
+/** The configured port is already bound by another process. Carries only the port, never the raw listen error. */
+export class PortInUseError extends Error {
+  readonly code = 'PORT_IN_USE';
+  constructor(readonly port: number) { super(`Port ${port} is already in use`); }
+}
+
 export interface ControllerConfiguration {
-  readonly host: '127.0.0.1' | '::1';
+  /** Listen address. `0.0.0.0` is for the container, whose published port is bound to the host loopback. */
+  readonly host: '127.0.0.1' | '0.0.0.0';
   readonly port: number;
   readonly browserOrigin: string;
   readonly dataDirectory: string;
   readonly logLevel: string;
+}
+
+/** Absolute, normalized POSIX path without trailing slash (so never the filesystem root). */
+function stateDirectory(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (!posix.isAbsolute(value) || value.endsWith('/') || posix.normalize(value) !== value || /[\x00-\x1f\\]/.test(value)) throw new ConfigurationError();
+  return value;
 }
 
 export function loadConfiguration(
@@ -36,8 +50,8 @@ export function loadConfiguration(
   if (!Value.Check(Environment, raw)) throw new ConfigurationError();
   const port = Number(raw.FACTORY_PORT);
   if (port > 65_535) throw new ConfigurationError();
-  const host = raw.FACTORY_BIND_HOST === '::1' ? '[::1]' : raw.FACTORY_BIND_HOST;
-  const origin = `http://${host}:${port}`;
+  // The browser always reaches the panel through the host loopback, whatever address the process listens on.
+  const origin = `http://127.0.0.1:${port}`;
   if (environment.FACTORY_BROWSER_ORIGIN !== undefined && environment.FACTORY_BROWSER_ORIGIN !== origin) {
     throw new ConfigurationError();
   }
@@ -45,7 +59,7 @@ export function loadConfiguration(
     host: raw.FACTORY_BIND_HOST,
     port,
     browserOrigin: origin,
-    dataDirectory: resolve(installationRoot, 'var/factory'),
+    dataDirectory: stateDirectory(environment.FACTORY_STATE_DIR) ?? resolve(installationRoot, 'var/factory'),
     logLevel: raw.FACTORY_LOG_LEVEL,
   });
 }

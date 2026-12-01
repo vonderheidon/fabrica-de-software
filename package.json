@@ -33,6 +33,7 @@
     "acceptance:check": "node scripts/first-slice-evidence.mjs",
     "package:local": "npm run build && node scripts/package-distribution.mjs",
     "test:distribution": "node scripts/smoke-distribution.mjs",
+    "test:container": "node scripts/smoke-container.mjs",
     "start": "node scripts/start-host.mjs"
   },
   "dependencies": {
