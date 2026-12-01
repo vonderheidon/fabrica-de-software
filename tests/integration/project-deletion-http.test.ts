@@ -18,10 +18,10 @@ async function fixture() {
   const f = await attemptFixture(undefined, undefined, undefined, undefined, false, 'github');
   cleanup.push(() => f.close());
   // Metadata-only, controlled filesystem. These tests never delete a real path.
-  const inspector = createDeletionInspector({ pathStyle: 'windows', caseSensitive: false,
+  const inspector = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
     policyVersion: 'http-controlled-reference/v1', safeReferenceRemoval: true,
     observe: async path => ({ path, resolvedPath: path, kind: 'directory', identity: path.toLowerCase(),
-      ancestors: [{ path: 'C:\\', resolvedPath: 'C:\\', identity: 'volume' }] }) });
+      ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume' }] }) });
   const workspaces = { ...inspector, removeProjectDeletion: vi.fn(inspector.reconcileProjectDeletion) };
   const coordinator = createDeletionCoordinator({ storage: f.storage, workspaces, logFailure: vi.fn() });
   // Keep acceptance pending for deterministic assertions; resume uses the real coordinator.

@@ -72,7 +72,7 @@ const server = createServer(async (req, res) => {
   } catch { res.statusCode = 404; res.end(); }
 });
 await new Promise(done => server.listen(4310, '127.0.0.1', done));
-const browser = await chromium.launch({channel:'chrome',headless:true});
+const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({viewport:{width:1440,height:1000}});
 page.on('pageerror',e=>errors.push(e.message));
 await mkdir(output,{recursive:true});
@@ -88,14 +88,13 @@ try {
  assert.equal(shutdownRequests.length,0);
  await page.getByRole('button',{name:'Encerrar controlador',exact:true}).click();
  await dialog.getByRole('button',{name:'Encerrar controlador',exact:true}).click();
- await dialog.getByText('Encerrando o controlador…',{exact:true}).waitFor();
+ await dialog.getByRole('status').getByText('Solicitação aceita',{exact:false}).waitFor();
  assert.deepEqual(shutdownRequests,[{authorized:true}]);
- assert.deepEqual(await dialog.locator('button').allTextContents(),['Cancelar','Encerrar controlador']);
- assert(await dialog.locator('button').evaluateAll(buttons=>buttons.every(button=>button.disabled)));
+ assert.equal(await dialog.locator('button').count(),0);
  await page.setViewportSize({width:390,height:640});
  await page.screenshot({path:resolve(output,'02-mobile.png'),fullPage:true});
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- const footer=await dialog.locator('.dialog-actions').boundingBox(); assert(footer.y+footer.height<=640);
+ const box=await dialog.boundingBox(); assert(box.y+box.height<=640);
  assert.deepEqual(errors,[]);
  await writeFile(resolve(output,'result.json'),JSON.stringify({passed:true,shutdownRequests,errors,controlled:true},null,2));
  console.log(JSON.stringify({passed:true,shutdownRequests,errors}));

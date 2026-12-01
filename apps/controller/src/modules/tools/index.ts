@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
-import { delimiter, join, win32 } from 'node:path';
+import { win32 } from 'node:path';
 import type { ToolOptions, ToolPreferences } from '#contracts';
 import { gitSafety } from '../workspaces/index.js';
 
@@ -84,8 +84,8 @@ export function createToolDetector(dependencies: ToolDetectorDependencies = {}):
     if (platform !== 'win32') return { state: 'unavailable', candidates: [], selected_path: null,
       diagnostic: 'WINDOWS_TOOL_UNAVAILABLE', recovery: 'Use a instalação Windows com as ferramentas nativas configuradas.' };
     const env = environment();
-    const directories = (env.PATH ?? '').split(delimiter).filter(Boolean);
-    const search = directories.slice(0, 128).flatMap(directory => exeNames[tool].map(name => join(directory.replace(/^"|"$/gu, ''), name)));
+    const directories = (env.PATH ?? '').split(win32.delimiter).filter(Boolean);
+    const search = directories.slice(0, 128).flatMap(directory => exeNames[tool].map(name => win32.join(directory.replace(/^"|"$/gu, ''), name)));
     const paths = [forcedPath, preferredPath, ...search, ...(tool === 'gh' && env.GH_PATH ? [env.GH_PATH] : [])]
       .filter((path): path is string => typeof path === 'string' && path.length > 0);
     const uniquePaths = [...new Map(paths.filter(absoluteWindowsPath).map(path => [path.toLowerCase(), path])).values()];

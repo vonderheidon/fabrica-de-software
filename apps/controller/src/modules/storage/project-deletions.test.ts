@@ -29,7 +29,7 @@ function open(path: string) {
   return storage;
 }
 function register(storage: Pick<Storage, 'registerProject'>) {
-  const source = { kind: 'local' as const, location: 'C:\\fixture\\projeto' };
+  const source = { kind: 'local' as const, location: '/fixture/projeto' };
   return storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined,
     body: { name: 'Preservar ação', source, base_branch: 'main' }, source, originNotes: [] });
 }
@@ -40,7 +40,7 @@ function authorizeFixture(storage: Storage, db: Database.Database) {
   db.prepare(`INSERT INTO project_deletions(operation_id,project_id,expected_revision,authorization_digest,state,created_at_ms,updated_at_ms)
     VALUES (?,?,1,?,'accepted',0,0)`).run(operationId, projectId, 'a'.repeat(64));
   db.prepare(`INSERT INTO project_deletion_targets(operation_id,target_key,target_kind,authorized_path,normalized_path,resolved_path,object_kind,identity_json,owner_kind,owner_id,state)
-    VALUES (?,'original','original_directory','C:\\fixture','c:/fixture','C:\\fixture','directory','{}','project',?,'pending')`).run(operationId, projectId);
+    VALUES (?,'original','original_directory','/fixture','c:/fixture','/fixture','directory','{}','project',?,'pending')`).run(operationId, projectId);
   return { operationId, projectId };
 }
 afterEach(() => {
@@ -143,7 +143,7 @@ describe('project deletion persistence foundation', () => {
     for (const assignment of ["state='unknown'", 'verified_at_ms=-1']) expect(() => db.exec(`UPDATE project_deletion_targets SET ${assignment}`)).toThrow();
     expect(() => db.exec("INSERT INTO project_deletions SELECT * FROM project_deletions")).toThrow();
     const insert = db.prepare(`INSERT INTO project_deletion_targets(operation_id,target_key,target_kind,authorized_path,normalized_path,resolved_path,object_kind,identity_json,owner_kind,owner_id,state)
-      VALUES (?,'second','exclusive_workspace','C:\\second',?,NULL,?,?,'attempt',?,'pending')`);
+      VALUES (?,'second','exclusive_workspace','/second',?,NULL,?,?,'attempt',?,'pending')`);
     expect(() => insert.run(operationId, 'second', 'directory', '{}', randomUUID())).toThrow();
     expect(() => insert.run(operationId, 'second', 'absent', 'invalid', randomUUID())).toThrow();
     expect(() => insert.run(randomUUID(), 'second', 'absent', '{}', randomUUID())).toThrow();

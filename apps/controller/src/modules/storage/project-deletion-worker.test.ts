@@ -22,18 +22,18 @@ async function fixture(kind: 'local' | 'github' = 'local', accountScoped = false
     db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)').run('account-a', 'user-a', 1, 1, 1);
     db.prepare("UPDATE factory_settings SET account_id='account-a'").run();
   }
-  const directory = 'C:\\Factory\\var\\factory';
-  const source = { kind, location: kind === 'local' ? 'C:\\Projects\\Exclusive' : 'https://github.com/test/exclusive' };
+  const directory = '/factory/var/factory';
+  const source = { kind, location: kind === 'local' ? '/projects/Exclusive' : 'https://github.com/test/exclusive' };
   const projectId = registerProject(db, { operationId: randomUUID(), expectedRevision: undefined,
     body: { name: 'Exclusive', source, base_branch: 'main' }, source, originNotes: [] }).resource.id;
   let present = true; let substituted = false; let fail = false;
   let release: (() => void) | undefined;
   let wait: Promise<void> | undefined;
   const remove = vi.fn(async () => { if (wait) await wait; if (fail) throw Object.assign(new Error(), { code: 'EBUSY' }); present = false; });
-  const workspaces = createDeletionInspector({ pathStyle: 'windows', caseSensitive: false, policyVersion: 'controlled/v1', safeReferenceRemoval: true,
+  const workspaces = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true, policyVersion: 'controlled/v1', safeReferenceRemoval: true,
     observe: async path => ({ path, resolvedPath: path === source.location && !present ? null : path,
       kind: path === source.location && !present ? 'absent' : 'directory', identity: path === source.location && !present ? null : substituted && path === source.location ? 'replacement' : path,
-      ancestors: [{ path: 'C:\\', identity: 'root', resolvedPath: 'C:\\' }] }), removeReference: remove });
+      ancestors: [{ path: '/', identity: 'root', resolvedPath: '/' }] }), removeReference: remove });
   const inspection = await workspaces.inspectProjectDeletion(readProjectDeletionPaths(db, projectId, directory));
   expect(inspection.preview.blockers).toEqual([]);
   const project = readProject(db, projectId).project;

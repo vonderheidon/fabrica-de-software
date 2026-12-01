@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { win32 } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import { ExecutionCatalog } from '#contracts';
 import type { CatalogModel, ExecutionCatalog as ExecutionCatalogDto } from '#contracts';
@@ -35,7 +35,7 @@ export function inheritedAnchor(host: ExecutionHost | undefined): Anchor {
   if (!host || !env?.MAESTRI_PIPE || !env.MAESTRI_TERMINAL_ID || !env.MAESTRI_WORKSPACE_ID) throw new ExecutionError('CONTEXT_MISSING');
   if (!uuid.test(env.MAESTRI_TERMINAL_ID) || !uuid.test(env.MAESTRI_WORKSPACE_ID) ||
     !env.MAESTRI_PIPE.startsWith('\\\\.\\pipe\\') ||
-    ![host.maestriExecutable, host.ompExecutable, host.powershellExecutable].every(p => isAbsolute(p) && /\.exe$/i.test(p))) throw new ExecutionError('CLI_UNSUPPORTED');
+    ![host.maestriExecutable, host.ompExecutable, host.powershellExecutable].every(p => win32.isAbsolute(p) && /\.exe$/i.test(p))) throw new ExecutionError('CLI_UNSUPPORTED');
   return { terminalId: env.MAESTRI_TERMINAL_ID.toLowerCase(), workspaceId: env.MAESTRI_WORKSPACE_ID.toLowerCase() };
 }
 const selectorToken = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$/;

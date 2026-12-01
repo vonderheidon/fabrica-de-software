@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { Writable } from 'node:stream';
 import { createApp } from '../../http/app.js';
 import { loadConfiguration } from '../../config.js';
@@ -26,16 +28,16 @@ import { openStorage } from './index.js';
 
 const close: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const action of close.splice(0).reverse()) await action(); });
-const inspector = () => createDeletionInspector({ pathStyle: 'windows', caseSensitive: false,
+const inspector = () => createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
   policyVersion: 'controlled-reference-capability/v1', safeReferenceRemoval: true,
   observe: async path => ({ path, resolvedPath: path, kind: 'directory', identity: path.toLowerCase(),
-    ancestors: [{ path: 'C:\\', resolvedPath: 'C:\\', identity: 'volume-root' }] }) });
+    ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume-root' }] }) });
 
 function fixture() {
   const db = new Database(':memory:'); close.push(() => { db.close(); });
   db.pragma('foreign_keys=ON'); applyMigrations(db, loadMigrations(), () => seedSettings(db));
-  const dataDirectory = 'C:\\Factory\\var\\factory';
-  const register = (location = 'C:\\Projects\\Árvore', kind: 'local' | 'github' = 'local') => {
+  const dataDirectory = '/factory/var/factory';
+  const register = (location = '/projects/Árvore', kind: 'local' | 'github' = 'local') => {
     const source = { kind, location };
     return registerProject(db, { operationId: randomUUID(), expectedRevision: undefined,
       body: { name: 'Project', source, base_branch: 'main' }, source, originNotes: [] }).resource.id;
@@ -65,12 +67,12 @@ describe('durable project deletion acceptance and shared authorization barrier',
       expectedRevision: `"${attemptId}:${f.storage.getAttempt(attemptId).revision}"` });
     f.storage.finishPublicationRequest(publicationId, 'unknown', 'EFFECT_UNRESOLVED');
     const removed = new Set<string>();
-    const workspaces = createDeletionInspector({ pathStyle: 'windows', caseSensitive: false,
+    const workspaces = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
       policyVersion: 'controlled-reference-capability/v1', safeReferenceRemoval: true,
       removeReference: async observation => { removed.add(observation.path); },
       observe: async path => ({ path, resolvedPath: removed.has(path) ? null : path,
         kind: removed.has(path) ? 'absent' : 'directory', identity: removed.has(path) ? null : path.toLowerCase(),
-        ancestors: [{ path: 'C:\\', resolvedPath: 'C:\\', identity: 'volume-root' }] }) });
+        ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume-root' }] }) });
     const inspection = await workspaces.inspectProjectDeletion(f.storage.getProjectDeletionPaths(f.projectId));
     const operationId = randomUUID();
     f.storage.acceptProjectDeletion({ inspection, command: { operationId, projectId: f.projectId,
@@ -96,11 +98,11 @@ describe('durable project deletion acceptance and shared authorization barrier',
       expect(f.execution.cancelAttempt).toHaveBeenCalled();
       removed.add(observation.path);
     });
-    const workspaces = createDeletionInspector({ pathStyle: 'windows', caseSensitive: false,
+    const workspaces = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
       policyVersion: 'controlled-reference-capability/v1', safeReferenceRemoval: true, removeReference,
       observe: async path => ({ path, resolvedPath: removed.has(path) ? null : path,
         kind: removed.has(path) ? 'absent' : 'directory', identity: removed.has(path) ? null : path.toLowerCase(),
-        ancestors: [{ path: 'C:\\', resolvedPath: 'C:\\', identity: 'volume-root' }] }) });
+        ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume-root' }] }) });
     const inspection = await workspaces.inspectProjectDeletion(f.storage.getProjectDeletionPaths(f.projectId));
     expect(inspection.preview.can_confirm).toBe(true);
     const operationId = randomUUID();
@@ -157,27 +159,27 @@ describe('durable project deletion acceptance and shared authorization barrier',
     expect(() => f.accept({ ...input, command: { ...input.command, expectedRevision: undefined } })).toThrow(expect.objectContaining({ statusCode: 428 }));
     expect(() => f.accept({ ...input, command: { ...input.command, expectedRevision: 'old' } })).toThrow(expect.objectContaining({ statusCode: 412 }));
     expect(() => f.accept({ ...input, command: { ...input.command, body: { confirmed: true, authorization_digest: 'b'.repeat(64) } } })).toThrow(expect.objectContaining({ code: 'PROJECT_DELETION_PREVIEW_CHANGED' }));
-    f.register('C:\\Projects\\Árvore\\child');
+    f.register('/projects/Árvore/child');
     expect(() => f.accept(input)).toThrow(expect.objectContaining({ code: 'PROJECT_DELETION_PREVIEW_CHANGED' }));
     expect(f.db.prepare('SELECT * FROM project_deletions').all()).toEqual([]);
   });
 
   it('serializes later registration, recadastro, source changes, shared roots and scaffold paths against all pending targets', async () => {
-    const f = fixture(); const otherId = f.register('C:\\Independent'); const input = await f.request(); f.accept(input);
-    for (const path of ['C:\\Projects\\Árvore','c:/projects/árvore/child','C:\\Projects']) {
+    const f = fixture(); const otherId = f.register('/independent'); const input = await f.request(); f.accept(input);
+    for (const path of ['/projects/Árvore','/projects/Árvore/child','/projects']) {
       expect(() => f.register(path)).toThrow(expect.objectContaining({ code: 'PROJECT_DELETION_PENDING' }));
       expect(() => assertDeletionPathsAvailable(f.db, [path])).toThrow(expect.objectContaining({ code: 'PROJECT_DELETION_PENDING' }));
     }
     const view = readConfiguration(f.db, otherId);
     const { id: _id, project_id: _project, revision: _revision, created_at_ms: _time, ...configuration } = view.configuration;
-    const source = { kind: 'local' as const, location: 'C:\\Projects\\Árvore\\child' };
+    const source = { kind: 'local' as const, location: '/projects/Árvore/child' };
     expect(() => saveConfiguration(f.db, { projectId: otherId, operationId: randomUUID(), expectedRevision: configurationETag(view),
       body: { project_changes: { source } }, configuration: { ...configuration, source }, globalChanges: {} })).toThrow(expect.objectContaining({ code: 'PROJECT_DELETION_PENDING' }));
     const settings = readConfiguration(f.db, otherId);
     const { configuration: _configuration, prerequisites: _prerequisites, ...settingsView } = settings;
     expect(() => saveSettings(f.db, { operationId: randomUUID(), expectedRevision: configurationETag(settingsView),
       body: { changes: { projects_root: source.location } }, changes: { projects_root: source.location } })).toThrow(expect.objectContaining({ code: 'PROJECT_DELETION_PENDING' }));
-    expect(f.register('C:\\Independent-copy')).toBeTruthy();
+    expect(f.register('/independent-copy')).toBeTruthy();
     expect(f.register('https://github.com/example/same-repository', 'github')).toBeTruthy();
   });
 
@@ -386,7 +388,10 @@ describe('durable project deletion acceptance and shared authorization barrier',
   );
 
   it.each(['deletion','publication'] as const)('serializes publication and deletion when %s obtains authorization first', async first => {
-    const f = await publicationFixture(false, 'commit', true, { projectFolder: 'C:\\Projects\\Árvore' }); close.push(() => f.close());
+    // The installation root is two levels above the data directory, as in production; under a bare tmpdir() it would be the volume root.
+    const installation = mkdtempSync(join(tmpdir(), 'factory-install-')); close.push(() => { rmSync(installation, { recursive: true, force: true }); });
+    mkdirSync(join(installation, 'var'));
+    const f = await publicationFixture(false, 'commit', true, { projectFolder: '/projects/Árvore', temporaryRoot: join(installation, 'var') }); close.push(() => f.close());
     await f.implement(); await f.approve();
     // Completed historical attempt, physically stopped under the controlled host.
     f.db.prepare("UPDATE attempts SET phase='finished',result='delivered' WHERE id=?").run(f.attemptId);

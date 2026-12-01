@@ -16,7 +16,7 @@ const server = createServer(async (req, res) => {
   } catch { res.statusCode = 404; res.end(); }
 });
 await new Promise(done => server.listen(4310, '127.0.0.1', done));
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = []; page.on('pageerror', error => errors.push(error.message));

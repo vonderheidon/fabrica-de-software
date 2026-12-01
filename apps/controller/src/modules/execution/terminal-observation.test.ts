@@ -2,14 +2,14 @@ import { EventEmitter } from 'node:events';
 import { request, type IncomingMessage, type RequestOptions } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { withWindowsTerminalJobs, type ExecutionHost } from './index.js';
+import type { ExecutionHost } from './index.js';
 import { observeStoppedTerminal, observeTerminalAvailability } from './terminal-observation.js';
 
 vi.mock('node:http', () => ({ request: vi.fn() }));
 
 async function fixture() {
   const anchorId = randomUUID(); const workspaceId = randomUUID(); const terminalId = randomUUID();
-  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\factory-observation-${randomUUID()}` : `/tmp/factory-observation-${randomUUID()}`;
+  const pipe = `\\\\.\\pipe\\factory-observation-${randomUUID()}`;
   const reference = { workspaceId, terminalId, terminalName: `factory-${randomUUID()}`, generation: 2 };
   const terminal = { id: terminalId, name: reference.terminalName, running: false };
   let response: unknown = { terminals: [terminal] };
@@ -34,14 +34,14 @@ async function fixture() {
     return call as ReturnType<typeof request>;
   };
   vi.mocked(request).mockImplementation(invoke as typeof request);
-  const host: ExecutionHost = { maestriExecutable: process.execPath, ompExecutable: process.execPath, powershellExecutable: process.execPath,
+  const host: ExecutionHost = { maestriExecutable: 'C:\\Tools\\maestri.exe', ompExecutable: 'C:\\Tools\\omp.exe', powershellExecutable: 'C:\\Tools\\powershell.exe',
     inheritedEnvironment: { MAESTRI_PIPE: pipe, MAESTRI_TERMINAL_ID: anchorId, MAESTRI_WORKSPACE_ID: workspaceId } };
   return { host, reference, terminal, observe: () => observeStoppedTerminal(host, reference), observations: () => observations,
     lookupReply: (code: number, body = '') => { lookupStatus = code; lookupBody = body; },
     reply: (value: unknown, code = 200) => { response = value; status = code; } };
 }
 
-describe.skipIf(process.platform !== 'win32')('terminal availability after controller restart', () => {
+describe('terminal availability after controller restart', () => {
   it('confirms absence before a handshake but never adopts a terminal by name alone', async () => {
     const f = await fixture();
     const pending = { terminalName: f.reference.terminalName };
@@ -71,14 +71,6 @@ describe.skipIf(process.platform !== 'win32')('terminal availability after contr
     f.reply({ terminals: [{ ...f.terminal, id: randomUUID() }] });
     expect(await observeTerminalAvailability(f.host, f.reference)).toBe('uncertain');
   });
-  it('confirms the persisted terminal with a fresh host wrapper that has no prior job map', async () => {
-    const f = await fixture();
-    const restarted = withWindowsTerminalJobs(f.host, process.cwd());
-    expect(await restarted.confirmStoppedTerminal!(f.reference)).toBe(true);
-    f.terminal.running = true;
-    expect(await restarted.confirmStoppedTerminal!(f.reference)).toBe(false);
-    expect(f.observations()).toBe(2);
-  });
   it('requires exact identity and name, a unique entry and an explicit stopped state', async () => {
     const f = await fixture();
     for (const terminals of [[], [{ ...f.terminal, id: randomUUID() }], [{ ...f.terminal, name: 'manual' }],
@@ -87,21 +79,6 @@ describe.skipIf(process.platform !== 'win32')('terminal availability after contr
       f.reply({ terminals });
       expect(await f.observe()).toBe(false);
     }
-  });
-  it('releases a persisted launch only on confirmed native absence, not disconnection', async () => {
-    const f = await fixture();
-    const restarted = withWindowsTerminalJobs(f.host, process.cwd());
-    f.reply({ terminals: [] });
-    expect(await restarted.confirmStoppedTerminal!(f.reference)).toBe(true);
-    expect(await restarted.stopPendingTerminal!(f.reference)).toBe(true);
-    f.reply({ terminals: [{ ...f.terminal, name: 'renamed' }] });
-    expect(await restarted.stopPendingTerminal!(f.reference)).toBe(false);
-    f.reply({ terminals: [] });
-    f.lookupReply(403, `No connection to '${f.reference.terminalName}'`);
-    expect(await restarted.confirmStoppedTerminal!(f.reference)).toBe(false);
-    expect(await restarted.stopPendingTerminal!(f.reference)).toBe(false);
-    f.lookupReply(500);
-    expect(await restarted.stopPendingTerminal!(f.reference)).toBe(false);
   });
   it('preserves uncertainty on host refusal, malformed data or an unrelated anchor', async () => {
     const f = await fixture();

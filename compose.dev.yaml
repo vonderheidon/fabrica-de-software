@@ -1,0 +1,26 @@
+# Ambiente do mantenedor: o código é editado no host e executado no contêiner Linux x64.
+#   docker compose -f compose.dev.yaml run --rm dev npm test
+# Depois de alterar package.json/package-lock.json, reinstale no volume:
+#   docker compose -f compose.dev.yaml run --rm dev npm ci
+name: nova-fabrica-dev
+services:
+  dev:
+    build:
+      context: .
+      target: dev
+    platform: linux/amd64
+    working_dir: /app
+    volumes:
+      - .:/app
+      # node_modules fica em volume próprio (binários Linux, sem tocar o checkout do host).
+      - node_modules:/app/node_modules
+    environment:
+      CI: "true"
+    ports:
+      - "127.0.0.1:4310:4310"
+    init: true
+    command: bash
+    stdin_open: true
+    tty: true
+volumes:
+  node_modules:

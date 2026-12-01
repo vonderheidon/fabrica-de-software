@@ -47,7 +47,7 @@ function fixture(initialEffort: string | null = 'high', ompVersion = '19.2.0-bet
   const loadedRole = loadRoleResources().get('implementer')!;
   const role = { reference: loadedRole.reference, resultSchema: loadedRole.resultSchema, questionSchema: loadedRole.questionSchema };
   seam.launch = JSON.stringify({ protocolVersion: 1, host: '127.0.0.1', port: 12345, token: 'x'.repeat(43),
-    cwd: 'C:\\Clone ç 😀', npmCacheDirectory: 'C:\\Factory\\var\\factory\\runtime\\npm-cache',
+    cwd: '/clone ç 😀', npmCacheDirectory: '/factory/var/factory/runtime/npm-cache',
     ompVersion, role, task: 'Long task '.repeat(15000), guidance: profileGuidance, gitNexusRequired: true });
   const handlers = new Map<string, Parameters<Api['on']>[1]>();
   const tools = new Map<string, Parameters<Api['registerTool']>[0]>();
@@ -60,7 +60,7 @@ function fixture(initialEffort: string | null = 'high', ompVersion = '19.2.0-bet
     on: (event, handler) => { handlers.set(event, handler); }, registerTool: def => { tools.set(def.name, def); },
     getThinkingLevel: () => effort, sendUserMessage: vi.fn(),
   };
-  const context: Context = { mode: 'tui', hasUI: true, cwd: 'C:\\Clone ç 😀', model: { provider: 'provider', id: 'model' },
+  const context: Context = { mode: 'tui', hasUI: true, cwd: '/clone ç 😀', model: { provider: 'provider', id: 'model' },
     sessionManager: { getSessionId: () => '00000000-0000-4000-8000-000000000010' }, ui: { notify: vi.fn() } };
   executionExtension(api);
   const start = async () => { await handlers.get('session_start')!(undefined, context); seam.socket!.emit('connect'); await Promise.resolve(); };
@@ -209,7 +209,7 @@ describe('supported OMP extension on the same TUI', () => {
     expect(seam.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'hello', provider: 'provider', model: 'model', effort: 'high', tui: true }));
     await authorizeTask(); expect(f.api.sendUserMessage).toHaveBeenCalledOnce();
     const task = vi.mocked(f.api.sendUserMessage).mock.calls[0]?.[0];
-    expect(task).toContain('C:\\Clone ç 😀'); expect(task).toContain('Long task '.repeat(15000));
+    expect(task).toContain('/clone ç 😀'); expect(task).toContain('Long task '.repeat(15000));
     await expect(seam.frame!({ type: 'run' })).rejects.toThrow('TRACKING_LOST');
     expect(f.api.sendUserMessage).toHaveBeenCalledOnce();
     await f.handlers.get('session_shutdown')!(undefined, f.context);

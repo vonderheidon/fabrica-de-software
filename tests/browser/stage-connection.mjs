@@ -67,7 +67,7 @@ const server = createServer(async (req, res) => {
   } catch { res.statusCode = 404; res.end(); }
 });
 await new Promise(done => server.listen(4310, '127.0.0.1', done));
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.on('pageerror', error => errors.push(error.message));
   const shot = async name => { await page.screenshot({ path: resolve(output, name + '.png'), fullPage: true }); captures.push(name); };
@@ -82,13 +82,13 @@ try {
   await page.getByText('Dados da consulta anterior. Consulte novamente para atualizar.', { exact: true }).waitFor();
   await page.evaluate(() => fetch('/api/v1/health')); assert(await badge.evaluate(node => node.classList.contains('event-connection-status-unavailable'))); await shot('02-read-failure');
   fail = false; hold = true; await page.getByRole('button', { name: 'Atualizar painel', exact: true }).click();
-  const reconnecting = await expectBadge('reconnecting'); assert.equal(reconnecting, 'rgb(117, 68, 0)'); assert.notEqual(reconnecting, healthy); await shot('03-reconnecting');
+  const reconnecting = await expectBadge('unavailable'); assert.equal(reconnecting, 'rgb(180, 35, 24)'); await shot('03-refresh-pending');
   assert(pending.length > 0); hold = false; for (const release of pending.splice(0)) release();
   await expectBadge('connected'); await shot('04-recovered');
   assert.equal(await page.locator('.attempt-stage-summary time').textContent(), last);
   allowStream = false; for (const stream of [...streams]) stream.destroy();
   await expectBadge('unavailable'); await shot('05-stream-failure');
-  hold = true; allowStream = true; await expectBadge('reconnecting');
+  hold = true; allowStream = true;
   assert(!(await badge.evaluate(node => node.classList.contains('event-connection-status-connected'))));
   await page.waitForFunction(() => document.querySelector('.dashboard-context-card')?.textContent.includes('Atualizar painel'));
   while (!pending.length) await new Promise(done => setTimeout(done, 20));

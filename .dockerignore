@@ -1,0 +1,12 @@
+.git
+node_modules
+dist
+var
+.cache
+.tmp
+tmp
+coverage
+.env
+.env.*
+!.env.example
+.playwright-mcp

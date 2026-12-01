@@ -22,9 +22,9 @@ it.each(['commit','pr'] as const)('publishes inherited approved content in %s mo
   f.workspaces.inspectDeliveryTarget.mockImplementation(async (root,task) => {
     expect(task.baseSha).toBe('a'.repeat(40));
     return { repository_id:f.issue.repository.id,local_path:root,
-      local_identity:{format_version:1,root_identity:'controlled-target',git_directory_identity:'controlled-git',remote_name:'origin',remote_hash:'f'.repeat(64),base_branch:task.baseBranch,base_sha:task.baseSha,
+      local_identity:{...(task.deliveryBranch ? {branch_kind:task.deliveryBranch.kind} : {}),format_version:1,root_identity:'controlled-target',git_directory_identity:'controlled-git',remote_name:'origin',remote_hash:'f'.repeat(64),base_branch:task.baseBranch,base_sha:task.baseSha,
         observed_head:task.baseSha,observed_branch_ref:'refs/heads/main',working_state_hash:'d'.repeat(64),index_hash:'e'.repeat(64)},
-      branch_ref:'refs/heads/feat/17-inherited',task_type:'feat',task_description:'Inherited issue' };
+      branch_ref:task.deliveryBranch ? `refs/heads/${task.deliveryBranch.name}` : 'refs/heads/feat/17-inherited',task_type:'feat',task_description:'Inherited issue' };
   });
   await f.approve();
   expect(f.status()).toMatchObject({phase:'finished',result:'delivered',round:1});

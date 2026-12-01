@@ -42,6 +42,8 @@ npm.cmd run test:execution-compiled
 
 Os comandos disponíveis estão em [package.json](package.json). Testes locais não substituem provas reais de Maestri/OMP, interface, publicação ou aceite do usuário.
 
+Para validar no contêiner Linux x64 (ambiente do mantenedor), consulte [docs/desenvolvimento-conteiner.md](docs/desenvolvimento-conteiner.md).
+
 ## Gerar distribuição local
 
 ```powershell

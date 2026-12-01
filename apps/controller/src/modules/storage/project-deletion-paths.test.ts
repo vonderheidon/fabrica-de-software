@@ -16,7 +16,7 @@ describe('saved current origins and versioned deletion path inventory', () => {
     try {
       db.pragma('foreign_keys=ON');
       applyMigrations(db, loadMigrations(), () => seedSettings(db));
-      const original = { kind: 'local' as const, location: 'C:\\Projects\\A' };
+      const original = { kind: 'local' as const, location: '/projects/A' };
       const saved = registerProject(db, { operationId: randomUUID(), expectedRevision: undefined,
         body: { name: 'Current origin', source: original, base_branch: 'main' }, source: original, originNotes: [] });
       const projectId = saved.resource.id;
@@ -28,14 +28,14 @@ describe('saved current origins and versioned deletion path inventory', () => {
           db.prepare('UPDATE projects SET current_revision_id=?,revision=? WHERE id=?').run(id, revision + 1, projectId);
         })();
       };
-      change({ kind: 'local', location: 'C:\\Projects\\B' });
+      change({ kind: 'local', location: '/projects/B' });
       const before = db.prepare('SELECT total_changes() AS n').get();
-      const b = readProjectDeletionPaths(db, projectId, 'C:\\Factory\\var\\factory');
-      expect(b.targets.map(t => t.path)).toEqual(['C:\\Projects\\B']);
-      expect(readProjectDeletionPaths(db, projectId, 'C:\\Factory\\var\\factory').inventoryVersion).toBe(b.inventoryVersion);
+      const b = readProjectDeletionPaths(db, projectId, '/factory/var/factory');
+      expect(b.targets.map(t => t.path)).toEqual(['/projects/B']);
+      expect(readProjectDeletionPaths(db, projectId, '/factory/var/factory').inventoryVersion).toBe(b.inventoryVersion);
       expect(db.prepare('SELECT total_changes() AS n').get()).toEqual(before);
       change({ kind: 'github', location: 'https://github.com/example/repo' });
-      const remote = readProjectDeletionPaths(db, projectId, 'C:\\Factory\\var\\factory');
+      const remote = readProjectDeletionPaths(db, projectId, '/factory/var/factory');
       expect(remote.targets).toEqual([]);
       expect(remote.inventoryVersion).not.toBe(b.inventoryVersion);
       expect(db.prepare('SELECT count(*) AS n FROM project_revisions WHERE project_id=?').get(projectId)).toEqual({ n: 3 });
