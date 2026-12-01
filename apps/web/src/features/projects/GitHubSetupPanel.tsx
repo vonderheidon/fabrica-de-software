@@ -1,19 +1,16 @@
 import { CustomSelect } from '../../app/CustomSelect.js';
 import type { ReactNode } from 'react';
 import type { GitHubSetupOptions, SettingsView } from '#contracts';
-import type { NativeSelectionController } from './useNativeSelection.js';
-import { nativeSelectionMessage } from './useNativeSelection.js';
 import type { GitHubSettingsOperation, GitHubSetupController } from './useGitHubSetup.js';
 import { FieldHelp } from './FieldHelp.js';
 import { OperatorDiagnosticCard } from '../../app/OperatorSupport.js';
 
-export function GitHubSetupPanel({ settings, settingsEtag, setup, selection, disabled = false, conditions, compactHeading = false }: {
+export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = false, conditions, compactHeading = false }: {
   compactHeading?: boolean;
   conditions?: ReactNode;
   settings: SettingsView;
   settingsEtag: string;
   setup: GitHubSetupController;
-  selection: NativeSelectionController;
   disabled?: boolean;
 }) {
   const options = setup.verification.data;
@@ -25,15 +22,7 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, selection, dis
   const linkedLogin = linkedAccount ? `@${linkedAccount.login}` : !settings.settings.account_id ? 'Nenhuma conta vinculada' : checking ? 'Consultando conta…' : 'Vínculo salvo; consulta não confirmada';
   const accountMismatch = Boolean(options?.linked_account && options.observed_account && options.linked_account.id !== options.observed_account.id);
   const settingsMismatch = options !== null && (options.linked_account?.id ?? null) !== settings.settings.account_id;
-  const operationBusy = setup.accountOperation.status === 'saving' || setup.executableOperation.status === 'saving' || disabled;
-  const ghCandidate = selection.candidates.gh_executable;
-  const ghCandidateSaved = setup.executableOperation.status === 'confirmed' && setup.executableOperation.savedPath === ghCandidate;
-  const ghSelectionState = selection.state.status !== 'idle' && selection.state.kind === 'gh_executable' ? selection.state : null;
-  const ghSelectionBusy = ghSelectionState?.status === 'selecting';
-  const ghSelectionWarning = ghSelectionState?.status === 'unavailable' || ghSelectionState?.status === 'expired' || ghSelectionState?.status === 'concurrent';
-  const executableMissing = options !== null && options.executable.state !== 'observed' &&
-    !options.executable.diagnostics.some((item) => item.code === 'GITHUB_CONTEXT_UNAVAILABLE');
-  const canLocateExecutable = executableMissing && !verificationStale && settings.selection_capabilities.gh_executable.available;
+  const operationBusy = setup.accountOperation.status === 'saving' || disabled;
   const bindingPending = setup.accountOperation.status === 'uncertain' || setup.accountOperation.status === 'saving';
   const accountActionLabel = setup.bindingAction === 'bind' || settings.settings.account_id === null ? 'Vincular conta' : 'Trocar conta';
 
@@ -83,29 +72,7 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, selection, dis
       <GitHubDiagnostics options={options} />
     </>}
 
-    <GitHubOperationFeedback operation={setup.accountOperation} kind="binding" onConsult={() => void setup.recoverAccountOperation()} />
-
-    {canLocateExecutable && <section className="github-executable-picker" aria-label="Localizar GitHub CLI">
-      <p className="muted">Não há candidato válido no contexto atual. Localize o executável somente como último recurso.</p>
-      <button type="button" onClick={() => void selection.select('gh_executable')} disabled={disabled || ghSelectionBusy || operationBusy}>
-        {ghSelectionBusy ? 'Aguardando a janela…' : 'Localizar gh.exe'}
-      </button>
-    </section>}
-    {options && !options.executable.diagnostics.some((item) => item.code === 'GITHUB_CONTEXT_UNAVAILABLE') && executableMissing && !settings.selection_capabilities.gh_executable.available && settings.selection_capabilities.gh_executable.reason &&
-      <p className="notice" role="status">{settings.selection_capabilities.gh_executable.reason}</p>}
-
-    {ghSelectionState && !ghCandidateSaved && <p className={ghSelectionWarning ? 'selection-message selection-message-warning' : 'selection-message'} role={ghSelectionWarning ? 'alert' : 'status'}>
-      {nativeSelectionMessage(ghSelectionState)}
-    </p>}
-    {ghCandidate && <div className="github-executable-candidate">
-      <p><strong>{ghCandidateSaved ? 'Caminho salvo' : 'Candidato escolhido'}:</strong> <span className="mono">{ghCandidate}</span></p>
-      {ghCandidateSaved
-        ? <p className="muted">Consulte o status para conferir o executável ativo.</p>
-        : <><p className="muted">A escolha ainda não foi salva. O controlador validará o executável antes de gravar.</p><button type="button" onClick={() => void setup.saveExecutable(ghCandidate)} disabled={disabled || operationBusy || setup.executableOperation.status === 'uncertain'}>
-          {setup.executableOperation.status === 'saving' ? 'Validando e salvando…' : 'Validar e salvar caminho'}
-        </button></>}
-    </div>}
-    <GitHubOperationFeedback operation={setup.executableOperation} kind="executable" onConsult={() => void setup.recoverExecutableOperation()} />
+    <GitHubOperationFeedback operation={setup.accountOperation} onConsult={() => void setup.recoverAccountOperation()} />
   </section>;
 }
 
@@ -120,23 +87,22 @@ export function GitHubDiagnostics({ options }: { options: GitHubSetupOptions }) 
   </div>;
 }
 
-function GitHubOperationFeedback({ operation, kind, onConsult }: { operation: GitHubSettingsOperation; kind: 'binding' | 'executable'; onConsult: () => void }) {
+function GitHubOperationFeedback({ operation, onConsult }: { operation: GitHubSettingsOperation; onConsult: () => void }) {
   if (operation.status === 'idle' || operation.status === 'saving') return null;
   if (operation.status === 'confirmed') return <div className="save-success" role="status">
     <p>{operation.message}</p>
     {operation.warnings.map((warning, index) => <p key={`${warning.code}-${index}`}>{warning.message}</p>)}
   </div>;
   if (operation.status === 'uncertain') return <div className="notice" role="alert">
-    <b>{kind === 'binding' ? 'Vínculo sem confirmação' : 'Gravação do executável sem confirmação'}</b>
+    <b>Vínculo sem confirmação</b>
     <p>{operation.message}</p>
     {operation.targetLogin && <p>Conta selecionada para a operação original: @{operation.targetLogin}</p>}
-    {operation.targetPath && <p>O caminho da operação original foi preservado em memória para consulta.</p>}
 
     <button type="button" onClick={onConsult}>Consultar operação original</button>
     {operation.recoveryError && <p role="alert">{operation.recoveryError}</p>}
   </div>;
   return <div className="notice" role="alert">
-    <b>{kind === 'binding' ? 'Vínculo não salvo' : 'Caminho do executável não salvo'}</b>
+    <b>Vínculo não salvo</b>
     <p>{operation.message}</p>
     {operation.recovery && <p>{operation.recovery}</p>}
 

@@ -6,7 +6,7 @@ import {
   CatalogQuery, ConfigurationView, OperationId, ProjectDetail, ProjectPage, ProjectRevision, SettingsView, StoredExecutionProfile,
   type DeletionSummary, type FactorySettings, type Prerequisite, type ProjectConfiguration, type ProjectSummary, type ProjectStorageView,
 } from '#contracts';
-import { readSettings, readToolPreferences } from './settings.js';
+import { readSettings } from './settings.js';
 import { OperationError } from './operations.js';
 import { StorageError } from './errors.js';
 import { deletionOperation, deletionRecovery } from './project-deletion-barrier.js';
@@ -42,7 +42,6 @@ export function readSettingsView(db: Database.Database): SettingsView {
     reviewer: counts.reviewer + Number(profile.profile_type === 'reviewer'),
   }), { all: 0, implementer: 0, reviewer: 0 });
   const settings = readSettings(db);
-  const toolPreferences = readToolPreferences(db);
   const linkedAccount = settings.account_id === null ? null : db.prepare<[string], { id: string }>(
     'SELECT github_account_id AS id FROM accounts WHERE github_account_id = ?',
   ).get(settings.account_id);
@@ -89,9 +88,8 @@ export function readSettingsView(db: Database.Database): SettingsView {
     profile_counts: profileCounts,
     onboarding: { suppressed: onboardingRow.onboarding_suppressed === 1, completed_at_ms: completedAt,
       first_incomplete_step: firstIncompleteStep, prerequisites: onboardingPrerequisites },
-    selection_capabilities: { projects_root: unavailableSelection, gh_executable: unavailableSelection },
+    selection_capabilities: { projects_root: unavailableSelection },
     event_cursor: eventCursor(db),
-    tool_preferences: toolPreferences,
   };
   if (!Value.Check(SettingsView, view)) throw new StorageError('SETTINGS_INVALID');
   return view;

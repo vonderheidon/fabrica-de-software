@@ -16,7 +16,7 @@ async (page) => {
   settings.profiles = [];
   settings.profile_counts = { all: 0, implementer: 0, reviewer: 0 };
   settings.onboarding = { suppressed: false, completed_at_ms: null, first_incomplete_step: 'profiles', prerequisites: [] };
-  settings.selection_capabilities = { projects_root: { available: true }, gh_executable: { available: true } };
+  settings.selection_capabilities = { projects_root: { available: true } };
   const catalog = {
     state: 'loaded', executor: 'maestri-omp', executor_version: 'regression-fixture', observed_at_ms: 1,
     models: [

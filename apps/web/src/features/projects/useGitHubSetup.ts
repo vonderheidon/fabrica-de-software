@@ -14,8 +14,8 @@ export type GitHubVerificationState =
 export type GitHubSettingsOperation =
   | { status: 'idle' }
   | { status: 'saving'; operationId: string }
-  | { status: 'uncertain'; operationId: string; message: string; targetLogin: string | null; targetPath: string | null; recoveryError: string | null }
-  | { status: 'confirmed'; operationId: string; message: string; warnings: readonly OperationWarning[]; savedPath?: string }
+  | { status: 'uncertain'; operationId: string; message: string; targetLogin: string | null; recoveryError: string | null }
+  | { status: 'confirmed'; operationId: string; message: string; warnings: readonly OperationWarning[] }
   | { status: 'error'; message: string; requestId: string | null; activeAttemptId: string | null; recovery: string | null };
 
 export type GitHubSetupController = {
@@ -29,20 +29,17 @@ export type GitHubSetupController = {
   bindingAction: 'bind' | 'switch' | null;
   verify: () => Promise<void>;
   bindSelectedAccount: () => Promise<void>;
-  saveExecutable: (path: string) => Promise<void>;
   accountOperation: GitHubSettingsOperation;
-  executableOperation: GitHubSettingsOperation;
   recoverAccountOperation: () => Promise<void>;
-  recoverExecutableOperation: () => Promise<void>;
 };
 
-type SaveKind = 'github-account-binding' | 'github-executable-save';
+const saveKind = 'github-account-binding';
 type SaveRequest = Parameters<typeof retainConfigurationSave>[0];
 
-function initialOperation(kind: SaveKind): GitHubSettingsOperation {
-  const operation = readUncertainOperations().find((item) => item.kind === kind);
+function initialAccountOperation(): GitHubSettingsOperation {
+  const operation = readUncertainOperations().find((item) => item.kind === saveKind);
   return operation
-    ? { status: 'uncertain', operationId: operation.operationId, message: 'A operação original continua sem confirmação. Consulte o mesmo ID antes de qualquer nova alteração.', targetLogin: null, targetPath: null, recoveryError: null }
+    ? { status: 'uncertain', operationId: operation.operationId, message: 'A operação original continua sem confirmação. Consulte o mesmo ID antes de qualquer nova alteração.', targetLogin: null, recoveryError: null }
     : { status: 'idle' };
 }
 
@@ -83,8 +80,7 @@ export function useGitHubSetup(input: {
 }): GitHubSetupController {
   const [verification, setVerification] = useState<GitHubVerificationState>({ status: 'idle', data: null, settingsEtag: null, error: null });
   const [selectedLogin, setSelectedLoginState] = useState('');
-  const [accountOperation, setAccountOperation] = useState<GitHubSettingsOperation>(() => initialOperation('github-account-binding'));
-  const [executableOperation, setExecutableOperation] = useState<GitHubSettingsOperation>(() => initialOperation('github-executable-save'));
+  const [accountOperation, setAccountOperation] = useState<GitHubSettingsOperation>(initialAccountOperation);
   const requestIdRef = useRef(0);
   const verificationControllerRef = useRef<AbortController | null>(null);
   const commandInFlightRef = useRef(false);
@@ -152,7 +148,7 @@ export function useGitHubSetup(input: {
     setSelectedLoginState(linked && linked.id === accountId ? linked.login : '');
   }
 
-  async function saveCommand(kind: SaveKind, body: SettingsUpdate, targetLogin: string | null, targetPath: string | null = null): Promise<void> {
+  async function saveCommand(body: SettingsUpdate, targetLogin: string | null): Promise<void> {
     const current = latestInputRef.current;
     const settings = current.settings;
     const etag = current.etag;
@@ -160,8 +156,7 @@ export function useGitHubSetup(input: {
     const operationId = crypto.randomUUID();
     const instanceId = getControllerInstanceId();
     if (!instanceId) {
-      const failure = { status: 'error' as const, message: 'Consulte a configuração novamente antes de salvar.', requestId: null, activeAttemptId: null, recovery: null };
-      if (kind === 'github-account-binding') setAccountOperation(failure); else setExecutableOperation(failure);
+      setAccountOperation({ status: 'error', message: 'Consulte a configuração novamente antes de salvar.', requestId: null, activeAttemptId: null, recovery: null });
       return;
     }
     const path = '/api/v1/settings' as const;
@@ -173,10 +168,9 @@ export function useGitHubSetup(input: {
       instanceId,
     };
     commandInFlightRef.current = true;
-    if (kind === 'github-account-binding') setAccountOperation({ status: 'saving', operationId });
-    else setExecutableOperation({ status: 'saving', operationId });
+    setAccountOperation({ status: 'saving', operationId });
     try {
-      retainConfigurationSave(saveRequest, kind);
+      retainConfigurationSave(saveRequest, saveKind);
       const response = await requestJsonWithMetadata<SettingsSaved>(path, {
         method: 'PUT', headers: { 'If-Match': etag, 'Idempotency-Key': operationId }, body: requestBody,
       });
@@ -184,9 +178,8 @@ export function useGitHubSetup(input: {
         throw new Error('A gravação retornou sem o recibo ou a revisão atualizados.');
       }
       finishConfigurationSave(operationId);
-      if (kind === 'github-account-binding') setAccountOperation(accountOperationFromView(operationId, targetLogin, response.data.warnings ?? []));
-      else setExecutableOperation({ status: 'confirmed', operationId, message: 'Caminho do executável salvo com sucesso.', warnings: response.data.warnings ?? [], ...(targetPath ? { savedPath: targetPath } : {}) });
-      if (kind === 'github-account-binding') setVerification({ status: 'idle', data: null, settingsEtag: null, error: null });
+      setAccountOperation(accountOperationFromView(operationId, targetLogin, response.data.warnings ?? []));
+      setVerification({ status: 'idle', data: null, settingsEtag: null, error: null });
       current.onSettingsSaved();
     } catch (error: unknown) {
       const http = error instanceof HttpError ? error : null;
@@ -200,9 +193,9 @@ export function useGitHubSetup(input: {
         ? `${http.message} Atualize a aba Tentativas da conta vinculada para localizar a execução ativa.`
         : http?.message ?? (error instanceof Error ? error.message : 'A gravação falhou.');
       const failure = uncertain
-        ? { status: 'uncertain' as const, operationId, message: 'A operação não foi confirmada. Acompanhe o resultado pela identidade original antes de tentar novamente.', targetLogin, targetPath, recoveryError: null }
+        ? { status: 'uncertain' as const, operationId, message: 'A operação não foi confirmada. Acompanhe o resultado pela identidade original antes de tentar novamente.', targetLogin, recoveryError: null }
         : { status: 'error' as const, message: failureMessage, requestId: http?.requestId ?? null, activeAttemptId: blockedAttemptId, recovery: http?.recovery ?? null };
-      if (kind === 'github-account-binding') setAccountOperation(failure); else setExecutableOperation(failure);
+      setAccountOperation(failure);
     } finally {
       commandInFlightRef.current = false;
     }
@@ -212,55 +205,39 @@ export function useGitHubSetup(input: {
     const current = latestInputRef.current;
     const selected = eligibleAccounts.find((account) => account.login === selectedLogin);
     if (!observationCurrent || !current.settings || !selected || !bindingAction || accountOperation.status === 'uncertain' || accountOperation.status === 'saving') return;
-    await saveCommand('github-account-binding', { changes: {}, account_binding: { action: bindingAction, account_id: selected.id } }, selected.login);
+    await saveCommand({ changes: {}, account_binding: { action: bindingAction, account_id: selected.id } }, selected.login);
   }
 
-  async function saveExecutable(path: string): Promise<void> {
-    if (!path.trim()) return;
-    await saveCommand('github-executable-save', { changes: {}, gh_executable_path: path }, null, path);
-  }
-
-  async function recover(kind: SaveKind): Promise<void> {
-    const operation = kind === 'github-account-binding' ? accountOperation : executableOperation;
+  async function recoverAccountOperation(): Promise<void> {
+    const operation = accountOperation;
     if (operation.status !== 'uncertain') return;
     try {
       const result = await consultConfigurationSave(operation.operationId);
       if (!result) {
-        const next = { ...operation, recoveryError: operationNotLocatedMessage };
-        if (kind === 'github-account-binding') setAccountOperation(next); else setExecutableOperation(next);
+        setAccountOperation({ ...operation, recoveryError: operationNotLocatedMessage });
         return;
       }
       if (result.state === 'succeeded' && result.receipt) {
         finishConfigurationSave(operation.operationId);
-        const next = kind === 'github-account-binding'
-          ? accountOperationFromView(operation.operationId, operation.targetLogin, result.warnings ?? [])
-          : { status: 'confirmed' as const, operationId: operation.operationId, message: 'Caminho do executável salvo com sucesso.', warnings: result.warnings ?? [], ...(operation.targetPath ? { savedPath: operation.targetPath } : {}) };
-        if (kind === 'github-account-binding') {
-          setAccountOperation(next);
-          setVerification({ status: 'idle', data: null, settingsEtag: null, error: null });
-        } else setExecutableOperation(next);
+        setAccountOperation(accountOperationFromView(operation.operationId, operation.targetLogin, result.warnings ?? []));
+        setVerification({ status: 'idle', data: null, settingsEtag: null, error: null });
         latestInputRef.current.onSettingsSaved();
         return;
       }
       if (result.state === 'failed') {
         finishConfigurationSave(operation.operationId);
-        const failure = { status: 'error' as const, message: result.error?.message ?? 'O controlador confirmou que a operação falhou.', requestId: result.request_id, activeAttemptId: null, recovery: result.error?.recovery ?? null };
-        if (kind === 'github-account-binding') setAccountOperation(failure); else setExecutableOperation(failure);
+        setAccountOperation({ status: 'error', message: result.error?.message ?? 'O controlador confirmou que a operação falhou.', requestId: result.request_id, activeAttemptId: null, recovery: result.error?.recovery ?? null });
         return;
       }
-      const next = { ...operation, recoveryError: 'A operação permanece em andamento ou sem confirmação. Consulte novamente o mesmo ID.' };
-      if (kind === 'github-account-binding') setAccountOperation(next); else setExecutableOperation(next);
+      setAccountOperation({ ...operation, recoveryError: 'A operação permanece em andamento ou sem confirmação. Consulte novamente o mesmo ID.' });
     } catch (error: unknown) {
       const message = error instanceof HttpError ? error.message : 'Não foi possível consultar a operação original.';
-      const next = { ...operation, recoveryError: message };
-      if (kind === 'github-account-binding') setAccountOperation(next); else setExecutableOperation(next);
+      setAccountOperation({ ...operation, recoveryError: message });
     }
   }
 
   return {
     verification, selectedLogin, setSelectedLogin, resetSelection, observationCurrent, eligibleAccounts, selectedAccount, bindingAction,
-    verify, bindSelectedAccount, saveExecutable, accountOperation, executableOperation,
-    recoverAccountOperation: () => recover('github-account-binding'),
-    recoverExecutableOperation: () => recover('github-executable-save'),
+    verify, bindSelectedAccount, accountOperation, recoverAccountOperation,
   };
 }

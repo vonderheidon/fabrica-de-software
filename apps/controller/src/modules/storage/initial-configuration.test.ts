@@ -47,9 +47,9 @@ describe('initial configuration persistence foundation', () => {
   it('seeds only the singleton with absent setup facts and no domain records', () => {
     const { db } = fixture();
     expect(db.prepare(`SELECT account_id,projects_root,automation_enabled,onboarding_suppressed,
-      onboarding_completed_at_ms,projects_root_confirmed_at_ms,gh_executable_path FROM factory_settings`).get()).toEqual({
+      onboarding_completed_at_ms,projects_root_confirmed_at_ms FROM factory_settings`).get()).toEqual({
       account_id: null, projects_root: null, automation_enabled: 0, onboarding_suppressed: 0,
-      onboarding_completed_at_ms: null, projects_root_confirmed_at_ms: null, gh_executable_path: null,
+      onboarding_completed_at_ms: null, projects_root_confirmed_at_ms: null,
     });
     for (const table of ['accounts', 'execution_profiles', 'projects', 'attempts']) {
       expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
@@ -57,7 +57,9 @@ describe('initial configuration persistence foundation', () => {
     expect(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%onboarding%'").all()).toEqual([]);
     const columns = db.prepare<[], { name: string; notnull: number; dflt_value: string | null }>("PRAGMA table_info('factory_settings')").all();
     expect(columns.find(c => c.name === 'onboarding_suppressed')).toMatchObject({ notnull: 1, dflt_value: '0' });
-    for (const name of ['onboarding_completed_at_ms', 'projects_root_confirmed_at_ms', 'gh_executable_path']) {
+    expect(columns.map(c => c.name)).not.toContain('gh_executable_path');
+    expect(columns.map(c => c.name)).not.toContain('tool_preferences_json');
+    for (const name of ['onboarding_completed_at_ms', 'projects_root_confirmed_at_ms']) {
       expect(columns.find(c => c.name === name)).toMatchObject({ notnull: 0, dflt_value: null });
     }
   });
@@ -92,7 +94,6 @@ describe('initial configuration persistence foundation', () => {
     'onboarding_suppressed=NULL', 'onboarding_suppressed=2', 'onboarding_suppressed=-1',
     "onboarding_suppressed='invalid'", 'onboarding_completed_at_ms=-1',
     'projects_root_confirmed_at_ms=-1', 'projects_root_confirmed_at_ms=0',
-    "gh_executable_path=''", "gh_executable_path='   '",
   ])('rejects invalid private settings: %s', assignment => {
     const { db } = fixture();
     expect(() => db.exec(`UPDATE factory_settings SET ${assignment}`)).toThrow();
@@ -100,8 +101,8 @@ describe('initial configuration persistence foundation', () => {
 
   it('persists independent suppression, root confirmation and an immutable completion including zero', () => {
     const { db, storage, path } = fixture();
-    db.prepare('UPDATE factory_settings SET projects_root=?,projects_root_confirmed_at_ms=0,gh_executable_path=?')
-      .run('C:/fixture/projects', 'C:/fixture/gh.exe');
+    db.prepare('UPDATE factory_settings SET projects_root=?,projects_root_confirmed_at_ms=0')
+      .run('C:/fixture/projects');
     db.exec('UPDATE factory_settings SET onboarding_completed_at_ms=0; UPDATE factory_settings SET onboarding_suppressed=1');
     expect(() => db.exec('UPDATE factory_settings SET onboarding_completed_at_ms=0')).not.toThrow();
     for (const value of ['NULL', '1', '-1']) {

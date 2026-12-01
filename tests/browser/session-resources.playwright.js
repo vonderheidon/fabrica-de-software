@@ -10,8 +10,7 @@ async (page) => {
       time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } }, artifact_policy: { format_version: 1, automatic_deletion: false } },
     profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
-    selection_capabilities: { projects_root: { available: false }, gh_executable: { available: false } },
-    tool_preferences: { format_version: 1, ...Object.fromEntries(['git', 'maestri', 'omp', 'powershell'].map(key => [key, { preferred_path: null, last_validated_at_ms: null }])) },
+    selection_capabilities: { projects_root: { available: false } },
   };
   const passages = ['occupied', 'available', 'uncertain', null].map((state, index) => ({
     id: id(10 + index), attempt_id: attemptId, delivery_id: id(30 + index), round: index + 1,

@@ -22,7 +22,7 @@ const attempt = () => ({ id: aid, project_id: pid, issue_id: 'issue', issue_numb
   suspension: mode === 'waiting_decision' ? 'HUMAN_DECISION' : mode === 'tracking_lost' ? 'TRACKING_LOST' : null, revision: sequence, created_at_ms: epoch - 90_000, updated_at_ms: epoch });
 const settings = { settings: { id: 'local', installation_id: 'sprint042', account_id: 'account', projects_root: 'projects', automation_enabled: false, revision: 1,
   time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } }, artifact_policy: { format_version: 1, automatic_deletion: false } },
-  profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1', onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {}, tool_preferences: { format_version: 1 } };
+  profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1', onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {} };
 const operation = () => ({ stage_activity: stage(), account: { id: 'account', login: 'Conta controlada', observed_id: 'account', observed_at_ms: epoch }, host: { designated: 'host', current: 'host', matches: true },
   automation: { enabled: false, dispatch_paused: false, project_enabled: null }, active_attempt: attempt(), active_attempt_count: 1,
   next_candidates: [], candidate_observation: { state: 'not_observed', requires_revalidation: true, order: 'observed_queue_order', has_more: false }, recent_results: [], impediments: [],

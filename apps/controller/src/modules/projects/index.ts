@@ -1,21 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, open, realpath, stat, unlink } from 'node:fs/promises';
-import { basename, isAbsolute, join, resolve, win32 } from 'node:path';
+import { isAbsolute, join, resolve, win32 } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import {
   ConfigurationOptionsQuery, ConfigurationUpdate, NativeSelectionRequest, ProjectConfiguration, ProjectRegistration, SettingsUpdate, ToolOptions,
   ExecutionCatalog, GitHubSetupOptions, ProfileChanges, StorageTransitionCommand, type StorageTransitionCommand as StorageTransitionCommandValue,
   V3StatusMapping, type CatalogQuery, type ConfigurationOptions, type GlobalChanges, type OriginInspection,
   type OnboardingChanges, type SelectionCapabilities, type StoredExecutionProfile,
-  type NativeSelectionResult,
+  type NativeSelectionResult, type ToolObservation, type ToolStatus,
 } from '#contracts';
 import { OperationError, type ConfigurationCommand, type Storage, type StoredOperation } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
-import { createToolDetector, type ManagedTool, type ToolDetector } from '../tools/index.js';
+import { createToolObserver, type ToolObserver } from '../tools/index.js';
 import { createQueue } from './queue.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
@@ -29,14 +29,12 @@ export { interpretIssue } from '../pipeline/index.js';
 export interface ProjectDependencies {
   storage: Storage;
   github: Pick<GitHub, 'getIdentity' | 'getProjectOwner' | 'listProjects' | 'getProject' | 'validateProjectSelection' | 'listProjectItems' | 'getIssueContextById'>;
-  githubSetup?: Pick<GitHub, 'resolveExecutable' | 'validateExecutable' | 'activateExecutable' | 'getAuthenticationAccounts'>;
+  githubSetup?: Pick<GitHub, 'observeExecutable' | 'getAuthenticationAccounts'>;
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
   workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
   directoryBase: string;
   selectProjectsDirectory?: (signal?: AbortSignal) => Promise<string | null>;
-  selectGitHubExecutable?: (signal?: AbortSignal) => Promise<string | null>;
-  selectExecutable?: (signal?: AbortSignal) => Promise<string | null>;
-  toolDetector?: ToolDetector;
+  toolObserver?: ToolObserver;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
 export { createQueue, QueueSummaryChanged, type Queue } from './queue.js';
@@ -94,20 +92,6 @@ async function readableProjectDirectory(supplied: string): Promise<string> {
   return directory;
 }
 
-async function canonicalGitHubExecutable(supplied: string): Promise<string> {
-  if (!isAbsolute(supplied) || /[\x00-\x1f\x7f]/.test(supplied) || basename(supplied).toLowerCase() !== 'gh.exe' || /^(?:\\\\|\/\/)/.test(supplied)) throw new Error('EXECUTABLE_INVALID');
-  const executable = await realpath(supplied);
-  if (!isAbsolute(executable) || /^(?:\\\\|\/\/)/.test(executable) || !(await stat(executable)).isFile()) throw new Error('EXECUTABLE_INVALID');
-  await access(executable, constants.R_OK);
-  return executable;
-}
-async function canonicalNativeExecutable(supplied: string): Promise<string> {
-  if (!isAbsolute(supplied) || /[\x00-\x1f\x7f]/.test(supplied) || /^(?:\\\\|\/\/)/.test(supplied)) throw new Error('EXECUTABLE_INVALID');
-  const executable = await realpath(supplied);
-  if (!isAbsolute(executable) || /^(?:\\\\|\/\/)/.test(executable) || !(await stat(executable)).isFile()) throw new Error('EXECUTABLE_INVALID');
-  await access(executable, constants.R_OK);
-  return executable;
-}
 function precondition(actual: string, expected: string | undefined): void {
   if (expected === undefined) fail(428, 'PRECONDITION_REQUIRED', 'If-Match is required.');
   if (actual !== expected) fail(412, 'REVISION_CONFLICT', 'Configuration changed. Reload current data and reapply your draft.');
@@ -122,8 +106,8 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
   }
   if (!Value.Check(ProjectConfiguration, configuration)) fail(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
 }
-export function createProjects({ storage, github, githubSetup, execution, workspaces, directoryBase, selectProjectsDirectory, selectGitHubExecutable,
-  selectExecutable, toolDetector = createToolDetector() }: ProjectDependencies) {
+export function createProjects({ storage, github, githubSetup, execution, workspaces, directoryBase, selectProjectsDirectory,
+  toolObserver = createToolObserver() }: ProjectDependencies) {
   const queue = createQueue({ storage, github, workspaces });
   const unavailableSelection = (target: string): SelectionCapabilities['projects_root'] => ({
     available: false,
@@ -133,7 +117,6 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
   });
   const selectionCapabilities: SelectionCapabilities = {
     projects_root: selectProjectsDirectory ? { available: true } : unavailableSelection('pasta'),
-    gh_executable: selectGitHubExecutable ? { available: true } : unavailableSelection('GitHub CLI'),
   };
   function settingsView() {
     const editable = storage.getGlobalConfiguration();
@@ -183,8 +166,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
   async function selectSetting(input: NativeSelectionRequest, callerSignal?: AbortSignal): Promise<NativeSelectionResult> {
     if (!Value.Check(NativeSelectionRequest, input)) fail(400, 'NATIVE_SELECTION_INVALID', 'Choose a supported native selection.');
     if (activeSelection) throw new OperationError(409, activeSelection.diagnostic ?? 'NATIVE_SELECTION_IN_PROGRESS', selectionConflictMessage);
-    const isDirectory = input.kind === 'projects_root' || input.kind === 'project_directory';
-    const select = isDirectory ? selectProjectsDirectory : input.kind === 'gh_executable' ? selectGitHubExecutable : selectExecutable;
+    const select = selectProjectsDirectory;
     if (!select) return { state: 'unavailable', kind: input.kind, diagnostic: 'NATIVE_SELECTION_UNAVAILABLE' };
 
     const controller = new AbortController();
@@ -210,27 +192,13 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       if (controller.signal.aborted) return { state: 'unavailable', kind: input.kind, diagnostic: cancellationDiagnostic ?? 'NATIVE_SELECTION_CANCELLED' };
       if (candidate === null) return { state: 'cancelled', kind: input.kind };
       try {
-        let path = input.kind === 'project_directory'
+        const path = input.kind === 'project_directory'
           ? await readableProjectDirectory(candidate)
-          : input.kind === 'projects_root'
-          ? await canonicalProjectsRoot(directoryBase, candidate)
-          : input.kind === 'gh_executable' ? await canonicalGitHubExecutable(candidate) : await canonicalNativeExecutable(candidate);
-        if (input.kind === 'gh_executable') {
-          if (!githubSetup) throw new Error('GITHUB_CONTEXT_UNAVAILABLE');
-          const validated = await githubSetup.validateExecutable(path);
-          if (validated.state !== 'observed') throw new Error('GITHUB_EXECUTABLE_UNAVAILABLE');
-          path = validated.path;
-        } else if (input.kind.endsWith('_executable')) {
-          const tool = input.kind.slice(0, -11) as ManagedTool;
-          const validated = await toolDetector.validate(path, tool);
-          if (!validated) throw new Error('TOOL_EXECUTABLE_UNAVAILABLE');
-          path = validated.path;
-        }
+          : await canonicalProjectsRoot(directoryBase, candidate);
         if (controller.signal.aborted) return { state: 'unavailable', kind: input.kind, diagnostic: cancellationDiagnostic ?? 'NATIVE_SELECTION_CANCELLED' };
         return { state: 'selected', kind: input.kind, path, observed_at_ms: Date.now() };
       } catch {
-        return { state: 'unavailable', kind: input.kind, diagnostic: input.kind === 'project_directory' ? 'PROJECT_DIRECTORY_UNAVAILABLE' :
-          input.kind === 'projects_root' ? 'PROJECTS_ROOT_UNAVAILABLE' : input.kind === 'gh_executable' ? 'GITHUB_EXECUTABLE_UNAVAILABLE' : 'TOOL_EXECUTABLE_UNAVAILABLE' };
+        return { state: 'unavailable', kind: input.kind, diagnostic: input.kind === 'project_directory' ? 'PROJECT_DIRECTORY_UNAVAILABLE' : 'PROJECTS_ROOT_UNAVAILABLE' };
       }
     } catch {
       return { state: 'unavailable', kind: input.kind, diagnostic: cancellationDiagnostic ?? 'NATIVE_SELECTION_FAILED' };
@@ -300,8 +268,8 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
   async function getGitHubOptions(): Promise<GitHubSetupOptions> {
     const linkedAccount = storage.getLinkedGitHubAccount();
     const unavailableExecutable: GitHubSetupOptions['executable'] = { state: 'unavailable', path: null, version: null,
-      diagnostics: [{ code: 'GITHUB_CONTEXT_UNAVAILABLE', message: 'O contexto autorizado do GitHub CLI não está disponível.', recovery: 'Inicie a fábrica no host autorizado e consulte novamente.' }] };
-    const executable = githubSetup ? await githubSetup.resolveExecutable(storage.getGitHubExecutablePath()) : unavailableExecutable;
+      diagnostics: [{ code: 'GITHUB_CONTEXT_UNAVAILABLE', message: 'O contexto autorizado do GitHub CLI não está disponível.', recovery: 'Inicie a fábrica pelo comando fabrica na imagem e consulte novamente.' }] };
+    const executable = githubSetup ? await githubSetup.observeExecutable() : unavailableExecutable;
     const diagnostics = [...executable.diagnostics];
     const accounts: GitHubSetupOptions['accounts'] = [];
     let observedAccount: GitHubSetupOptions['observed_account'] = null;
@@ -377,8 +345,10 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     return catalog;
   }
   async function getToolOptions(): Promise<ToolOptions> {
-    const settings = storage.getGlobalConfiguration().view;
-    const tools = await toolDetector.detect(settings.tool_preferences, storage.getGitHubExecutablePath());
+    const status = (observation: ToolObservation): ToolStatus => ({ state: observation.state, version: observation.version, diagnostic: observation.cause });
+    const observations = await toolObserver.observe();
+    const missing: ToolStatus = { state: 'unavailable', version: null, diagnostic: 'TOOL_NOT_OBSERVED' };
+    const byTool = (tool: ToolObservation['tool']) => { const found = observations.find(item => item.tool === tool); return found ? status(found) : missing; };
     let connection: ToolOptions['maestri_connection'] = { state: 'not_checked', diagnostic: null };
     if (execution?.preflight) {
       try {
@@ -387,7 +357,8 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
           : { state: 'unavailable', diagnostic: preflight.code ?? 'MAESTRI_CONNECTION_UNAVAILABLE' };
       } catch (error) { connection = { state: 'unavailable', diagnostic: error instanceof ExecutionError ? error.code : 'MAESTRI_CONNECTION_UNAVAILABLE' }; }
     }
-    const result: ToolOptions = { tools, maestri_connection: connection, observed_at_ms: Date.now() };
+    const result: ToolOptions = { tools: { git: byTool('git'), gh: byTool('gh'), omp: byTool('omp'), maestri: byTool('maestri') },
+      maestri_connection: connection, observed_at_ms: Date.now() };
     if (!Value.Check(ToolOptions, result)) fail(503, 'TOOL_OPTIONS_INVALID', 'Tool observations could not be projected.');
     return result;
   }
@@ -570,7 +541,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       }
       precondition(storage.getGlobalConfiguration().etag, context.expectedRevision);
       if (onboardingChanges) {
-        if (Object.keys(body.changes).length > 0 || body.profile_changes !== undefined || body.gh_executable_path !== undefined || accountBinding !== undefined || body.tool_preferences !== undefined) {
+        if (Object.keys(body.changes).length > 0 || body.profile_changes !== undefined || accountBinding !== undefined) {
           fail(400, 'SETTINGS_COMMAND_INVALID', 'Onboarding changes must be the only settings command.');
         }
         const current = storage.getGlobalConfiguration();
@@ -631,7 +602,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
         return settingsResponse(storage.saveSettings({ ...context, body, changes: {}, ...(onboardingValidation ? { onboardingValidation } : {}) }));
       }
       if (accountBinding) {
-        if (Object.keys(body.changes).length > 0 || body.profile_changes !== undefined || body.gh_executable_path !== undefined || body.onboarding_changes !== undefined || body.tool_preferences !== undefined) {
+        if (Object.keys(body.changes).length > 0 || body.profile_changes !== undefined || body.onboarding_changes !== undefined) {
           fail(400, 'SETTINGS_COMMAND_INVALID', 'Account binding must be the only settings command.');
         }
         if (!githubSetup) throw new OperationError(503, 'GITHUB_CONTEXT_UNAVAILABLE', 'The authorized GitHub host context is unavailable.');
@@ -651,40 +622,6 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
           ? [{ code: 'PRIOR_ACCOUNT_CLEANUP_UNCERTAIN', message: 'Recursos de tentativas encerradas da conta anterior ainda têm parada ou limpeza incerta e permanecem no contexto de origem.' }]
           : undefined;
         return settingsResponse(operation, warnings);
-      }
-      if (body.gh_executable_path !== undefined) {
-        if (Object.keys(body.changes).length > 0 || (body.profile_changes?.length ?? 0) > 0 || body.onboarding_changes !== undefined || body.tool_preferences !== undefined) {
-          fail(400, 'SETTINGS_COMMAND_INVALID', 'Save the GitHub executable as a separate settings command.');
-        }
-        if (!githubSetup) throw new OperationError(503, 'GITHUB_CONTEXT_UNAVAILABLE', 'The authorized GitHub host context is unavailable.');
-        const validated = await githubSetup.validateExecutable(body.gh_executable_path);
-        if (validated.state !== 'observed') {
-          const code = validated.diagnostics[0]?.code === 'GITHUB_CONTEXT_UNAVAILABLE' ? 503 : 400;
-          throw new OperationError(code, 'GH_EXECUTABLE_INVALID', 'The selected GitHub CLI executable could not be validated.');
-        }
-        const operation = storage.saveSettings({ ...context, body, changes: {} });
-        githubSetup.activateExecutable(validated);
-        return settingsResponse(operation);
-      }
-      if (body.tool_preferences !== undefined) {
-        if (Object.keys(body.changes).length > 0 || body.profile_changes !== undefined || body.onboarding_changes !== undefined || accountBinding !== undefined) {
-          fail(400, 'SETTINGS_COMMAND_INVALID', 'Tool preferences must be saved as an isolated settings command.');
-        }
-        const currentPreferences = storage.getGlobalConfiguration().view.tool_preferences;
-        const changedPaths: Partial<Record<ManagedTool, string | null>> = {};
-        for (const tool of ['git', 'maestri', 'omp', 'powershell'] as const) {
-          if (body.tool_preferences[tool].preferred_path !== currentPreferences[tool].preferred_path) {
-            changedPaths[tool] = body.tool_preferences[tool].preferred_path;
-          }
-        }
-        let preferences: SettingsUpdate['tool_preferences'];
-        try {
-          preferences = await toolDetector.stamp(currentPreferences, changedPaths);
-        } catch {
-          throw new OperationError(400, 'TOOL_PREFERENCE_INVALID', 'Uma ou mais ferramentas selecionadas não passaram pela validação local.');
-        }
-        const normalizedBody: SettingsUpdate = { ...body, tool_preferences: preferences };
-        return settingsResponse(storage.saveSettings({ ...context, body: normalizedBody, changes: {} }));
       }
       const changes = await normalizedGlobals(body.changes);
       await validateProfileChanges(body.profile_changes, storage.getGlobalConfiguration().view.profiles);

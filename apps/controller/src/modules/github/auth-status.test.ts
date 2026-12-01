@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { queryGhAuthentication } from './transport.js';
 import type { GitHubContext } from './transport.js';
 
-const context: GitHubContext = { kind: 'windows_keyring', executable: process.execPath, cwd: process.cwd() };
+const context: GitHubContext = { kind: 'gh_config', executable: process.execPath, cwd: process.cwd() };
 
 describe('GitHub CLI authentication observation', () => {
   it('queries only github.com and projects login/status fields without raw auth data', async () => {

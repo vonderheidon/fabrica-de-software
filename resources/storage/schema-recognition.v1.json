@@ -1,11 +1,11 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 62,
-  "previous_direct_install_user_version": 61,
-  "current_ledger_user_version": 61,
-  "current_schema_sha256": "1b1fb5a9b20b452e7f4112e65d2ad4bc7f1167e89ced5f694e4d48e86df9a017",
-  "previous_schema_sha256": "0585407408f3b7813e1c54171caf7a55196333e26b220df3c8ce360601673040",
+  "direct_install_user_version": 63,
+  "previous_direct_install_user_version": 62,
+  "current_ledger_user_version": 62,
+  "current_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
+  "previous_schema_sha256": "1b1fb5a9b20b452e7f4112e65d2ad4bc7f1167e89ced5f694e4d48e86df9a017",
   "historical_ledger": [
     {
       "version": 1,
@@ -311,7 +311,12 @@
       "version": 61,
       "name": "061_upgrade_delivery_branch.sql",
       "checksum": "1cda3d5eb059f3e34901b5fdb4116757f25afe26ebf370f359d760bc06c75ac4"
+    },
+    {
+      "version": 62,
+      "name": "062_remove_tool_preferences.sql",
+      "checksum": "d356fabe41e54183a04aaf0241604c90f33cae77cf26762c65104b856b9c2e46"
     }
   ],
-  "schema_sql_sha256": "ceebaa8e82aacae26e1515bf81385454faf12986c69b6cc3c2bc5e58a85701dd"
+  "schema_sql_sha256": "35c3a5f9c4b07ec194a2758317c9aeb67562e8501bcce20d2b6ecf46d865c14a"
 }

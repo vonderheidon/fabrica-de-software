@@ -12,7 +12,7 @@ describe('native selection feedback', () => {
   });
 
   it('reports an unconfirmed close and does not imply automatic reopening', () => {
-    const message = nativeSelectionMessage({ status: 'expired', kind: 'gh_executable', closeConfirmed: false });
+    const message = nativeSelectionMessage({ status: 'expired', kind: 'project_directory', closeConfirmed: false });
     expect(message).toContain('fechamento da janela não foi confirmado');
     expect(message).toContain('não a abrirá novamente sem uma nova ação sua');
   });

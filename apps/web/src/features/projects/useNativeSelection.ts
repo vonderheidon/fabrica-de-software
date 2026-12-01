@@ -23,19 +23,13 @@ export type NativeSelectionController = {
 const initialCandidates: Record<NativeSelectionKind, string | null> = {
   projects_root: null,
   project_directory: null,
-  gh_executable: null,
-  git_executable: null,
-  maestri_executable: null,
-  omp_executable: null,
-  powershell_executable: null,
 };
 
 export function nativeSelectionMessage(state: NativeSelectionState): string | null {
-  const executableKind = (kind: NativeSelectionKind) => kind === 'gh_executable' || kind.endsWith('_executable');
   switch (state.status) {
     case 'idle': return null;
-    case 'selecting': return executableKind(state.kind) ? 'Aguardando a seleção do executável…' : 'Aguardando a seleção da pasta…';
-    case 'selected': return executableKind(state.kind) ? 'Executável selecionado como candidato. Ele ainda não foi validado nem salvo.' : 'Pasta selecionada como candidata. Ela ainda não foi salva.';
+    case 'selecting': return 'Aguardando a seleção da pasta…';
+    case 'selected': return 'Pasta selecionada como candidata. Ela ainda não foi salva.';
     case 'cancelled': return 'Seleção cancelada. O valor salvo e a edição atual foram mantidos.';
     case 'concurrent': return state.message;
     case 'expired': return 'A seleção excedeu 125 segundos. O fechamento da janela não foi confirmado; a fábrica não a abrirá novamente sem uma nova ação sua.';
@@ -44,8 +38,6 @@ export function nativeSelectionMessage(state: NativeSelectionState): string | nu
         ? 'A pasta selecionada não está disponível para leitura. Escolha uma pasta local acessível.'
         : state.diagnostic === 'PROJECTS_ROOT_UNAVAILABLE'
         ? 'A pasta não pôde ser confirmada para leitura e gravação. Escolha outra pasta e salve novamente.'
-        : state.diagnostic === 'GITHUB_EXECUTABLE_UNAVAILABLE'
-          ? 'O executável selecionado não pôde ser confirmado. Localize o gh.exe correto e tente novamente.'
           : state.diagnostic === 'NATIVE_SELECTION_UNAVAILABLE'
             ? 'Este host não oferece a seleção nativa. Inicie a aplicação pelo host configurado para essa capacidade.'
             : state.diagnostic === 'NATIVE_SELECTION_TIMEOUT'

@@ -1,7 +1,6 @@
 import type { GitHubProjectDetails, IssueContext, ProjectItem } from '#contracts';
 import { createClient } from '../../apps/controller/src/modules/github/client.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
-import { GitHubExecutableResolver } from '../../apps/controller/src/modules/github/executable.js';
 import { GraphQLReader, queryLimits, type GhRunner } from '../../apps/controller/src/modules/github/transport.js';
 import { valuesQuery } from '../../apps/controller/src/modules/github/queries.js';
 import type { BackendMeasurement } from './backend-measurement.js';
@@ -183,11 +182,8 @@ runtime = { createClient, GraphQLReader }) {
   const measuredRunner = meter.runner(run);
   let client: ReturnType<typeof createClient>;
   if (path === 'composed') {
-    const context = { kind: 'windows_keyring' as const, cwd: 'C:\\synthetic', executable: 'C:\\synthetic\\gh.exe' };
-    const resolver = new GitHubExecutableResolver({ access: context, initialExecutable: context.executable,
-      environment: () => ({ PATH: '' }), stat: async () => ({ isFile: () => true }),
-      observeVersion: async () => ({ tool: 'gh', state: 'observed', version: 'synthetic', cause: null, affectedRequirements: [], observedAtMs: 1 }) });
-    client = createGitHub({ context, resolver, savedExecutablePath: () => context.executable,
+    const context = { kind: 'gh_config' as const, cwd: 'C:\\synthetic', executable: 'C:\\synthetic\\gh.exe' };
+    client = createGitHub({ context,
       runnerFactory: () => measuredRunner, observeAdmissionWaitMs: durationMs => meter.noteAdmissionWaitMs(durationMs) });
   } else {
     const reader = new runtime.GraphQLReader(measuredRunner, Date.now, undefined, undefined, undefined, undefined, undefined, undefined, undefined,

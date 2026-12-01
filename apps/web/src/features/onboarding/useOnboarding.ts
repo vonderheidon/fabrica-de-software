@@ -10,7 +10,7 @@ import {
 import { getControllerInstanceId, HttpError, requestJsonWithMetadata } from '../../api/http.js';
 import { readUncertainOperations } from '../../api/uncertain-operations.js';
 
-export type OnboardingCommandKind = 'projects-root' | 'complete' | 'suppress' | 'tools';
+export type OnboardingCommandKind = 'projects-root' | 'complete' | 'suppress';
 
 export type OnboardingSnapshot = {
   settings: SettingsView;
@@ -39,7 +39,6 @@ export type OnboardingController = {
   saveProjectsRoot: (path: string) => Promise<void>;
   complete: () => Promise<void>;
   suppress: () => Promise<void>;
-  saveTool: (tool: 'git' | 'maestri' | 'omp' | 'powershell' | 'gh', path: string) => Promise<void>;
   recover: (resend?: boolean) => Promise<void>;
 };
 
@@ -47,7 +46,6 @@ const uncertainKinds = {
   'projects-root': 'onboarding-root-save',
   complete: 'onboarding-complete',
   suppress: 'onboarding-suppress',
-  tools: 'tool-preference-save',
 } as const;
 
 function initialOperation(): OnboardingOperation {
@@ -55,7 +53,7 @@ function initialOperation(): OnboardingOperation {
     Object.values(uncertainKinds).some(kind => kind === item.kind),
   );
   if (!pending) return { status: 'idle' };
-  const kind = pending.kind === uncertainKinds['projects-root'] ? 'projects-root' : pending.kind === uncertainKinds.complete ? 'complete' : pending.kind === uncertainKinds.tools ? 'tools' : 'suppress';
+  const kind = pending.kind === uncertainKinds['projects-root'] ? 'projects-root' : pending.kind === uncertainKinds.complete ? 'complete' : 'suppress';
   return {
     status: 'uncertain', kind, operationId: pending.operationId,
     message: 'A operação original continua sem confirmação. Consulte o mesmo ID antes de iniciar outra alteração.',
@@ -219,14 +217,6 @@ export function useOnboarding(enabled: boolean): OnboardingController {
     await save('suppress', { changes: {}, onboarding_changes: { suppressed: true } });
   }, [save]);
 
-  const saveTool = useCallback(async (tool: 'git' | 'maestri' | 'omp' | 'powershell' | 'gh', path: string): Promise<void> => {
-    const preferences = load.snapshot?.settings.tool_preferences;
-    if (!preferences || !path.trim()) return;
-    await save('tools', tool === 'gh' ? { changes: {}, gh_executable_path: path.trim() } : {
-      changes: {}, tool_preferences: { ...preferences, [tool]: { ...preferences[tool], preferred_path: path.trim() } },
-    });
-  }, [load.snapshot, save]);
-
   const recover = useCallback(async (resend = false): Promise<void> => {
     if (operation.status !== 'uncertain' || commandInFlightRef.current) return;
     commandInFlightRef.current = true;
@@ -273,5 +263,5 @@ export function useOnboarding(enabled: boolean): OnboardingController {
     }
   }, [operation, refresh]);
 
-  return { load, operation, busy: commandInFlightRef.current || operation.status === 'saving', refresh, saveProjectsRoot, complete, suppress, saveTool, recover };
+  return { load, operation, busy: commandInFlightRef.current || operation.status === 'saving', refresh, saveProjectsRoot, complete, suppress, recover };
 }

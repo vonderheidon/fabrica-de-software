@@ -37,19 +37,10 @@ function profileChangesJson(value: ProfileChanges) {
     : command);
 }
 export function settingsCommandJson(value: SettingsUpdate) {
-  const preferences = value.tool_preferences;
   return { changes: value.changes,
     ...(value.onboarding_changes === undefined ? {} : { onboardingChanges: value.onboarding_changes }),
     ...(value.profile_changes === undefined ? {} : { profileChanges: profileChangesJson(value.profile_changes) }),
-    ...(value.gh_executable_path === undefined ? {} : { gh_executable_path: value.gh_executable_path }),
     ...(value.account_binding === undefined ? {} : { account_binding: value.account_binding }),
-    ...(preferences === undefined ? {} : { tool_preferences: {
-      format_version: preferences.format_version,
-      git: { preferred_path: preferences.git.preferred_path },
-      maestri: { preferred_path: preferences.maestri.preferred_path },
-      omp: { preferred_path: preferences.omp.preferred_path },
-      powershell: { preferred_path: preferences.powershell.preferred_path },
-    } }),
   };
 }
 export function configurationCommandJson(value: ConfigurationUpdate) {

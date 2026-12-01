@@ -7,8 +7,8 @@ const oldMigrationTarget = new URL('../dist/apps/controller/src/modules/storage/
 if (existsSync(oldMigrationTarget)) rmSync(oldMigrationTarget, { recursive: true, force: true });
 const storageResources = new URL('../resources/storage/', import.meta.url);
 const distributedStorageResources = new URL('../dist/resources/storage/', import.meta.url);
-const storageResourceNames = ['061_upgrade_delivery_branch.sql', 'initial-schema.v62.sql', 'schema-recognition.v1.json'];
-const historicalStorageResourceNames = ['055_issue_history_repository_reference.sql', '056_immediate_controller_shutdown.sql', '057_issue_body_effect.sql', '058_status_readback_resolution.sql', '059_project_imports.sql', '060_workspace_cleanup.sql', 'initial-schema.v54.sql', 'initial-schema.v55.sql', 'initial-schema.v56.sql', 'initial-schema.v57.sql', 'initial-schema.v58.sql', 'initial-schema.v59.sql', 'initial-schema.v60.sql', 'initial-schema.v61.sql'];
+const storageResourceNames = ['062_remove_tool_preferences.sql', 'initial-schema.v63.sql', 'schema-recognition.v1.json'];
+const historicalStorageResourceNames = ['055_issue_history_repository_reference.sql', '056_immediate_controller_shutdown.sql', '057_issue_body_effect.sql', '058_status_readback_resolution.sql', '059_project_imports.sql', '060_workspace_cleanup.sql', '061_upgrade_delivery_branch.sql', 'initial-schema.v54.sql', 'initial-schema.v55.sql', 'initial-schema.v56.sql', 'initial-schema.v57.sql', 'initial-schema.v58.sql', 'initial-schema.v59.sql', 'initial-schema.v60.sql', 'initial-schema.v61.sql', 'initial-schema.v62.sql'];
 const availableStorageResourceNames = readdirSync(storageResources).sort();
 if (!storageResourceNames.every(name => availableStorageResourceNames.includes(name)) ||
     availableStorageResourceNames.some(name => ![...storageResourceNames, ...historicalStorageResourceNames].includes(name))) {
@@ -33,7 +33,7 @@ if (process.platform === 'win32') {
   const nativeDirectory = new URL('../dist/resources/native-selection/', import.meta.url);
   mkdirSync(nativeDirectory, { recursive: true });
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET', process.arch === 'ia32' ? 'Framework' : 'Framework64', 'v4.0.30319', 'csc.exe');
-  const compiled = spawnSync(compiler, ['/nologo', '/target:exe', '/optimize+', '/reference:System.Windows.Forms.dll',
+  const compiled = spawnSync(compiler, ['/nologo', '/target:exe', '/optimize+',
     `/out:${fileURLToPath(new URL('picker.exe', nativeDirectory))}`,
     fileURLToPath(new URL('../resources/native-selection/picker.cs', import.meta.url))], { windowsHide: true, encoding: 'utf8' });
   if (compiled.error || compiled.status !== 0) throw new Error(`NATIVE_PICKER_BUILD_FAILED: ${compiled.stdout ?? ''}`);

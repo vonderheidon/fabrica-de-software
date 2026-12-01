@@ -17,7 +17,7 @@ import { openStorage } from '../../apps/controller/src/modules/storage/index.js'
 import { createProjectDeletionPersistence } from '../../apps/controller/src/modules/storage/project-deletions.js';
 import { createProjects, type ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { createQueue } from '../../apps/controller/src/modules/projects/queue.js';
-import { createToolDetector } from '../../apps/controller/src/modules/tools/index.js';
+import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>();
@@ -327,7 +327,7 @@ const projectDetails: GitHubProjectDetails = { project: { id: mapping.id, owner:
     { id: mapping.status_option_ids.delivered, name: 'Done' },
   ] }] };
 function complete<T>(data: T): GitHubQueryResult<T> { return { state: 'complete', data, diagnostics: [], retryAtMs: null }; }
-function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependencies, 'selectProjectsDirectory' | 'selectGitHubExecutable' | 'selectExecutable' | 'toolDetector'> = {}, execution: ProjectDependencies['execution'] | null | undefined = undefined) {
+function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependencies, 'selectProjectsDirectory' | 'toolObserver'> = {}, execution: ProjectDependencies['execution'] | null | undefined = undefined) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-projects-')); directories.push(directory);
   const storage = openStorage({ dataDirectory: directory, busyTimeoutMs: 25 }); resources.push(storage);
   const inspection: OriginInspection = { state: 'identified', source: { kind: 'local', location: directory }, local: { root: directory, headSha: 'a'.repeat(40), dirty: true }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' }, remote: null,
@@ -347,9 +347,7 @@ function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependenc
     }),
   };
   const githubSetup: NonNullable<ProjectDependencies['githubSetup']> = {
-    resolveExecutable: vi.fn(async () => ({ state: 'not_found' as const, path: null, version: null, diagnostics: [] })),
-    validateExecutable: vi.fn(async (path: string) => ({ state: 'observed' as const, path, version: '2.70.0', diagnostics: [] })),
-    activateExecutable: vi.fn(),
+    observeExecutable: vi.fn(async () => ({ state: 'not_found' as const, path: null, version: null, diagnostics: [] })),
     getAuthenticationAccounts: vi.fn(async () => ({ state: 'observed' as const, accounts: [], diagnostics: [] })),
   };
   const configuration = loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory);
@@ -378,12 +376,12 @@ async function putSettings(f: Fixture, headers: Record<string, string>, body: Se
 async function selectSetting(f: Fixture, headers: Record<string, string>, payload: Record<string, unknown>) {
   return f.app.inject({ method: 'POST', url: '/api/v1/settings/selections', headers, payload });
 }
-describe('GitHub executable and account observation', () => {
+describe('GitHub CLI and account observation', () => {
   it('returns sanitized active-account observations without binding or writing settings', async () => {
     const f = fixture(); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
     const path = 'C:\\Program Files\\GitHub CLI\\gh.exe';
-    vi.mocked(f.githubSetup.resolveExecutable).mockResolvedValueOnce({
+    vi.mocked(f.githubSetup.observeExecutable).mockResolvedValueOnce({
       state: 'observed', path, version: '2.70.0', diagnostics: [],
     });
     vi.mocked(f.githubSetup.getAuthenticationAccounts).mockResolvedValueOnce({ state: 'observed', diagnostics: [], accounts: [
@@ -414,7 +412,7 @@ describe('GitHub executable and account observation', () => {
     f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)')
       .run('LINKED_ACCOUNT', 'linked-user', Date.now(), Date.now(), Date.now());
     f.db.prepare("UPDATE factory_settings SET account_id='LINKED_ACCOUNT',revision=revision+1").run();
-    vi.mocked(f.githubSetup.resolveExecutable).mockResolvedValueOnce({
+    vi.mocked(f.githubSetup.observeExecutable).mockResolvedValueOnce({
       state: 'observed', path, version: '2.70.0', diagnostics: [],
     });
     vi.mocked(f.githubSetup.getAuthenticationAccounts).mockResolvedValueOnce({ state: 'observed', diagnostics: [],
@@ -429,51 +427,19 @@ describe('GitHub executable and account observation', () => {
     expect(f.storage.getSettings().account_id).toBe('LINKED_ACCOUNT');
   });
 
-  it('persists a validated executable as an isolated settings operation and exposes it on the next query', async () => {
-    const f = fixture(); const headers = await session(f); const path = 'C:\\Tools\\GitHub CLI\\gh.exe'; const key = randomUUID();
-    const etag = f.storage.getGlobalConfiguration().etag;
-    const body: SettingsUpdate = { changes: {}, gh_executable_path: path };
-    const saved = await putSettings(f, headers, body, etag, key);
-
-    expect(saved.statusCode).toBe(200);
-    const response = saved.json<SettingsSaved>();
-    expect(f.githubSetup.validateExecutable).toHaveBeenCalledWith(path);
-    expect(f.githubSetup.activateExecutable).toHaveBeenCalledWith({ state: 'observed', path, version: '2.70.0', diagnostics: [] });
-    expect(f.storage.getGitHubExecutablePath()).toBe(path);
-    expect(response.settings).not.toHaveProperty('gh_executable_path');
-    const operation = await f.app.inject({ url: `/api/v1/operations/${response.operation_id}`, headers });
-    expect(operation.statusCode).toBe(200);
-    expect(operation.json()).toMatchObject({ operation_id: response.operation_id, kind: 'settings.update', state: 'succeeded', receipt: response.receipt });
-    const replay = await putSettings(f, headers, body, etag, key);
-    expect(replay.json<SettingsSaved>().operation_id).toBe(response.operation_id);
-    expect(f.githubSetup.validateExecutable).toHaveBeenCalledOnce();
-
-    vi.mocked(f.githubSetup.resolveExecutable).mockImplementationOnce(async savedPath => ({
-      state: 'observed', path: savedPath ?? '', version: '2.70.0', diagnostics: [],
-    }));
-    const options = await f.app.inject({ url: '/api/v1/settings/github-options', headers });
-    expect(vi.mocked(f.githubSetup.resolveExecutable).mock.calls.at(-1)?.[0]).toBe(path);
-    expect(options.json<GitHubSetupOptions>().executable).toMatchObject({ state: 'observed', path, version: '2.70.0' });
-    await reopenController(f);
-    expect(f.storage.getGitHubExecutablePath()).toBe(path);
-    expect(f.storage.getOperation(response.operation_id)?.state).toBe('succeeded');
-  });
-
-  it('rejects invalid or mixed executable saves without changing the stored path', async () => {
+  it('offers no way to save a GitHub executable or tool preferences', async () => {
     const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag;
-    vi.mocked(f.githubSetup.validateExecutable).mockResolvedValueOnce({
-      state: 'unavailable', path: null, version: null, diagnostics: [{ code: 'GH_VERSION_QUERY_FAILED', message: 'safe', recovery: 'safe' }],
-    });
-    const invalid = await putSettings(f, headers, { changes: {}, gh_executable_path: 'C:\\missing\\gh.exe' }, etag);
-    expect(invalid.statusCode).toBe(400);
-    expect(f.storage.getGitHubExecutablePath()).toBeNull();
-    expect(f.githubSetup.activateExecutable).not.toHaveBeenCalled();
-
-    const combined = await putSettings(f, headers, { changes: { automation_enabled: true }, gh_executable_path: 'C:\\valid\\gh.exe' }, etag);
-    expect(combined.statusCode).toBe(400);
+    const before = f.storage.getGlobalConfiguration();
+    const executable = await putSettings(f, headers, { changes: {}, gh_executable_path: 'C:\\Tools\\GitHub CLI\\gh.exe' } as never, etag);
+    expect(executable.statusCode).toBe(400);
+    const preferences = await putSettings(f, headers, { changes: {}, tool_preferences: { format_version: 1, git: { preferred_path: '/usr/bin/git', last_validated_at_ms: null } } } as never, etag);
+    expect(preferences.statusCode).toBe(400);
+    const mixed = await putSettings(f, headers, { changes: { automation_enabled: true }, gh_executable_path: '/usr/local/bin/gh' } as never, etag);
+    expect(mixed.statusCode).toBe(400);
+    expect(f.storage.getGlobalConfiguration()).toEqual(before);
     expect(f.storage.getSettings().automation_enabled).toBe(false);
-    expect(f.storage.getGitHubExecutablePath()).toBeNull();
-    expect(f.githubSetup.validateExecutable).toHaveBeenCalledTimes(1);
+    expect(f.db.prepare('SELECT count(*) AS count FROM operation_requests').get()).toEqual({ count: 0 });
+    expect(f.db.prepare("SELECT count(*) AS count FROM pragma_table_info('factory_settings') WHERE name IN ('gh_executable_path','tool_preferences_json')").get()).toEqual({ count: 0 });
   });
 });
 type ConfigurationTestCommand = Omit<ConfigurationUpdate, 'profile_changes'> & { profile_changes?: ProfileChangesInput };
@@ -938,11 +904,8 @@ describe('global and aggregate configuration', () => {
   it('exposes only fixed native selections, validates the candidates and never saves them implicitly', async () => {
     const directoryBase = mkdtempSync(join(tmpdir(), 'selection paths - ')); directories.push(directoryBase);
     const selectedDirectory = join(directoryBase, 'projetos á café'); mkdirSync(selectedDirectory);
-    const executableDirectory = join(directoryBase, 'ferramentas á'); mkdirSync(executableDirectory);
-    const selectedExecutable = join(executableDirectory, 'gh.exe'); writeFileSync(selectedExecutable, 'fixture executable');
     const selectProjectsDirectory = vi.fn(async () => selectedDirectory);
-    const selectGitHubExecutable = vi.fn(async () => selectedExecutable);
-    const f = fixture(false, { selectProjectsDirectory, selectGitHubExecutable }); const headers = await session(f);
+    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
     const openProbe = vi.spyOn(directoryFs, 'open');
 
     const folder = await selectSetting(f, headers, { kind: 'projects_root' });
@@ -951,13 +914,10 @@ describe('global and aggregate configuration', () => {
     expect(folder.json()).toMatchObject({ state: 'selected', kind: 'projects_root', path: selectedDirectory });
     expect(openProbe.mock.calls.some(([path, flags, mode]) => String(path).includes('.nova-fabrica-write-probe-') && flags === 'wx' && mode === 0o600)).toBe(true);
     expect(await directoryFs.readdir(selectedDirectory)).toEqual([]);
-    const executable = await selectSetting(f, headers, { kind: 'gh_executable' });
-    expect(executable.statusCode).toBe(200);
-    expect(executable.json()).toMatchObject({ state: 'selected', kind: 'gh_executable', path: selectedExecutable });
     const projectDirectory = await selectSetting(f, headers, { kind: 'project_directory' });
     expect(projectDirectory.statusCode).toBe(200);
     expect(projectDirectory.json()).toMatchObject({ state: 'selected', kind: 'project_directory', path: selectedDirectory });
-    expect(selectProjectsDirectory).toHaveBeenCalledTimes(2); expect(selectGitHubExecutable).toHaveBeenCalledTimes(1);
+    expect(selectProjectsDirectory).toHaveBeenCalledTimes(2);
     expect(f.storage.getSettings().projects_root).toBeNull();
     expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toEqual({ projects_root_confirmed_at_ms: null });
     expect(f.db.prepare('SELECT count(*) AS count FROM operation_requests').get()).toEqual({ count: 0 });
@@ -968,80 +928,52 @@ describe('global and aggregate configuration', () => {
     openProbe.mockRestore();
   });
 
-  it('accepts and validates each of the four managed executable kinds independently', async () => {
-    const directoryBase = mkdtempSync(join(tmpdir(), 'native tools - ')); directories.push(directoryBase);
-    const names = ['git.exe', 'maestri.exe', 'omp.exe', 'pwsh.exe'];
-    const executableDirectory = join(directoryBase, 'Ferramentas ç'); mkdirSync(executableDirectory);
-    const paths = names.map(name => { const path = join(executableDirectory, name); writeFileSync(path, 'native fixture'); return path; });
-    const selected = [...paths];
-    const selectExecutable = vi.fn(async () => selected.shift() ?? null);
-    const toolDetector = createToolDetector({ platform: 'win32', stat: async () => ({ isFile: () => true }), access: async () => {},
-      run: async () => 'tool version 1.0' });
-    const f = fixture(false, { selectExecutable, toolDetector }); const headers = await session(f);
-    const kinds = ['git_executable', 'maestri_executable', 'omp_executable', 'powershell_executable'] as const;
-
-    for (const [index, kind] of kinds.entries()) {
+  it('has no executable selection: every executable kind is refused before any selector opens', async () => {
+    const selectProjectsDirectory = vi.fn(async () => null);
+    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
+    for (const kind of ['gh_executable', 'git_executable', 'maestri_executable', 'omp_executable', 'powershell_executable']) {
       const response = await selectSetting(f, headers, { kind });
-      expect(response.statusCode).toBe(200);
-      expect(Value.Check(NativeSelectionResult, response.json())).toBe(true);
-      expect(response.json()).toEqual({ state: 'selected', kind, path: paths[index], observed_at_ms: expect.any(Number) });
+      expect(response.statusCode, kind).toBe(400);
     }
-    expect(selectExecutable).toHaveBeenCalledTimes(4);
-    expect(f.storage.getGlobalConfiguration().view.tool_preferences.git.preferred_path).toBeNull();
+    expect(selectProjectsDirectory).not.toHaveBeenCalled();
     expect(f.db.prepare('SELECT count(*) AS count FROM operation_requests').get()).toEqual({ count: 0 });
   });
 
-  it('saves only validated executable preferences with server timestamps and stable replay identity', async () => {
-    const toolDetector = createToolDetector({ platform: 'win32', stat: async () => ({ isFile: () => true }), access: async () => {},
-      run: async () => 'version 1.0', clock: () => 9876 });
-    const f = fixture(false, { toolDetector }); const headers = await session(f);
-    const preferences: NonNullable<SettingsUpdate['tool_preferences']> = {
-      format_version: 1,
-      git: { preferred_path: 'C:\\Program Files ç\\git.exe', last_validated_at_ms: null },
-      maestri: { preferred_path: 'C:\\Program Files ç\\maestri.exe', last_validated_at_ms: null },
-      omp: { preferred_path: 'C:\\Program Files ç\\omp.exe', last_validated_at_ms: null },
-      powershell: { preferred_path: 'C:\\Program Files ç\\pwsh.exe', last_validated_at_ms: null },
-    };
-    const command: SettingsUpdate = { changes: {}, tool_preferences: preferences };
-    const key = randomUUID();
-    const expectedRevision = f.storage.getGlobalConfiguration().etag;
-    const saved = await putSettings(f, headers, command, expectedRevision, key);
-    expect(saved.statusCode).toBe(200);
-    const body = saved.json<SettingsSaved>();
-    expect(body.tool_preferences).toMatchObject({
-      format_version: 1,
-      git: { preferred_path: 'C:\\Program Files ç\\git.exe', last_validated_at_ms: 9876 },
-      maestri: { preferred_path: 'C:\\Program Files ç\\maestri.exe', last_validated_at_ms: 9876 },
-      omp: { preferred_path: 'C:\\Program Files ç\\omp.exe', last_validated_at_ms: 9876 },
-      powershell: { preferred_path: 'C:\\Program Files ç\\pwsh.exe', last_validated_at_ms: 9876 },
-    });
-    expect(f.storage.getGitHubExecutablePath()).toBeNull();
-    const replay = await putSettings(f, headers, command, expectedRevision, key);
-    expect(replay.statusCode, replay.body).toBe(200);
-    expect(replay.json<SettingsSaved>().operation_id).toBe(body.operation_id);
-  });
-
-  it('reports validated local candidates separately from Maestri connection state', async () => {
-    const toolDetector = createToolDetector({ platform: 'win32', environment: () => ({ PATH: 'C:\\Program Files ç\\Tools' }),
-      stat: async () => ({ isFile: () => true }), access: async () => {}, run: async () => 'tool version 1.0' });
+  it('shows the real version and state of Git, gh, OMP and Maestri read-only, apart from the Maestri connection', async () => {
+    const observed = (tool: 'git' | 'gh' | 'omp' | 'maestri', version: string) => ({ tool, state: 'observed' as const, version, cause: null, affectedRequirements: [], observedAtMs: 1 });
+    const toolObserver: ToolObserver = { observe: async () => [observed('git', '2.47.3'), observed('gh', '2.70.0'), observed('maestri', 'maestri 1.9.0'),
+      { tool: 'omp', state: 'unavailable', version: null, cause: 'TOOL_NOT_FOUND', affectedRequirements: ['RF-01'], observedAtMs: 1 }] };
     const execution: NonNullable<ProjectDependencies['execution']> = {
       getCatalog: vi.fn(async () => structuredClone(profileCatalog)),
       preflight: vi.fn(async () => ({ ready: false, code: 'CONTEXT_MISSING' as const, ompVersion: null })),
     };
-    const f = fixture(false, { toolDetector }, execution); const headers = await session(f);
+    const f = fixture(false, { toolObserver }, execution); const headers = await session(f);
+    const before = f.db.pragma('data_version', { simple: true });
 
     const response = await f.app.inject({ url: '/api/v1/settings/tool-options', headers });
 
     expect(response.statusCode).toBe(200);
     const body = response.json<ToolOptions>();
-    for (const tool of ['git', 'maestri', 'omp', 'gh'] as const) {
-      expect(body.tools[tool].state).toBe('available');
-      expect(body.tools[tool].candidates[0]?.path).toContain('Program Files ç');
-      expect(body.tools[tool].candidates[0]?.version).toBe('tool version 1.0');
-    }
-    expect(body.tools.powershell.state).toBe('ambiguous');
-    expect(body.tools.powershell.candidates).toHaveLength(2);
+    expect(Value.Check(ToolOptions, body)).toBe(true);
+    expect(body.tools).toEqual({
+      git: { state: 'observed', version: '2.47.3', diagnostic: null }, gh: { state: 'observed', version: '2.70.0', diagnostic: null },
+      maestri: { state: 'observed', version: 'maestri 1.9.0', diagnostic: null }, omp: { state: 'unavailable', version: null, diagnostic: 'TOOL_NOT_FOUND' },
+    });
     expect(body.maestri_connection).toEqual({ state: 'unavailable', diagnostic: 'CONTEXT_MISSING' });
+    expect(JSON.stringify(body)).not.toMatch(/candidates|selected_path|preferred_path|powershell/u);
+    expect(f.db.pragma('data_version', { simple: true })).toBe(before);
+  });
+
+  it('has no route to choose or save a tool: only the read-only observation exists', async () => {
+    const f = fixture(); const headers = await session(f);
+    for (const [method, url] of [['PUT', '/api/v1/settings/tool-options'], ['POST', '/api/v1/settings/tool-options'], ['PUT', '/api/v1/settings/tool-preferences'],
+      ['POST', '/api/v1/settings/executables'], ['PUT', '/api/v1/settings/github-executable'], ['POST', '/api/v1/settings/github-options']] as const) {
+      const response = await f.app.inject({ method, url, headers, payload: {} });
+      expect(response.statusCode, `${method} ${url}`).toBe(404);
+    }
+    const settings = (await f.app.inject({ url: '/api/v1/settings', headers })).json<Record<string, unknown>>();
+    expect(settings).not.toHaveProperty('tool_preferences');
+    expect(settings.selection_capabilities).toEqual({ projects_root: expect.anything() });
   });
 
   it('reports unavailable and cancelled selections without changing the saved root', async () => {
@@ -1085,7 +1017,7 @@ describe('global and aggregate configuration', () => {
     const f = fixture(false, { selectProjectsDirectory }); const firstHeaders = await session(f); const secondHeaders = await session(f);
     const first = selectSetting(f, firstHeaders, { kind: 'projects_root' });
     await started;
-    const second = await selectSetting(f, secondHeaders, { kind: 'gh_executable' });
+    const second = await selectSetting(f, secondHeaders, { kind: 'project_directory' });
     expect(second.statusCode).toBe(409);
     expect(second.json()).toMatchObject({ code: 'NATIVE_SELECTION_IN_PROGRESS', message: 'Já existe uma seleção em andamento. Conclua ou cancele a janela aberta e tente novamente.' });
     expect(selectProjectsDirectory).toHaveBeenCalledTimes(1);
@@ -1123,7 +1055,7 @@ describe('global and aggregate configuration', () => {
       await started;
       await vi.advanceTimersByTimeAsync(600_000);
       expect(receivedSignal?.aborted).toBe(false);
-      await expect(selections.selectSetting({ kind: 'gh_executable' })).rejects.toMatchObject({ statusCode: 409, code: 'NATIVE_SELECTION_IN_PROGRESS' });
+      await expect(selections.selectSetting({ kind: 'project_directory' })).rejects.toMatchObject({ statusCode: 409, code: 'NATIVE_SELECTION_IN_PROGRESS' });
       completeSelection?.(null);
       expect(await first).toMatchObject({ state: 'cancelled', kind: 'projects_root' });
       expect(f.storage.getSettings().projects_root).toBeNull();
@@ -1146,7 +1078,7 @@ describe('global and aggregate configuration', () => {
     await started;
     client.abort();
     expect(receivedSignal?.aborted).toBe(true);
-    await expect(selections.selectSetting({ kind: 'gh_executable' })).rejects.toMatchObject({ statusCode: 409, code: 'NATIVE_SELECTION_CANCELLED' });
+    await expect(selections.selectSetting({ kind: 'project_directory' })).rejects.toMatchObject({ statusCode: 409, code: 'NATIVE_SELECTION_CANCELLED' });
     completeSelection?.(f.directory);
     expect(await pending).toMatchObject({ state: 'unavailable', kind: 'projects_root', diagnostic: 'NATIVE_SELECTION_CANCELLED' });
     expect(f.storage.getSettings().projects_root).toBeNull();
@@ -1468,7 +1400,7 @@ describe('OMP execution catalog observation', () => {
 
 describe('onboarding facts and durable completion', () => {
   function observeEligibleAccount(f: Fixture): void {
-    vi.mocked(f.githubSetup.resolveExecutable).mockResolvedValue({ state: 'observed', path: 'C:\\Tools\\GitHub CLI\\gh.exe', version: '2.70.0', diagnostics: [] });
+    vi.mocked(f.githubSetup.observeExecutable).mockResolvedValue({ state: 'observed', path: 'C:\\Tools\\GitHub CLI\\gh.exe', version: '2.70.0', diagnostics: [] });
     vi.mocked(f.githubSetup.getAuthenticationAccounts).mockResolvedValue({ state: 'observed', diagnostics: [],
       accounts: [{ login: 'test-user', active: true, valid: true }] });
   }
@@ -1492,8 +1424,7 @@ describe('onboarding facts and durable completion', () => {
 
   it('derives the first incomplete step and host selection capabilities without GitHub or OMP reads', async () => {
     const selectProjectsDirectory = vi.fn(async () => null);
-    const selectGitHubExecutable = vi.fn(async () => null);
-    const f = fixture(false, { selectProjectsDirectory, selectGitHubExecutable }); const headers = await session(f);
+    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
     const response = await f.app.inject({ url: '/api/v1/settings', headers });
     expect(response.statusCode).toBe(200);
@@ -1501,14 +1432,14 @@ describe('onboarding facts and durable completion', () => {
     expect(response.json<SettingsView>()).toMatchObject({
       profile_counts: { all: 0, implementer: 0, reviewer: 0 },
       onboarding: { suppressed: false, completed_at_ms: null, first_incomplete_step: 'github' },
-      selection_capabilities: { projects_root: { available: true }, gh_executable: { available: true } },
+      selection_capabilities: { projects_root: { available: true } },
       event_cursor: expect.any(String),
     });
     expect(response.json<SettingsView>().onboarding.prerequisites.map(({ code }) => code)).toEqual([
       'ACCOUNT_UNOBSERVED', 'PROJECTS_ROOT_REQUIRED', 'IMPLEMENTER_PROFILE_REQUIRED', 'REVIEWER_PROFILE_REQUIRED',
     ]);
     expect(f.github.getIdentity).not.toHaveBeenCalled();
-    expect(f.githubSetup.resolveExecutable).not.toHaveBeenCalled();
+    expect(f.githubSetup.observeExecutable).not.toHaveBeenCalled();
     expect(f.githubSetup.getAuthenticationAccounts).not.toHaveBeenCalled();
     expect(f.execution?.getCatalog).not.toHaveBeenCalled();
     expect(f.db.pragma('data_version', { simple: true })).toBe(before);
@@ -1519,7 +1450,7 @@ describe('onboarding facts and durable completion', () => {
     expect(configuration.statusCode).toBe(200);
     expect(Value.Check(ConfigurationView, configuration.json())).toBe(true);
     expect(configuration.json<ConfigurationView>()).toMatchObject({ onboarding: { first_incomplete_step: 'github' },
-      selection_capabilities: { projects_root: { available: true }, gh_executable: { available: true } } });
+      selection_capabilities: { projects_root: { available: true } } });
   });
 
   it('persists suppression independently and rejects client supplied completion facts', async () => {

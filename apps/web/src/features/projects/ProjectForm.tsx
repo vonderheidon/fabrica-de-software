@@ -299,8 +299,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     etag: globalSettingsEtag,
     onSettingsSaved: () => window.dispatchEvent(new Event('factory-controller-resync')),
   });
-  const githubSettingsPending = [githubSetup.accountOperation, githubSetup.executableOperation]
-    .some((operation) => operation.status === 'saving' || operation.status === 'uncertain');
+  const githubSettingsPending = githubSetup.accountOperation.status === 'saving' || githubSetup.accountOperation.status === 'uncertain';
   const [projectsRootSaveError, setProjectsRootSaveError] = useState<{ message: string; requestId: string | null } | null>(null);
   const [timeFieldErrors, setTimeFieldErrors] = useState<Record<string, string>>({});
   const timeFieldErrorsRef = useRef<Record<string, string>>({});
@@ -651,7 +650,6 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       settings={globalSettingsView}
       settingsEtag={globalSettingsEtag}
       setup={githubSetup}
-      selection={nativeSelection}
       disabled={saveState.status === 'saving' || githubSettingsPending}
       conditions={<GlobalConditions diagnostic={globalDiagnostic} section="github" />}
     />}

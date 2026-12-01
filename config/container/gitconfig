@@ -1,0 +1,10 @@
+# gitconfig de sistema da imagem da fábrica.
+# O Git autentica pelo gh (token em GH_CONFIG_DIR, no volume) e confia nas pastas de /projetos.
+[credential "https://github.com"]
+	helper =
+	helper = !/usr/local/bin/gh auth git-credential
+[credential "https://gist.github.com"]
+	helper =
+	helper = !/usr/local/bin/gh auth git-credential
+[safe]
+	directory = /projetos/*

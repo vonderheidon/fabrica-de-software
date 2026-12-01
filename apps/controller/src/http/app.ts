@@ -32,7 +32,7 @@ import { installScaffoldRoutes } from './routes/scaffold.js';
 import { createDiagnostics, type DiagnosticDependencies } from '../modules/diagnostics/index.js';
 import { installOperationRoutes } from './routes/operation.js';
 
-type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'selectProjectsDirectory' | 'selectGitHubExecutable' | 'selectExecutable' | 'toolDetector'>> & { githubRuntime?: GitHubClient };
+type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'selectProjectsDirectory' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
 
 export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }) {
   const app = Fastify({
@@ -88,16 +88,14 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installEventRoutes(app, storage, security);
   installNotificationRoutes(app, storage);
   installShutdownRoutes(app);
-  const defaultGitHub = projectDependencies?.githubRuntime ?? createGitHub({ savedExecutablePath: storage.getGitHubExecutablePath });
+  const defaultGitHub = projectDependencies?.githubRuntime ?? createGitHub();
   const github = projectDependencies?.github ?? defaultGitHub;
   const workspaces = projectDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub,
     dataDirectory: configuration.dataDirectory, projectStorage: storage });
   const projects = createProjects({ storage, github, githubSetup: projectDependencies?.githubSetup ?? defaultGitHub, workspaces, directoryBase: configuration.dataDirectory,
     ...(projectDependencies?.execution ? { execution: projectDependencies.execution } : {}),
     ...(projectDependencies?.selectProjectsDirectory ? { selectProjectsDirectory: projectDependencies.selectProjectsDirectory } : {}),
-    ...(projectDependencies?.selectGitHubExecutable ? { selectGitHubExecutable: projectDependencies.selectGitHubExecutable } : {}),
-    ...(projectDependencies?.selectExecutable ? { selectExecutable: projectDependencies.selectExecutable } : {}),
-    ...(projectDependencies?.toolDetector ? { toolDetector: projectDependencies.toolDetector } : {}) });
+    ...(projectDependencies?.toolObserver ? { toolObserver: projectDependencies.toolObserver } : {}) });
   installProjectRoutes(app, projects);
   // Test doubles without the clone methods fall back to the real adapters; imports never run on a partial one.
   const projectImports = createProjectImports({ storage,

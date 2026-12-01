@@ -30,8 +30,7 @@ async function mount(locked = false, mapped = false, savedDraft?: DraftValue, wi
       artifact_policy: { format_version: 1, automatic_deletion: false } },
     profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
-    selection_capabilities: { projects_root: { available: false }, gh_executable: { available: false } },
-    tool_preferences: { format_version: 1, git: { preferred_path: null, last_validated_at_ms: null }, maestri: { preferred_path: null, last_validated_at_ms: null }, omp: { preferred_path: null, last_validated_at_ms: null }, powershell: { preferred_path: null, last_validated_at_ms: null } },
+    selection_capabilities: { projects_root: { available: false } },
   };
   const configuration: ConfigurationView = { ...settings, deletion: null, prerequisites: [],
     storage: { managed_root: null, original_path: 'C:\\source', locations: [], transition_plan: null,

@@ -6,11 +6,11 @@ import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import {
   ConfigurationUpdate, FactorySettings, GlobalChanges, GitHubAccount, OperationId, ProjectConfiguration, ProjectRegistration, SettingsUpdate,
-  OnboardingChanges, ToolPreferences, ProjectMapping, type ProfileChanges, type ProfileCreate, type ProfileType, type SettingsView,
+  OnboardingChanges, ProjectMapping, type ProfileChanges, type ProfileCreate, type ProfileType, type SettingsView,
 } from '#contracts';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { StorageError } from './errors.js';
-import { readSettings, readToolPreferences } from './settings.js';
+import { readSettings } from './settings.js';
 import { configurationETag, digest, guarded, readConfiguration, readSettingsView } from './configuration-reads.js';
 import { assertProjectProfileRoles } from './profile-integrity.js';
 import { assertProjectAvailable, assertDeletionPathsAvailable } from './project-deletion-barrier.js';
@@ -316,16 +316,6 @@ function writeOnboarding(db: Database.Database, view: SettingsView, changes: Onb
   return true;
 }
 
-function writeToolPreferences(db: Database.Database, view: SettingsView, preferences: SettingsUpdate['tool_preferences']): boolean {
-  if (!preferences || !Value.Check(ToolPreferences, preferences)) throw new OperationError(400, 'TOOL_PREFERENCES_INVALID', 'Tool preferences are invalid.');
-  const current = readToolPreferences(db);
-  if (digest(current) === digest(preferences)) return false;
-  const result = db.prepare(`UPDATE factory_settings SET tool_preferences_json = ?, revision = revision + 1, updated_at_ms = ?
-    WHERE id = 'local' AND revision = ?`).run(JSON.stringify(preferences), Math.max(Date.now(), view.settings.updated_at_ms), view.settings.revision);
-  if (result.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Settings changed.');
-  return true;
-}
-
 export function insertRevision(db: Database.Database, projectId: string, revisionId: string, revision: number, c: ProjectConfiguration, notes: readonly string[]): void {
   assertProjectAvailable(db, projectId);
   if (c.source.kind === 'local') assertDeletionPathsAvailable(db, [c.source.location]);
@@ -381,7 +371,7 @@ export function saveSettings(db: Database.Database, input: SaveSettings): Stored
     const recovered = recoverConfigurationCommand(db, command); if (recovered) return recovered;
     const view = readSettingsView(db); checkRevision(configurationETag(view), input.expectedRevision);
     if (binding) {
-      if (Object.keys(input.body.changes).length > 0 || input.body.profile_changes !== undefined || input.body.gh_executable_path !== undefined || input.body.onboarding_changes !== undefined || input.body.tool_preferences !== undefined) {
+      if (Object.keys(input.body.changes).length > 0 || input.body.profile_changes !== undefined || input.body.onboarding_changes !== undefined) {
         throw new OperationError(400, 'SETTINGS_COMMAND_INVALID', 'Account binding must be the only settings command.');
       }
       if (!input.account || !Value.Check(GitHubAccount, input.account) || input.account.id !== binding.account_id) {
@@ -410,36 +400,13 @@ export function saveSettings(db: Database.Database, input: SaveSettings): Stored
       return record(db, command, 'local', view.settings.revision + 1, { sourceAccountId, resultAccountId: input.account.id });
     }
     checkExplicitGlobals(input.body.changes, input.changes);
-    if (input.body.gh_executable_path !== undefined) {
-      if (Object.keys(input.body.changes).length > 0 || (input.body.profile_changes?.length ?? 0) > 0 || input.body.onboarding_changes !== undefined || input.body.tool_preferences !== undefined) {
-        throw new OperationError(400, 'SETTINGS_COMMAND_INVALID', 'Save the GitHub executable as a separate settings command.');
-      }
-      const current = db.prepare<[], { gh_executable_path: string | null }>(
-        "SELECT gh_executable_path FROM factory_settings WHERE id = 'local'",
-      ).get();
-      if (!current || current.gh_executable_path === input.body.gh_executable_path) {
-        throw new OperationError(409, 'NO_CHANGES', 'No configuration changes were supplied.');
-      }
-      const changed = db.prepare(`UPDATE factory_settings SET gh_executable_path = ?, revision = revision + 1, updated_at_ms = ?
-        WHERE id = 'local' AND revision = ?`).run(input.body.gh_executable_path, Date.now(), view.settings.revision);
-      if (changed.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Settings changed.');
-      return record(db, command, 'local', readSettings(db).revision);
-    }
     if (input.body.onboarding_changes !== undefined) {
-      if (Object.keys(input.body.changes).length > 0 || input.body.profile_changes !== undefined || input.body.gh_executable_path !== undefined || input.body.account_binding !== undefined || input.body.tool_preferences !== undefined) {
+      if (Object.keys(input.body.changes).length > 0 || input.body.profile_changes !== undefined || input.body.account_binding !== undefined) {
         throw new OperationError(400, 'SETTINGS_COMMAND_INVALID', 'Onboarding changes must be the only settings command.');
       }
       if (!writeOnboarding(db, view, input.body.onboarding_changes, input.onboardingValidation)) {
         throw new OperationError(409, 'NO_CHANGES', 'No onboarding changes were supplied.');
       }
-      return record(db, command, 'local', readSettings(db).revision);
-    }
-    if (input.body.tool_preferences !== undefined) {
-      if (Object.keys(input.body.changes).length > 0 || input.body.profile_changes !== undefined || input.body.gh_executable_path !== undefined ||
-        input.body.onboarding_changes !== undefined || input.body.account_binding !== undefined) {
-        throw new OperationError(400, 'SETTINGS_COMMAND_INVALID', 'Tool preferences must be the only settings command.');
-      }
-      if (!writeToolPreferences(db, view, input.body.tool_preferences)) throw new OperationError(409, 'NO_CHANGES', 'No tool preferences changed.');
       return record(db, command, 'local', readSettings(db).revision);
     }
     const globalsChanged = writeGlobals(db, view, input.changes);

@@ -22,7 +22,7 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const time = { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } };
-  const settings = { settings: { id: 'local', installation_id: 'sprint035', account_id: 'account', projects_root: 'projects', automation_enabled: false, revision: 1, time_defaults: time, artifact_policy: { format_version: 1, automatic_deletion: false } }, profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1', onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {}, tool_preferences: { format_version: 1 } };
+  const settings = { settings: { id: 'local', installation_id: 'sprint035', account_id: 'account', projects_root: 'projects', automation_enabled: false, revision: 1, time_defaults: time, artifact_policy: { format_version: 1, automatic_deletion: false } }, profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1', onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {} };
   const rows = Array.from({ length: 26 }, (_, index) => ({ id: id(index + 1), project_id: id(50), issue_id: 'issue', issue_number: 42, issue_title: index === 25 ? 'Fora da primeira página' : 'Título histórico', phase: 'finished', result: index === 25 ? 'delivered' : 'failed', suspension: null, revision: 1, created_at_ms: 1, updated_at_ms: 1 }));
   let fail = false; let hold = false; let release;
   const requests = [];

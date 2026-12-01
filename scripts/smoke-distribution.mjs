@@ -14,7 +14,7 @@ const data = mkdtempSync(join(root, '.cache', 'distribution dados-'));
 assert(!existsSync(join(directory, 'apps/controller/src')));
 assert(!existsSync(join(directory, 'dist/apps/controller/src/modules/storage/migrations')));
 assert.deepEqual(readdirSync(join(directory, 'dist/resources/storage')).sort(), [
-  '061_upgrade_delivery_branch.sql', 'initial-schema.v62.sql', 'schema-recognition.v1.json',
+  '062_remove_tool_preferences.sql', 'initial-schema.v63.sql', 'schema-recognition.v1.json',
 ]);
 assert(!existsSync(join(directory, '.agents')));
 assert(!existsSync(join(directory, 'node_modules/typescript')));
@@ -51,7 +51,7 @@ const port = reservation.address().port;
 await new Promise((resolve,reject)=>reservation.close(error=>error?reject(error):resolve()));
 Object.assign(process.env, { FACTORY_PORT: String(port), FACTORY_BIND_HOST:'127.0.0.1', FACTORY_BROWSER_ORIGIN:'http://127.0.0.1:'+port, FACTORY_LOG_LEVEL:'silent', FACTORY_DATA_DIR:${JSON.stringify(data)} });
 const { hostContext } = await import(${JSON.stringify(launcher)});
-const accessible = await startController(hostContext([]));
+const accessible = await startController(hostContext());
 try {
   const origin = process.env.FACTORY_BROWSER_ORIGIN;
   assert.equal((await fetch(origin+'/api/v1/health')).status,200);

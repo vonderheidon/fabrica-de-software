@@ -17,7 +17,7 @@ Em um terminal dentro do Maestri, entre na pasta do repositório e execute:
 npm.cmd start
 ```
 
-Acesse http://127.0.0.1:4310. O launcher procura Git, Maestri, OMP, PowerShell e GitHub CLI; configure as ferramentas e a conta pela interface. Git deve ser 2.45 ou posterior. O servidor usa o bundle compilado em `dist/`: alterações de fonte exigem novo build e reinicialização.
+Acesse http://127.0.0.1:4310. Git, gh, OMP e a CLI do Maestri têm caminhos fixos; a tela "Ferramentas" só mostra a versão e o estado de cada uma e a conexão com o Maestri. Configure a conta pela interface. Git deve ser 2.45 ou posterior. O servidor usa o bundle compilado em `dist/`: alterações de fonte exigem novo build e reinicialização.
 
 O endpoint http://127.0.0.1:4310/api/v1/health verifica a disponibilidade HTTP e SQLite. Ele não comprova integração com Maestri, OMP ou providers.
 

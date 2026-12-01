@@ -90,7 +90,6 @@ export const OnboardingChanges = Type.Object({
 export type OnboardingChanges = Static<typeof OnboardingChanges>;
 export const SelectionCapabilities = Type.Object({
   projects_root: Capability,
-  gh_executable: Capability,
 }, closed);
 export type SelectionCapabilities = Static<typeof SelectionCapabilities>;
 export const GlobalConfiguration = Type.Object({
@@ -104,10 +103,7 @@ export const GlobalChanges = Type.Partial(Type.Object({
   time_defaults: Type.Partial(TimeDefaults), artifact_policy: Type.Partial(ArtifactPolicy),
 }, closed));
 export type GlobalChanges = Static<typeof GlobalChanges>;
-export const NativeSelectionKind = Type.Union([
-  'projects_root', 'project_directory', 'gh_executable', 'git_executable',
-  'maestri_executable', 'omp_executable', 'powershell_executable',
-].map((kind) => Type.Literal(kind)));
+export const NativeSelectionKind = Type.Union(['projects_root', 'project_directory'].map((kind) => Type.Literal(kind)));
 export type NativeSelectionKind = Static<typeof NativeSelectionKind>;
 export const NativeSelectionRequest = Type.Object({ kind: NativeSelectionKind }, closed);
 export type NativeSelectionRequest = Static<typeof NativeSelectionRequest>;
@@ -117,28 +113,21 @@ export const NativeSelectionResult = Type.Union([
   Type.Object({ state: Type.Literal('selected'), kind: NativeSelectionKind, path: text(32768), observed_at_ms: timestamp }, closed),
 ]);
 export type NativeSelectionResult = Static<typeof NativeSelectionResult>;
-const ToolPreference = Type.Object({ preferred_path: Type.Union([Type.Null(), text(32768)]), last_validated_at_ms: Type.Union([Type.Null(), timestamp]) }, closed);
-export const ToolPreferences = Type.Object({ format_version: Type.Literal(1), git: ToolPreference, maestri: ToolPreference, omp: ToolPreference, powershell: ToolPreference }, closed);
-export type ToolPreferences = Static<typeof ToolPreferences>;
 export const SettingsUpdate = Type.Object({
   changes: GlobalChanges,
   onboarding_changes: Type.Optional(OnboardingChanges),
   profile_changes: Type.Optional(ProfileChanges),
-  // Executable preference changes are isolated settings commands.
-  gh_executable_path: Type.Optional(text(4096)),
   account_binding: Type.Optional(AccountBinding),
-  tool_preferences: Type.Optional(ToolPreferences),
 }, closed);
 export type SettingsUpdate = Static<typeof SettingsUpdate>;
-export const ToolCandidate = Type.Object({ path: text(32768), version: text(256) }, closed);
-export const ToolOption = Type.Object({
-  state: Type.Union(['available', 'unavailable', 'ambiguous'].map((value) => Type.Literal(value))),
-  candidates: Type.Array(ToolCandidate, { maxItems: 8 }),
-  selected_path: Type.Union([Type.Null(), text(32768)]),
-  diagnostic: Type.Union([Type.Null(), text(128)]), recovery: Type.String({ maxLength: 512 }),
+/** Read-only observation of one fixed tool: its real version, or why it is unavailable. */
+export const ToolStatus = Type.Object({
+  state: Type.Union(['observed', 'unavailable'].map((value) => Type.Literal(value))),
+  version: Type.Union([Type.Null(), text(256)]), diagnostic: Type.Union([Type.Null(), text(128)]),
 }, closed);
+export type ToolStatus = Static<typeof ToolStatus>;
 export const ToolOptions = Type.Object({
-  tools: Type.Object({ git: ToolOption, maestri: ToolOption, omp: ToolOption, powershell: ToolOption, gh: ToolOption }, closed),
+  tools: Type.Object({ git: ToolStatus, gh: ToolStatus, omp: ToolStatus, maestri: ToolStatus }, closed),
   maestri_connection: Type.Object({ state: Type.Union(['connected', 'unavailable', 'not_checked'].map((value) => Type.Literal(value))), diagnostic: Type.Union([Type.Null(), text(128)]) }, closed),
   observed_at_ms: timestamp,
 }, closed);
@@ -227,7 +216,6 @@ export const SettingsView = Type.Object({
   onboarding: OnboardingView,
   selection_capabilities: SelectionCapabilities,
   event_cursor: cursor,
-  tool_preferences: ToolPreferences,
 }, closed);
 export type SettingsView = Static<typeof SettingsView>;
 export const SettingsSaved = Type.Object({

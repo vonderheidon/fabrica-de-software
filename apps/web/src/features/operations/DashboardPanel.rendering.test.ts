@@ -34,7 +34,7 @@ it('distinguishes two Ready issues from zero upcoming candidates without offerin
     onRefreshProjects: noop, onOpenSetup: noop, onPrepare: noop, onAttempt: noop,
     onboarding: { load: { snapshot: null, loading: false, refreshing: false, error: null }, operation: { status: 'idle' },
       busy: false, refresh: async () => null, saveProjectsRoot: asyncNoop, complete: asyncNoop, suppress: asyncNoop,
-      saveTool: asyncNoop, recover: asyncNoop },
+      recover: asyncNoop },
   };
   const html = renderToStaticMarkup(createElement(DashboardPanel, props));
   expect(html).toContain('2 issues em Ready nesta página');

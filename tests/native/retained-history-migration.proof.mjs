@@ -12,7 +12,7 @@ if (process.env.FACTORY_HISTORY_MIGRATION_PROOF !== 'authorized') throw new Erro
 const executable = (process.env.PATH ?? '').split(delimiter)
   .map(directory => join(directory, process.platform === 'win32' ? 'git.exe' : 'git')).find(existsSync);
 if (!executable) throw new Error('LOCAL_GIT_UNAVAILABLE');
-const git = createGitReader({ kind: 'windows_keyring', executable });
+const git = createGitReader({ kind: 'gh_config', executable });
 const cache = resolve('.cache'); mkdirSync(cache, { recursive: true });
 const root = mkdtempSync(join(cache, 'retained-history-migration-'));
 const resolvedRoot = resolve(root);

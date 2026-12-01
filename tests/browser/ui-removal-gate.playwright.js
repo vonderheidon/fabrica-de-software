@@ -57,16 +57,8 @@ async (page) => {
     onboarding: { suppressed: true, completed_at_ms: now, first_incomplete_step: null, prerequisites: [] },
     selection_capabilities: {
       projects_root: { available: false, reason_code: 'CONTROLLED_TEST' },
-      gh_executable: { available: false, reason_code: 'CONTROLLED_TEST' },
     },
     event_cursor: '1',
-    tool_preferences: {
-      format_version: 1,
-      git: { preferred_path: null, last_validated_at_ms: null },
-      maestri: { preferred_path: null, last_validated_at_ms: null },
-      omp: { preferred_path: null, last_validated_at_ms: null },
-      powershell: { preferred_path: null, last_validated_at_ms: null },
-    },
   };
   const mapping = {
     id: 'PVT_controlled', owner_id: 'OWNER_controlled', status_field_id: 'FIELD_status',

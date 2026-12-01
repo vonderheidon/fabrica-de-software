@@ -85,7 +85,7 @@ export async function install(page) {
     if (path.endsWith('/settings')) return reply({ settings: { id: 'local', installation_id: 'lineage-visual-fixture', account_id: 'account', projects_root: 'projects', automation_enabled: false, revision: 1,
       time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } },
       artifact_policy: { format_version: 1, automatic_deletion: false } }, profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1',
-      onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {}, tool_preferences: { format_version: 1 } });
+      onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {} });
     if (path.endsWith('/attempts')) return reply({ items: [{ id: ids.attempt, project_id: ids.project, issue_id: issue.id, issue_number: issue.number, issue_title: issue.title,
       phase: 'finished', result: 'delivered', suspension: null, revision: 1, created_at_ms: 1, updated_at_ms: 1 }], has_more: false, next_cursor: null, event_cursor: '1' });
     if (path === `/api/v1/attempts/${ids.attempt}/resources`) return reply({ entries: [], cleanup: 'complete' });

@@ -7,7 +7,7 @@ async (page) => {
   const time={format_version:1,polling_interval_ms:15000,passage_active_time_ms:1800000,question_ttl:{state:'not_configured'}};
   const policy={format_version:1,automatic_deletion:false};
   const settings={settings:{id:'local',installation_id:'sprint029-controlled',account_id:'account',projects_root:'projects',automation_enabled:false,revision:1,time_defaults:time,artifact_policy:policy},profiles,
-    profile_counts:{all:2,implementer:1,reviewer:1},event_cursor:'1',onboarding:{suppressed:true,completed_at_ms:null,first_incomplete_step:null,prerequisites:[]},selection_capabilities:{},tool_preferences:{format_version:1,...Object.fromEntries(['git','maestri','omp','powershell'].map(key=>[key,{preferred_path:null,last_validated_at_ms:null}]))}};
+    profile_counts:{all:2,implementer:1,reviewer:1},event_cursor:'1',onboarding:{suppressed:true,completed_at_ms:null,first_incomplete_step:null,prerequisites:[]},selection_capabilities:{}};
   const configuration={source:{kind:'github',repository_id:'repo',repository_url:'https://github.com/example/project',location:null},base_branch:'main',default_delivery_mode:'icr',guidance:'',correction_limit:3,automation_enabled:false};
   const preparation={id:prepId,project_id:pid,project_revision_id:id(5),revision:1,issue_id:'issue',delivery_mode:'icr',guidance:'',overrides:{},
     effective_configuration:{configuration,implementer_profile:profiles[0],reviewer_profile:profiles[1],time_defaults:time,artifact_policy:policy,origins:{}},

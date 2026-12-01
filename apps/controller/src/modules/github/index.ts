@@ -3,12 +3,12 @@ import type { IssueQueueContext } from './client.js';
 import { createEffectWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization } from './effects.js';
 export type { GitHubMutationAuthorization, GitHubEffectRequest } from './effects.js';
 export type { AttemptEffectAuthorization } from './effects.js';
-import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext, type GitHubHostAccess } from './transport.js';
-import { GitHubExecutableResolver } from './executable.js';
+import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
+import { observeGitHubCli } from './cli.js';
 import { inspectPullRequest } from './pull-requests.js';
 import { createRemoteScaffolder, type ScaffoldAuthorization } from './scaffold.js';
 import { createBoardOperations } from './board.js';
-import type { GitHubExecutableObservation, GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
+import type { GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
 export type { ScaffoldAuthorization } from './scaffold.js';
 
 export { assessIssueReadiness } from './client.js';
@@ -26,20 +26,16 @@ export interface GitHubOptions {
   observeAdmissionWaitMs?: (durationMs: number) => void;
   /** Receives the sanitized GitHub error of a rejected mutation, for operator logs only. */
   observeProviderError?: (observation: GitHubProviderErrorObservation) => void;
+  /** Trusted composition only: `gh_config` access plus the fixed gh path of the image. Without it every query is `context_unavailable`. */
   context?: GitHubContext;
-  access?: GitHubHostAccess;
-  savedExecutablePath?: () => string | null;
-  resolver?: GitHubExecutableResolver;
-  runnerFactory?: (context: GitHubContext) => GhRunner;
+  /** @internal Test seam; may resolve late to exercise queued runner preparation. */
+  runnerFactory?: (context: GitHubContext) => GhRunner | Promise<GhRunner>;
   mutationAuthorization?: GitHubMutationAuthorization;
   attemptEffectAuthorization?: AttemptEffectAuthorization;
   scaffoldAuthorization?: ScaffoldAuthorization;
 }
-/** No keyring access is inferred from PATH, environment flags or the presence of a CLI binary. */
+/** No GitHub access is inferred from PATH, environment flags or the presence of a CLI binary. */
 export function createGitHub(options: GitHubOptions = {}) {
-  const access = options.access ?? (options.context ? { kind: options.context.kind, cwd: options.context.cwd } : undefined);
-  const resolver = options.resolver ?? new GitHubExecutableResolver({ ...(access ? { access } : {}), ...(options.context ? { initialExecutable: options.context.executable } : {}) });
-  const savedPath = options.savedExecutablePath ?? (() => null);
   const observe = (input: string, started: number) => {
     try {
       options.observeQuery?.({ operation: (JSON.parse(input) as { query: string }).query.match(/^query\s+(\w+)/)?.[1] ?? 'other',
@@ -49,11 +45,10 @@ export function createGitHub(options: GitHubOptions = {}) {
   const prepareRunner = async (control: GitHubBeforeSendContext, input: string) => {
     const started = performance.now();
     control.assertActive();
-    const context = options.context && !access ? options.context : await resolver.contextForUse(savedPath());
-    control.assertActive();
+    const context = options.context;
     if (!context) throw new GitHubRunnerError('CONTEXT_UNAVAILABLE');
     let run: GhRunner;
-    try { run = (options.runnerFactory ?? createGhRunner)(context); }
+    try { run = await (options.runnerFactory ?? createGhRunner)(context); }
     catch (error) {
       observe(input, started);
       throw error;
@@ -62,9 +57,7 @@ export function createGitHub(options: GitHubOptions = {}) {
       try { return await run(input, onSend, responseBytes, runnerControl); }
       finally { observe(input, started); }
     };
-    return { run: preparedRunner, assertCurrent: () => {
-      if (typeof resolver.currentContext === 'function' && resolver.currentContext() !== context) throw new GitHubRunnerError('CONTEXT_UNAVAILABLE');
-    } };
+    return { run: preparedRunner };
   };
   const reader = new GraphQLReader(undefined, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now(), undefined, prepareRunner,
     undefined, options.observeAdmissionWaitMs, options.observeProviderError);
@@ -73,22 +66,8 @@ export function createGitHub(options: GitHubOptions = {}) {
     ...createBoardOperations(reader, options.scaffoldAuthorization),
     mutateEffect: createEffectWriter(reader, options.mutationAuthorization, options.attemptEffectAuthorization),
     reconcilePullRequest: (effect: import('#contracts').EffectView, accountId: string) => inspectPullRequest(reader, effect, accountId),
-    resolveExecutable: async (path: string | null) => (await resolver.resolve(path)).observation,
-    validateExecutable: async (path: string) => (await resolver.validate(path)).observation,
-    activateExecutable: (observation: GitHubExecutableObservation) => resolver.activate(observation),
-    getAuthenticationAccounts: async () => queryGhAuthentication(await resolver.contextForUse(savedPath())),
-    observeVersion: async () => {
-      const resolution = await resolver.resolve(savedPath());
-      if (resolution.observation.state === 'observed') return {
-        tool: 'gh' as const, state: 'observed' as const, version: resolution.observation.version, cause: null,
-        affectedRequirements: [], observedAtMs: Date.now(),
-      };
-      return {
-        tool: 'gh' as const, state: 'unavailable' as const, version: null,
-        cause: resolution.observation.diagnostics[0]?.code ?? 'GH_VERSION_QUERY_FAILED',
-        affectedRequirements: ['RF-28', 'RF-29'], observedAtMs: Date.now(),
-      };
-    },
+    observeExecutable: () => observeGitHubCli(options.context),
+    getAuthenticationAccounts: () => queryGhAuthentication(options.context),
   };
 }
 export type GitHubClient = ReturnType<typeof createGitHub>;

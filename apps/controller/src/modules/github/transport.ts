@@ -5,8 +5,8 @@ import { performance } from 'node:perf_hooks';
 import type { GitHubDiagnostic, GitHubQueryResult, GitHubSetupDiagnostic, ToolObservation } from '#contracts';
 
 export interface GitHubHostAccess {
-  /** Supplied only by trusted host composition; an executable path cannot create this capability. */
-  kind: 'windows_keyring';
+  /** Access through the gh configuration directory (GH_CONFIG_DIR on the volume). Supplied only by trusted host composition; an executable path cannot create this capability. */
+  kind: 'gh_config';
   cwd: string;
 }
 
@@ -33,7 +33,7 @@ export interface GitHubQueryOptions {
 export interface GitHubRateLimitSnapshot { limit: number; remaining: number; resetAtMs: number | null }
 type GitHubThrottleState = { retryAtMs: number; rateLimit?: GitHubRateLimitSnapshot };
 export type GhRunner = (input: string, onSend?: () => void, responseBytes?: number, control?: GitHubRunnerControl) => Promise<CommandResponse>;
-interface PreparedRunner { run: GhRunner; assertCurrent(): void }
+interface PreparedRunner { run: GhRunner }
 type GhRunnerPreparer = (context: GitHubBeforeSendContext, input: string) => Promise<PreparedRunner>;
 export const queryLimits = Object.freeze({ timeoutMs: 15_000, responseBytes: 4_194_304, pages: 100, pageSize: 100, operationQueries: 250, operationBytes: 16_777_216 });
 
@@ -273,7 +273,7 @@ function commandEnvironment(): NodeJS.ProcessEnv {
 
 function execute(context: GitHubContext, args: readonly string[], maxBuffer: number, timeoutMs: number): Promise<CommandResponse> {
   return new Promise(resolve => {
-    if (context.kind !== 'windows_keyring' || !isAbsolute(context.cwd) || !isAbsolute(context.executable)) {
+    if (context.kind !== 'gh_config' || !isAbsolute(context.cwd) || !isAbsolute(context.executable)) {
       resolve({ exitCode: -1, stdout: '' });
       return;
     }
@@ -295,7 +295,7 @@ export async function queryGhAuthentication(context?: GitHubContext | null, runC
   const unavailable = (code: string, message: string, recovery: string) => ({
     state: 'unavailable' as const, accounts: [], diagnostics: [{ code, message, recovery }],
   });
-  if (!context || context.kind !== 'windows_keyring' || !isAbsolute(context.cwd) || !isAbsolute(context.executable)) {
+  if (!context || context.kind !== 'gh_config' || !isAbsolute(context.cwd) || !isAbsolute(context.executable)) {
     return unavailable('GITHUB_CONTEXT_UNAVAILABLE', 'O contexto autorizado do GitHub CLI não está disponível.', 'Inicie a fábrica no host autorizado e consulte novamente.');
   }
   const response = await runCommand(context, ['auth', 'status', '--hostname', 'github.com', '--json', 'hosts'], 262_144, queryLimits.timeoutMs);
@@ -339,7 +339,7 @@ export async function queryGhAuthentication(context?: GitHubContext | null, runC
 
 export async function observeGhVersion(context?: GitHubContext, timeoutMs: number = queryLimits.timeoutMs): Promise<ToolObservation> {
   const base = { tool: 'gh' as const, observedAtMs: Date.now(), affectedRequirements: ['RF-22'] };
-  if (!context || context.kind !== 'windows_keyring' || !isAbsolute(context.executable) || !isAbsolute(context.cwd)) return { ...base, state: 'unavailable', version: null, cause: 'CONTEXT_UNAVAILABLE' };
+  if (!context || context.kind !== 'gh_config' || !isAbsolute(context.executable) || !isAbsolute(context.cwd)) return { ...base, state: 'unavailable', version: null, cause: 'CONTEXT_UNAVAILABLE' };
   const response = await execute(context, ['--version'], 4096, timeoutMs);
   const version = /^gh version ([0-9]+\.[0-9]+\.[0-9]+)(?:[ \r\n]|$)/.exec(response.stdout)?.[1];
   return response.exitCode === 0 && version
@@ -351,7 +351,7 @@ export function createGhRunner(context: GitHubContext): GhRunner {
   return (input, onSend, responseBytes = queryLimits.responseBytes, control) => new Promise((resolve, reject) => {
     try { control?.assertActive(); }
     catch (error) { reject(error); return; }
-    if (context.kind !== 'windows_keyring' || !isAbsolute(context.executable) || !isAbsolute(context.cwd)) {
+    if (context.kind !== 'gh_config' || !isAbsolute(context.executable) || !isAbsolute(context.cwd)) {
       reject(new Error('CONTEXT_UNAVAILABLE'));
       return;
     }
@@ -745,7 +745,6 @@ export class GraphQLReader {
         throw error;
       }
       let run = this.run;
-      let assertContextCurrent = () => {};
       if (this.prepareRunner) {
         let preparation: Promise<PreparedRunner>;
         try { preparation = Promise.resolve(this.prepareRunner(context, input)); }
@@ -766,15 +765,12 @@ export class GraphQLReader {
           return result('unavailable', null, ['CLI_UNAVAILABLE']);
         }
         run = outcome.prepared.run;
-        assertContextCurrent = outcome.prepared.assertCurrent;
       }
       try { stage.assertActive(); }
       catch (error) {
         if (error instanceof QueryStageStopped) { refundIfNotSent(); return stopResult(error.reason); }
         throw error;
       }
-      try { assertContextCurrent(); }
-      catch { refundIfNotSent(); return result('context_unavailable', null, ['CONTEXT_UNAVAILABLE']); }
       if (this.now() < this.throttle.retryAtMs) { refundIfNotSent(); return result('rate_limited', null, ['RATE_LIMITED'], this.throttle.retryAtMs); }
       if (!run) { refundIfNotSent(); return result('context_unavailable', null, ['CONTEXT_UNAVAILABLE']); }
       const admittedPermit = permit;

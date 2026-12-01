@@ -11,7 +11,7 @@ import { ToolsSetupPanel } from './ToolsSetupPanel.js';
 
 type SetupStep = OnboardingStep | 'tools';
 const steps: readonly { id: SetupStep; title: string; description: string }[] = [
-  { id: 'tools', title: 'Ferramentas', description: 'Confira as ferramentas desta instalação e corrija as escolhas pendentes.' },
+  { id: 'tools', title: 'Ferramentas', description: 'Confira as ferramentas disponíveis nesta instalação.' },
   { id: 'github', title: 'Conectar GitHub', description: 'Confirme a conta ativa e vincule a identidade que a fábrica usará.' },
   { id: 'projects_root', title: 'Escolher a pasta dos projetos', description: 'Escolha e valide a pasta onde novos projetos poderão ser criados.' },
   { id: 'profiles', title: 'Configurar os perfis', description: 'Crie ou confirme os perfis de Implementador e Revisor.' },
@@ -56,9 +56,6 @@ export function InitialSetupDialog({
   const [profileDirty, setProfileDirty] = useState(false);
   const profileDirtyRef = useRef(false);
   const [profileSaving, setProfileSaving] = useState(false);
-  const [toolsDirty, setToolsDirty] = useState(false);
-  const [toolsSaving, setToolsSaving] = useState(false);
-  const [toolsResetKey, setToolsResetKey] = useState(0);
   const [profileFormKey, setProfileFormKey] = useState(0);
   const [profileReceipt, setProfileReceipt] = useState<{ role: ProfileType; eventCursor: string | null } | null>(null);
   const [pendingStep, setPendingStep] = useState<SetupStep | null>(null);
@@ -80,14 +77,12 @@ export function InitialSetupDialog({
   const missingProfileType: ProfileType | null = profileCounts.implementer === 0 ? 'implementer' : profileCounts.reviewer === 0 ? 'reviewer' : null;
   const hasUnsavedGitHub = Boolean(githubSelectionTouched && settings && setup.selectedAccount && setup.selectedAccount.id !== settings.settings.account_id);
   const candidateRoot = selection.candidates.projects_root;
-  const candidateGh = selection.candidates.gh_executable;
-  const savedGhPath = setup.executableOperation.status === 'confirmed' ? setup.executableOperation.savedPath : undefined;
   const persistedRoot = settings?.settings.projects_root ?? null;
   const rootValue = rootTouchedRef.current ? rootPath : persistedRoot ?? '';
-  const hasUnappliedSelection = Boolean(candidateRoot && candidateRoot !== persistedRoot && candidateRoot !== rootValue || candidateGh && candidateGh !== savedGhPath);
-  const hasUnsaved = !completed && (Boolean(settings && rootValue !== (persistedRoot ?? '')) || hasUnsavedGitHub || hasUnappliedSelection || profileDirty || toolsDirty);
-  const saving = onboarding.busy || profileSaving || toolsSaving || setup.accountOperation.status === 'saving' || setup.executableOperation.status === 'saving' || selection.state.status === 'selecting';
-  const blockedByUncertain = onboarding.operation.status === 'uncertain' || setup.accountOperation.status === 'uncertain' || setup.executableOperation.status === 'uncertain';
+  const hasUnappliedSelection = Boolean(candidateRoot && candidateRoot !== persistedRoot && candidateRoot !== rootValue);
+  const hasUnsaved = !completed && (Boolean(settings && rootValue !== (persistedRoot ?? '')) || hasUnsavedGitHub || hasUnappliedSelection || profileDirty);
+  const saving = onboarding.busy || profileSaving || setup.accountOperation.status === 'saving' || selection.state.status === 'selecting';
+  const blockedByUncertain = onboarding.operation.status === 'uncertain' || setup.accountOperation.status === 'uncertain';
   const commandBlocked = saving || blockedByUncertain;
   const appliedRootSelectionRef = useRef<typeof selection.state | null>(null);
 
@@ -146,11 +141,9 @@ export function InitialSetupDialog({
   useEffect(() => {
     if (resetKey === lastResetKeyRef.current) return;
     lastResetKeyRef.current = resetKey;
-    setToolsResetKey(value => value + 1);
     rootTouchedRef.current = false;
     setRootPath(persistedRoot ?? '');
     selectionRef.current.clearCandidate('projects_root');
-    selectionRef.current.clearCandidate('gh_executable');
     setupRef.current.resetSelection();
     setGithubSelectionTouched(false);
     profileDirtyRef.current = false;
@@ -200,11 +193,9 @@ export function InitialSetupDialog({
   }
 
   function resetDrafts(): void {
-    setToolsResetKey(value => value + 1);
     rootTouchedRef.current = false;
     setRootPath(settings?.settings.projects_root ?? '');
     selection.clearCandidate('projects_root');
-    selection.clearCandidate('gh_executable');
     setup.resetSelection();
     setGithubSelectionTouched(false);
     profileDirtyRef.current = false;
@@ -295,10 +286,10 @@ export function InitialSetupDialog({
     <section className="onboarding-step-content" aria-labelledby="onboarding-step-title">
       <div className="onboarding-step-heading"><span className="eyebrow">Etapa {steps.findIndex((step) => step.id === activeStep) + 1} de {steps.length}</span><h3 id="onboarding-step-title" tabIndex={-1}>{currentStep.title}</h3><p>{currentStep.description}</p></div>
       <div className="onboarding-tools-step" hidden={activeStep !== 'tools'}>
-        <ToolsSetupPanel compactHeading onboarding={onboarding} resetKey={toolsResetKey} disabled={profileSaving || setup.accountOperation.status === 'saving' || setup.accountOperation.status === 'uncertain' || setup.executableOperation.status === 'saving' || setup.executableOperation.status === 'uncertain' || selection.state.status === 'selecting'} onDraftStateChange={(dirty, active) => { setToolsDirty(dirty); setToolsSaving(active); }} />
+        <ToolsSetupPanel compactHeading disabled={profileSaving || setup.accountOperation.status === 'saving' || setup.accountOperation.status === 'uncertain' || selection.state.status === 'selecting'} />
       </div>
       {activeStep === 'github' && <>
-        <GitHubSetupPanel compactHeading settings={settings} settingsEtag={snapshot.etag} setup={{ ...setup, setSelectedLogin: login => { setGithubSelectionTouched(true); setup.setSelectedLogin(login); } }} selection={selection} disabled={commandBlocked} />
+        <GitHubSetupPanel compactHeading settings={settings} settingsEtag={snapshot.etag} setup={{ ...setup, setSelectedLogin: login => { setGithubSelectionTouched(true); setup.setSelectedLogin(login); } }} disabled={commandBlocked} />
         {!canAdvanceGitHub && setup.verification.status !== 'ready' && <p className="muted" role="status">Verifique o status para consultar a conta ativa. A etapa não avança com uma identidade apenas digitada.</p>}
         {!canAdvanceGitHub && setup.verification.status === 'ready' && <p className="notice compact-notice" role="status">Vincule a conta elegível que está ativa no GitHub CLI antes de avançar.</p>}
       </>}
@@ -362,8 +353,7 @@ export function InitialSetupDialog({
     {operationMessage && <div className={onboarding.operation.status === 'failed' ? 'notice onboarding-error' : 'notice onboarding-status'} role={onboarding.operation.status === 'failed' ? 'alert' : 'status'}><p>{operationMessage}</p></div>}
     {completionReceiptPending && <button type="button" onClick={() => void onboarding.refresh()} disabled={onboarding.load.refreshing}>Atualizar confirmação</button>}
     {activeStep !== 'github' && setup.accountOperation.status === 'uncertain' && <div className="notice onboarding-uncertain" role="alert"><b>Vínculo do GitHub sem confirmação</b><p>{setup.accountOperation.message}</p><button type="button" onClick={() => void setup.recoverAccountOperation()}>Consultar operação original</button>{setup.accountOperation.recoveryError && <p>{setup.accountOperation.recoveryError}</p>}</div>}
-    {activeStep !== 'github' && setup.executableOperation.status === 'uncertain' && <div className="notice onboarding-uncertain" role="alert"><b>Caminho do GitHub CLI sem confirmação</b><p>{setup.executableOperation.message}</p><button type="button" onClick={() => void setup.recoverExecutableOperation()}>Consultar operação original</button>{setup.executableOperation.recoveryError && <p>{setup.executableOperation.recoveryError}</p>}</div>}
-    {onboarding.operation.status === 'uncertain' && onboarding.operation.kind !== 'tools' && <UncertainOperationFeedback operation={onboarding.operation} onRecover={onboarding.recover} />}
+    {onboarding.operation.status === 'uncertain' && <UncertainOperationFeedback operation={onboarding.operation} onRecover={onboarding.recover} />}
     {onboarding.load.error && settings && <div className="notice onboarding-read-error" role="alert"><p>A consulta mais recente falhou; os dados exibidos continuam sendo da última leitura confirmada. {onboarding.load.error.message}</p><button type="button" onClick={() => void onboarding.refresh()} disabled={onboarding.load.refreshing}>Tentar atualizar</button></div>}
 
     {onboarding.operation.status === 'failed' && onboarding.operation.kind === 'suppress' && <div className="error" role="alert"><p>Não foi possível salvar a preferência. {onboarding.operation.message}</p></div>}
@@ -397,7 +387,7 @@ export function InitialSetupDialog({
 }
 
 function operationFeedback(operation: OnboardingController['operation']): string | null {
-  if (operation.status === 'saving') return operation.kind === 'tools' ? 'Validando e salvando a ferramenta escolhida…' : operation.kind === 'projects-root' ? 'Validando e salvando a pasta…' : operation.kind === 'complete' ? 'Confirmando a conclusão no controlador…' : 'Salvando a preferência de abertura…';
+  if (operation.status === 'saving') return operation.kind === 'projects-root' ? 'Validando e salvando a pasta…' : operation.kind === 'complete' ? 'Confirmando a conclusão no controlador…' : 'Salvando a preferência de abertura…';
   if (operation.status === 'failed') return operation.kind === 'complete' ? operation.message : null;
   if (operation.status === 'confirmed' && operation.kind === 'complete') return operation.receipt ? 'O recibo de conclusão foi confirmado. Consultando o marco salvo…' : null;
   if (operation.status === 'confirmed' && operation.kind === 'suppress') return 'A preferência para não reexibir foi salva.';

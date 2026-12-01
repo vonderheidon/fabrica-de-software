@@ -64,7 +64,5 @@ export function createWindowsNativeSelection(workingDirectory: string) {
   const executable = fileURLToPath(new URL('../../../../resources/native-selection/picker.exe', import.meta.url));
   return {
     selectProjectsDirectory: (signal?: AbortSignal) => runPicker(executable, workingDirectory, 'folder', signal),
-    selectGitHubExecutable: (signal?: AbortSignal) => runPicker(executable, workingDirectory, 'github', signal),
-    selectExecutable: (signal?: AbortSignal) => runPicker(executable, workingDirectory, 'executable', signal),
   };
 }

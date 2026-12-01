@@ -37,7 +37,7 @@ import type { CatalogQuery, ConfigurationView, EventPage, EventQuery, FactorySet
 import { StorageError } from './errors.js';
 import { assertDatabaseSnapshotUnchanged, assertNoOrphanedDatabaseSidecars, captureDatabaseSnapshot, inspectExistingDatabase, type DatabaseSnapshot } from './database-inspection.js';
 import { initializeSchema, inspectHistory, loadSchemaRecognitionResources, upgradeRecognizedSchema, type DatabaseRecognition } from './migrations.js';
-import { captureLocalHost, readGitHubExecutablePath, readLinkedGitHubAccount, readSettings, recordToolPreferenceValidation, seedSettings } from './settings.js';
+import { captureLocalHost, readLinkedGitHubAccount, readSettings, seedSettings } from './settings.js';
 import { hasUncertainAccountCleanup, OperationError, readOperation, readCompletedProjectDeletion, saveTimeDefaults, settingsETag, type SaveTimeDefaults, type StoredOperation } from './operations.js';
 import { attemptEvent, createAttempt, interruptAttempts, readAttempt, readAttemptProjectId, readAttemptWorkspaceBinding, readAttemptWorkspaceReference, readCapture, readWorkspaceCleanup, recordImplementationBlocked, recordDispatchFailure, recordWorkspace, recordWorkspaceCleanup, recordWorkspaceSnapshot, recoverAttempt, workspaceCleanupCandidates, type AttemptCommand, type CreateAttempt } from './attempts.js';
 import { terminalRecoveryCandidates, reconcileTerminalAvailability, type TerminalRecoveryCandidate } from './terminal-recovery.js';
@@ -125,7 +125,6 @@ export interface Storage {
   getAttemptWorkspaceReference(attemptId: string): string;
   finalizeProjectDeletion(command: FinalizeProjectDeletion): { operation_id: string; state: 'succeeded' };
   captureLocalHost(): void;
-  recordToolPreferenceValidation(paths: Readonly<Partial<Record<'git' | 'maestri' | 'omp' | 'powershell', string>>>): void;
   getOperationSummary(query: OperationSummaryQuery): ReturnType<typeof readOperationSummary>;
   getContextDiagnostics(context: DiagnosticContext): ReturnType<typeof readContextDiagnostics>;
   getDiagnosticContext(context: DiagnosticContext): ReturnType<typeof diagnosticContext>;
@@ -232,7 +231,6 @@ export interface Storage {
   recoverPreparationCommand(command: PreparationCommand): StoredOperation | null;
   savePreparation(input: SavePreparation): StoredOperation;
   getSettings(): FactorySettings;
-  getGitHubExecutablePath(): string | null;
   getLinkedGitHubAccount(): { id: string; login: string } | null;
   getDiagnostics(): StorageDiagnostics;
   checkHealth(): void;
@@ -352,7 +350,6 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       completeRetainedHistoryMigration: (id, refsSha256, refCount, identity) => guarded(() => retainedHistoryMigrations.complete(id, refsSha256, refCount, identity)),
       finalizeProjectDeletion: command => guarded(() => projectDeletions.finalize(command)),
       captureLocalHost: () => guarded(() => captureLocalHost(connection)),
-      recordToolPreferenceValidation: paths => guarded(() => recordToolPreferenceValidation(connection, paths)),
       listAttempts: query => guarded(() => connection.transaction(() => readAttemptPage(connection, query))()),
       getAttemptBlock: id => guarded(() => connection.transaction(() => { readAttempt(connection, id); return readAttemptBlock(connection, id); })()),
       sealDeliveryTarget: plan => sealDeliveryTarget(connection,plan),
@@ -470,7 +467,6 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       markCreationBoardOperationSent: (id, revision) => markCreationBoardOperationSent(connection, id, revision),
       finishCreationBoardOperation: (id, revision, state, receipt, reason) => finishCreationBoardOperation(connection, id, revision, state, receipt, reason),
       getSettings: () => readSettings(connection),
-      getGitHubExecutablePath: () => guarded(() => readGitHubExecutablePath(connection)),
       getLinkedGitHubAccount: () => guarded(() => readLinkedGitHubAccount(connection)),
       getSettingsETag: () => {
         const settings = readSettings(connection);

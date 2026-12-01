@@ -83,8 +83,8 @@ const github = {
   getProjectOwner: unused, listProjects: unused, getProject: unused, validateProjectSelection: unused, listProjectItems: unused, getIssueContextById: unused,
 };
 const githubSetup = {
-  resolveExecutable: vi.fn(async () => ({ state: 'not_found' as const, path: null, version: null, diagnostics: [] })),
-  validateExecutable: vi.fn(), activateExecutable: vi.fn(), getAuthenticationAccounts: vi.fn(),
+  observeExecutable: vi.fn(async () => ({ state: 'not_found' as const, path: null, version: null, diagnostics: [] })),
+  getAuthenticationAccounts: vi.fn(),
 };
 
 function createInspectOrigin(behavior: GitBehavior) {

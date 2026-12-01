@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { EffectView } from '#contracts';
 import { createGitHub } from './index.js';
-import { GitHubExecutableResolver } from './executable.js';
 import { collect, GraphQLReader, GitHubRunnerError, queryLimits, type CommandResponse, type GhRunner, type GitHubContext, type GitHubRunnerLifecycle } from './transport.js';
 
 function http(body: unknown, status = 200, headers: Record<string, string> = {}): CommandResponse {
@@ -238,14 +237,13 @@ describe('GitHub operation admission', () => {
   });
 
   it('shares admission across createGitHub runnerFactory instances and isolates separate GitHub instances', async () => {
-    const context: GitHubContext = { kind: 'windows_keyring', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
-    const resolver = { contextForUse: async () => context } as unknown as GitHubExecutableResolver;
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
     const pending = new Map<string, ReturnType<typeof deferred<CommandResponse>>>();
     const calls: string[] = [];
     const activeByInstance = new Map<string, number>();
     const peakByInstance = new Map<string, number>();
     let factoryId = 0;
-    const create = (instance: string) => createGitHub({ context, resolver, runnerFactory: () => {
+    const create = (instance: string) => createGitHub({ context, runnerFactory: () => {
       const id = `factory-${++factoryId}`;
       return (_input, onSend) => {
         calls.push(id);
@@ -280,8 +278,7 @@ describe('GitHub operation admission', () => {
   });
 
   it('keeps later createGitHub pages behind earlier FIFO waiters across operation scopes', async () => {
-    const context: GitHubContext = { kind: 'windows_keyring', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
-    const resolver = { contextForUse: async () => context } as unknown as GitHubExecutableResolver;
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
     const sent: string[] = [];
     const requests: Array<{ name: string; cursor: string | null; reply: ReturnType<typeof deferred<CommandResponse>> }> = [];
     let active = 0;
@@ -298,7 +295,7 @@ describe('GitHub operation admission', () => {
       requests.push({ name, cursor, reply });
       return reply.promise.finally(() => { active--; });
     };
-    const github = createGitHub({ context, resolver, runnerFactory: () => run });
+    const github = createGitHub({ context, runnerFactory: () => run });
     const identity = http({ data: { viewer: { id: 'A', login: 'test' } } });
     const occupied = [github.getIdentity(), github.getIdentity(), github.getIdentity()];
 
@@ -349,8 +346,7 @@ describe('GitHub operation admission', () => {
   });
 
   it('runs T10 authorization reads through createGitHub under three occupied turns', async () => {
-    const context: GitHubContext = { kind: 'windows_keyring', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
-    const resolver = { contextForUse: async () => context } as unknown as GitHubExecutableResolver;
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
     const repository = { id: 'R', name: 'repo', url: 'https://github.com/org/repo', isArchived: false, isPrivate: true,
       owner: { id: 'O', login: 'org' }, defaultBranchRef: { name: 'main' } };
     const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
@@ -388,7 +384,7 @@ describe('GitHub operation admission', () => {
       onSend?.();
       return Promise.resolve().then(() => http({ data: responseData(request) })).finally(() => { active--; });
     };
-    const github = createGitHub({ context, resolver, runnerFactory: () => run,
+    const github = createGitHub({ context, runnerFactory: () => run,
       mutationAuthorization: { accountId: 'A', repositoryIds: ['R'], projectIds: [] } });
     const operations = [1, 2, 3].map((_, index) => {
       const effect: EffectView = { operationId: randomUUID(), attemptId: randomUUID(), creationId: null, deliveryId: randomUUID(), kind: 'issue_comment',
@@ -448,21 +444,14 @@ describe('GitHub operation admission', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('rechecks cooldown after createGitHub resolves the mutation context', async () => {
-    const context: GitHubContext = { kind: 'windows_keyring', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+  it('rechecks cooldown after createGitHub finishes preparing the mutation runner', async () => {
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
     const mutationContext = deferred<GitHubContext>();
     const mutationContextStarted = deferred<void>();
     const blockerReplies: Array<ReturnType<typeof deferred<CommandResponse>>> = [];
-    let contextLookups = 0;
+    let preparations = 0;
     let identitySends = 0;
     const sent: string[] = [];
-    const resolver = {
-      contextForUse: async () => {
-        contextLookups++;
-        if (contextLookups === 4) { mutationContextStarted.resolve(); return mutationContext.promise; }
-        return context;
-      },
-    } as unknown as GitHubExecutableResolver;
     const run: GhRunner = (input, onSend) => {
       const query = String((JSON.parse(input) as { query: string }).query);
       sent.push(query);
@@ -476,8 +465,11 @@ describe('GitHub operation admission', () => {
       }
       return Promise.resolve(http({}, 429, { 'retry-after': '60' }));
     };
-    const github = createGitHub({ context, resolver, runnerFactory: () => run,
-      mutationAuthorization: { accountId: 'A', repositoryIds: ['R'], projectIds: [] } });
+    const github = createGitHub({ context, runnerFactory: async () => {
+      preparations++;
+      if (preparations === 4) { mutationContextStarted.resolve(); await mutationContext.promise; }
+      return run;
+    }, mutationAuthorization: { accountId: 'A', repositoryIds: ['R'], projectIds: [] } });
     const marker = '<!-- factory:icr:install:attempt:delivery -->';
     const body = `${marker}\nApproved tree and artifact references.`;
     const effect: EffectView = {
@@ -504,20 +496,14 @@ describe('GitHub operation admission', () => {
     await Promise.all(occupied);
   });
 
-  it('expires a pending createGitHub context resolution and ignores its late result', async () => {
+  it('expires a pending createGitHub runner preparation and ignores its late result', async () => {
     vi.useFakeTimers();
     try {
-      const context: GitHubContext = { kind: 'windows_keyring', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+      const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
       const lateContext = deferred<GitHubContext>();
       const contextResolutionStarted = deferred<void>();
       const blockerReplies: Array<{ reply: ReturnType<typeof deferred<CommandResponse>>; close(): void }> = [];
-      let contextLookups = 0;
       let factoryCalls = 0;
-      const resolver = { contextForUse: async () => {
-        contextLookups++;
-        if (contextLookups === 4) { contextResolutionStarted.resolve(); return lateContext.promise; }
-        return context;
-      } } as unknown as GitHubExecutableResolver;
       const run: GhRunner = (input, onSend, _bytes, control) => {
         const query = String((JSON.parse(input) as { query: string }).query);
         const reply = deferred<CommandResponse>();
@@ -538,7 +524,11 @@ describe('GitHub operation admission', () => {
         expect(query).toContain('FactoryIdentity');
         return reply.promise;
       };
-      const github = createGitHub({ context, resolver, runnerFactory: () => { factoryCalls++; return run; } });
+      const github = createGitHub({ context, runnerFactory: async () => {
+        factoryCalls++;
+        if (factoryCalls === 4) { contextResolutionStarted.resolve(); await lateContext.promise; }
+        return run;
+      } });
       const occupied = [github.getIdentity(), github.getIdentity(), github.getIdentity()];
       await flushMicrotasks();
       expect(factoryCalls).toBe(3);
@@ -550,55 +540,12 @@ describe('GitHub operation admission', () => {
       await expect(pending).resolves.toMatchObject({ state: 'unavailable', diagnostics: [{ code: 'QUERY_LIMIT' }] });
       lateContext.resolve(context);
       await flushMicrotasks();
-      expect(factoryCalls).toBe(3);
+      expect(factoryCalls).toBe(4);
       expect(blockerReplies).toHaveLength(3);
 
       for (const blocker of blockerReplies.slice(1)) blocker.close();
       await Promise.all(occupied);
     } finally { vi.useRealTimers(); }
-  });
-
-  it('rejects a createGitHub context replaced during queued runner preparation', async () => {
-    const context: GitHubContext = { kind: 'windows_keyring', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
-    const replacement: GitHubContext = { ...context, executable: 'C:\\other-gh.exe' };
-    const lateContext = deferred<GitHubContext>();
-    const contextResolutionStarted = deferred<void>();
-    const blockerReplies: Array<ReturnType<typeof deferred<CommandResponse>>> = [];
-    let currentContext: GitHubContext | null = context;
-    let contextLookups = 0;
-    let factoryCalls = 0;
-    let sent = 0;
-    const resolver = {
-      contextForUse: async () => {
-        contextLookups++;
-        if (contextLookups === 4) { contextResolutionStarted.resolve(); return lateContext.promise; }
-        return context;
-      },
-      currentContext: () => currentContext,
-    } as unknown as GitHubExecutableResolver;
-    const run: GhRunner = (_input, onSend) => {
-      sent++;
-      onSend?.();
-      const reply = deferred<CommandResponse>();
-      blockerReplies.push(reply);
-      return reply.promise;
-    };
-    const github = createGitHub({ context, resolver, runnerFactory: () => { factoryCalls++; return run; } });
-    const occupied = [github.getIdentity(), github.getIdentity(), github.getIdentity()];
-    await flushMicrotasks();
-    expect(sent).toBe(3);
-    const pending = github.getIdentity();
-    blockerReplies[0]?.resolve(http({ data: { viewer: { id: 'A', login: 'test' } } }));
-    await contextResolutionStarted.promise;
-    currentContext = replacement;
-    lateContext.resolve(context);
-
-    await expect(pending).resolves.toMatchObject({ state: 'context_unavailable' });
-    expect(factoryCalls).toBe(4);
-    expect(sent).toBe(3);
-    blockerReplies[1]?.resolve(http({ data: { viewer: { id: 'A', login: 'test' } } }));
-    blockerReplies[2]?.resolve(http({ data: { viewer: { id: 'A', login: 'test' } } }));
-    await Promise.all(occupied);
   });
 
   it('expires a queued send at the exact wait boundary without calling onSend', async () => {

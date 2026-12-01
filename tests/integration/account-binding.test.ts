@@ -53,9 +53,7 @@ function setupDependencies(directory: string, accountId: string, login: string, 
     getIssueContextById: async () => { throw new Error('Unused by account binding.'); },
   };
   const githubSetup: NonNullable<ProjectDependencies['githubSetup']> = {
-    resolveExecutable: async () => ({ state: 'observed', path: join(directory, 'gh.exe'), version: '2.1.0', diagnostics: [] }),
-    validateExecutable: async () => ({ state: 'observed', path: join(directory, 'gh.exe'), version: '2.1.0', diagnostics: [] }),
-    activateExecutable: () => undefined,
+    observeExecutable: async () => ({ state: 'observed', path: join(directory, 'gh.exe'), version: '2.1.0', diagnostics: [] }),
     getAuthenticationAccounts: async () => ({ state: 'observed', accounts: [{ login, active, valid }], diagnostics: [] }),
   };
   const execution: NonNullable<ProjectDependencies['execution']> = {
@@ -115,7 +113,7 @@ describe('explicit GitHub account binding', () => {
     const reopened = openStorage({ dataDirectory: directory });
     stores.push(reopened);
     const unavailableAfterRestart = setupDependencies(directory, accountId, login);
-    unavailableAfterRestart.githubSetup.resolveExecutable = async () => { throw new Error('Receipt recovery must precede external IO.'); };
+    unavailableAfterRestart.githubSetup.observeExecutable = async () => { throw new Error('Receipt recovery must precede external IO.'); };
     unavailableAfterRestart.githubSetup.getAuthenticationAccounts = async () => { throw new Error('Receipt recovery must precede external IO.'); };
     unavailableAfterRestart.github.getIdentity = async () => { throw new Error('Receipt recovery must precede external IO.'); };
     app = createApp(controllerConfiguration(directory), reopened, undefined, unavailableAfterRestart);
@@ -389,7 +387,7 @@ describe('explicit GitHub account binding', () => {
     const completionEtag = String(completed.headers.etag);
     const completedAt = completion.onboarding.completed_at_ms;
 
-    dependencies.githubSetup!.resolveExecutable = async () => { throw new Error('Receipt recovery must precede external validation.'); };
+    dependencies.githubSetup!.observeExecutable = async () => { throw new Error('Receipt recovery must precede external validation.'); };
     dependencies.githubSetup!.getAuthenticationAccounts = async () => { throw new Error('Receipt recovery must precede external validation.'); };
     dependencies.github.getIdentity = async () => { throw new Error('Receipt recovery must precede external validation.'); };
     const completedApp = app;

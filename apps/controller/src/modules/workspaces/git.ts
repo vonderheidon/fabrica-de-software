@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 
 export interface GitContext {
-  /** The trusted host must attest this context; the module never elevates or changes credentials. */
-  kind: 'windows_keyring'; executable: string;
+  /** The trusted host grants `gh_config`: Git authenticates through the gh credential helper of the system gitconfig. The module never elevates or changes credentials. */
+  kind: 'gh_config'; executable: string;
 }
 export interface GitResponse { exitCode: number; stdout: string }
 export interface GitInput { input?: string | Buffer; indexFile?: string; isolatedConfig?: boolean; commitTime?: number; timeoutMs?: number }
@@ -18,7 +18,7 @@ export class GitReadError extends Error {
 
 export function createGitReader(context: GitContext): GitReader {
   return (cwd, args, input) => new Promise((resolve, reject) => {
-    if (context.kind !== 'windows_keyring' || !isAbsolute(context.executable) || !isAbsolute(cwd)) {
+    if (context.kind !== 'gh_config' || !isAbsolute(context.executable) || !isAbsolute(cwd)) {
       reject(new GitReadError('CONTEXT_UNAVAILABLE')); return;
     }
     // Optional index refresh and on-demand promisor fetches must not mutate the operator's origin.
