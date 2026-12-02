@@ -22,7 +22,7 @@ import { installProjectImportRoutes } from './routes/project-imports.js';
 import { createPreparations, type PreparationDependencies } from '../modules/projects/index.js';
 import { installPreparationRoutes } from './routes/preparations.js';
 import { createPipeline, type Pipeline } from '../modules/pipeline/index.js';
-import { createExecution, ExecutionError } from '../modules/execution/index.js';
+import { createExecution } from '../modules/execution/index.js';
 import { installAttemptRoutes } from './routes/attempts.js';
 import { installQueueRoutes } from './routes/queue.js';
 import { installDeliveryRoutes } from './routes/deliveries.js';
@@ -135,7 +135,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installPreparationRoutes(app, preparations);
   storage.interruptAttempts();
   const execution = providedPipeline ? null : createExecution({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
-    validatePassageScope: async binding => { if (!await pipeline.revalidateScope(binding)) throw new ExecutionError('RESULT_INVALID'); } });
+    validatePassageScope: async (binding): Promise<void> => { await pipeline.validatePassageScope(binding); } });
   const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity, containerName: configuration.containerName });
   storage.interruptCreations();
   const scaffold = createScaffold({ storage, github: scaffoldDependencies?.github ?? defaultGitHub, workspaces: scaffoldDependencies?.workspaces ?? attemptWorkspaces, projectsFolder,

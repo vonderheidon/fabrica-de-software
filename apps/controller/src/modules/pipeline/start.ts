@@ -210,23 +210,30 @@ export function createPipeline(deps: PipelineDependencies) {
   let scopePolling = false;
   let lastScopePoll = 0;
   const scopeReads = new Map<string, Promise<boolean>>();
-  async function revalidateScope(binding: PassageBinding): Promise<boolean> {
+  /** `tolerated` is a suspension that blocks progression but not the criteria check of an official result. */
+  async function revalidateScope(binding: PassageBinding, tolerated: string | null = null): Promise<boolean> {
     const prior = scopeReads.get(binding.passageId); if (prior) return prior;
     const reading = (async () => {
       const status = storage.getAttempt(binding.attemptId);
-      if (closed || status.result || status.suspension) return false;
-      if (!deps.github) throw new OperationError(503, 'SCOPE_OBSERVATION_UNAVAILABLE', 'The current issue criteria cannot be observed.');
+      if (closed || status.result || (status.suspension && status.suspension !== tolerated)) return false;
+      if (!deps.github) throw new OperationError(503, 'SCOPE_OBSERVATION_UNAVAILABLE', 'The current issue criteria cannot be observed.',
+        { facts: { reason: 'github_not_composed' } });
       const capture = storage.getAttemptCapture(binding.attemptId);
       const response = await deps.github.getIssueContextById(capture.issue.id);
       if (closed) return false;
       if (response.state !== 'complete' || !response.data || !('body' in response.data) || response.data.id !== capture.issue.id || response.data.repository.id !== capture.issue.repository.id) {
-        throw new OperationError(503, 'SCOPE_OBSERVATION_UNAVAILABLE', 'A complete observation of the captured issue is required.');
+        const reason = response.state !== 'complete' ? 'github_state_not_complete' : !response.data ? 'issue_data_missing'
+          : !('body' in response.data) ? 'issue_body_missing' : response.data.id !== capture.issue.id ? 'issue_id_mismatch' : 'repository_id_mismatch';
+        throw new OperationError(503, 'SCOPE_OBSERVATION_UNAVAILABLE', 'A complete observation of the captured issue is required.', { facts: {
+          reason, githubState: response.state, hasData: response.data !== null,
+          diagnostics: response.diagnostics.map(entry => entry.code).join(',') || null, retryAtMs: response.retryAtMs,
+        } });
       }
       const preview = interpretIssue(response.data);
       // This compares the parsed, identified criteria only. No semantic classifier and no comment adoption.
       if (preview.executable && preview.digest === capture.criteriaDigest) return true;
       const now = storage.getAttempt(binding.attemptId);
-      if (closed || now.result || now.suspension) return false;
+      if (closed || now.result || (now.suspension && now.suspension !== tolerated)) return false;
       const question = { formatVersion: 1 as const, decision: 'Manter o escopo capturado ou adotar novos critérios em outra tentativa?',
         context: `Os critérios atuais da issue diferem da captura ${capture.criteriaDigest}. Observação atual: ${preview.digest}. A captura histórica permanece válida e não será substituída.`,
         alternatives: ['Manter os IDs e textos dos critérios capturados nesta tentativa.', 'Atualizar a issue no GitHub e preparar outra tentativa para os novos critérios.'] };
@@ -618,8 +625,13 @@ export function createPipeline(deps: PipelineDependencies) {
         try { await execution.preparePassageHandoff({ passageId: binding.passageId }); }
         catch (error) { deps.logFailure(error instanceof ExecutionError ? error.code : 'REVIEW_HANDOFF_FAILED'); }
         if (publication && storage.getReview(binding.deliveryVersion)?.state === 'approved') {
-          await publication.publishApproved(binding.deliveryVersion);
-          await updateIssueProgress(binding.attemptId, 'review_result');
+          // A result accepted during a failed authority read publishes only after authority returns.
+          const publish = async (): Promise<void> => {
+            if (storage.getAttempt(binding.attemptId).suspension === 'AUTHORITY_UNAVAILABLE') { waitingForAuthority.set(binding.attemptId, publish); return; }
+            await publication.publishApproved(binding.deliveryVersion);
+            await updateIssueProgress(binding.attemptId, 'review_result');
+          };
+          await publish();
         }
         else await correct(binding.deliveryVersion);
         return;
@@ -757,6 +769,26 @@ export function createPipeline(deps: PipelineDependencies) {
       return publication.revalidate(id, context);
     },
     revalidateScope,
+    /** Rejects an official result the attempt cannot accept now, naming why so the agent does not retry an unchanged payload. */
+    async validatePassageScope(binding: PassageBinding): Promise<void> {
+      const status = storage.getAttempt(binding.attemptId);
+      if (closed || status.result) throw new ExecutionError('CANCELLED');
+      // A failed authority read blocks progression and remote effects only; the result is local and is kept for when authority returns.
+      const tolerated = status.suspension === 'AUTHORITY_UNAVAILABLE' ? status.suspension : null;
+      if (status.suspension && !tolerated) throw new ExecutionError('ATTEMPT_SUSPENDED');
+      let current: boolean;
+      try { current = await revalidateScope(binding, tolerated); }
+      catch (error) {
+        if (error instanceof OperationError && error.code === 'SCOPE_OBSERVATION_UNAVAILABLE') throw new ExecutionError('SCOPE_OBSERVATION_UNAVAILABLE', error.details?.facts);
+        throw error;
+      }
+      if (!current) {
+        // The pre-check passed, so a refusal here comes from changed criteria; their decision suspends with HUMAN_DECISION.
+        const now = storage.getAttempt(binding.attemptId);
+        if (closed || now.result) throw new ExecutionError('CANCELLED');
+        throw new ExecutionError(now.suspension && now.suspension !== 'HUMAN_DECISION' && now.suspension !== tolerated ? 'ATTEMPT_SUSPENDED' : 'SCOPE_DECISION_PENDING');
+      }
+    },
     tick,
     async answerQuestion(command: AnswerCommand) {
       const old = storage.recoverAnswer(command); if (old) return old;

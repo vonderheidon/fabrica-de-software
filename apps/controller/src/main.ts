@@ -68,7 +68,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     execution = (dependencies.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
       projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
       projectStorageAreaForAttempt: workspaces.resolveAttemptArea,
-      validatePassageScope: async binding => { if (!pipeline || !await pipeline.revalidateScope(binding)) throw new ExecutionError('RESULT_INVALID'); },
+      validatePassageScope: async binding => { if (!pipeline) throw new ExecutionError('CANCELLED'); await pipeline.validatePassageScope(binding); },
       validateReviewerResult: async binding => {
         const review = storage.getReview(binding.deliveryVersion);
         if (!review || review.passageId !== binding.passageId) throw new ExecutionError('RESOURCE_INVALID');

@@ -39,6 +39,10 @@ interface LivePassage {
   answers: Map<string, { resolve: (receipt: AnswerRecord) => void; reject: () => void }>;
 }
 const codeOf = (error: unknown, fallback: ExecutionCode): ExecutionCode => error instanceof ExecutionError ? error.code : fallback;
+const describeError = (error: unknown) => {
+  const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : null;
+  return error instanceof Error ? { name: error.name, code, message: error.message.slice(0, 1024) } : { name: typeof error, code, message: '' };
+};
 
 function validateResult(request: PassageRequest, payload: unknown): PassageResult {
   const schema = resultSchemaFor(request.binding.role);
@@ -336,6 +340,8 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
           }
           const currentHandle = handleOf(entry.request.binding.passageId);
           if (entry.cancelRequested && Value.Check(Call, frame)) {
+            options.logRejection?.({ atMs: Date.now(), tool: frame.tool, code: 'CANCELLED', binding: entry.request.binding, payloadSha256: digest(frame.payload),
+              facts: { reason: 'cancel_requested' } });
             await entry.channel?.send({ type: 'reply', id: frame.id, ok: false, code: 'CANCELLED' });
             return;
           }
@@ -363,8 +369,12 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
             const validationIssues = error instanceof ResultValidationError ? error.issues :
               frame.tool === 'execution_complete' && error instanceof ExecutionError && error.code === 'RESULT_INVALID'
                 ? [{ path: '/', rule: 'contextual_result_validation' }] : undefined;
-            reply = { type: 'reply', id: frame.id, ok: false, code: codeOf(error, 'STORAGE_FAILED'),
-              ...(validationIssues ? { validationIssues } : {}) };
+            const code = codeOf(error, 'STORAGE_FAILED');
+            options.logRejection?.({ atMs: Date.now(), tool: frame.tool, code, binding: entry.request.binding, payloadSha256: digest(frame.payload),
+              ...(validationIssues ? { validationIssues } : {}),
+              ...(error instanceof ExecutionError && error.facts ? { facts: error.facts } : {}),
+              ...(error instanceof ExecutionError ? {} : { error: describeError(error) }) });
+            reply = { type: 'reply', id: frame.id, ok: false, code, ...(validationIssues ? { validationIssues } : {}) };
           }
           await entry.channel?.send(reply);
         },

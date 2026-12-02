@@ -188,10 +188,22 @@ describe('captured scope and current criteria', () => {
     expect(() => f.storage.recordAnswer({ ...c, body: { answer: 'Adopt new requirements', scopeChoice: 'adopt_new' } })).toThrow(expect.objectContaining({ code: 'NEW_ATTEMPT_REQUIRED' }));
     expect(f.storage.getOperation(c.operationId)).toBeNull(); expect(f.storage.getAttemptCapture(f.id)).toEqual(original);
   });
+  it('names why an official result cannot be accepted: changed criteria, suspension or closed attempt', async () => {
+    const f = await fixture(); f.dependencies.github = f.github;
+    await expect(f.pipeline.validatePassageScope(f.binding)).resolves.toBeUndefined();
+    f.issue.body = f.issue.body.replace('- Same text', '- Changed product behavior');
+    await expect(f.pipeline.validatePassageScope(f.binding)).rejects.toMatchObject({ code: 'SCOPE_DECISION_PENDING' });
+    f.db.prepare("UPDATE attempts SET suspension='KANBAN_DIVERGENCE' WHERE id=?").run(f.id);
+    await expect(f.pipeline.validatePassageScope(f.binding)).rejects.toMatchObject({ code: 'ATTEMPT_SUSPENDED' });
+    f.db.prepare("UPDATE attempts SET suspension=NULL, result='cancelled', phase='finished' WHERE id=?").run(f.id);
+    await expect(f.pipeline.validatePassageScope(f.binding)).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
   it('refuses partial/inaccessible issue observations and detects changes through the existing periodic coordinator', async () => {
     const f = await fixture(); f.dependencies.github = f.github;
     f.github.getIssueContextById = vi.fn(async () => ({ ...complete(structuredClone(f.issue)), state: 'partial' as const }));
     await expect(f.pipeline.revalidateScope(f.binding)).rejects.toMatchObject({ code: 'SCOPE_OBSERVATION_UNAVAILABLE' });
+    await expect(f.pipeline.validatePassageScope(f.binding)).rejects.toMatchObject({ code: 'SCOPE_OBSERVATION_UNAVAILABLE',
+      facts: { reason: 'github_state_not_complete', githubState: 'partial', hasData: true } });
     f.github.getIssueContextById = vi.fn(async () => complete(structuredClone(f.issue)));
     f.issue.body += '\n- New criterion'; await f.pipeline.tick();
     expect(f.storage.getAttempt(f.id).suspension).toBe('HUMAN_DECISION');

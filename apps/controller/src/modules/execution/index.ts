@@ -1,12 +1,14 @@
 import type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference } from '#contracts';
 import { createMaestriOmp } from './adapters/maestri-omp/adapter.js';
 import { loadRoleResources } from './roles.js';
+import { createToolRejectionLog, type ToolRejectionLog } from './rejection-log.js';
 
 export type PassageHandle = Readonly<{ passageId: string }>;
 import type { ExecutionCode } from './errors.js';
 import type { ToolObservation } from '#contracts';
 import type { AttemptAreaResolver } from '../workspaces/index.js';
-export { ExecutionError, ResultValidationError, type ResultValidationIssue, type ExecutionCode } from './errors.js';
+export { ExecutionError, ResultValidationError, type ResultValidationIssue, type ExecutionCode, type ExecutionFacts } from './errors.js';
+export type { ToolRejection, ToolRejectionLog } from './rejection-log.js';
 export type PassageState = 'starting' | 'ready' | 'partial' | 'interrupted' | 'cancelled';
 export interface PassageRecord {
   handle: PassageHandle; binding: PassageBinding; requestHash: string; state: PassageState;
@@ -82,6 +84,8 @@ export interface ExecutionOptions {
   validatePassageScope?: (binding: PassageBinding) => Promise<void>;
   validateReviewerResult?: (binding: PassageBinding) => Promise<void>;
   dataDirectory: string; persistence: ExecutionPersistence; host?: ExecutionHost;
+  /** Records why an official tool call was refused. createExecution defaults to a JSONL file in dataDirectory. */
+  logRejection?: ToolRejectionLog;
   resolveHost?: () => Promise<ExecutionHost | undefined>;
   projectStorageRootForAttempt?: (attemptId: string, allocate?: boolean) => Promise<string>;
   projectStorageAreaForAttempt?: AttemptAreaResolver;
@@ -111,6 +115,8 @@ export interface Execution {
   close(): Promise<void>;
 }
 export function createExecution(options: ExecutionOptions): Execution {
+  // The adapter resolves the host into these same options, so default in place instead of copying.
+  options.logRejection ??= createToolRejectionLog(options.dataDirectory);
   return createMaestriOmp(options, loadRoleResources(options.roleDirectory));
 }
 export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionProfileValue as ExecutionProfile, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference };
