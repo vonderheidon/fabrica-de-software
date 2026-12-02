@@ -46,7 +46,7 @@ export function recordAssessments(db: Database.Database, reviewId: string, resul
       if (!Array.isArray(criterionIds) || !item.evidence.length || !item.evidence.every(e =>
         e.trim().length > 0 && !/^(?:[a-f0-9]{40}|[a-f0-9]{64}|artifact:[^\s]+)$/i.test(e.trim()) &&
         result.criteria.some(c => (criterionIds.length === 0 || criterionIds.includes(c.criterionId)) && c.evidence.includes(e)))) {
-        throw new ResultValidationError([{ path: '/assessments', rule: 'progress_evidence_must_match_criterion_evidence' }]);
+        throw new ResultValidationError([{ path: `/assessments/${supplied.indexOf(item)}/evidence`, rule: 'progress_evidence_must_match_criterion_evidence' }]);
       }
     }
     db.prepare(`INSERT INTO finding_assessments(id,attempt_id,finding_id,review_id,progress,evidence_json,justification,created_at_ms) VALUES (?,?,?,?,?,?,?,?)`)

@@ -4,6 +4,8 @@ import { ExecutionError, type ExecutionCode } from '../../errors.js';
 export const executionLimits = Object.freeze({
   frameBytes: 1_048_576, queuedFrames: 16, socketBufferBytes: 2_097_152,
   handshakeMs: 30_000, requestMs: 15_000, cancelMs: 30_000, cliMs: 15_000, cliBytes: 1_048_576,
+  // execution_complete validates against GitHub and the checkout before replying.
+  officialCallMs: 120_000,
   connections: 4, pendingCalls: 8, passages: 128,
 });
 

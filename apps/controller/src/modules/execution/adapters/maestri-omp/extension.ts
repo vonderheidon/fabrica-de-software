@@ -24,6 +24,7 @@ interface SchemaBuilder {
   Union(schemas: unknown[]): unknown;
   Array(schema: unknown, options: Record<string, unknown>): unknown;
   Object(properties: Record<string, unknown>, options: Record<string, unknown>): unknown;
+  Optional(schema: unknown): unknown;
 }
 interface ExtensionApi {
   typebox: { Type: SchemaBuilder };
@@ -63,7 +64,12 @@ function hydrate(builder: SchemaBuilder, value: unknown): unknown {
   if (type === 'boolean') return builder.Boolean(options);
   if (type === 'null') return builder.Null();
   if (type === 'array') return builder.Array(hydrate(builder, items), options);
-  if (type === 'object') return builder.Object(Object.fromEntries(Object.entries(object(properties)).map(([k, v]) => [k, hydrate(builder, v)])), options);
+  if (type === 'object') {
+    // The builder derives `required` from the properties and ignores options.required: mark the optional ones explicitly.
+    const required = Array.isArray(options.required) ? options.required : [];
+    return builder.Object(Object.fromEntries(Object.entries(object(properties)).map(([k, v]) =>
+      [k, required.includes(k) ? hydrate(builder, v) : builder.Optional(hydrate(builder, v))])), options);
+  }
   throw new ExecutionError('RESOURCE_INVALID');
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -116,6 +122,8 @@ function loadLaunch(): Launch {
 export default function executionExtension(api: ExtensionApi): void {
   const launch = loadLaunch();
   const pending = new Map<string, { resolve: (reply: Record<string, unknown>) => void; reject: () => void }>();
+  // Calls the agent already saw time out; their late replies are dropped instead of closing the channel.
+  const expired = new Set<string>();
   const answers = new Map<string, { questionId: string; answer: string; scopeDigest: unknown }>();
   const continuations = new Set<string>();
   const activeTools = new Map<string, string>();
@@ -166,11 +174,18 @@ export default function executionExtension(api: ExtensionApi): void {
       details: { accepted: false, code: 'CANCELLED' }, isError: true };
     if (pending.size >= executionLimits.pendingCalls) throw new ExecutionError('CHANNEL_TIMEOUT');
     const id = randomUUID();
-    const reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new ExecutionError('CHANNEL_TIMEOUT')); }, executionLimits.requestMs);
+    const reply = await new Promise<Record<string, unknown> | undefined>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        if (expired.size >= 64) expired.delete(expired.values().next().value!);
+        expired.add(id); resolve(undefined);
+      }, executionLimits.officialCallMs);
       pending.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: () => { clearTimeout(timer); reject(new ExecutionError('CHANNEL_EOF')); } });
       void wire?.send({ type: 'call', id, tool, payload }).catch(() => { pending.get(id)?.reject(); pending.delete(id); });
     });
+    // The controller may still accept it: an identical resend returns the same receipt, a changed one is refused as RESULT_CONFLICT.
+    if (!reply) return { content: [{ type: 'text', text: 'A fábrica não respondeu a tempo e pode ter aceitado o envio. Reenvie exatamente o mesmo payload, sem alterações, para obter o recibo; não declare aceitação sem ele.' }],
+      details: { accepted: false, code: 'CHANNEL_TIMEOUT' }, isError: true };
     if (reply.ok !== true) {
       const validationIssues = Array.isArray(reply.validationIssues) ? reply.validationIssues.slice(0, 8).flatMap(value => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
@@ -273,7 +288,7 @@ export default function executionExtension(api: ExtensionApi): void {
         await wire?.send({ type: 'continuation-receipt', passageId: frame.passageId });
       } else if (frame.type === 'reply' && typeof frame.id === 'string') {
         const call = pending.get(frame.id);
-        if (!call) throw new ExecutionError('FRAME_INVALID');
+        if (!call) { if (expired.delete(frame.id)) return; throw new ExecutionError('FRAME_INVALID'); }
         pending.delete(frame.id); call.resolve(frame);
       } else if (frame.type === 'answer' && typeof frame.operationId === 'string' && typeof frame.questionId === 'string' && typeof frame.answer === 'string' && frame.answer.length <= 8192) {
         if (!alive || !sameSession(ctx) || !sameProfile(ctx)) throw new ExecutionError('TRACKING_LOST');
