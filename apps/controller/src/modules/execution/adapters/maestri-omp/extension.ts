@@ -28,7 +28,9 @@ interface SchemaBuilder {
 interface ExtensionApi {
   typebox: { Type: SchemaBuilder };
   on(event: string, handler: (event: unknown, context: Context) => void | Promise<void>): void;
-  registerTool(definition: { name: string; label: string; description: string; parameters: unknown;
+  // `loadMode: 'essential'` keeps the tool top-level: with OMP `tools.commands`, discoverable tools become bash commands,
+  // and the wrapping bash/eval call would then count as an owned tool still running.
+  registerTool(definition: { name: string; label: string; description: string; parameters: unknown; loadMode: 'essential';
     execute(id: string, payload: unknown, signal: AbortSignal, update: unknown, context: Context): Promise<ToolResult> }): void;
   getThinkingLevel(): string | undefined;
   sendUserMessage(message: string, options?: { deliverAs: 'followUp' | 'aside' }): void;
@@ -190,7 +192,7 @@ export default function executionExtension(api: ExtensionApi): void {
   };
   for (const [name, schema] of [['execution_complete', launch.role.resultSchema], ['execution_question', launch.role.questionSchema]] as const) {
     api.registerTool({ name, label: name, description: name === 'execution_complete' ? 'Deliver the official result for this passage using the versioned role contract.' : 'Record a human decision with context and alternatives. The TUI remains available.',
-      parameters: hydrate(api.typebox.Type, schema),
+      parameters: hydrate(api.typebox.Type, schema), loadMode: 'essential',
       execute: async (id, payload, _signal, _update, ctx) => {
         if (name === 'execution_complete' && [...activeTools.keys()].some(key => key !== id)) {
           return { content: [{ type: 'text', text: 'Aguarde o término das ferramentas e dos processos próprios antes de entregar o resultado oficial.' }],

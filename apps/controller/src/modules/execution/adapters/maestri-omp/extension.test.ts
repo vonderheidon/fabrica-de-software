@@ -165,6 +165,12 @@ describe('supported OMP extension on the same TUI', () => {
     expect(await pending).toMatchObject({ details: { accepted: true, receiptId } });
     await f.handlers.get('session_shutdown')!(undefined, f.context);
   });
+  it('registers the factory tools as essential so OMP never mounts them as bash commands', async () => {
+    const f = fixture(); await f.start();
+    expect(f.tools.get('execution_complete')).toMatchObject({ loadMode: 'essential' });
+    expect(f.tools.get('execution_question')).toMatchObject({ loadMode: 'essential' });
+    await f.handlers.get('session_shutdown')!(undefined, f.context);
+  });
   it('shows the model accepted and the receipt in the text content, since OMP does not forward details', async () => {
     const f = fixture(); await f.start(); await authorizeTask();
     const pending = f.call('execution_complete', {});
