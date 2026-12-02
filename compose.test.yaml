@@ -1,0 +1,11 @@
+# Teste no ambiente real sem recriar o contêiner a cada mudança (a recriação derruba o Terminal-âncora).
+# Uma vez:   FACTORY_PORT=4320 FABRICA_PROJECTS_DIR=<pasta> docker compose -f compose.yaml -f compose.test.yaml up -d
+# A cada mudança de código:
+#   docker compose -f compose.dev.yaml run --rm --no-deps -T dev npm run build
+#   e, no Terminal-âncora: Ctrl+C e `fabrica`.
+# Recrie (e reabra a âncora) só quando package.json, package-lock.json ou o Dockerfile mudarem.
+services:
+  fabrica:
+    volumes:
+      - ./dist:/app/dist:ro
+      - ${FABRICA_PROJECTS_DIR:-./projetos}:/projetos
