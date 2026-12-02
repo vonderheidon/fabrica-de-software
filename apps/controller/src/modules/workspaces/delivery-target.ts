@@ -7,6 +7,7 @@ import { Delivery, DeliveryTarget, deliveryTaskIdentity, nextFreeBranch, type De
 import type { GitHub } from '../github/index.js';
 import { CaptureError, managedRoot, metadataBytes, noBorrowedObjects, plainDirectory, verifyRetained } from './capture.js';
 import type { GitReader } from './git.js';
+import { resolveCommitIdentity, type CommitIdentityResolver } from './commit-identity.js';
 import { retainedRepositoryOwner, retainedRepositoryPath, requireAttemptRootResolver, type AttemptRootResolver } from './project-storage.js';
 import { githubReference } from './inspect.js';
 import { createCheckoutLanding, LandingBlocked, type LandingPlan, type OperatorConfig } from './checkout-landing.js';
@@ -55,7 +56,8 @@ function inside(root: string,path: string): boolean {
 
 /** Creates commits and refs in the registered clone's object database without opening or changing its checkout. */
 export function createDeliveryTargetWorkspace(github: Pick<GitHub,'getRepository'|'resolveBranch'>,dataDirectory: string | undefined,git: GitReader | undefined,
-  canonicalize: (path: string) => Promise<string> = realpath, resolveAttemptRoot?: AttemptRootResolver) {
+  canonicalize: (path: string) => Promise<string> = realpath, resolveAttemptRoot?: AttemptRootResolver, commitIdentity?: CommitIdentityResolver) {
+  const authorIdentity = () => resolveCommitIdentity(commitIdentity, 'Nova Fábrica', 'fabrica@localhost');
   const isolated: GitReader | undefined = git ? (cwd,args,input) => git(cwd,args,{ ...input,isolatedConfig: true }) : undefined;
   const landing = createCheckoutLanding({ isolated,plain: git,
     hooksDirectory: dataDirectory ? join(dataDirectory,'hooks-disabled') : undefined,
@@ -215,7 +217,8 @@ export function createDeliveryTargetWorkspace(github: Pick<GitHub,'getRepository
   async function expectedLandingSha(c: Awaited<ReturnType<typeof localContext>>,delivery: Delivery,effect: EffectView,target: SealedTarget): Promise<string | null> {
     const commitTime = effect.expectedIdentity.commitTime;
     if (commitTime === undefined || !Number.isSafeInteger(commitTime)) return null;
-    const payload = `tree ${delivery.contentIdentity!}\nparent ${target.local_identity.base_sha}\nauthor Nova Fábrica <fabrica@localhost> ${commitTime} +0000\ncommitter Nova Fábrica <fabrica@localhost> ${commitTime} +0000\n\n${c.message}`;
+    const { name, email } = await authorIdentity();
+    const payload = `tree ${delivery.contentIdentity!}\nparent ${target.local_identity.base_sha}\nauthor ${name} <${email}> ${commitTime} +0000\ncommitter ${name} <${email}> ${commitTime} +0000\n\n${c.message}`;
     const computed = await isolated!(c.repository,['hash-object','-t','commit','--stdin'],{ input: payload });
     if (computed.exitCode !== 0) return null;
     const sha = computed.stdout.trim();
@@ -261,7 +264,8 @@ export function createDeliveryTargetWorkspace(github: Pick<GitHub,'getRepository
     if ((await isolated!(c.repository,['rev-parse','--verify',`${delivery.commitSha}^{tree}`])).stdout.trim() !== target.content_identity) targetError('DELIVERY_INTEGRITY_FAILED');
   }
   async function commitApprovedTree(c: LocalContext,target: SealedTarget): Promise<string> {
-    const created = await isolated!(c.repository,['-c','user.name=Nova Fábrica','-c','user.email=fabrica@localhost','commit-tree',target.content_identity,'-p',target.local_identity.base_sha],{input:c.message,commitTime:c.commitTime,isolatedConfig:true});
+    const { name, email } = await authorIdentity();
+    const created = await isolated!(c.repository,['-c',`user.name=${name}`,'-c',`user.email=${email}`,'commit-tree',target.content_identity,'-p',target.local_identity.base_sha],{input:c.message,commitTime:c.commitTime,isolatedConfig:true});
     const sha = created.stdout.trim();
     if (created.exitCode !== 0 || !oid.test(sha)) targetError('COMMIT_IDENTITY_INVALID');
     return sha;
@@ -395,6 +399,8 @@ export function createDeliveryTargetWorkspace(github: Pick<GitHub,'getRepository
     try {
       if (!effect.authorized || !['running','unknown'].includes(effect.state)) targetError('COMMIT_NOT_AUTHORIZED');
       const c = await localContext(delivery,effect,target);
+      // Read before any write: an unreadable identity fails the effect while nothing exists yet.
+      await authorIdentity();
       const current = await isolated!(c.repository,['rev-parse','--verify','--quiet','--end-of-options',target.branch_ref]);
       const existing = target.local_identity.branch_kind === 'existing';
       const switched = target.local_identity.branch_kind === 'new';

@@ -309,7 +309,7 @@ export async function queryGhAuthentication(context?: GitHubContext | null, runC
     if (!hosts || typeof hosts !== 'object' || Array.isArray(hosts)) throw new Error('RESPONSE_INVALID');
     const githubAccounts = (hosts as Record<string, unknown>)['github.com'];
     if (githubAccounts === undefined || (Array.isArray(githubAccounts) && githubAccounts.length === 0)) return { state: 'observed', accounts: [], diagnostics: [
-      { code: 'GITHUB_AUTH_REQUIRED', message: 'O GitHub CLI não reportou contas autenticadas em github.com.', recovery: 'Autentique ou ative uma conta no GitHub CLI fora da fábrica e consulte novamente.' },
+      { code: 'GITHUB_AUTH_REQUIRED', message: 'O GitHub CLI não reportou contas autenticadas em github.com.', recovery: 'Conecte a conta do GitHub pelo painel (Conectar ao GitHub) e consulte novamente.' },
     ] };
     if (!Array.isArray(githubAccounts) || githubAccounts.length > 100) throw new Error('RESPONSE_INVALID');
     const accounts: Array<{ login: string; active: boolean; valid: boolean }> = [];

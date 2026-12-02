@@ -4,6 +4,7 @@ import type { GitHubSetupOptions, SettingsView } from '#contracts';
 import type { GitHubSettingsOperation, GitHubSetupController } from './useGitHubSetup.js';
 import { FieldHelp } from './FieldHelp.js';
 import { OperatorDiagnosticCard } from '../../app/OperatorSupport.js';
+import { loginFailureMessage, useGitHubLogin, type GitHubLoginController } from './useGitHubLogin.js';
 
 export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = false, conditions, compactHeading = false }: {
   compactHeading?: boolean;
@@ -24,6 +25,7 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = fal
   const settingsMismatch = options !== null && (options.linked_account?.id ?? null) !== settings.settings.account_id;
   const operationBusy = setup.accountOperation.status === 'saving' || disabled;
   const bindingPending = setup.accountOperation.status === 'uncertain' || setup.accountOperation.status === 'saving';
+  const githubLogin = useGitHubLogin({ onSucceeded: () => void setup.verify() });
   const accountActionLabel = setup.bindingAction === 'bind' || settings.settings.account_id === null ? 'Vincular conta' : 'Trocar conta';
 
   return <section className={`card form-section github-setup-panel${compactHeading ? ' github-setup-compact' : ''}`} aria-labelledby={compactHeading ? 'onboarding-step-title' : 'github-setup-title'}>
@@ -41,6 +43,7 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = fal
       <div><span className="eyebrow">Vinculada à fábrica</span><strong>{linkedLogin}</strong></div>
     </div>
     {conditions}
+    <GitHubLoginAction login={githubLogin} disabled={disabled} />
     {accountMismatch && <div className="notice" role="alert">
       <b>Conta ativa diferente da vinculada</b>
       <p>A fábrica está vinculada a <strong>@{options?.linked_account?.login}</strong>, enquanto o GitHub CLI observa <strong>@{options?.observed_account?.login}</strong>. Verificar status atualiza somente a observação; a troca é uma ação separada.</p>
@@ -113,4 +116,23 @@ function GitHubOperationFeedback({ operation, onConsult }: { operation: GitHubSe
 function attemptDetailHref(attemptId: string): string {
   const params = new URLSearchParams({ attemptId, dialog: 'detail' });
   return `#principal/tentativas?${params.toString()}`;
+}
+
+function GitHubLoginAction({ login, disabled }: { login: GitHubLoginController; disabled: boolean }) {
+  const view = login.login;
+  if (!view) return null;
+  const running = view.state === 'awaiting_code' || view.state === 'waiting_authorization';
+  const retry = view.state === 'failed';
+  return <div className="github-login" aria-live="polite">
+    <button type="button" onClick={() => void login.start()} disabled={disabled || login.busy || running} aria-busy={login.busy}>
+      {running || login.busy ? 'Conectando ao GitHub…' : retry ? 'Tentar de novo' : 'Conectar ao GitHub'}
+    </button>
+    {view.state === 'waiting_authorization' && view.code && <p className="notice" role="status">
+      Digite o código <strong>{view.code}</strong> em github.com/login/device para autorizar a fábrica.
+    </p>}
+    {login.manualStep && <p className="notice" role="status">{login.manualStep}</p>}
+    {view.state === 'succeeded' && <p className="save-success" role="status">Conta conectada ao GitHub. Vincule a conta elegível abaixo.</p>}
+    {retry && <div className="notice" role="alert"><b>Login do GitHub não concluído</b><p>{loginFailureMessage(view.error_code)}</p></div>}
+    {login.error && <p className="notice" role="alert">{login.error}</p>}
+  </div>;
 }

@@ -13,7 +13,7 @@ import { installEventRoutes } from './routes/events.js';
 import { installNotificationRoutes } from './routes/notifications.js';
 import { installShutdownRoutes } from './routes/shutdown.js';
 import { createProjects, createProjectsFolder, createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectDependencies } from '../modules/projects/index.js';
-import { createGitHub, type GitHubClient } from '../modules/github/index.js';
+import { createCommitIdentity, createGitHub, type GitHubClient, type GitHubLogin } from '../modules/github/index.js';
 import { createWorkspaces } from '../modules/workspaces/index.js';
 import { createProjectDeletions, createDeletionCoordinator } from '../modules/projects/index.js';
 import { installProjectDeletionRoutes } from './routes/project-deletions.js';
@@ -32,11 +32,12 @@ import { installScaffoldRoutes } from './routes/scaffold.js';
 import { createDiagnostics, type DiagnosticDependencies } from '../modules/diagnostics/index.js';
 import { installOperationRoutes } from './routes/operation.js';
 import { installPortalRoutes } from './routes/portal.js';
+import { installGitHubLoginRoutes } from './routes/github-login.js';
 import type { PanelPortal } from '../modules/execution/index.js';
 
 type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'projectsFolder' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
 
-export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }, panelPortal?: PanelPortal) {
+export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }, panelPortal?: PanelPortal, githubLogin?: GitHubLogin) {
   const app = Fastify({
     logController: new LogController({ disableRequestLogging: true }),
     logger: {
@@ -88,10 +89,15 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installNotificationRoutes(app, storage);
   installShutdownRoutes(app);
   if (panelPortal) installPortalRoutes(app, panelPortal);
+  if (githubLogin) {
+    installGitHubLoginRoutes(app, githubLogin);
+    app.addHook('preClose', async () => { await githubLogin.close(); });
+  }
   const defaultGitHub = projectDependencies?.githubRuntime ?? createGitHub();
+  const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => defaultGitHub.getCommitIdentity() });
   const github = projectDependencies?.github ?? defaultGitHub;
   const workspaces = projectDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub,
-    dataDirectory: configuration.dataDirectory, projectStorage: storage, containerName: configuration.containerName });
+    dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity, containerName: configuration.containerName });
   const projectsFolder = projectDependencies?.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory,
     hostPath: configuration.projectsHostPath, containerName: configuration.containerName });
   const projects = createProjects({ storage, github, githubSetup: projectDependencies?.githubSetup ?? defaultGitHub, workspaces, projectsFolder,
@@ -101,14 +107,14 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   // Test doubles without the clone methods fall back to the real adapters; imports never run on a partial one.
   const projectImports = createProjectImports({ storage,
     github: supportsProjectImportGitHub(github) ? github : defaultGitHub,
-    workspaces: supportsProjectImportWorkspaces(workspaces) ? workspaces : createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage }),
+    workspaces: supportsProjectImportWorkspaces(workspaces) ? workspaces : createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity }),
     projectsFolder,
     logFailure: code => app.log.error({ code }, 'Project import stopped') });
   installProjectImportRoutes(app, projectImports, storage);
   // Resume accepted or running imports once the controller is ready (boot, and HTTP tests that reopen storage).
   app.addHook('onReady', async () => { projectImports.recover(); });
   app.addHook('preClose', async () => { await projectImports.close(); });
-  const deletionWorkspaces = deletionDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage });
+  const deletionWorkspaces = deletionDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity });
   const deletionCoordinator = deletionDependencies?.coordinator ?? createDeletionCoordinator({ storage, workspaces: deletionWorkspaces,
     prepareAttempts: (ids, operationId) => pipeline.prepareProjectDeletion(ids, operationId),
     logFailure: code => app.log.error({ code }, 'Project deletion stopped') });
@@ -120,7 +126,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   storage.interruptAttempts();
   const execution = providedPipeline ? null : createExecution({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
     validatePassageScope: async binding => { if (!await pipeline.revalidateScope(binding)) throw new ExecutionError('RESULT_INVALID'); } });
-  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, containerName: configuration.containerName });
+  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity, containerName: configuration.containerName });
   storage.interruptCreations();
   const scaffold = createScaffold({ storage, github: scaffoldDependencies?.github ?? defaultGitHub, workspaces: scaffoldDependencies?.workspaces ?? attemptWorkspaces, projectsFolder,
     logFailure: code => app.log.error({ code }, 'Scaffold creation stopped') });

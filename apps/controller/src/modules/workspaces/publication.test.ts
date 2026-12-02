@@ -6,10 +6,11 @@ import type { EffectView } from '#contracts';
 import { captureFixture, delivery } from '../../../../../tests/fixtures/capture.js';
 import { createLocalPublisher } from './publication.js';
 import type { GitReader } from './git.js';
+import type { CommitIdentityResolver } from './commit-identity.js';
 
 const directories: string[] = [];
 afterEach(async () => { for (const path of directories.splice(0)) await rm(path,{ recursive: true }); });
-async function fixture() {
+async function fixture(identity?: CommitIdentityResolver) {
   await mkdir(join(process.cwd(),'.cache'),{ recursive: true });
   const root = await mkdtemp(join(process.cwd(),'.cache','publication-')); directories.push(root);
   const f = await captureFixture(root); const d = delivery(f.input,await f.capture(f.input));
@@ -55,7 +56,7 @@ async function fixture() {
     return f.run(cwd,args,input);
   };
   const publisher = createLocalPublisher(root,git,async p => p, async () => root,
-    async (attemptId, area) => join(root,'issues','17','attempts',attemptId,area));
+    async (attemptId, area) => join(root,'issues','17','attempts',attemptId,area),identity);
   return { ...f,d,effect,publisher,calls,commits,lose: () => { loseResponse = true; },forge: () => { forge = true; },noDelta: () => { noDelta = true; d.hasDelta = false; } };
 }
 
@@ -76,6 +77,23 @@ it('publishes the approved tree in a private checkout after implementation remov
   expect([...f.commits.values()][0]?.message).toMatch(/^feat: deliver issue #17\n/);
   expect(authorizations).toBe(1);
   expect(f.calls.some(c => c.args.some(a => ['push','add','commit'].includes(a)))).toBe(false);
+});
+
+it('commits as the linked GitHub account, with its noreply address', async () => {
+  const f = await fixture(async () => ({ name: 'octocat',email: '583231+octocat@users.noreply.github.com' }));
+  expect((await f.publisher.createLocalCommit(f.d,f.effect,async () => {})).state).toBe('confirmed');
+  const args = f.calls.find(c => c.args.includes('commit-tree'))!.args;
+  expect(args).toEqual(expect.arrayContaining(['user.name=octocat','user.email=583231+octocat@users.noreply.github.com']));
+  expect(args).not.toContain('user.email=factory@localhost');
+});
+
+it('creates no commit and asks for no authorization when the linked identity cannot be read', async () => {
+  const f = await fixture(async () => { throw new Error('OFFLINE'); });
+  let authorizations = 0;
+  const result = await f.publisher.createLocalCommit(f.d,f.effect,async () => { authorizations++; });
+  expect(result).toEqual({ state: 'failed_known',receipt: null,reason: 'COMMIT_IDENTITY_UNAVAILABLE' });
+  expect(authorizations).toBe(0);
+  expect(f.calls.some(c => c.args.includes('commit-tree'))).toBe(false);
 });
 
 it('reconciles a lost ref response by tree, parent and operation without creating another commit', async () => {

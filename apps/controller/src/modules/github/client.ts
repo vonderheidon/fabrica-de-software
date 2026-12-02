@@ -10,6 +10,8 @@ import {
 import { GraphQLReader, collect, object, result, string } from './transport.js';
 import * as queries from './queries.js';
 
+const CommitIdentitySource = Type.Object({ ...GitHubAccount.properties, databaseId: Type.Integer({ minimum: 1 }) }, { additionalProperties: false });
+export type CommitIdentitySource = Static<typeof CommitIdentitySource>;
 export function checked<T extends TSchema>(schema: T, value: unknown): Static<T> {
   if (!Value.Check(schema, value)) throw new Error('RESPONSE_INVALID');
   return value;
@@ -196,6 +198,10 @@ export function createClient(rootReader: GraphQLReader) {
     const reader = rootReader.scope();
     return mapResponse(await reader.query(queries.identityQuery, {}), (data) => data.viewer, (value) => checked(GitHubAccount, value));
   }
+  /** The numeric id of the account: the noreply address of GitHub is `<id>+<login>@users.noreply.github.com`. */
+  async function getCommitIdentity(): Promise<GitHubQueryResult<CommitIdentitySource>> {
+    return mapResponse(await rootReader.scope().query(queries.commitIdentityQuery, {}), (data) => data.viewer, (value) => checked(CommitIdentitySource, value));
+  }
   async function listRepositories(): Promise<GitHubQueryResult<GitHubRepository[]>> {
     const reader = rootReader.scope();
     return collect(reader, queries.repositoriesQuery, {}, (data) => child(data, 'viewer', 'repositories'), repository);
@@ -365,7 +371,7 @@ export function createClient(rootReader: GraphQLReader) {
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), getIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository) };

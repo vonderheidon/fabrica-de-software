@@ -104,7 +104,7 @@ const host: ExecutionHost = {
 const payload = () => ({ formatVersion: 1 as const, summary: 'Implementação concluída 😀', writesStopped: true as const,
   additionalChangesJustification: null,
   criteria: [{ criterionId: 'ac-1', verdict: 'passed' as const, evidence: ['Teste observado'] }], checks: [] });
-function fixture(role: 'implementer' | 'reviewer' = 'implementer', effort: string | null = 'high', ompVersion = '18.11.1') {
+function fixture(role: 'implementer' | 'reviewer' = 'implementer', effort: string | null = 'high', ompVersion = '18.11.1', hostOverrides: Partial<ExecutionHost> = {}) {
   confirmStoppedTerminal.mockReset(); confirmStoppedTerminal.mockResolvedValue(true);
   const journal = fixtureStore();
   const resources = loadRoleResources();
@@ -125,7 +125,7 @@ function fixture(role: 'implementer' | 'reviewer' = 'implementer', effort: strin
     validate: vi.fn(async () => ({ anchor: { terminalId: anchorId, workspaceId }, ompVersion })),
     recruit: vi.fn(async () => {}), stop: vi.fn(async (): Promise<'confirmed' | 'uncertain'> => 'uncertain'),
   };
-  const execution = createMaestriOmp({ dataDirectory: 'C:\\Dados', host: { ...host, openExistingTerminal }, persistence: journal.store, validateReviewerResult: async () => {} }, resources, {
+  const execution = createMaestriOmp({ dataDirectory: 'C:\\Dados', host: { ...host, ...hostOverrides, openExistingTerminal }, persistence: journal.store, validateReviewerResult: async () => {} }, resources, {
     native: runtime,
     channel: async value => { callbacks = value; return { port: 12345, token: 'x'.repeat(43), send: async frame => { frames.push(frame); }, close }; },
     bootstrap: async () => ({ path: 'C:\\Dados ç\\launch.json', removeSecret: removed }),
@@ -155,6 +155,20 @@ describe('distributed role contracts', () => {
     await vi.waitFor(() => expect(f.store.recordStop).toHaveBeenCalledWith(record.handle,
       { passageId: record.handle.passageId, state }));
     expect(f.runtime.stop).toHaveBeenCalledOnce();
+    await f.execution.close();
+  });
+  it('launches the agent with the linked account as author and committer', async () => {
+    const f = fixture('implementer','high','18.11.1',{ commitIdentity: async () => ({ name: 'octocat',email: '583231+octocat@users.noreply.github.com' }) });
+    const pending = f.execution.startPassage(f.request); await f.waitLaunch();
+    const command = (f.runtime.recruit.mock.calls[0] as unknown as string[])[2]!;
+    expect(command).toMatch(/^\/usr\/bin\/env 'GIT_AUTHOR_NAME=octocat' 'GIT_COMMITTER_NAME=octocat' 'GIT_AUTHOR_EMAIL=583231\+octocat@users\.noreply\.github\.com' 'GIT_COMMITTER_EMAIL=583231\+octocat@users\.noreply\.github\.com' /);
+    f.callbacks().lost('CHANNEL_EOF'); await pending; await f.execution.close();
+  });
+  it('does not launch the agent when the linked identity cannot be read', async () => {
+    const f = fixture('implementer','high','18.11.1',{ commitIdentity: async () => { throw new Error('OFFLINE'); } });
+    const record = await f.execution.startPassage(f.request);
+    expect(f.runtime.recruit).not.toHaveBeenCalled();
+    expect(record).toMatchObject({ state: 'partial',diagnostic: 'CONTEXT_MISSING' });
     await f.execution.close();
   });
   it('stops a late recruitment after startup tracking has already failed without recruiting again', async () => {

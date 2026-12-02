@@ -5,6 +5,7 @@ import { Delivery, EffectView, type EffectReceipt } from '#contracts';
 import { CaptureError, managedRoot, metadataBytes, noBorrowedObjects, plainDirectory, verifyRetained } from './capture.js';
 import { createPublicationMaterializer } from './materialize.js';
 import type { GitReader } from './git.js';
+import { resolveCommitIdentity, type CommitIdentityResolver } from './commit-identity.js';
 import { retainedRepositoryOwner, retainedRepositoryPath, requireAttemptRootResolver, type AttemptAreaResolver, type AttemptRootResolver } from './project-storage.js';
 
 export interface LocalCommitResult {
@@ -15,7 +16,7 @@ export interface LocalCommitResult {
 
 /** Publication uses retained objects only. The removable implementation is never inspected. */
 export function createLocalPublisher(dataDirectory?: string, git?: GitReader, canonicalize: (path: string) => Promise<string> = realpath,
-  resolveAttemptRoot?: AttemptRootResolver, resolveAttemptArea?: AttemptAreaResolver) {
+  resolveAttemptRoot?: AttemptRootResolver, resolveAttemptArea?: AttemptAreaResolver, commitIdentity?: CommitIdentityResolver) {
   const isolated: GitReader | undefined = git ? (cwd, args, input) => git(cwd, args, { ...input, isolatedConfig: true }) : undefined;
   const materialize = createPublicationMaterializer(dataDirectory, isolated, canonicalize, resolveAttemptRoot, resolveAttemptArea);
   async function context(delivery: Delivery, effect: EffectView) {
@@ -69,9 +70,11 @@ export function createLocalPublisher(dataDirectory?: string, git?: GitReader, ca
         // One exclusively reserved checkout identifies partial materialization. Never adopt/reset a partial checkout.
         await materialize(delivery, effect.operationId);
         await verifyRetained(c.run, delivery);
+        // Read before the write is authorized: an unreadable identity fails the effect while nothing exists yet.
+        const { name, email } = await resolveCommitIdentity(commitIdentity, 'Factory', 'factory@localhost');
         await authorize();
         mutationStarted = true;
-        const sha = (await c.run(['-c', 'user.name=Factory', '-c', 'user.email=factory@localhost',
+        const sha = (await c.run(['-c', `user.name=${name}`, '-c', `user.email=${email}`,
           'commit-tree', delivery.contentIdentity!, '-p', delivery.baseSha], c.message)).trim();
         // Dates are supplied through the Git port, rather than trusting user configuration.
         // The operation marker and create-only branch are also checked during reconciliation.

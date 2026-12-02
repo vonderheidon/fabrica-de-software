@@ -4,7 +4,7 @@ import { ExecutionQuestion, OperationId, PassageRequest, type PassageResult, typ
 import type { AnswerRecord, Execution, ExecutionOptions, PassageHandle, PassageRecord, StopReceipt } from '../../index.js';
 import { ExecutionError, ResultValidationError, type ResultValidationIssue, type ExecutionCode } from '../../errors.js';
 import { canonical, digest, resultSchemaFor, type RoleResource } from '../../roles.js';
-import { createNative, launchCommand, runCli } from './native.js';
+import { commitIdentityEnvironment, createNative, launchCommand, runCli } from './native.js';
 import type { ToolObservation } from '#contracts';
 import { openChannel, type ChannelFactory, type Hello, type PassageChannel } from './channel.js';
 import { writeBootstrap, type Bootstrap, type BootstrapWriter } from './bootstrap.js';
@@ -387,7 +387,9 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
       }
       timer = setTimeout(() => interrupt(entry, 'HANDSHAKE_TIMEOUT'), executionLimits.handshakeMs);
       // One launch only. Timeout/lost response retains the same identity, never recruits again.
-      const command = launchCommand(entry.bootstrap.path);
+      let identity: Awaited<ReturnType<NonNullable<typeof host.commitIdentity>>> = null;
+      try { identity = await host.commitIdentity?.() ?? null; } catch { throw new ExecutionError('CONTEXT_MISSING'); }
+      const command = identity ? commitIdentityEnvironment(identity, launchCommand(entry.bootstrap.path)) : launchCommand(entry.bootstrap.path);
       const preparedCommand = host.prepareTerminalLaunch ? await host.prepareTerminalLaunch({ workspaceId: validation.anchor.workspaceId, terminalName: sessionCandidate.terminalName, generation: sessionCandidate.generation }, command) : command;
       if (entry.cancelled || entry.revoked || closed) {
         await host.stopPendingTerminal?.({ workspaceId: validation.anchor.workspaceId, terminalName: sessionCandidate.terminalName, generation: sessionCandidate.generation });

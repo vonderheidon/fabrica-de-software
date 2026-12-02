@@ -14,13 +14,18 @@ const failures: Record<PortalErrorCode, { message: string; recovery: string }> =
   PORTAL_ADDRESS_INVALID: { message: 'O endereço do portal é inválido.', recovery: 'Use um endereço http ou https.' },
 };
 
+/** The refusal an HTTP client sees for a failed portal operation. */
+export function portalOperationError(error: PortalError): OperationError {
+  return new OperationError(503, error.code, failures[error.code].message, { recovery: failures[error.code].recovery });
+}
+
 export function installPortalRoutes(instance: FastifyInstance, portal: PanelPortal): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>();
   app.post('/api/v1/portal/panel', { schema: { querystring: EmptyQuery, body: EmptyBody, response: { 200: PanelPortalOpened, '4xx': ErrorResponse, '5xx': ErrorResponse } } }, async () => {
     try { return await portal.openPanel(); }
     catch (error) {
       if (!(error instanceof PortalError)) throw error;
-      throw new OperationError(503, error.code, failures[error.code].message, { recovery: failures[error.code].recovery });
+      throw portalOperationError(error);
     }
   });
 }

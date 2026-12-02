@@ -62,6 +62,8 @@ export interface ExecutionHost {
   maestriExecutable: string; ompExecutable: string;
   /** Only the environment actually inherited by the anchor process. Not an HTTP DTO. */
   inheritedEnvironment: NodeJS.ProcessEnv;
+  /** Author and committer of the commits the agents make: the linked GitHub account. `null` while no account is linked; a rejection stops the launch. */
+  commitIdentity?: () => Promise<{ name: string; email: string } | null>;
   openExistingTerminal?: (reference: { workspaceId: string; terminalId: string }) => Promise<void>;
   /** Stops only the identified factory terminal's processes, preserving its canvas identity.
    * Acceptance alone does not confirm termination; confirmStoppedTerminal must observe it.

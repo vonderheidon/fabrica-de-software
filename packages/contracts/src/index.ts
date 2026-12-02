@@ -1,6 +1,7 @@
 export * from './base.js';
 export * from './github.js';
 export * from './github-setup.js';
+export * from './github-login.js';
 export * from './workspaces.js';
 export * from './projects.js';
 export * from './preparations.js';

@@ -171,3 +171,11 @@ export function launchCommand(bootstrapPath: string): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   return [process.execPath, launcherPath, bootstrapPath].map(quote).join(' ');
 }
+
+/** The agent's commits carry the linked account: Git reads author and committer from the environment before any configuration. */
+export function commitIdentityEnvironment(identity: { name: string; email: string }, command: string): string {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  const variables = ['GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME'].map(name => `${name}=${identity.name}`)
+    .concat(['GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL'].map(name => `${name}=${identity.email}`));
+  return `/usr/bin/env ${variables.map(quote).join(' ')} ${command}`;
+}

@@ -3,6 +3,7 @@ export const accountFields = 'id login';
 export const repositoryFields = `id name url isArchived isPrivate owner { ${accountFields} } defaultBranchRef { name }`;
 export const projectFields = 'id number title url closed owner { __typename ... on User { id login } ... on Organization { id login } }';
 export const identityQuery = `query FactoryIdentity { viewer { ${accountFields} } }`;
+export const commitIdentityQuery = `query FactoryCommitIdentity { viewer { ${accountFields} databaseId } }`;
 export const issueReferenceQuery = 'query FactoryIssueReference($id:ID!) { node(id:$id) { __typename ... on Issue { id number repository { name owner { login } } } } }';
 export const queueIssueQuery = `query FactoryQueueIssue($id:ID!) { node(id:$id) { __typename ... on Issue { id number title body state url repository { ${repositoryFields} } assignees(first:100) { nodes { ${accountFields} } ${page} } blockedBy(first:100) { nodes { id number title url state } ${page} } projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } } ${page} } } } }`;
 export const issueAuthorityQuery = `query FactoryIssueAuthority($id:ID!) { node(id:$id) { __typename ... on Issue { id state repository { ${repositoryFields} } } } }`;

@@ -12,6 +12,7 @@ import { createDeliveryDiff } from './diff.js';
 import { createAttemptMaterializer } from './materialize.js';
 import { createEnvironmentRecovery } from './recovery.js';
 import { vscodeAttachUrl } from './vscode.js';
+import type { CommitIdentityResolver } from './commit-identity.js';
 import { createRetainedVerifier } from './retention.js';
 import { createLocalScaffolder } from './scaffold.js';
 import { createScaffoldRemoteGit } from './remote-scaffold.js';
@@ -44,7 +45,7 @@ export { gitSafety } from './git.js';
 export { ProjectFolderError, projectFolderBlocker } from './project-folder.js';
 export type { FolderReservation } from './project-folder.js';
 export type { DeliveryTaskInput, DeliveryTargetInspection, TargetCommitResult } from './delivery-target.js';
-export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; containerName?: string; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; historyMigration?: RetainedHistoryMigrationStore }
+export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; containerName?: string; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; commitIdentity?: CommitIdentityResolver; historyMigration?: RetainedHistoryMigrationStore }
 export function createWorkspaces(options: WorkspaceOptions) {
   const git: GitReader | undefined = options.context ? createGitReader(options.context) : undefined;
   const listBranches = createBranchLister(options.github,git);
@@ -53,14 +54,14 @@ export function createWorkspaces(options: WorkspaceOptions) {
   const resolveAttemptRoot = projectStorage.resolveAttemptRoot;
   const resolveAttemptWorkspace = projectStorage.resolveAttemptWorkspace;
   const migrateLegacyIssueHistory = createRetainedHistoryMigrator(options.dataDirectory, git, options.historyMigration, resolveAttemptRoot);
-  const deliveryTargetWorkspace = createDeliveryTargetWorkspace(options.github,options.dataDirectory,git,undefined,resolveAttemptRoot);
+  const deliveryTargetWorkspace = createDeliveryTargetWorkspace(options.github,options.dataDirectory,git,undefined,resolveAttemptRoot,options.commitIdentity);
   const sharedAttempt = createAttemptMaterializer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace);
   return { ...createProjectFolderWorkspace(options.github,git), ...createDeletionInspector(nativeDeletionInspectionPlatform()), ...createInspector(options.github, git), ...createLocalScaffolder(git), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, options.containerName === undefined ? undefined : (folder: string) => vscodeAttachUrl(options.containerName!, folder), undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
     ...(options.historyMigration ? { migrateLegacyIssueHistory } : {}), prepareAttempt: createWorkspacePreparer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace),
     captureDelivery: createCapturer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), getDeliveryDiff: createDeliveryDiff(options.dataDirectory, git, undefined, resolveAttemptRoot),
     listBranches,
     verifyRetainedDelivery: createRetainedVerifier(options.dataDirectory, git, undefined, resolveAttemptRoot),
-    ...createLocalPublisher(options.dataDirectory, git, undefined, resolveAttemptRoot, projectStorage.resolveAttemptArea),
+    ...createLocalPublisher(options.dataDirectory, git, undefined, resolveAttemptRoot, projectStorage.resolveAttemptArea, options.commitIdentity),
     inspectDeliveryTarget: deliveryTargetWorkspace.inspectDeliveryTarget,
     inspectIntegrationTarget: deliveryTargetWorkspace.inspectIntegrationTarget,
     importIntegrationBase: createIntegrationImporter(git,sharedAttempt),

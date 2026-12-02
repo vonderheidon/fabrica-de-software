@@ -3,7 +3,7 @@ import { ConfigurationError, loadConfiguration, PortInUseError } from './config.
 import { createApp } from './http/app.js';
 import { acquireControllerLock, openStorage, StorageError, OperationError } from './modules/storage/index.js';
 import { httpLimits } from './http/security/index.js';
-import { createGitHub, type GitHubContext, type GitHubHostAccess, type GitHubMutationAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
+import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubContext, type GitHubHostAccess, type GitHubMutationAuthorization, type GitHubLogin, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext } from './modules/workspaces/index.js';
 import { createPreparations, createQueue, validateScaffoldResources, createDeletionCoordinator } from './modules/projects/index.js';
 import { createExecution, createPanelPortal, ExecutionError, PortalError, withTerminalProcessGroups, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
@@ -38,6 +38,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
   let execution: ReturnType<typeof createExecution> | undefined;
   let pipeline: Pipeline | undefined;
   let panelPortal: PanelPortal | undefined;
+  let githubLogin: GitHubLogin | undefined;
   let deletions: ReturnType<typeof createDeletionCoordinator> | undefined;
   try {
     storage.captureLocalHost();
@@ -56,8 +57,10 @@ export async function startController(hostContext: ControllerHostContext = {}, d
       ...(hostContext.githubAccess || hostContext.github ? { attemptEffectAuthorization: { kind: 'confirmed_attempt' as const } } : {}),
       ...(hostContext.githubMutationAuthorization ? { mutationAuthorization: hostContext.githubMutationAuthorization } : {}),
       ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}) });
+    // Commits of the factory and of the agents carry the linked account: its login and the noreply address with its id.
+    const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => github.getCommitIdentity() });
     const workspaces = createWorkspaces({ github, dataDirectory: configuration.dataDirectory,
-      projectStorage: storage, historyMigration: storage,
+      projectStorage: storage, historyMigration: storage, commitIdentity,
       ...(gitContext ? { context: gitContext } : {}), ...(hostContext.githubMutationAuthorization ? { pushAuthorization: hostContext.githubMutationAuthorization } : {}), ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}), containerName: configuration.containerName });
     execution = (dependencies.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
       projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
@@ -68,7 +71,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
         if (!review || review.passageId !== binding.passageId) throw new ExecutionError('RESOURCE_INVALID');
         const valid = await workspaces.validateReview(storage.getDelivery(binding.deliveryVersion).delivery, review.id);
         storage.recordReviewIntegrity(binding, valid);
-      }, ...(hostContext.execution ? { host: withTerminalProcessGroups(hostContext.execution) } : {}) });
+      }, ...(hostContext.execution ? { host: withTerminalProcessGroups({ commitIdentity, ...hostContext.execution }) } : {}) });
     // Missing local tools and Maestri connectivity never hide configuration access.
     await validateScaffoldResources();
     const activeExecution = execution;
@@ -104,9 +107,14 @@ export async function startController(hostContext: ControllerHostContext = {}, d
       }, logFailure });
     // The panel opens as the portal "Fábrica" of the canvas, so it needs the same Maestri context as the agents.
     if (hostContext.execution) panelPortal = createPanelPortal({ host: hostContext.execution, panelUrl: `${configuration.browserOrigin}/` });
+    // The login writes the token to hosts.yml in GH_CONFIG_DIR (the volume) and moves the portal to the device page and back.
+    const ghConfigDirectory = process.env.GH_CONFIG_DIR;
+    if (githubContext && ghConfigDirectory) githubLogin = createGitHubLogin({ executable: githubContext.executable, configDirectory: ghConfigDirectory,
+      cwd: githubContext.cwd, ...(panelPortal ? { portal: panelPortal } : {}),
+      logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'github-login' })) });
     app = createApp(configuration, storage, undefined, { github, githubSetup: github, githubRuntime: github, workspaces, execution,
       toolObserver },
-      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal);
+      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal, githubLogin);
     app.addHook('preClose', async () => { await deletions?.close(); });
     deletions.recover();
   } catch (error) {

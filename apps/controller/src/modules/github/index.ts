@@ -5,6 +5,10 @@ export type { GitHubMutationAuthorization, GitHubEffectRequest } from './effects
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
 import { observeGitHubCli } from './cli.js';
+export { createCommitIdentity, CommitIdentityError, noreplyEmail } from './commit-identity.js';
+export type { CommitIdentity } from './commit-identity.js';
+export { createGitHubLogin, GitHubLoginError, deviceLoginAddress } from './login.js';
+export type { GitHubLogin, GitHubLoginOptions, LoginPortal } from './login.js';
 import { inspectPullRequest } from './pull-requests.js';
 import { createRemoteScaffolder, type ScaffoldAuthorization } from './scaffold.js';
 import { createBoardOperations } from './board.js';
@@ -20,6 +24,13 @@ export type { GitHubBeforeSendContext } from './transport.js';
 import type { GitHubProviderErrorObservation } from './transport.js';
 export type { GitHubProviderErrorObservation };
 
+const tokenVariables = ['GH_TOKEN', 'GITHUB_TOKEN'] as const;
+/** A token variable overrides the credentials of the volume, so the account the panel connects would never be the one gh uses. */
+function tokenEnvironmentDiagnostic(names: readonly string[]) {
+  return { code: 'GITHUB_TOKEN_ENVIRONMENT', message: `${names.join(' e ')} definida no ambiente do contêiner: o GitHub CLI usa esse token no lugar da conta conectada pelo painel.`,
+    recovery: 'Remova GH_TOKEN e GITHUB_TOKEN do ambiente do contêiner, recrie-o e conecte a conta pelo painel.' };
+}
+
 export interface GitHubOptions {
   observeQuery?: (measurement: { operation: string; duration_ms: number }) => void;
   /** @internal Test-only observation of the shared physical admission queue. */
@@ -30,12 +41,15 @@ export interface GitHubOptions {
   context?: GitHubContext;
   /** @internal Test seam; may resolve late to exercise queued runner preparation. */
   runnerFactory?: (context: GitHubContext) => GhRunner | Promise<GhRunner>;
+  /** Environment inspected for token variables; the process environment by default. */
+  environment?: NodeJS.ProcessEnv;
   mutationAuthorization?: GitHubMutationAuthorization;
   attemptEffectAuthorization?: AttemptEffectAuthorization;
   scaffoldAuthorization?: ScaffoldAuthorization;
 }
 /** No GitHub access is inferred from PATH, environment flags or the presence of a CLI binary. */
 export function createGitHub(options: GitHubOptions = {}) {
+  const environment = options.environment ?? process.env;
   const observe = (input: string, started: number) => {
     try {
       options.observeQuery?.({ operation: (JSON.parse(input) as { query: string }).query.match(/^query\s+(\w+)/)?.[1] ?? 'other',
@@ -67,7 +81,11 @@ export function createGitHub(options: GitHubOptions = {}) {
     mutateEffect: createEffectWriter(reader, options.mutationAuthorization, options.attemptEffectAuthorization),
     reconcilePullRequest: (effect: import('#contracts').EffectView, accountId: string) => inspectPullRequest(reader, effect, accountId),
     observeExecutable: () => observeGitHubCli(options.context),
-    getAuthenticationAccounts: () => queryGhAuthentication(options.context),
+    getAuthenticationAccounts: async () => {
+      const observation = await queryGhAuthentication(options.context);
+      const names = tokenVariables.filter(name => (environment[name] ?? '') !== '');
+      return names.length === 0 ? observation : { ...observation, diagnostics: [...observation.diagnostics, tokenEnvironmentDiagnostic(names)] };
+    },
   };
 }
 export type GitHubClient = ReturnType<typeof createGitHub>;
