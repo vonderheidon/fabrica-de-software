@@ -122,10 +122,10 @@ export function acceptReview(db: Database.Database, binding: PassageBinding, res
   if (result.verdict === 'approved' && result.criteria.some(c => c.evidence.some(e =>
     /^(?:[a-f0-9]{40}|[a-f0-9]{64}|artifact:[^\s]+)$/i.test(e.trim())))) throw new ResultValidationError([{ path: '/criteria', rule: 'approval_evidence_must_describe_observed_behavior' }]);
   const prior = openFindings(db, a.id, binding.round);
-  for (const repetition of result.commandRepetitions ?? []) {
+  for (const [index, repetition] of (result.commandRepetitions ?? []).entries()) {
     if (!repetition.prior_evidence.length || !repetition.prior_evidence.every(e => db.prepare(`
       SELECT 1 FROM passage_results p,json_each(p.summary_json,'$.checks') c
-      WHERE p.passage_id=? AND json_extract(c.value,'$.evidence')=?`).get(r.implementerPassageId, e))) throw new ResultValidationError([{ path: '/commandRepetitions', rule: 'must_reference_producer_check_evidence' }]);
+      WHERE p.passage_id=? AND json_extract(c.value,'$.evidence')=?`).get(r.implementerPassageId, e))) throw new ResultValidationError([{ path: `/commandRepetitions/${index}/prior_evidence`, rule: 'must_reference_producer_check_evidence' }]);
   }
   if (prior.length > 1000 || result.resolutions.length !== prior.length || result.resolutions.some(x => !prior.some(f => f.id === x.findingKey)) ||
     new Set(result.resolutions.map(x => x.findingKey)).size !== prior.length ||

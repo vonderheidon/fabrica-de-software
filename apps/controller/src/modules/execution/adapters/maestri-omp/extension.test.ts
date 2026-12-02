@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadRoleResources } from '../../roles.js';
 import executionExtension from './extension.js';
+import { executionLimits } from './wire.js';
 import type { ExecutionCode } from '../../errors.js';
 
 const seam = vi.hoisted(() => ({
@@ -55,7 +56,11 @@ function fixture(initialEffort: string | null = 'high', ompVersion = '19.2.0-bet
   const api: Api = {
     typebox: { Type: {
       String: opts => ({ ...opts, type: 'string' }), Integer: opts => ({ ...opts, type: 'integer' }), Boolean: opts => ({ ...opts, type: 'boolean' }),
-      Null: () => ({ type: 'null' }), Literal: value => ({ const: value }), Union: values => ({ anyOf: values }), Array: (items, opts) => ({ ...opts, type: 'array', items }), Object: (properties, opts) => ({ ...opts, type: 'object', properties }),
+      Null: () => ({ type: 'null' }), Literal: value => ({ const: value }), Union: values => ({ anyOf: values }), Array: (items, opts) => ({ ...opts, type: 'array', items }),
+      // Mirrors TypeBox: `required` comes from the non-optional properties and overrides options.required.
+      Object: (properties, opts) => ({ ...opts, type: 'object', properties,
+        required: Object.entries(properties).filter(([, value]) => !(value && typeof value === 'object' && 'optional' in value)).map(([key]) => key) }),
+      Optional: schema => ({ ...(schema && typeof schema === 'object' ? schema : {}), optional: true }),
     } },
     on: (event, handler) => { handlers.set(event, handler); }, registerTool: def => { tools.set(def.name, def); },
     getThinkingLevel: () => effort, sendUserMessage: vi.fn(),
@@ -170,6 +175,33 @@ describe('supported OMP extension on the same TUI', () => {
     expect(f.tools.get('execution_complete')).toMatchObject({ loadMode: 'essential' });
     expect(f.tools.get('execution_question')).toMatchObject({ loadMode: 'essential' });
     await f.handlers.get('session_shutdown')!(undefined, f.context);
+  });
+  it('keeps the role contract optional fields optional in the tool schema', async () => {
+    const f = fixture(); await f.start();
+    const parameters = f.tools.get('execution_complete')!.parameters as { required: string[] };
+    expect(parameters.required).toEqual(expect.arrayContaining(['formatVersion', 'writesStopped', 'criteria', 'checks']));
+    expect(parameters.required).not.toContain('declaredFiles');
+    expect(parameters.required).not.toContain('findingResponses');
+    await f.handlers.get('session_shutdown')!(undefined, f.context);
+  });
+  it('answers a slow official call with CHANNEL_TIMEOUT and drops its late reply without losing the channel', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(); await f.start(); await authorizeTask();
+      const slow = f.call('execution_complete', { slow: true });
+      const late = seam.send.mock.calls.at(-1)![0] as { id: string };
+      await vi.advanceTimersByTimeAsync(executionLimits.officialCallMs + 1);
+      expect(await slow).toMatchObject({ isError: true, details: { accepted: false, code: 'CHANNEL_TIMEOUT' } });
+      await seam.frame!({ type: 'reply', id: late.id, ok: true, receiptId: randomUUID() });
+      expect(seam.close).not.toHaveBeenCalled();
+      const resend = f.call('execution_complete', { slow: true });
+      const request = seam.send.mock.calls.at(-1)![0] as { id: string };
+      const receiptId = randomUUID();
+      await seam.frame!({ type: 'reply', id: request.id, ok: true, receiptId });
+      expect(await resend).toMatchObject({ details: { accepted: true, receiptId } });
+      await expect(seam.frame!({ type: 'reply', id: late.id, ok: true })).rejects.toThrow('FRAME_INVALID');
+      await f.handlers.get('session_shutdown')!(undefined, f.context);
+    } finally { vi.useRealTimers(); }
   });
   it('shows the model accepted and the receipt in the text content, since OMP does not forward details', async () => {
     const f = fixture(); await f.start(); await authorizeTask();
