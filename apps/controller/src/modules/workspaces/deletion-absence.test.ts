@@ -1,22 +1,22 @@
-import { expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
+import { expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, rmdir, symlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { nativeDeletionInspectionPlatform } from './deletion.js';
+import { createDeletionInspector, nativeDeletionInspectionPlatform, type DeletionInspectionInput } from './deletion.js';
 
-const { unsafeAncestors } = vi.hoisted(() => ({ unsafeAncestors: new Set<string>() }));
-vi.mock('node:fs/promises', async importOriginal => {
-  const original = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...original, lstat: async (path: string, options?: { bigint?: boolean }) => {
-    const stat = await original.lstat(path, options?.bigint ? { bigint: true } : { bigint: false });
-    if (unsafeAncestors.has(path)) stat.isSymbolicLink = () => true;
-    return stat;
-  } };
+const projectId = '00000000-0000-4000-8000-000000000001';
+const inputFor = (path: string, protectedPaths: string[] = []): DeletionInspectionInput => ({
+  projectId, projectName: 'Projeto', projectRevision: 2, sourceKind: 'local', inventoryVersion: 'a'.repeat(64),
+  blockers: [], containers: [], protectedPaths, originalProtectedPaths: [],
+  targets: [{ key: 'original', kind: 'original_directory', path, ownerKind: 'project', ownerId: projectId }],
 });
-
-it('recognizes absence below an uncreated managed container without inventing ancestors', async () => {
+async function workspace() {
   const cache = resolve('.cache');
   await mkdir(cache, { recursive: true });
-  const base = await mkdtemp(join(cache, 'absence-proof-'));
+  return mkdtemp(join(cache, 'absence-proof-'));
+}
+
+it('recognizes absence below an uncreated managed container without inventing ancestors', async () => {
+  const base = await workspace();
   try {
     const observation = await nativeDeletionInspectionPlatform().observe(join(base, 'not-created', 'target'));
     expect(observation).toMatchObject({ kind: 'absent', identity: null, resolvedPath: null });
@@ -24,16 +24,29 @@ it('recognizes absence below an uncreated managed container without inventing an
   } finally { await rmdir(base); }
 });
 
-it('does not confuse an ancestor reported as a link with an absent managed container (controlled lstat)', async () => {
-  const cache = resolve('.cache');
-  await mkdir(cache, { recursive: true });
-  const base = await mkdtemp(join(cache, 'absence-proof-'));
+it('does not confuse a symlinked ancestor with an absent managed container', async () => {
+  const base = await workspace();
+  const real = join(base, 'real');
   const link = join(base, 'link');
   try {
-    // Real junction creation belongs to the opt-in native proof suite. Keep the
-    // safety branch deterministic here without requiring OS link privileges.
-    await mkdir(link);
-    unsafeAncestors.add(link);
+    await mkdir(real);
+    await symlink(real, link, 'junction');
     await expect(nativeDeletionInspectionPlatform().observe(join(link, 'missing'))).rejects.toThrow('DELETION_ANCESTOR_UNSAFE');
-  } finally { unsafeAncestors.delete(link); await rmdir(link); await rmdir(base); }
+  } finally { await rm(base, { recursive: true, force: true }); }
+});
+
+it('refuses a target redirected by a symlink to a protected directory', async () => {
+  const base = await workspace();
+  const protectedDirectory = join(base, 'protected');
+  const target = join(base, 'target');
+  try {
+    await mkdir(protectedDirectory);
+    await symlink(protectedDirectory, target, 'junction');
+    const observation = await nativeDeletionInspectionPlatform().observe(target);
+    expect(observation.kind).toBe('symlink');
+    const inspection = await createDeletionInspector(nativeDeletionInspectionPlatform())
+      .inspectProjectDeletion(inputFor(target, [protectedDirectory]));
+    expect(inspection.preview.can_confirm).toBe(false);
+    expect(inspection.preview.blockers.some(b => b.reason.includes('outro cadastro'))).toBe(true);
+  } finally { await rm(base, { recursive: true, force: true }); }
 });

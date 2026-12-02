@@ -43,7 +43,7 @@ describe('read-only deletion path conference', () => {
       targets: [{ ...f.input.targets[0]!, path: '/OTHER/child' }] });
     expect(result.preview.can_confirm).toBe(true);
   });
-  it.each(['symlink', 'junction', 'directory'] as const)('protects effective paths and aliases (%s)', async kind => {
+  it.each(['symlink', 'directory'] as const)('protects effective paths and aliases (%s)', async kind => {
     const f = fixture(); const path = f.input.targets[0]!.path;
     f.objects.set(path, { ...f.observation(path), kind, resolvedPath: '/other/child' });
     expect((await createDeletionInspector(f.platform).inspectProjectDeletion(f.input)).preview.can_confirm).toBe(false);

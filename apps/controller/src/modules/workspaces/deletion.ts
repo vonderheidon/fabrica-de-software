@@ -27,7 +27,7 @@ export interface DeletionInspectionInput {
 export interface DeletionPathObservation {
   readonly path: string;
   readonly resolvedPath: string | null;
-  readonly kind: 'directory' | 'file' | 'symlink' | 'junction' | 'absent';
+  readonly kind: 'directory' | 'file' | 'symlink' | 'absent';
   /** Stable object/volume identity only, without size, times or internal entries. */
   readonly identity: string | null;
   readonly ancestors: readonly { path: string; identity: string; resolvedPath: string }[];

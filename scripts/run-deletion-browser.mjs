@@ -11,7 +11,6 @@ await mkdir(artifacts, { recursive: true });
 const scriptPath = resolve(root, 'tests/browser/project-deletion-regressions.playwright.js');
 await copyFile(scriptPath, resolve(artifacts, 'journey.playwright.js'));
 await copyFile(fileURLToPath(import.meta.url), resolve(artifacts, 'runner.mjs'));
-await copyFile(resolve(root, 'tests/browser/verify-project-deletion-filesystem.ps1'), resolve(artifacts, 'verify-project-deletion-filesystem.ps1'));
 await writeFile(resolve(artifacts, 'steps.jsonl'), '');
 const journey = new Script(`(${await readFile(scriptPath, 'utf8')})`, { filename: scriptPath }).runInThisContext();
 let browser;
@@ -34,7 +33,7 @@ try {
   }
   for (const fixture of result.fixtures) {
     const directory = resolve(fixture.directory);
-    if (dirname(directory).toLowerCase() !== resolve(result.projectsRoot).toLowerCase()
+    if (dirname(directory) !== resolve(result.projectsRoot)
       || basename(directory) !== fixture.relative || !fixture.relative.startsWith(`${result.run}-`)) {
       throw new Error('Fixture is outside this run and its projects root');
     }
