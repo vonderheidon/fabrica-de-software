@@ -2,23 +2,41 @@
 
 Este manual cobre instalação, configuração, execução e recuperação. Consulte o [README](../../README.md) para os comandos principais. O pacote não transporta configuração pessoal, projetos, credenciais ou skills do autor.
 
-## Preparar e distribuir
+## Publicar a imagem e o tarball
 
-No repositório canônico, com Node **24.x**, dependências do lockfile já instaladas e autorização para os comandos locais:
+A distribuição é a imagem Linux x64 da Fábrica. Não há empacotamento por sistema operacional nem por ABI nativa.
 
-```powershell
-npm.cmd run typecheck
-npm.cmd run lint
-npm.cmd test -- --reporter=dot --no-color
-npm.cmd run package:local
-npm.cmd run test:distribution
+Ao **publicar uma release** no GitHub (a tag precisa começar pelo número do major, como `v1.2.3` ou `1.2.3`), o workflow `.github/workflows/release.yaml`:
+
+1. constrói a imagem (`Dockerfile`, estágio `runtime`). O build pega o gh e o OMP mais recentes no momento do build, sem versão fixa, e confere cada um pelo arquivo de checksums da própria release (`gh_<versão>_checksums.txt` e `SHA256SUMS.txt`); uma divergência derruba o build;
+2. gera `fabrica-<tag>-linux-amd64.tar.gz` (`docker save` comprimido) e, a partir de `compose.yaml` e `compose.linux.yaml`, os arquivos da release, que apontam para a imagem do GHCR em vez de construí-la;
+3. publica `ghcr.io/<dono>/fabrica:<major>` com o `GITHUB_TOKEN` e a permissão `packages: write`. O rótulo `org.opencontainers.image.source` liga o pacote ao repositório;
+4. anexa à release o tarball, o `compose.yaml` e o `compose.linux.yaml`.
+
+A tag `<major>` avança a cada release do mesmo major. Uma quebra de compatibilidade exige um major novo e um `compose.yaml` novo.
+
+### Tornar o pacote público (passo manual, depois do primeiro push)
+
+O primeiro push cria o pacote no GHCR como **privado**, e o `GITHUB_TOKEN` não consegue alterar essa visibilidade. Sem o passo abaixo, o `docker compose pull` dos alunos pede login. Uma vez só, depois da primeira release:
+
+1. No GitHub, abra o perfil ou a organização dona do repositório, aba **Packages**, e entre no pacote `fabrica`.
+2. **Package settings** → **Danger Zone** → **Change visibility** → **Public**, e confirme digitando o nome do pacote.
+3. Confira num computador sem login: `docker logout ghcr.io && docker pull ghcr.io/<dono>/fabrica:<major>`.
+
+As releases seguintes reaproveitam o pacote e mantêm a visibilidade.
+
+### Distribuir por arquivo (pendrive ou rede local)
+
+```bash
+docker load -i fabrica-<tag>-linux-amd64.tar.gz
+docker compose up -d   # com o compose.yaml da release; no Linux, também -f compose.linux.yaml
 ```
 
-`package:local` executa o build configurado e gera uma pasta nova `build/Fábrica distribuição-<id>`. Ela contém `dist/` (controlador, contratos compilados, cliente, migrations, papéis e templates), `scripts/start-host.mjs`, manifesto/lockfile, dependências **de produção** instaladas, exemplo de ambiente e este manual. Não inclui `.env`, banco, WAL/SHM, `work`, armazenamento Git operacional, caches, skills ou fontes do workspace. Uma falha conserva o pacote parcial; não o distribua. O smoke cria outra instalação de teste em `build` com dados próprios em `var/factory` e cwd em `.cache`, sem alterar a instalação operacional.
+O `docker load` restaura a imagem com a mesma referência do GHCR, e o Compose a usa sem baixar nada.
 
-Transfira a pasta completa para a instalação de destino. Node, Git, GH, Maestri e OMP são pré-requisitos externos normais. As dependências nativas empacotadas correspondem ao SO, arquitetura e ABI indicados em `distribution.json`; use Windows/arquitetura compatíveis e Node 24. Não anunciar um binário universal ou executar instalação global de ferramentas. Um pacote para outra plataforma precisa ser preparado e validado nessa plataforma. Não é necessário compilar TypeScript ou instalar skills no destino.
+### Validar antes de publicar
 
-O smoke portátil usa HTTP e SQLite nativos em uma raiz com espaços/Unicode e cwd independente. Seu pré-voo Maestri é **controlado** por composição de teste; isso não prova acesso ao Maestri, TUI, provider, MCP, Git ou GitHub reais. Não existe flag de produção para selecionar essa composição.
+No repositório, no contêiner de desenvolvimento ([docs/desenvolvimento-conteiner.md](../desenvolvimento-conteiner.md)): `typecheck`, `lint`, `test` e `build`. O smoke da imagem (`npm run test:container`) é local e opt-in.
 
 ## Terminal-âncora e bootstrap
 
@@ -142,7 +160,7 @@ Não apagar WAL/SHM, substituir banco incompatível por vazio, editar ledger/che
 
 ## Provas locais e opt-in real
 
-No repositório de desenvolvimento, executar os comandos efetivamente configurados: `typecheck`, `lint`, `test`, `test:http`, `test:acceptance`, `build`, `test:compiled`, `test:execution-compiled`, `test:distribution`, `test:persistence` e `proof:persistence`. `test:maintenance-native` faz build e processos Node de prova local. Comandos de smoke são opt-in **locais**, usam loopback/processos próprios e não provam Maestri/GitHub. A suíte padrão bloqueia rede/subprocessos de produto. O pacote de operação inclui somente `start`; esses checks exigem o repositório, devDependencies e autorização de execução correspondentes.
+No repositório de desenvolvimento, executar os comandos efetivamente configurados: `typecheck`, `lint`, `test`, `test:http`, `test:acceptance`, `build`, `test:compiled`, `test:execution-compiled`, `test:persistence` e `proof:persistence`. `test:maintenance-native` faz build e processos Node de prova local. Comandos de smoke são opt-in **locais**, usam loopback/processos próprios e não provam Maestri/GitHub. A suíte padrão bloqueia rede/subprocessos de produto. Esses checks exigem o repositório, devDependencies e autorização de execução correspondentes.
 
 Prova Maestri/OMP/Git/GitHub real exige alvo, conta, host, perfis, orçamento e efeitos previamente autorizados; o acesso Wire pelo LionClaw está descrito em [AGENTS.md](../../AGENTS.md). Não executar providers, recrutar ou publicar como efeito de build/instalação/health. Preflight Maestri é não pago, mas é consulta nativa real. `npm run acceptance:check -- <manifest.json>` verifica consistência de evidência; exit 2 é pendência, não aceite. Para AC-24, `test:execution-compiled` exercita frames/UTF-8/malformed/oversize/EOF com transporte local; TUI/MCP real exige observação separada.
 

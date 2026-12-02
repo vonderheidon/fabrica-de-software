@@ -1,0 +1,51 @@
+# A cada release publicada: constrói a imagem da Fábrica (linux/amd64), publica em ghcr.io/<dono>/fabrica:<major>
+# e anexa à release o tarball de `docker save` com o compose.yaml e o compose.linux.yaml.
+name: release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write   # anexar os arquivos à release
+  packages: write   # publicar a imagem no GHCR com o GITHUB_TOKEN
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Calcular a referência da imagem
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          major="${version%%.*}"
+          [[ "$major" =~ ^[0-9]+$ ]] || { echo "tag de release sem major numérico: $TAG" >&2; exit 1; }
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "IMAGE=ghcr.io/${owner}/fabrica:${major}" >> "$GITHUB_ENV"
+      - name: Construir a imagem
+        # O Dockerfile pega o gh e o OMP mais recentes e confere cada um pelo checksums da própria release.
+        # O rótulo de origem liga o pacote ao repositório.
+        run: |
+          docker build --target runtime --platform linux/amd64 --tag "$IMAGE" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=${TAG#v}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" .
+      - name: Gerar o tarball e os compose da release
+        # Os compose da release usam a imagem do GHCR em vez de construir: o aluno só baixa os arquivos.
+        # `docker load` restaura a mesma referência, então o compose usa a imagem carregada sem baixar nada.
+        run: |
+          set -euo pipefail
+          mkdir release
+          docker save "$IMAGE" | gzip -9 > "release/fabrica-${TAG}-linux-amd64.tar.gz"
+          for file in compose.yaml compose.linux.yaml; do
+            sed -e '/^    build:$/,/^      target: runtime$/d' -e "s#image: fabrica:local#image: ${IMAGE}#" "$file" > "release/$file"
+            if grep -q 'build:\|fabrica:local' "release/$file"; then echo "release/$file ainda constrói a imagem" >&2; exit 1; fi
+            grep -q "image: ${IMAGE}" "release/$file"
+          done
+      - name: Publicar a imagem no GHCR
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+      - name: Anexar os arquivos à release
+        run: gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"

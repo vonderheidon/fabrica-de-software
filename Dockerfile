@@ -44,10 +44,13 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data /projetos \
  && chown node:node /data /projetos
-# gh em caminho fixo (/usr/local/bin/gh): a versão mais recente no momento do build, conferida pelo
-# arquivo de checksums da própria release. A fábrica não oferece escolha de executável.
+# gh em caminho fixo (/usr/local/bin/gh): a versão mais recente no momento do build, sem versão fixa, conferida pelo
+# arquivo de checksums da própria release. A fábrica não oferece escolha de executável. A tag vem do redirecionamento
+# de /releases/latest (a API anônima do GitHub tem limite de requisições por IP, que estoura em runners compartilhados).
 RUN set -eu; \
-    tag="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | jq -r .tag_name)"; \
+    tag="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest)"; \
+    tag="${tag##*/}"; \
+    printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; \
     version="${tag#v}"; \
     archive="gh_${version}_linux_amd64.tar.gz"; \
     release="https://github.com/cli/cli/releases/download/${tag}"; \
@@ -58,20 +61,21 @@ RUN set -eu; \
     tar -xzf "${archive}" --strip-components=2 -C /usr/local/bin "gh_${version}_linux_amd64/bin/gh"; \
     rm -f "${archive}" checksums.txt; \
     /usr/local/bin/gh --version
-# OMP inicial em /opt/omp-seed (somente leitura): o `fabrica` o copia para o volume (/data/omp/bin) só se ainda
-# não existir, e a partir daí o `omp update` o troca no próprio volume. Conferido pelo digest sha256 que a API da
-# release publica para o asset (o SHA256SUMS.txt da release não é servido de forma confiável).
+# OMP inicial em /opt/omp-seed (somente leitura): a versão mais recente no momento do build, sem versão fixa, conferida
+# pelo SHA256SUMS.txt da própria release. O `fabrica` o copia para o volume (/data/omp/bin) só se ainda não existir,
+# e a partir daí o `omp update` o troca no próprio volume.
 RUN set -eu; \
-    release_json="$(curl -fsSL https://api.github.com/repos/can1357/oh-my-pi/releases/latest)"; \
-    tag="$(printf '%s' "$release_json" | jq -r .tag_name)"; \
-    digest="$(printf '%s' "$release_json" | jq -r '.assets[] | select(.name == "omp-linux-x64") | .digest' | sed 's/^sha256://')"; \
-    printf '%s' "$digest" | grep -Eq '^[a-f0-9]{64}$'; \
+    tag="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/can1357/oh-my-pi/releases/latest)"; \
+    tag="${tag##*/}"; \
+    printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; \
+    release="https://github.com/can1357/oh-my-pi/releases/download/${tag}"; \
     cd /tmp; \
-    curl -fsSLo omp-linux-x64 "https://github.com/can1357/oh-my-pi/releases/download/${tag}/omp-linux-x64"; \
-    echo "${digest}  omp-linux-x64" | sha256sum -c -; \
+    curl -fsSLO "${release}/omp-linux-x64"; \
+    curl -fsSLo SHA256SUMS.txt "${release}/SHA256SUMS.txt"; \
+    grep -E '  omp-linux-x64$' SHA256SUMS.txt | sha256sum -c -; \
     mkdir -p /opt/omp-seed; \
     install -m 755 omp-linux-x64 /opt/omp-seed/omp; \
-    rm -f omp-linux-x64; \
+    rm -f omp-linux-x64 SHA256SUMS.txt; \
     /opt/omp-seed/omp --version
 COPY config/container/omp-config.yml /opt/omp-seed/config.yml
 # O Git autentica pelo gh (credential helper) e confia nas pastas de /projetos.

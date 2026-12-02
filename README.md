@@ -60,14 +60,9 @@ Os comandos disponíveis estão em [package.json](package.json). Testes locais n
 
 Para validar no contêiner Linux x64 (ambiente do mantenedor), consulte [docs/desenvolvimento-conteiner.md](docs/desenvolvimento-conteiner.md).
 
-## Gerar distribuição local
+## Publicar uma release
 
-```powershell
-npm.cmd run package:local
-npm.cmd run test:distribution
-```
-
-`package:local` compila e cria uma pasta nova em `build/Fábrica distribuição-<id>`, com runtime e dependências de produção. O pacote depende do sistema operacional, arquitetura e ABI nativa registrados em `distribution.json`. Não inclui dados operacionais nem configuração pessoal.
+Cada release publicada no GitHub aciona `.github/workflows/release.yaml`, que publica a imagem em `ghcr.io/<dono>/fabrica:<major>` e anexa à release o tarball de `docker save` (`fabrica-<tag>-linux-amd64.tar.gz`), o `compose.yaml` e o `compose.linux.yaml`. Os passos, inclusive o de tornar o pacote público depois do primeiro push, estão em [docs/operation/README.md](docs/operation/README.md#publicar-a-imagem-e-o-tarball).
 
 ## Organização
 
