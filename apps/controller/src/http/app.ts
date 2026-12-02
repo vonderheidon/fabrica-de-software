@@ -36,10 +36,12 @@ import { installGitHubLoginRoutes } from './routes/github-login.js';
 import { installAiLoginRoutes } from './routes/ai-login.js';
 import { installFirstUseRoutes } from './routes/first-use.js';
 import type { AiLogin, PanelPortal } from '../modules/execution/index.js';
+import { installUpdateNoticeRoutes } from './routes/update-notice.js';
+import type { Updates } from '../modules/updates/index.js';
 
 type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'projectsFolder' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
 
-export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }, panelPortal?: PanelPortal, githubLogin?: GitHubLogin, aiLogin?: AiLogin) {
+export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }, panelPortal?: PanelPortal, githubLogin?: GitHubLogin, aiLogin?: AiLogin, updates?: Updates) {
   const app = Fastify({
     logController: new LogController({ disableRequestLogging: true }),
     logger: {
@@ -92,6 +94,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installShutdownRoutes(app);
   if (panelPortal) installPortalRoutes(app, panelPortal);
   installFirstUseRoutes(app, { githubLinked: () => storage.getLinkedGitHubAccount() !== null, aiConnected: () => aiLogin ? aiLogin.connected() : null });
+  if (updates) installUpdateNoticeRoutes(app, updates);
   if (githubLogin) {
     installGitHubLoginRoutes(app, githubLogin);
     app.addHook('preClose', async () => { await githubLogin.close(); });

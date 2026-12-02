@@ -10,6 +10,7 @@ import { createPreparations, createQueue, validateScaffoldResources, createDelet
 import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, PortalError, withTerminalProcessGroups, type AiLogin, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import { createPipeline, issueContentPrerequisite, type Pipeline } from './modules/pipeline/index.js';
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
+import { createUpdates, fetchLatestReleaseTag, readInstalledVersion, type Updates } from './modules/updates/index.js';
 
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
 export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
@@ -119,9 +120,15 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     if (hostContext.execution) aiLogin = createAiLogin({ executable: hostContext.execution.ompExecutable, cwd: configuration.dataDirectory,
       connection: createFileAiConnection(join(configuration.dataDirectory, 'ai-connection.json')), environment: hostContext.execution.inheritedEnvironment, relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host,
       ...(panelPortal ? { portal: panelPortal } : {}), logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'ai-login' })) });
+    // The panel tells when a newer release exists. A failed lookup only reaches the log (code), never the student.
+    let updates: Updates | undefined;
+    try {
+      updates = createUpdates({ currentVersion: readInstalledVersion(new URL('../../../../package.json', import.meta.url)), latestReleaseTag: () => fetchLatestReleaseTag(),
+        logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'update-check' })) });
+    } catch { console.error(JSON.stringify({ level: 'error', code: 'UPDATE_CURRENT_VERSION_INVALID', scope: 'update-check' })); }
     app = createApp(configuration, storage, undefined, { github, githubSetup: github, githubRuntime: github, workspaces, execution,
       toolObserver },
-      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal, githubLogin, aiLogin);
+      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal, githubLogin, aiLogin, updates);
     app.addHook('preClose', async () => { await deletions?.close(); });
     deletions.recover();
   } catch (error) {

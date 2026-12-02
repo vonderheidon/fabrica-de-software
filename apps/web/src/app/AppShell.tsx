@@ -25,6 +25,8 @@ import { useOnboarding } from '../features/onboarding/useOnboarding.js';
 import { InitialSetupDialog } from '../features/onboarding/InitialSetupDialog.js';
 import { FirstUseGate, FirstUseLoading } from '../features/onboarding/FirstUseGate.js';
 import { useFirstUse } from '../features/onboarding/useFirstUse.js';
+import { UpdateNotice } from '../features/updates/UpdateNotice.js';
+import { useUpdateNotice } from '../features/updates/useUpdateNotice.js';
 import { trackProjectDeletions } from '../features/projects/project-deletion-observer.js';
 import { ShutdownDialog } from '../features/shutdown/ShutdownDialog.js';
 import { DecisionNotification } from '../features/attempts/DecisionNotification.js';
@@ -52,6 +54,7 @@ export function AppShell() {
   const { dialog, setDialog } = dialogs;
   const onboarding = useOnboarding(true);
   const firstUse = useFirstUse();
+  const updateNotice = useUpdateNotice();
   // The rest of the panel opens only when the controller says both logins are done (never while it has not answered).
   const firstUseView = firstUse.view;
   const gated = firstUseView === null || firstUseView.step !== null;
@@ -426,7 +429,7 @@ export function AppShell() {
       </aside>
       <main className="main">
         <header className="topbar"><span>Nova Fábrica <span className="crumb-separator">/</span><b>{gated ? 'Primeiro uso' : title}</b></span><EventConnectionStatus state={eventState} /></header>
-        <div className="content">{firstUseView === null
+        <div className="content">{updateNotice && <UpdateNotice notice={updateNotice} />}{firstUseView === null
           ? <FirstUseLoading error={firstUse.error} onRetry={() => void firstUse.refresh()} />
           : firstUseView.step !== null
             ? <FirstUseGate view={firstUseView} firstUse={firstUse} onboarding={onboarding} />

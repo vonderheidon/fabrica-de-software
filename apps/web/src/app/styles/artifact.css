@@ -804,3 +804,7 @@ td:first-child, th:first-child { padding-left: 0; }
 .first-use-step { display: grid; gap: 10px; }
 .first-use-step h3, .first-use-step > p { margin: 0; }
 .nav-link.blocked { opacity: 0.5; cursor: not-allowed; }
+
+.update-notice { margin: 0 0 12px; }
+.update-notice p { margin: 6px 0; }
+.update-notice-commands { margin: 6px 0; padding: 8px 12px; background: #fff; border: 1px solid #e7dfc7; border-radius: 4px; overflow-x: auto; user-select: all; }
