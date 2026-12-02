@@ -20,6 +20,10 @@ _Avoid_: Pasta como identidade, GitHub Project como sinônimo
 Checkout Git local do projeto, mantido pelo operador, onde as entregas com commit aterrissam. É distinta do ambiente da issue, onde o trabalho acontece isolado.
 _Avoid_: Projeto original, ambiente da issue, destino escolhido por tentativa
 
+**Pasta dos projetos**:
+Diretório do operador compartilhado com a fábrica, onde ficam as Pastas do projeto. É único por instalação, não escolhido por projeto.
+_Avoid_: Raiz escolhida por projeto, pasta de dados da fábrica
+
 **Kanban monitorado**:
 GitHub Project explicitamente associado a um projeto para selecionar e acompanhar issues.
 _Avoid_: Projeto cadastrado
@@ -54,6 +58,10 @@ _Avoid_: Terminal Maestri, sessão restaurada após reinício
 **Terminal gerenciado**:
 Terminal físico Maestri cuja identidade e posse foram registradas pela fábrica. Pode ser reutilizado após uma observação atual confirmar identidade e disponibilidade; incerteza ou ocupação não é liberada por tempo.
 _Avoid_: Terminal manual, sessão lógica
+
+**Terminal-âncora**:
+Terminal Maestri em que o operador abre a fábrica; os terminais gerenciados nascem dele e param quando ele fecha ou a fábrica cai.
+_Avoid_: Terminal do controlador, terminal gerenciado
 
 **Papel**:
 Responsabilidade de Implementador ou Revisor no ciclo, distinta do executor, modelo e especialização.
