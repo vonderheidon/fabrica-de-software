@@ -6,6 +6,7 @@ import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
+import { ProjectStorageError } from '../../apps/controller/src/modules/workspaces/index.js';
 
 const fixtures: AttemptFixture[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.close(); });
@@ -114,6 +115,19 @@ describe('revocation and explicit retry', () => {
     expect(f.storage.getResources(f.id).entries.find(resource => resource.kind === 'implementation')?.removed).toBe(false);
     expect(() => f.persistence.confirmReady({ passageId: oldStatus.passageId }, f.profile, '18.11.1')).toThrow();
     await expect(f.preparations.createPreparation(f.projectId, { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: {}, previous_attempt_id: op.resource.id }, f.context())).rejects.toMatchObject({ code: 'ATTEMPT_ACTIVE' });
+  });
+  it('starts a retry from the base when the predecessor never received a managed root', async () => {
+    const f = await fixture(); const oldStatus = f.storage.getAttempt(f.id);
+    f.persistence.record({ passageId: oldStatus.passageId }, 'interrupted', 'TRACKING_LOST', 'tracking-lost');
+    confirmTerminalStops(f, f.id);
+    Object.assign(f.workspaces, { resolveAttemptWorkspace: vi.fn(async () => { throw new ProjectStorageError('PROJECT_STORAGE_ROOT_UNAVAILABLE'); }) });
+    const saved = await f.preparations.createPreparation(f.projectId, { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: {}, previous_attempt_id: f.id }, f.context());
+    const p = saved.view.preparation;
+    const op = await f.pipeline.startAttempt({ preparationId: p.id, preparationRevision: p.revision, authorizedSummaryHash: p.summary_hash, authorized: true }, { ...f.context(), expectedRevision: saved.etag });
+    await f.pipeline.drain();
+    const workspace = f.storage.getAttemptWorkspaceBinding(op.resource.id);
+    expect(workspace.predecessor_attempt_id).toBe(f.id);
+    expect(workspace.initial_state).toEqual({ kind: 'base_checkout', content_identity: f.storage.getAttemptCapture(op.resource.id).baseSha });
   });
   it.each(['assignee','blocked','closed','membership'])('does not waive %s eligibility for explicit retry', async kind => {
     const f = await fixture(); f.persistence.recordCancellation(f.id, randomUUID());

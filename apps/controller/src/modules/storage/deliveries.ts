@@ -64,7 +64,9 @@ function eligible(db: Database.Database, d: Delivery): number {
     json_extract(r.summary_json,'$.writesStopped') AS writes_stopped,json_extract(r.summary_json,'$.declaredFiles') AS declared_files
     FROM passages p JOIN passage_results r ON r.passage_id=p.id WHERE p.id=?`).get(d.producerPassageId);
   if (!p || p.role !== 'implementer' || p.state !== 'ready' || p.tracking_state !== 'tracked' || p.writes_stopped !== 1 ||
-    p.round_number !== a.round || a.phase !== 'verifying' || a.result || (a.suspension !== null && a.suspension !== 'CAPTURE_FAILED') ||
+    p.round_number !== a.round || a.phase !== 'verifying' || a.result ||
+    // Capture is local; a failed authority read only holds the review launch, which waits for authority.
+    (a.suspension !== null && a.suspension !== 'CAPTURE_FAILED' && a.suspension !== 'AUTHORITY_UNAVAILABLE') ||
     db.prepare("SELECT id FROM execution_questions WHERE attempt_id=? AND state<>'delivered'").get(a.id)) throw retryDenied();
   return a.revision;
 }

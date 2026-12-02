@@ -100,7 +100,7 @@ export function recordReviewIntegrity(db: Database.Database, binding: PassageBin
     if (!r || r.passageId !== binding.passageId || r.attemptId !== binding.attemptId || !passage || passage.attempt_id !== binding.attemptId ||
       passage.round_number !== binding.round || passage.delivery_version !== binding.deliveryVersion || passage.role !== 'reviewer' ||
       passage.state !== 'ready' || passage.tracking_state !== 'tracked' ||
-      r.state !== 'pending' || a.result || a.suspension || a.deliveryId !== r.deliveryId || a.phase !== 'reviewing') throw denied();
+      r.state !== 'pending' || a.result || (a.suspension && a.suspension !== 'AUTHORITY_UNAVAILABLE') || a.deliveryId !== r.deliveryId || a.phase !== 'reviewing') throw denied();
     // Once observed invalid, a repaired checkout cannot recover independence for this review.
     db.prepare("UPDATE reviews SET independence_state=CASE WHEN independence_state='invalid' OR ?=0 THEN 'invalid' ELSE 'valid' END,diagnostic=CASE WHEN independence_state='invalid' OR ?=0 THEN 'REVIEW_PRODUCT_CHANGED' ELSE NULL END WHERE id=?")
       .run(valid ? 1 : 0, valid ? 1 : 0, r.id);

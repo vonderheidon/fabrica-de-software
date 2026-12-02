@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Socket } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
-import type { AttemptSessionIdentity, ExecutionEvent, ExecutionHost, ExecutionPersistence, PassageRecord, QuestionRecord, ResultRecord, AnswerRecord, PassageRequest } from './index.js';
+import type { AttemptSessionIdentity, ExecutionEvent, ExecutionHost, ExecutionOptions, ExecutionPersistence, PassageRecord, QuestionRecord, ResultRecord, AnswerRecord, PassageRequest } from './index.js';
 import { createExecution, ExecutionError } from './index.js';
 import { digest, loadRoleResources } from './roles.js';
 import { createMaestriOmp } from './adapters/maestri-omp/adapter.js';
@@ -126,7 +126,9 @@ function fixture(role: 'implementer' | 'reviewer' = 'implementer', effort: strin
     validate: vi.fn(async () => ({ anchor: { terminalId: anchorId, workspaceId }, ompVersion })),
     recruit: vi.fn(async () => {}), stop: vi.fn(async (): Promise<'confirmed' | 'uncertain'> => 'uncertain'),
   };
-  const execution = createMaestriOmp({ dataDirectory: 'C:\\Dados', host: { ...host, openExistingTerminal }, persistence: journal.store, validateReviewerResult: async () => {} }, resources, {
+  const options: ExecutionOptions = { dataDirectory: 'C:\\Dados', host: { ...host, openExistingTerminal }, persistence: journal.store, validateReviewerResult: async () => {},
+    logRejection: vi.fn() };
+  const execution = createMaestriOmp(options, resources, {
     native: runtime,
     channel: async value => { callbacks = value; return { port: 12345, token: 'x'.repeat(43), send: async frame => { frames.push(frame); }, close }; },
     bootstrap: async () => ({ path: 'C:\\Dados ç\\launch.json', removeSecret: removed }),
@@ -139,7 +141,7 @@ function fixture(role: 'implementer' | 'reviewer' = 'implementer', effort: strin
   const call = async (tool: string, value: unknown, extra = {}) => {
     await callbacks!.frame({ type: 'call', id: randomUUID(), tool, payload: value, ...extra }); return frames.at(-1);
   };
-  return { ...journal, execution, request, runtime, hello, frames, removed, close, openExistingTerminal, confirmStoppedTerminal, start, waitLaunch, call, callbacks: () => callbacks! };
+  return { ...journal, execution, options, request, runtime, hello, frames, removed, close, openExistingTerminal, confirmStoppedTerminal, start, waitLaunch, call, callbacks: () => callbacks! };
 }
 
 describe('distributed role contracts', () => {
@@ -687,6 +689,25 @@ describe('passage coordination under controlled native dependencies', () => {
     expect(JSON.stringify(f.frames)).not.toContain('secret'); expect(f.results.size).toBe(0);
     f.store.acceptResult = accept;
     expect(await f.call('execution_complete', payload())).toMatchObject({ ok: true }); await f.execution.close();
+  });
+  it('logs why each official result was refused, with scope facts and the hidden storage cause', async () => {
+    const f = fixture(); await f.start(); const accept = f.store.acceptResult;
+    const facts = { reason: 'github_state_not_complete', githubState: 'partial', hasData: true, diagnostics: 'QUERY_LIMIT', retryAtMs: null };
+    f.options.validatePassageScope = async () => { throw new ExecutionError('SCOPE_OBSERVATION_UNAVAILABLE', facts); };
+    expect(await f.call('execution_complete', payload())).toEqual({ type: 'reply', id: expect.any(String), ok: false, code: 'SCOPE_OBSERVATION_UNAVAILABLE' });
+    delete f.options.validatePassageScope;
+    await f.call('execution_complete', { ...payload(), criteria: [] });
+    f.store.acceptResult = () => { throw new Error('disk full'); };
+    await f.call('execution_complete', payload());
+    f.store.acceptResult = accept;
+    expect(await f.call('execution_complete', payload())).toMatchObject({ ok: true });
+    const logged = vi.mocked(f.options.logRejection!).mock.calls.map(([entry]) => entry);
+    expect(logged).toHaveLength(3);
+    expect(logged[0]).toMatchObject({ tool: 'execution_complete', code: 'SCOPE_OBSERVATION_UNAVAILABLE', binding: f.request.binding, facts });
+    expect(logged[1]).toMatchObject({ code: 'RESULT_INVALID', validationIssues: expect.arrayContaining([expect.objectContaining({ path: '/criteria' })]) });
+    expect(logged[2]).toMatchObject({ code: 'STORAGE_FAILED', error: { name: 'Error', message: 'disk full' } });
+    expect(logged[0]!.payloadSha256).toBe(logged[2]!.payloadSha256);
+    await f.execution.close();
   });
   it('requires exact review coverage, finding identity and prior resolution, rejects inconsistent approval', async () => {
     const f = fixture('reviewer'); f.request.previousFindingKeys = ['F-1']; await f.start();

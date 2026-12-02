@@ -59,9 +59,9 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
     db.prepare('UPDATE attempts SET revision=revision+1,updated_at_ms=? WHERE id=?').run(Date.now(), p.attempt_id);
     attemptEvent(db, p.attempt_id, type, { round: p.round_number, role: p.role });
   }
-  function active(p: PassageRow): void {
+  function active(p: PassageRow, toleratedSuspension: string | null = null): void {
     const a = readAttempt(db, p.attempt_id);
-    if (a.result || a.suspension || a.round !== p.round_number || !['preparing', 'implementing', 'reviewing'].includes(a.phase) || !['starting', 'ready'].includes(p.state)) throw new ExecutionError('TRACKING_LOST');
+    if (a.result || (a.suspension && a.suspension !== toleratedSuspension) || a.round !== p.round_number || !['preparing', 'implementing', 'reviewing'].includes(a.phase) || !['starting', 'ready'].includes(p.state)) throw new ExecutionError('TRACKING_LOST');
   }
   function capturedInput(p: PassageRow): void {
     if (p.role === 'reviewer' && !db.prepare("SELECT id FROM deliveries WHERE id=? AND attempt_id=? AND capture_state='captured'").get(p.delivery_version, p.attempt_id)) throw new ExecutionError('RESOURCE_INVALID');
@@ -294,7 +294,8 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
       if ('checks' in result && p.round_number > 1 && result.additionalChangesJustification === undefined) throw new ResultValidationError([{ path: '/additionalChangesJustification', rule: 'required_in_correction_round' }]);
       if ('findings' in result && result.findings.some(f => f.priority === undefined)) throw new ResultValidationError([{ path: '/findings', rule: 'priority_required' }]);
       if (p.state === 'ready' && db.prepare("SELECT id FROM execution_questions WHERE passage_id=? AND state<>'delivered'").get(p.id)) throw new ResultValidationError([{ path: '/questions', rule: 'all_answers_must_be_delivered' }]);
-      active(p);
+      // A failed authority read blocks progression and remote effects, not keeping the official result of a passage already running.
+      active(p, 'AUTHORITY_UNAVAILABLE');
       if (p.state !== 'ready') throw new ResultValidationError([{ path: '/passage/state', rule: 'must_be_ready' }]);
       const receiptId = randomUUID(); const { criteria: _criteria, ...summary } = result;
       checkpoint(db, p.id, 'stopped');

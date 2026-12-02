@@ -290,6 +290,25 @@ describe('supported OMP extension on the same TUI', () => {
     expect(await corrected).toMatchObject({ details: { accepted: true } });
     expect(seam.close).not.toHaveBeenCalled(); await f.handlers.get('session_shutdown')!(undefined, f.context);
   });
+  it('tells the agent not to resend when the attempt, not the payload, blocks the result', async () => {
+    const f = fixture(); await f.start(); await authorizeTask();
+    for (const code of ['ATTEMPT_SUSPENDED', 'SCOPE_DECISION_PENDING', 'CANCELLED']) {
+      const pending = f.call('execution_complete', { formatVersion: 1 });
+      const sent = seam.send.mock.calls.at(-1)![0] as { id: string };
+      await seam.frame!({ type: 'reply', id: sent.id, ok: false, code });
+      const reply = await pending as unknown as { content: { text: string }[]; details: { code: string } };
+      expect(reply.details.code).toBe(code);
+      expect(reply.content[0]!.text).toContain('Não reenvie');
+      expect(reply.content[0]!.text).not.toContain('Corrija os argumentos');
+    }
+    const pending = f.call('execution_complete', { formatVersion: 1 });
+    const sent = seam.send.mock.calls.at(-1)![0] as { id: string };
+    await seam.frame!({ type: 'reply', id: sent.id, ok: false, code: 'SCOPE_OBSERVATION_UNAVAILABLE' });
+    const unread = await pending as unknown as { content: { text: string }[] };
+    expect(unread.content[0]!.text).toContain('reenvie o mesmo resultado');
+    expect(unread.content[0]!.text).not.toContain('Corrija os argumentos');
+    await f.handlers.get('session_shutdown')!(undefined, f.context);
+  });
   it('admits textual literals in the OMP schema and forwards the exact contract values', async () => {
     const f = fixture(); await f.start(); await authorizeTask();
     const properties = (f.tools.get('execution_complete')!.parameters as { properties: Record<string, unknown> }).properties;

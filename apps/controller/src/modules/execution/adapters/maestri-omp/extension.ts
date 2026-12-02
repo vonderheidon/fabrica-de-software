@@ -193,10 +193,21 @@ export default function executionExtension(api: ExtensionApi): void {
         if (typeof issue.path !== 'string' || typeof issue.rule !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(issue.rule)) return [];
         return [{ path: issue.path.replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 256), rule: issue.rule }];
       }) : [];
+      const code = typeof reply.code === 'string' ? reply.code : 'RESULT_INVALID';
       const diagnostic = validationIssues.length
         ? ` Diagnóstico: ${validationIssues.map(issue => `${issue.path} (${issue.rule})`).join('; ')}.` : '';
-      return { content: [{ type: 'text', text: `Payload recusado pelo controlador.${diagnostic} Corrija os argumentos e tente novamente; a sessão continua operacional.` }],
-        details: { accepted: false, code: typeof reply.code === 'string' ? reply.code : 'RESULT_INVALID', ...(validationIssues.length ? { validationIssues } : {}) }, isError: true };
+      // States of the attempt, not of the payload: resending the same result cannot succeed until the operator acts.
+      const text = code === 'ATTEMPT_SUSPENDED'
+        ? 'Resultado não aceito agora: a tentativa está suspensa pela fábrica (o payload não foi avaliado como inválido). Não reenvie em seguida nem altere o resultado; aguarde o operador resolver a suspensão.'
+        : code === 'SCOPE_DECISION_PENDING'
+          ? 'Resultado não aceito agora: os critérios da issue mudaram e há uma decisão de escopo pendente com o operador. Não reenvie em seguida; aguarde a resposta à pergunta registrada.'
+          : code === 'SCOPE_OBSERVATION_UNAVAILABLE'
+            ? 'Resultado não aceito agora: a fábrica não conseguiu ler a issue no GitHub para confirmar os critérios (o payload não foi avaliado como inválido). Aguarde alguns minutos e reenvie o mesmo resultado, sem alterá-lo.'
+            : code === 'CANCELLED'
+              ? 'Resultado não aceito: a tentativa foi encerrada. Não reenvie; encerre esta execução sem iniciar outras tarefas.'
+              : `Payload recusado pelo controlador.${diagnostic} Corrija os argumentos e tente novamente; a sessão continua operacional.`;
+      return { content: [{ type: 'text', text }],
+        details: { accepted: false, code, ...(validationIssues.length ? { validationIssues } : {}) }, isError: true };
     }
     const receiptId = typeof reply.receiptId === 'string' ? reply.receiptId : undefined;
     const questionId = typeof reply.questionId === 'string' ? reply.questionId : undefined;

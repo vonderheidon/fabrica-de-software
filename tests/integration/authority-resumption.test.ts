@@ -92,3 +92,63 @@ it.each(['cancel', 'close', 'assignee', 'status', 'partial'] as const)('does not
     if (change === 'partial') expect(f.status().suspension).toBe('AUTHORITY_UNAVAILABLE');
   } finally { await f.close(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });
+
+it('accepts an official result while the authority read is incomplete and advances only after authority returns', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const f = await publicationFixture();
+  try {
+    const reader = f.issueReader.getMockImplementation()!;
+    vi.mocked(f.issueReader).mockImplementation(async (id, purpose) => purpose === 'authority'
+      ? { state: 'partial', data: null, diagnostics: [], retryAtMs: null } : reader(id, purpose));
+    const base = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(base + 16000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.status().suspension).toBe('AUTHORITY_UNAVAILABLE');
+    const binding = f.persistence.getPassage({ passageId: f.status().passageId }).binding;
+    await expect(f.pipeline.validatePassageScope(binding)).resolves.toBeUndefined();
+    await f.implement();
+    expect(f.persistence.getResult({ passageId: binding.passageId })).not.toBeNull();
+    expect(f.execution.startPassage).toHaveBeenCalledTimes(1);
+    vi.mocked(f.issueReader).mockImplementation(reader);
+    clock.mockReturnValue(base + 32000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.status().suspension).toBeNull();
+    expect(f.execution.startPassage).toHaveBeenCalledTimes(2);
+    vi.mocked(f.issueReader).mockImplementation(async (id, purpose) => purpose === 'authority'
+      ? { state: 'partial', data: null, diagnostics: [], retryAtMs: null } : reader(id, purpose));
+    clock.mockReturnValue(base + 48000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.status().suspension).toBe('AUTHORITY_UNAVAILABLE');
+    await f.approve(false);
+    expect(f.execution.continuePassage).not.toHaveBeenCalled();
+    vi.mocked(f.issueReader).mockImplementation(reader);
+    clock.mockReturnValue(base + 64000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.status().suspension).toBeNull();
+    expect(f.execution.continuePassage).toHaveBeenCalledTimes(1);
+  } finally { await f.close(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+it('publishes a review approved during an incomplete authority read only after authority returns', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const f = await publicationFixture();
+  try {
+    await f.implement();
+    const reader = f.issueReader.getMockImplementation()!;
+    vi.mocked(f.issueReader).mockImplementation(async (id, purpose) => purpose === 'authority'
+      ? { state: 'partial', data: null, diagnostics: [], retryAtMs: null } : reader(id, purpose));
+    const base = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(base + 16000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.status().suspension).toBe('AUTHORITY_UNAVAILABLE');
+    const effects = f.mutateEffect.mock.calls.length;
+    await f.approve();
+    expect(f.mutateEffect).toHaveBeenCalledTimes(effects);
+    expect(f.status().result).toBeNull();
+    vi.mocked(f.issueReader).mockImplementation(reader);
+    clock.mockReturnValue(base + 32000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.status().suspension).toBeNull();
+    expect(f.mutateEffect.mock.calls.length).toBeGreaterThan(effects);
+  } finally { await f.close(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
