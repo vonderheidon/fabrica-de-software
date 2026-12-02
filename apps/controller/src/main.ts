@@ -6,7 +6,7 @@ import { httpLimits } from './http/security/index.js';
 import { createGitHub, type GitHubContext, type GitHubHostAccess, type GitHubMutationAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext } from './modules/workspaces/index.js';
 import { createPreparations, createQueue, validateScaffoldResources, createDeletionCoordinator } from './modules/projects/index.js';
-import { createExecution, ExecutionError, withTerminalProcessGroups, type ExecutionHost } from './modules/execution/index.js';
+import { createExecution, createPanelPortal, ExecutionError, PortalError, withTerminalProcessGroups, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import { createPipeline, issueContentPrerequisite, type Pipeline } from './modules/pipeline/index.js';
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 
@@ -37,6 +37,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
   let app: ReturnType<typeof createApp>;
   let execution: ReturnType<typeof createExecution> | undefined;
   let pipeline: Pipeline | undefined;
+  let panelPortal: PanelPortal | undefined;
   let deletions: ReturnType<typeof createDeletionCoordinator> | undefined;
   try {
     storage.captureLocalHost();
@@ -101,9 +102,11 @@ export async function startController(hostContext: ControllerHostContext = {}, d
           });
         return tools;
       }, logFailure });
+    // The panel opens as the portal "Fábrica" of the canvas, so it needs the same Maestri context as the agents.
+    if (hostContext.execution) panelPortal = createPanelPortal({ host: hostContext.execution, panelUrl: `${configuration.browserOrigin}/` });
     app = createApp(configuration, storage, undefined, { github, githubSetup: github, githubRuntime: github, workspaces, execution,
       toolObserver },
-      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions });
+      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal);
     app.addHook('preClose', async () => { await deletions?.close(); });
     deletions.recover();
   } catch (error) {
@@ -142,6 +145,10 @@ export async function startController(hostContext: ControllerHostContext = {}, d
   }
   if (closing) { await app.close(); return app; }
   app.log.info({ storage: storage.getDiagnostics(), httpLimits, scope: 'http' }, 'Controller ready');
+  // Typing `fabrica` shows the panel in the canvas portal; without a Maestri context the panel is still served.
+  void panelPortal?.openPanel().then(
+    ({ state }) => app.log.info({ state, scope: 'portal' }, 'Panel portal ready'),
+    (error: unknown) => app.log.warn({ code: error instanceof PortalError ? error.code : 'PORTAL_FAILED', scope: 'portal' }, 'Panel portal not opened'));
   return app;
 }
 

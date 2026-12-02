@@ -114,3 +114,4 @@ export function createExecution(options: ExecutionOptions): Execution {
 export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionProfileValue as ExecutionProfile, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference };
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
+export { createPanelPortal, panelPortalName, PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';

@@ -31,10 +31,12 @@ import { createScaffold, type ScaffoldDependencies } from '../modules/projects/i
 import { installScaffoldRoutes } from './routes/scaffold.js';
 import { createDiagnostics, type DiagnosticDependencies } from '../modules/diagnostics/index.js';
 import { installOperationRoutes } from './routes/operation.js';
+import { installPortalRoutes } from './routes/portal.js';
+import type { PanelPortal } from '../modules/execution/index.js';
 
 type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'projectsFolder' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
 
-export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }) {
+export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }, panelPortal?: PanelPortal) {
   const app = Fastify({
     logController: new LogController({ disableRequestLogging: true }),
     logger: {
@@ -85,6 +87,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installEventRoutes(app, storage, security);
   installNotificationRoutes(app, storage);
   installShutdownRoutes(app);
+  if (panelPortal) installPortalRoutes(app, panelPortal);
   const defaultGitHub = projectDependencies?.githubRuntime ?? createGitHub();
   const github = projectDependencies?.github ?? defaultGitHub;
   const workspaces = projectDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub,

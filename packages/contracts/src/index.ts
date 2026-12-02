@@ -18,6 +18,7 @@ export * from './delivery-branch-name.js';
 export * from './queries.js';
 export * from './scaffold.js';
 export * from './operation.js';
+export * from './portal.js';
 export * from './project-deletions.js';
 
 export * from './http-execution/index.js';
