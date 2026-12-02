@@ -225,11 +225,12 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
         projectItems = projectItems.slice(0, candidateIndex + 1);
       }
       // Só issues em Ready podem virar candidatas; as demais dispensam as ~5 consultas GraphQL de contexto por issue.
+      // Com o mapeamento inválido o projeto já está bloqueado e nenhuma issue pode ser elegível: nada é lido por issue.
       const statusFieldId = configuration.github_project.status_field_id;
       const readyOptionId = configuration.github_project.status_option_ids.ready;
       const statusOptions = details?.singleSelectFields.find((field) => field.id === statusFieldId)?.options ?? [];
       const outsideReady = (item: ProjectItem): boolean => mappingValid && item.status !== undefined && !(item.status.fieldId === statusFieldId && item.status.optionId === readyOptionId);
-      const issueItems = projectItems.filter(item => item.kind === 'issue' && item.contentId && !outsideReady(item));
+      const issueItems = mappingValid ? projectItems.filter(item => item.kind === 'issue' && item.contentId && !outsideReady(item)) : [];
       const issues = new Map<string, GitHubQueryResult<IssueQueueContext | ProjectItem>>();
       let nextIssue = 0;
       await Promise.all(Array.from({ length: Math.min(issueReadLimit, issueItems.length) }, async () => {
@@ -281,6 +282,11 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
           number = Number(item.url?.match(/\/issues\/(\d+)$/)?.[1]) || null;
           status = statusOptions.find((option) => option.id === item.status?.optionId)?.name ?? null;
           reasons = ['STATUS_MISMATCH'];
+        } else if (item.contentId && !mappingValid) {
+          issueId = item.contentId;
+          number = Number(item.url?.match(/\/issues\/(\d+)$/)?.[1]) || null;
+          status = item.status?.fieldId === statusFieldId ? statusOptions.find((option) => option.id === item.status?.optionId)?.name ?? null : null;
+          reasons = ['PROJECT_MEMBERSHIP_MISSING'];
         } else if (item.contentId) {
           const issue = issues.get(item.id)!;
           projectRetryAtMs = Math.max(projectRetryAtMs, issue.retryAtMs ?? 0);
