@@ -1,7 +1,4 @@
 import { copyFileSync, mkdirSync, readdirSync, cpSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const oldMigrationTarget = new URL('../dist/apps/controller/src/modules/storage/migrations/', import.meta.url);
 if (existsSync(oldMigrationTarget)) rmSync(oldMigrationTarget, { recursive: true, force: true });
@@ -29,16 +26,6 @@ for (const name of ['implementer.v1.json', 'reviewer.v1.json']) {
 cpSync(new URL('../resources/templates/', import.meta.url), new URL('../dist/resources/templates/', import.meta.url), { recursive: true });
 mkdirSync(new URL('../dist/resources/execution/', import.meta.url), { recursive: true });
 copyFileSync(new URL('../resources/execution/passage-launcher.mjs', import.meta.url), new URL('../dist/resources/execution/passage-launcher.mjs', import.meta.url));
-
-if (process.platform === 'win32') {
-  const compiler = join(process.env.SystemRoot, 'Microsoft.NET', process.arch === 'ia32' ? 'Framework' : 'Framework64', 'v4.0.30319', 'csc.exe');
-  const executionDirectory = new URL('../dist/resources/execution/', import.meta.url);
-  mkdirSync(executionDirectory, { recursive: true });
-  const job = spawnSync(compiler, ['/nologo', '/target:exe', '/optimize+',
-    `/out:${fileURLToPath(new URL('terminal-job.exe', executionDirectory))}`,
-    fileURLToPath(new URL('../resources/execution/terminal-job.cs', import.meta.url))], { windowsHide: true, encoding: 'utf8' });
-  if (job.error || job.status !== 0) throw new Error(`NATIVE_TERMINAL_JOB_BUILD_FAILED: ${job.stdout ?? ''}`);
-}
 
 const faviconDefinition = JSON.parse(readFileSync(new URL('../resources/favicon.v1.json', import.meta.url), 'utf8'));
 const faviconBytes = createFaviconIco(faviconDefinition);

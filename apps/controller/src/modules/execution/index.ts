@@ -112,5 +112,5 @@ export function createExecution(options: ExecutionOptions): Execution {
   return createMaestriOmp(options, loadRoleResources(options.roleDirectory));
 }
 export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionProfileValue as ExecutionProfile, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference };
-export { withWindowsTerminalJobs } from './terminal-jobs.js';
+export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';

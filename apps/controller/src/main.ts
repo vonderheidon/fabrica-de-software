@@ -6,7 +6,7 @@ import { httpLimits } from './http/security/index.js';
 import { createGitHub, type GitHubContext, type GitHubHostAccess, type GitHubMutationAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext } from './modules/workspaces/index.js';
 import { createPreparations, createQueue, validateScaffoldResources, createDeletionCoordinator } from './modules/projects/index.js';
-import { createExecution, ExecutionError, withWindowsTerminalJobs, type ExecutionHost } from './modules/execution/index.js';
+import { createExecution, ExecutionError, withTerminalProcessGroups, type ExecutionHost } from './modules/execution/index.js';
 import { createPipeline, issueContentPrerequisite, type Pipeline } from './modules/pipeline/index.js';
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 
@@ -67,7 +67,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
         if (!review || review.passageId !== binding.passageId) throw new ExecutionError('RESOURCE_INVALID');
         const valid = await workspaces.validateReview(storage.getDelivery(binding.deliveryVersion).delivery, review.id);
         storage.recordReviewIntegrity(binding, valid);
-      }, ...(hostContext.execution ? { host: withWindowsTerminalJobs(hostContext.execution, configuration.dataDirectory) } : {}) });
+      }, ...(hostContext.execution ? { host: withTerminalProcessGroups(hostContext.execution) } : {}) });
     // Missing local tools and Maestri connectivity never hide configuration access.
     await validateScaffoldResources();
     const activeExecution = execution;

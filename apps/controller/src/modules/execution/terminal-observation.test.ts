@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExecutionHost } from './index.js';
 import type { CliReply, CliRunner } from './adapters/maestri-omp/native.js';
-import { observeTerminalAvailability } from './terminal-observation.js';
+import { observeTerminalAvailability, type TerminalProcessProbe } from './terminal-observation.js';
 
 function fixture() {
   const anchorId = randomUUID(); const workspaceId = randomUUID();
@@ -13,8 +13,9 @@ function fixture() {
   let list: CliReply = { exitCode: 0, stdout: listing() };
   let check: CliReply = { exitCode: 1, stdout: '', stderr: `maestri: Terminal '${reference.terminalName}' not found\n` };
   const run = vi.fn<CliRunner>(async (_executable, args) => args[0] === 'list' ? list : check);
-  return { host, reference, run, listing, observe: (target: { terminalName: string; workspaceId?: string; terminalId?: string } = reference) =>
-    observeTerminalAvailability(host, target, run),
+  const probe = vi.fn<TerminalProcessProbe>(async () => false);
+  return { host, reference, run, probe, listing, observe: (target: { terminalName: string; workspaceId?: string; terminalId?: string } = reference) =>
+    observeTerminalAvailability(host, target, run, probe),
   setList: (reply: CliReply) => { list = reply; }, setCheck: (reply: CliReply) => { check = reply; } };
 }
 
@@ -27,11 +28,24 @@ describe('terminal availability through the Maestri CLI', () => {
       [f.host.maestriExecutable, ['check', f.reference.terminalName], f.host.inheritedEnvironment],
     ]);
   });
-  it('treats a listed terminal as existing but never as stopped or running', async () => {
+  it('reads running and stopped from the processes carrying the terminal id once the canvas lists it', async () => {
     const f = fixture();
     f.setList({ exitCode: 0, stdout: f.listing(f.reference.terminalName) });
+    expect(await f.observe()).toBe('stopped');
+    expect(f.probe).toHaveBeenCalledExactlyOnceWith(f.reference.terminalId);
+    f.probe.mockResolvedValue(true);
+    expect(await f.observe()).toBe('running');
+    expect(f.run).toHaveBeenCalledTimes(2); // list only: a listed name needs no check
+  });
+  it('is uncertain where canvas and processes diverge or the identity needed to look for processes is missing', async () => {
+    const f = fixture();
+    f.probe.mockResolvedValue(true); // absent from the canvas, yet something still runs under its id
     expect(await f.observe()).toBe('uncertain');
-    expect(f.run).toHaveBeenCalledTimes(1);
+    f.probe.mockRejectedValue(new Error('no /proc'));
+    expect(await f.observe()).toBe('uncertain');
+    f.setList({ exitCode: 0, stdout: f.listing(f.reference.terminalName) });
+    expect(await f.observe()).toBe('uncertain');
+    expect(await f.observe({ terminalName: f.reference.terminalName })).toBe('uncertain'); // listed, no id to look for
   });
   it('confirms absence only from the CLI own not-found answer for an unlisted name', async () => {
     const f = fixture();
