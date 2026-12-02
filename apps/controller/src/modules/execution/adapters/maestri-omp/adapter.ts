@@ -387,7 +387,7 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
       }
       timer = setTimeout(() => interrupt(entry, 'HANDSHAKE_TIMEOUT'), executionLimits.handshakeMs);
       // One launch only. Timeout/lost response retains the same identity, never recruits again.
-      const command = launchCommand(host.powershellExecutable, entry.bootstrap.path);
+      const command = launchCommand(entry.bootstrap.path);
       const preparedCommand = host.prepareTerminalLaunch ? await host.prepareTerminalLaunch({ workspaceId: validation.anchor.workspaceId, terminalName: sessionCandidate.terminalName, generation: sessionCandidate.generation }, command) : command;
       if (entry.cancelled || entry.revoked || closed) {
         await host.stopPendingTerminal?.({ workspaceId: validation.anchor.workspaceId, terminalName: sessionCandidate.terminalName, generation: sessionCandidate.generation });

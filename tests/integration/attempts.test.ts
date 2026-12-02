@@ -538,6 +538,13 @@ describe('manual attempt composition and HTTP', () => {
     expect(f.storage.getAttemptCapture(op.resource.id).tools[3]).toMatchObject({ cause: 'VERSION_NOT_EXPOSED', version: null, affectedRequirements: ['RF-22'] });
     expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled(); expect(f.execution.preflight).not.toHaveBeenCalled();
   });
+  it('records the Maestri Bridge as observed without a version', async () => {
+    const f = await fixture(); const c = await f.prepare();
+    f.tools[3] = { tool: 'maestri', state: 'observed', version: null, cause: null, affectedRequirements: [], observedAtMs: 2 };
+    const op = await f.pipeline.startAttempt(c.body, c.context); await f.pipeline.drain();
+    expect(f.storage.getAttemptCapture(op.resource.id).tools[3]).toMatchObject({ tool: 'maestri', state: 'observed', version: null });
+    expect(f.storage.getAttempt(op.resource.id)).not.toMatchObject({ suspension: 'TOOL_VERSION_UNAVAILABLE' });
+  });
   it('keeps independent captures when defaults, resources and observed versions change', async () => {
     const f = await fixture(); const first = await start(f); const bytes = JSON.stringify(first.capture);
     f.storage.saveTimeDefaults({ operationId: randomUUID(), expectedRevision: f.storage.getSettingsETag(), timeDefaults: { ...f.storage.getSettings().time_defaults, passage_active_time_ms: 123456 } });

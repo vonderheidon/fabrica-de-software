@@ -1,109 +1,72 @@
-import { EventEmitter } from 'node:events';
-import { request, type IncomingMessage, type RequestOptions } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExecutionHost } from './index.js';
-import { observeStoppedTerminal, observeTerminalAvailability } from './terminal-observation.js';
+import type { CliReply, CliRunner } from './adapters/maestri-omp/native.js';
+import { observeTerminalAvailability } from './terminal-observation.js';
 
-vi.mock('node:http', () => ({ request: vi.fn() }));
-
-async function fixture() {
-  const anchorId = randomUUID(); const workspaceId = randomUUID(); const terminalId = randomUUID();
-  const pipe = `\\\\.\\pipe\\factory-observation-${randomUUID()}`;
-  const reference = { workspaceId, terminalId, terminalName: `factory-${randomUUID()}`, generation: 2 };
-  const terminal = { id: terminalId, name: reference.terminalName, running: false };
-  let response: unknown = { terminals: [terminal] };
-  let status = 200; let observations = 0;
-  let lookupStatus = 404; let lookupBody = `Terminal '${reference.terminalName}' not found`;
-  const invoke = (options: RequestOptions, callback: (response: IncomingMessage) => void) => {
-    expect(options.socketPath).toBe(pipe);
-    expect(options.headers).toEqual({ 'X-Terminal-ID': anchorId, 'X-Workspace-ID': workspaceId });
-    expect(options.agent).toBe(false);
-    expect(options.path).toMatch(/^\/(list|check\?name=factory-[0-9a-f-]+)$/);
-    const call = Object.assign(new EventEmitter(), {
-      destroy: (error: Error) => { call.emit('error', error); call.emit('close'); },
-      end: () => queueMicrotask(() => {
-        observations++;
-        const lookup = options.path?.startsWith('/check?');
-        const incoming = Object.assign(new EventEmitter(), { statusCode: lookup ? lookupStatus : status, resume: () => {} });
-        callback(incoming as IncomingMessage);
-        incoming.emit('data', Buffer.from(lookup ? lookupBody : typeof response === 'string' ? response : JSON.stringify(response)));
-        incoming.emit('end'); call.emit('close');
-      }),
-    });
-    return call as ReturnType<typeof request>;
-  };
-  vi.mocked(request).mockImplementation(invoke as typeof request);
-  const host: ExecutionHost = { maestriExecutable: 'C:\\Tools\\maestri.exe', ompExecutable: 'C:\\Tools\\omp.exe', powershellExecutable: 'C:\\Tools\\powershell.exe',
-    inheritedEnvironment: { MAESTRI_PIPE: pipe, MAESTRI_TERMINAL_ID: anchorId, MAESTRI_WORKSPACE_ID: workspaceId } };
-  return { host, reference, terminal, observe: () => observeStoppedTerminal(host, reference), observations: () => observations,
-    lookupReply: (code: number, body = '') => { lookupStatus = code; lookupBody = body; },
-    reply: (value: unknown, code = 200) => { response = value; status = code; } };
+function fixture() {
+  const anchorId = randomUUID(); const workspaceId = randomUUID();
+  const reference = { workspaceId, terminalId: randomUUID(), terminalName: `factory-${randomUUID()}`, generation: 2 };
+  const host: ExecutionHost = { maestriExecutable: '/home/node/.maestri/bin/maestri', ompExecutable: '/data/omp/bin/omp',
+    inheritedEnvironment: { MAESTRI_HOST: 'host.docker.internal:4000', MAESTRI_TOKEN: 'test-only', MAESTRI_TERMINAL_ID: anchorId, MAESTRI_WORKSPACE_ID: workspaceId } };
+  const listing = (...names: string[]) => `You:\n  - name: "factory-anchor", maestro: true\n\nConnected agents:\n${names.map(name => `  - name: "${name}"\n`).join('')}`;
+  let list: CliReply = { exitCode: 0, stdout: listing() };
+  let check: CliReply = { exitCode: 1, stdout: '', stderr: `maestri: Terminal '${reference.terminalName}' not found\n` };
+  const run = vi.fn<CliRunner>(async (_executable, args) => args[0] === 'list' ? list : check);
+  return { host, reference, run, listing, observe: (target: { terminalName: string; workspaceId?: string; terminalId?: string } = reference) =>
+    observeTerminalAvailability(host, target, run),
+  setList: (reply: CliReply) => { list = reply; }, setCheck: (reply: CliReply) => { check = reply; } };
 }
 
-describe('terminal availability after controller restart', () => {
-  it('confirms absence before a handshake but never adopts a terminal by name alone', async () => {
-    const f = await fixture();
-    const pending = { terminalName: f.reference.terminalName };
-    expect(await observeTerminalAvailability(f.host, pending)).toBe('uncertain');
-    f.reply({ terminals: [] });
-    expect(await observeTerminalAvailability(f.host, pending)).toBe('missing');
-    f.lookupReply(403);
-    expect(await observeTerminalAvailability(f.host, pending)).toBe('uncertain');
+describe('terminal availability through the Maestri CLI', () => {
+  it('asks the CLI at the fixed path, with the anchor environment, for list and then check by name', async () => {
+    const f = fixture();
+    expect(await f.observe()).toBe('missing');
+    expect(f.run.mock.calls.map(call => [call[0], call[1], call[3]])).toEqual([
+      [f.host.maestriExecutable, ['list'], f.host.inheritedEnvironment],
+      [f.host.maestriExecutable, ['check', f.reference.terminalName], f.host.inheritedEnvironment],
+    ]);
   });
-  it('distinguishes a confirmed deletion from a disconnected terminal and conflicting identities', async () => {
-    const f = await fixture();
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('stopped');
-    f.terminal.running = true;
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('running');
-    f.reply({ terminals: [] });
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('missing');
-    f.lookupReply(404, `Terminal "${f.reference.terminalName}" not found`);
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('missing');
-    f.lookupReply(403, `No connection to "${f.reference.terminalName}"`);
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('uncertain');
-    f.lookupReply(200, 'terminal contents');
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('uncertain');
-    f.lookupReply(404, 'No route');
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('uncertain');
-    f.lookupReply(500);
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('uncertain');
-    f.reply({ terminals: [{ ...f.terminal, id: randomUUID() }] });
-    expect(await observeTerminalAvailability(f.host, f.reference)).toBe('uncertain');
+  it('treats a listed terminal as existing but never as stopped or running', async () => {
+    const f = fixture();
+    f.setList({ exitCode: 0, stdout: f.listing(f.reference.terminalName) });
+    expect(await f.observe()).toBe('uncertain');
+    expect(f.run).toHaveBeenCalledTimes(1);
   });
-  it('requires exact identity and name, a unique entry and an explicit stopped state', async () => {
-    const f = await fixture();
-    for (const terminals of [[], [{ ...f.terminal, id: randomUUID() }], [{ ...f.terminal, name: 'manual' }],
-      [{ id: f.terminal.id, name: f.terminal.name }], [{ ...f.terminal, running: null }],
-      [f.terminal, f.terminal], [f.terminal, { ...f.terminal, id: randomUUID() }]]) {
-      f.reply({ terminals });
-      expect(await f.observe()).toBe(false);
+  it('confirms absence only from the CLI own not-found answer for an unlisted name', async () => {
+    const f = fixture();
+    expect(await f.observe({ terminalName: f.reference.terminalName })).toBe('missing');
+    f.setCheck({ exitCode: 1, stdout: '', stderr: `Terminal '${f.reference.terminalName}' not found` });
+    expect(await f.observe()).toBe('missing');
+    for (const reply of [
+      { exitCode: 1, stdout: '', stderr: `maestri: No connection to '${f.reference.terminalName}'` },
+      { exitCode: 1, stdout: '', stderr: `maestri: Terminal 'factory-${randomUUID()}' not found` },
+      { exitCode: 0, stdout: 'terminal contents', stderr: '' },
+      { exitCode: 1, stdout: 'terminal contents', stderr: `maestri: Terminal '${f.reference.terminalName}' not found` },
+      { exitCode: 1, stdout: '' },
+    ]) {
+      f.setCheck(reply);
+      expect(await f.observe()).toBe('uncertain');
     }
   });
-  it('preserves uncertainty on host refusal, malformed data or an unrelated anchor', async () => {
-    const f = await fixture();
-    for (const [body, status] of [['locked', 403], ['{', 200], [{ error: 'unavailable' }, 200],
-      [{ terminals: null }, 200]] as const) {
-      f.reply(body, status); expect(await f.observe()).toBe(false);
+  it('stays uncertain when the Bridge does not answer for this anchor or the reference is foreign', async () => {
+    const f = fixture();
+    for (const reply of [{ exitCode: 1, stdout: '' }, { exitCode: 0, stdout: '' }, { exitCode: 0, stdout: 'Connected agents:\n' }]) {
+      f.setList(reply); expect(await f.observe()).toBe('uncertain');
     }
-    expect(await observeStoppedTerminal(f.host, { ...f.reference, workspaceId: randomUUID() })).toBe(false);
-    expect(await observeStoppedTerminal(f.host, { ...f.reference, terminalName: 'manual' })).toBe(false);
-    expect(f.observations()).toBe(4);
+    expect(f.run).toHaveBeenCalledTimes(3);
+    f.setList({ exitCode: 0, stdout: f.listing() });
+    f.run.mockClear();
+    expect(await f.observe({ ...f.reference, workspaceId: randomUUID() })).toBe('uncertain');
+    expect(await f.observe({ terminalName: 'manual' })).toBe('uncertain');
+    expect(await f.observe({ terminalName: f.reference.terminalName, terminalId: randomUUID() })).toBe('uncertain');
+    expect(await f.observe({ ...f.reference, terminalId: 'not-a-uuid' })).toBe('uncertain');
+    expect(f.run).not.toHaveBeenCalled();
   });
-  it('keeps unavailable, oversized and timed out observations uncertain', async () => {
-    const f = await fixture();
-    f.reply('x'.repeat(262145)); expect(await f.observe()).toBe(false);
-    vi.mocked(request).mockImplementationOnce(() => { throw new Error('HOST_UNAVAILABLE'); });
-    expect(await f.observe()).toBe(false);
-    vi.useFakeTimers();
-    try {
-      const call = Object.assign(new EventEmitter(), {
-        end: () => {}, destroy: (error: Error) => { call.emit('error', error); call.emit('close'); },
-      });
-      vi.mocked(request).mockReturnValueOnce(call as ReturnType<typeof request>);
-      const pending = f.observe();
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await pending).toBe(false);
-    } finally { vi.useRealTimers(); }
+  it('keeps an unreachable CLI uncertain', async () => {
+    const f = fixture();
+    f.run.mockRejectedValueOnce(new Error('CLI_UNAVAILABLE'));
+    expect(await f.observe()).toBe('uncertain');
+    expect(await observeTerminalAvailability({ ...f.host, inheritedEnvironment: {} }, f.reference, f.run)).toBe('uncertain');
   });
 });

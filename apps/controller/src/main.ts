@@ -13,10 +13,13 @@ import { createToolObserver, observeToolsForCapture, resolveToolPaths, type Tool
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
 export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
 
-/** Composition of the image: gh authenticates through GH_CONFIG_DIR on the volume and Git through the gh credential helper. */
+/** Composition of the image: gh authenticates through GH_CONFIG_DIR on the volume and Git through the gh credential helper.
+ * The agents run through the Maestri CLI and OMP at their fixed paths, with the environment the anchor terminal inherited. */
 export function imageHostContext(): ControllerHostContext {
   const installationRoot = fileURLToPath(new URL('../../../../', import.meta.url));
-  return { githubAccess: { kind: 'gh_config', cwd: installationRoot }, scaffoldAuthorization: { kind: 'confirmed_plan' } };
+  const toolPaths = resolveToolPaths();
+  return { githubAccess: { kind: 'gh_config', cwd: installationRoot }, scaffoldAuthorization: { kind: 'confirmed_plan' }, toolPaths,
+    execution: { maestriExecutable: toolPaths.maestri, ompExecutable: toolPaths.omp, inheritedEnvironment: process.env } };
 }
 
 /** Explicit composition seam for local contract tests; the CLI always uses the native factory. */

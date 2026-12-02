@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
 import { attemptSessionDirectoryReference, passageBootstrapDirectoryReference, type PassageRequest } from '#contracts';
 import { loadRoleResources } from '../../roles.js';
 import type { ExecutionHost } from '../../index.js';
 import type { PassageChannel } from './channel.js';
 import { writeBootstrap } from './bootstrap.js';
-
-vi.mock('./native.js', () => ({ runCli: vi.fn(async () => ({ exitCode: 0, stdout: '' })) }));
 
 const directories: string[] = [];
 afterEach(async () => { for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true }); });
@@ -25,7 +23,7 @@ it('creates issue-scoped sessions, accepts legacy references, and rejects a mism
     profile: { name: 'Test', executor: 'maestri-omp', provider: 'provider', model: 'model', effort: null, guidance: '' },
     cwd, task: 'Test bootstrap path', criterionIds: ['ac-1'], previousFindingKeys: [], gitNexusRequired: false, roleResource: role.reference,
   };
-  const host: ExecutionHost = { maestriExecutable: 'maestri', ompExecutable: 'omp', powershellExecutable: process.execPath, inheritedEnvironment: {} };
+  const host: ExecutionHost = { maestriExecutable: '/tools/maestri', ompExecutable: '/tools/omp', inheritedEnvironment: {} };
   const channel: PassageChannel = { port: 4310, token: 'test-token', send: async () => {}, close: async () => {} };
   const resolveAttemptRoot = async () => managed;
   const resolveAttemptArea = async (id: string, area: 'publication' | 'sessions' | 'evidence') => join(managed, 'issues', '17', 'attempts', id, area);
@@ -47,6 +45,9 @@ it('creates issue-scoped sessions, accepts legacy references, and rejects a mism
   expect(currentPayload.sessionDirectory).toBe(join(managed, ...currentReference.split('/')));
   expect(currentPayload.npmCacheDirectory).toBe(join(data, 'runtime', 'npm-cache'));
   expect((await stat(currentPayload.npmCacheDirectory)).isDirectory()).toBe(true);
+  // The launcher refuses anything wider than 0600 in a 0700 directory.
+  expect((await stat(current.path)).mode & 0o777).toBe(0o600);
+  expect((await stat(dirname(current.path))).mode & 0o777).toBe(0o700);
   await current.removeSecret();
   await expect(stat(join(data, ...passageBootstrapDirectoryReference(currentPassageId).split('/')))).rejects.toMatchObject({ code: 'ENOENT' });
 

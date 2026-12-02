@@ -6,7 +6,7 @@ import type { AttemptSessionIdentity, ExecutionEvent, ExecutionHost, ExecutionPe
 import { createExecution, ExecutionError } from './index.js';
 import { digest, loadRoleResources } from './roles.js';
 import { createMaestriOmp } from './adapters/maestri-omp/adapter.js';
-import { createNative, inheritedAnchor, launchCommand, type CliRunner } from './adapters/maestri-omp/native.js';
+import { createNative, inheritedAnchor, type CliRunner } from './adapters/maestri-omp/native.js';
 import { buildOmpArguments } from './adapters/maestri-omp/bootstrap.js';
 import { connectWire, executionLimits, JsonLines } from './adapters/maestri-omp/wire.js';
 import type { ChannelCallbacks, Hello } from './adapters/maestri-omp/channel.js';
@@ -97,9 +97,8 @@ const anchorId = randomUUID();
 const workspaceId = randomUUID();
 const confirmStoppedTerminal = vi.fn(async () => true);
 const host: ExecutionHost = {
-  maestriExecutable: 'C:\\Ferramentas ç\\maestri.exe', ompExecutable: 'C:\\Ferramentas ç\\omp.exe',
-  powershellExecutable: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-  inheritedEnvironment: { MAESTRI_PIPE: '\\\\.\\pipe\\test-only', MAESTRI_TERMINAL_ID: anchorId, MAESTRI_WORKSPACE_ID: workspaceId },
+  maestriExecutable: '/home/node/.maestri/bin/maestri', ompExecutable: '/data/omp/bin/omp',
+  inheritedEnvironment: { MAESTRI_HOST: 'host.docker.internal:4000', MAESTRI_TOKEN: 'test-only', MAESTRI_TERMINAL_ID: anchorId, MAESTRI_WORKSPACE_ID: workspaceId },
   confirmStoppedTerminal,
 };
 const payload = () => ({ formatVersion: 1 as const, summary: 'Implementação concluída 😀', writesStopped: true as const,
@@ -453,7 +452,7 @@ describe('private UTF-8 framing', () => {
     socket.emit('close'); expect(lost).toHaveBeenCalledOnce();
   });
 });
-describe('native Maestri and Windows launch', () => {
+describe('native Maestri and launch', () => {
   it('stops only a privately owned pending launch before terminal handshake', async () => {
     const run = vi.fn<CliRunner>(async () => ({ exitCode: 0, stdout: '' })); const name = `factory-${randomUUID()}`;
     const stopPendingTerminal = vi.fn(async () => true);
@@ -580,17 +579,23 @@ describe('native Maestri and Windows launch', () => {
     expect(buildOmpArguments({ ...f.request, binding: { ...f.request.binding, role: 'reviewer', round: 2 } }, 'extension.js', 'C:\\factory\\attempt-b\\sessions\\reviewer'))
       .toContain('--continue');
   });
-  it('encodes only a bootstrap path and preserves Unicode, quotes and spaces', () => {
-    const own = "C:\\Dados ç 😀\\O'Brien\\launch.json";
-    const command = launchCommand(host.powershellExecutable, own);
-    expect(command).toMatch(/^& '/);
-    expect(launchCommand("C:\\O'Brien\\pwsh.exe", own)).toMatch(/^& 'C:\\O''Brien\\pwsh.exe' -NoLogo /);
-    const script = Buffer.from(command.split(' ').at(-1)!, 'base64').toString('utf16le');
-    expect(script).toContain("C:\\Dados ç 😀\\O''Brien\\launch.json");
-    expect(script).toContain('[System.Text.Encoding]::UTF8');
-    expect(script).toContain('$env:npm_config_cache=$launch.npmCacheDirectory');
-    expect(script).toContain('& $launch.ompExecutable @($launch.args)');
-    expect(script).not.toContain('--no-tools'); expect(command).not.toContain('token');
+  it('recruits through the Maestri CLI with the launch command, replacing only on request', async () => {
+    const run = vi.fn<CliRunner>(async () => ({ exitCode: 0, stdout: '' }));
+    const native = createNative(host, '/data', run);
+    await native.recruit('factory-a', '/projetos/x', 'launch-command');
+    await native.recruit('factory-a', '/projetos/x', 'launch-command', true);
+    expect(run.mock.calls.map(call => [call[0], call[1]])).toEqual([
+      [host.maestriExecutable, ['recruit', 'factory-a', '--command', 'launch-command', '--dir', '/projetos/x']],
+      [host.maestriExecutable, ['recruit', '--replace', 'factory-a', '--command', 'launch-command', '--dir', '/projetos/x']],
+    ]);
+    expect(run.mock.calls.every(call => call[3] === host.inheritedEnvironment)).toBe(true);
+  });
+  it('refuses an anchor that is a native Windows terminal or lacks the Bridge', () => {
+    const env = host.inheritedEnvironment;
+    expect(inheritedAnchor(host)).toEqual({ terminalId: anchorId, workspaceId });
+    expect(() => inheritedAnchor({ ...host, inheritedEnvironment: { ...env, MAESTRI_TOKEN: undefined } })).toThrow('CONTEXT_MISSING');
+    expect(() => inheritedAnchor({ ...host, inheritedEnvironment: { ...env, MAESTRI_PIPE: '\\\\.\\pipe\\maestri' } })).toThrow('CLI_UNSUPPORTED');
+    expect(() => inheritedAnchor({ ...host, maestriExecutable: 'C:\\Tools\\maestri.exe' })).toThrow('CLI_UNSUPPORTED');
   });
 });
 describe('passage coordination under controlled native dependencies', () => {

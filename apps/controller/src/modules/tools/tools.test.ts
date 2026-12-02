@@ -9,7 +9,7 @@ import { createToolObserver, imageToolPaths, observeToolsForCapture, resolveTool
 const paths = { git: '/usr/bin/git', gh: '/usr/local/bin/gh', omp: '/data/omp/bin/omp', maestri: '/home/node/.maestri/bin/maestri' };
 const answers: Record<string, string> = {
   '/usr/bin/git': 'git version 2.47.3\n', '/usr/local/bin/gh': 'gh version 2.70.0 (2026-01-01)\nhttps://github.com/cli/cli/releases/tag/v2.70.0\n',
-  '/data/omp/bin/omp': 'omp/14.2.1\n', '/home/node/.maestri/bin/maestri': 'maestri 1.9.0\n',
+  '/data/omp/bin/omp': 'omp/14.2.1\n', '/home/node/.maestri/bin/maestri': 'Remote connection healthy.\nTerminal ID: 35323ED7\nTransport: TCP\n',
 };
 
 describe('fixed tool paths', () => {
@@ -26,17 +26,31 @@ describe('fixed tool paths', () => {
 });
 
 describe('tool observer', () => {
-  it('records the real version of Git, gh, OMP and Maestri', async () => {
+  it('records the real version of Git, gh and OMP, and the Maestri Bridge as observed without a version', async () => {
     const run = vi.fn(async (path: string) => answers[path]!);
     const observed = await createToolObserver({ paths, run, clock: () => 7 }).observe();
     expect(observed).toEqual([
       { tool: 'git', state: 'observed', version: '2.47.3', cause: null, affectedRequirements: [], observedAtMs: 7 },
       { tool: 'gh', state: 'observed', version: '2.70.0', cause: null, affectedRequirements: [], observedAtMs: 7 },
-      { tool: 'maestri', state: 'observed', version: 'maestri 1.9.0', cause: null, affectedRequirements: [], observedAtMs: 7 },
+      { tool: 'maestri', state: 'observed', version: null, cause: null, affectedRequirements: [], observedAtMs: 7 },
       { tool: 'omp', state: 'observed', version: '14.2.1', cause: null, affectedRequirements: [], observedAtMs: 7 },
     ]);
     expect(run.mock.calls.map(call => call[0]).sort()).toEqual([...Object.values(paths), paths.git].sort());
   });
+
+  it('probes the Maestri Bridge with `debug` only, because its CLI has no --version', async () => {
+    const run = vi.fn(async (path: string, _args: readonly string[]) => answers[path]!);
+    await createToolObserver({ paths, run }).observe();
+    expect(run.mock.calls.filter(call => call[0] === paths.maestri).map(call => call[1])).toEqual([['debug']]);
+  });
+
+  it.each([['an unhealthy answer', async () => 'Unknown command.\n'], ['a failing CLI', async () => { throw new Error('exit 1'); }]])(
+    'reports the Maestri Bridge as unavailable on %s', async (_name, answer) => {
+      const run = async (path: string) => path === paths.maestri ? answer() : answers[path]!;
+      const observed = await createToolObserver({ paths, run }).observe();
+      expect(observed.find(item => item.tool === 'maestri')).toMatchObject({ state: 'unavailable', version: null, cause: 'TOOL_VERSION_UNAVAILABLE' });
+      expect(observed.filter(item => item.state === 'observed').map(item => item.tool)).toEqual(['git', 'gh', 'omp']);
+    });
 
   it('reports a failing tool as unavailable without touching the others', async () => {
     const run = async (path: string) => { if (path === paths.omp) throw new Error('boom'); return answers[path]!; };
@@ -98,7 +112,7 @@ describe('tools recorded in each Attempt', () => {
   it('captures Node plus the real version of every fixed tool, in the shape the Attempt capture requires', async () => {
     const run = async (path: string) => answers[path]!;
     const tools = await observeToolsForCapture(createToolObserver({ paths, run }), '24.1.0', () => 9);
-    expect(tools.map(item => [item.tool, item.version])).toEqual([['node', '24.1.0'], ['git', '2.47.3'], ['gh', '2.70.0'], ['maestri', 'maestri 1.9.0'], ['omp', '14.2.1']]);
+    expect(tools.map(item => [item.tool, item.version])).toEqual([['node', '24.1.0'], ['git', '2.47.3'], ['gh', '2.70.0'], ['maestri', null], ['omp', '14.2.1']]);
     expect(Value.Check(AttemptCapture.properties.tools, tools)).toBe(true);
   });
 });

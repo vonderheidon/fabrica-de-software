@@ -27,6 +27,8 @@ for (const name of ['implementer.v1.json', 'reviewer.v1.json']) {
   copyFileSync(new URL(name, roles), new URL(name, distributedRoles));
 }
 cpSync(new URL('../resources/templates/', import.meta.url), new URL('../dist/resources/templates/', import.meta.url), { recursive: true });
+mkdirSync(new URL('../dist/resources/execution/', import.meta.url), { recursive: true });
+copyFileSync(new URL('../resources/execution/passage-launcher.mjs', import.meta.url), new URL('../dist/resources/execution/passage-launcher.mjs', import.meta.url));
 
 if (process.platform === 'win32') {
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET', process.arch === 'ia32' ? 'Framework' : 'Framework64', 'v4.0.30319', 'csc.exe');

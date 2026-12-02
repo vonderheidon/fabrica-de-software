@@ -58,8 +58,8 @@ export interface ExecutionHost {
   prepareTerminalLaunch?: (reference: { workspaceId: string; terminalName: string; generation?: number }, command: string) => Promise<string>;
   bindTerminalProcess?: (reference: { workspaceId: string; terminalName: string; terminalId: string; generation?: number }) => void;
   closeTerminalProcesses?: () => Promise<void>;
-  /** Absolute native executable paths; CMD/BAT/PS1 launchers are rejected, never guessed. */
-  maestriExecutable: string; ompExecutable: string; powershellExecutable: string;
+  /** Absolute POSIX paths of the Maestri CLI and OMP inside the container; nothing is discovered or guessed. */
+  maestriExecutable: string; ompExecutable: string;
   /** Only the environment actually inherited by the anchor process. Not an HTTP DTO. */
   inheritedEnvironment: NodeJS.ProcessEnv;
   openExistingTerminal?: (reference: { workspaceId: string; terminalId: string }) => Promise<void>;
@@ -113,3 +113,4 @@ export function createExecution(options: ExecutionOptions): Execution {
 }
 export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionProfileValue as ExecutionProfile, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference };
 export { withWindowsTerminalJobs } from './terminal-jobs.js';
+export { launchCommand } from './adapters/maestri-omp/native.js';

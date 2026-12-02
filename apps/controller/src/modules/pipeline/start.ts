@@ -324,10 +324,13 @@ export function createPipeline(deps: PipelineDependencies) {
       }
     }
     // A removed environment (Limpeza do ambiente or Remover ambiente) is recreated from the base chosen in the Preparar, not inherited.
+    // A predecessor that stopped before its managed root existed (for example, suspended while preparing) also has no workspace to inherit.
     const predecessorRemoved = p.previous_attempt_id
       ? storage.getResources(p.previous_attempt_id).entries.some(resource => resource.kind === 'implementation' && resource.removed) : false;
-    const workspaceAvailable = p.previous_attempt_id && !predecessorRemoved && workspaces.resolveAttemptWorkspace
-      ? await lstat(dirname(await workspaces.resolveAttemptWorkspace(p.previous_attempt_id))).then(() => true, error => (error as NodeJS.ErrnoException).code !== 'ENOENT')
+    const resolvePredecessor = workspaces.resolveAttemptWorkspace;
+    const workspaceAvailable = p.previous_attempt_id && !predecessorRemoved && resolvePredecessor
+      ? await resolvePredecessor(p.previous_attempt_id).then(path => lstat(dirname(path))).then(() => true, error =>
+        (error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof ProjectStorageError && error.code === 'PROJECT_STORAGE_ROOT_UNAVAILABLE'))
       : !predecessorRemoved;
     const accepted = storage.createAttempt({ command, capture, configurationETag: config.etag, preparationETag: current.etag,
       ...(workspaceAvailable ? {} : { workspaceAvailable: false }), ...(queueCycle ? { queueCycle } : {}) });

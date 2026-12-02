@@ -20,12 +20,14 @@ export function resolveToolPaths(environment: Readonly<Record<string, string | u
 
 const probeTimeoutMs = 5_000;
 const unavailableRequirements = ['RF-01', 'RF-06'];
-const versionPatterns: Record<FixedTool, RegExp> = {
+const versionPatterns: Record<Exclude<FixedTool, 'maestri'>, RegExp> = {
   git: /^git version (\S+)/u,
   gh: /^gh version (\S+)/u,
   omp: /^(?:omp\/)?(\S+)$/u,
-  maestri: /^(\S.*)$/u,
 };
+
+/** The Maestri CLI in the container is the Bridge wrapper: it has no `--version`, and `debug` is the only query that proves the connection. */
+const bridgeHealthy = /^Remote connection healthy\.$/u;
 
 /** Diagnostic of an OMP that works but could not be updated when the controller was started. */
 export const ompUpdateFailedCause = 'OMP_UPDATE_FAILED';
@@ -48,10 +50,15 @@ function nativeRun(path: string, args: readonly string[], timeoutMs: number): Pr
   });
 }
 
-function parseVersion(tool: FixedTool, stdout: string): string | null {
+function parseVersion(tool: Exclude<FixedTool, 'maestri'>, stdout: string): string | null {
   const line = stdout.split(/\r?\n/u).map(item => item.trim()).find(Boolean);
   const version = line ? versionPatterns[tool].exec(line)?.[1]?.trim() : undefined;
   return version && version.length <= 256 && !/[\x00-\x1f\x7f]/u.test(version) ? version : null;
+}
+
+function bridgeConnected(stdout: string): boolean {
+  const line = stdout.split(/\r?\n/u).map(item => item.trim()).find(Boolean);
+  return line !== undefined && bridgeHealthy.test(line);
 }
 
 export interface ToolObserverDependencies {
@@ -63,7 +70,7 @@ export interface ToolObserverDependencies {
 }
 
 export interface ToolObserver {
-  /** Reads the real `--version` of every fixed tool. A missing or broken tool is `unavailable`, never an exception. */
+  /** Reads the real `--version` of git, gh and OMP, and confirms the Maestri Bridge, whose CLI has no version (recorded as `observed` with a null version). A missing or broken tool is `unavailable`, never an exception. */
   observe(): Promise<ToolObservation[]>;
 }
 
@@ -72,10 +79,11 @@ export function createToolObserver(dependencies: ToolObserverDependencies = {}):
   const run = dependencies.run ?? nativeRun;
   const clock = dependencies.clock ?? Date.now;
 
-  async function probe(tool: FixedTool): Promise<{ version: string } | { cause: string }> {
+  async function probe(tool: FixedTool): Promise<{ version: string | null } | { cause: string }> {
     const path = paths[tool];
     if (!posix.isAbsolute(path) || /[\x00-\x1f\x7f]/u.test(path)) return { cause: 'TOOL_PATH_INVALID' };
     try {
+      if (tool === 'maestri') return bridgeConnected(await run(path, ['debug'], probeTimeoutMs)) ? { version: null } : { cause: 'TOOL_VERSION_UNAVAILABLE' };
       const version = parseVersion(tool, await run(path, ['--version'], probeTimeoutMs));
       if (!version) return { cause: 'TOOL_VERSION_UNAVAILABLE' };
       if (tool === 'git') {
@@ -104,7 +112,7 @@ export function createToolObserver(dependencies: ToolObserverDependencies = {}):
   };
 }
 
-/** The observations recorded in every Attempt capture: Node plus the four fixed tools, each with its real version. */
+/** The observations recorded in every Attempt capture: Node plus the four fixed tools, each with its real version (the Maestri Bridge has none). */
 export async function observeToolsForCapture(observer: ToolObserver, nodeVersion: string = process.versions.node, clock: () => number = Date.now): Promise<ToolObservation[]> {
   const tools = await observer.observe();
   const node: ToolObservation = { tool: 'node', state: 'observed', version: nodeVersion, cause: null, affectedRequirements: [], observedAtMs: clock() };

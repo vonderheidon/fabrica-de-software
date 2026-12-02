@@ -6,7 +6,6 @@ import { ExecutionError } from '../../errors.js';
 import type { ExecutionHost } from '../../index.js';
 import type { RoleResource } from '../../roles.js';
 import type { PassageChannel } from './channel.js';
-import { runCli } from './native.js';
 import { requireAttemptAreaResolver, requireAttemptRootResolver, type AttemptAreaResolver, type AttemptRootResolver } from '../../../workspaces/index.js';
 
 export interface Bootstrap {
@@ -89,20 +88,7 @@ export const writeBootstrap: BootstrapWriter = async (data, request, host, role,
     throw new ExecutionError('RESOURCE_INVALID');
   }
   await reserveBootstrapDirectory(own, previousTerminalStopped);
-  if (process.platform === 'win32') {
-    // Restrict only our newly owned directory, before writing the ephemeral capability.
-    // Unix mode bits alone do not protect files on Windows.
-    const quote = (v: string) => `'${v.replaceAll("'", "''")}'`;
-    const script = `$ErrorActionPreference='Stop'; $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User; ` +
-      `$acl=New-Object System.Security.AccessControl.DirectorySecurity; $acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false); ` +
-      `$rule=New-Object System.Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'); ` +
-      `$acl.AddAccessRule($rule); $directory=[System.IO.DirectoryInfo]::new(${quote(own)}); ` +
-      // Use native ACL APIs without depending on inherited PowerShell module discovery.
-      `if ($PSVersionTable.PSEdition -eq 'Core') { [System.IO.FileSystemAclExtensions]::SetAccessControl($directory,$acl) } ` +
-      `else { $directory.SetAccessControl($acl) }`;
-    const response = await runCli(host.powershellExecutable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], root, host.inheritedEnvironment);
-    if (response.exitCode !== 0) throw new ExecutionError('RESOURCE_INVALID');
-  }
+  // The directory (0700) and the file (0600) are created private; the launcher refuses anything wider.
   const target = join(own, 'launch.json');
   if (relative(data, target).startsWith(`..${sep}`)) throw new ExecutionError('RESOURCE_INVALID');
   const extensionPath = new URL('./extension.js', import.meta.url);

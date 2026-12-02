@@ -212,7 +212,8 @@ export function createAttempt(db: Database.Database, input: CreateAttempt): { cr
     const roles = new Map(capture.roleResources.map(r => [r.role, r]));
     if (roles.size !== 2 || !roles.has('implementer') || !roles.has('reviewer') || capture.roleResources.some(r => r.id !== `factory.${r.role}`) ||
       new Set(capture.tools.map(t => t.tool)).size !== 5 ||
-      capture.tools.some(t => t.state === 'observed' ? t.version === null : t.version !== null || !t.cause || !t.affectedRequirements.length) ||
+      // The Maestri Bridge CLI has no version: it is observed with a null version, every other observed tool carries one.
+      capture.tools.some(t => t.state === 'observed' ? t.version === null && t.tool !== 'maestri' : t.version !== null || !t.cause || !t.affectedRequirements.length) ||
       new Set(capture.criteria.map(c => c.id)).size !== capture.criteria.length || new Set(capture.criteria.map(c => c.occurrence_index)).size !== capture.criteria.length) {
       throw new OperationError(400, 'CAPTURE_INVALID', 'Required resources, observations or criterion identities are invalid.');
     }

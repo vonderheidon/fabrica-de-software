@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { win32 } from 'node:path';
+import { posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Value } from '@sinclair/typebox/value';
 import { ExecutionCatalog } from '#contracts';
 import type { CatalogModel, ExecutionCatalog as ExecutionCatalogDto } from '#contracts';
@@ -7,13 +8,16 @@ import type { ExecutionHost } from '../../index.js';
 import { ExecutionError } from '../../errors.js';
 import { executionLimits } from './wire.js';
 
-export interface CliReply { exitCode: number; stdout: string }
+/** `stderr` keeps only a bounded prefix, for exact classification by the caller; it is never stored or shown. */
+export interface CliReply { exitCode: number; stdout: string; stderr?: string }
 export type CliRunner = (executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv) => Promise<CliReply>;
 export const runCli: CliRunner = (executable, args, cwd, env) => new Promise((resolve, reject) => {
   let finished = false;
   let bytes = 0;
   const chunks: Buffer[] = [];
-  const child = spawn(executable, [...args], { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const errors: Buffer[] = [];
+  let errorBytes = 0;
+  const child = spawn(executable, [...args], { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
   const finish = (response?: CliReply) => {
     if (finished) return;
     finished = true; clearTimeout(timer);
@@ -22,9 +26,15 @@ export const runCli: CliRunner = (executable, args, cwd, env) => new Promise((re
   const timer = setTimeout(() => finish(), executionLimits.cliMs);
   child.on('error', () => finish());
   child.stdout.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > executionLimits.cliBytes) finish(); else chunks.push(chunk); });
-  child.stderr.on('data', () => { /* Raw runtime output may contain credentials. Drain without retaining. */ });
+  child.stderr.on('data', (chunk: Buffer) => {
+    // Raw runtime output may contain credentials: drain it, keeping only a short prefix.
+    if (errorBytes < 1024) { errors.push(chunk.subarray(0, 1024 - errorBytes)); errorBytes += Math.min(chunk.length, 1024 - errorBytes); }
+  });
   child.on('close', (code) => {
-    try { finish({ exitCode: code ?? -1, stdout: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)) }); }
+    try {
+      finish({ exitCode: code ?? -1, stdout: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)),
+        stderr: Buffer.concat(errors).toString('utf8') });
+    }
     catch { finish(); }
   });
 });
@@ -32,10 +42,10 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export interface Anchor { terminalId: string; workspaceId: string }
 export function inheritedAnchor(host: ExecutionHost | undefined): Anchor {
   const env = host?.inheritedEnvironment;
-  if (!host || !env?.MAESTRI_PIPE || !env.MAESTRI_TERMINAL_ID || !env.MAESTRI_WORKSPACE_ID) throw new ExecutionError('CONTEXT_MISSING');
-  if (!uuid.test(env.MAESTRI_TERMINAL_ID) || !uuid.test(env.MAESTRI_WORKSPACE_ID) ||
-    !env.MAESTRI_PIPE.startsWith('\\\\.\\pipe\\') ||
-    ![host.maestriExecutable, host.ompExecutable, host.powershellExecutable].every(p => win32.isAbsolute(p) && /\.exe$/i.test(p))) throw new ExecutionError('CLI_UNSUPPORTED');
+  if (!host || !env?.MAESTRI_HOST || !env.MAESTRI_TOKEN || !env.MAESTRI_TERMINAL_ID || !env.MAESTRI_WORKSPACE_ID) throw new ExecutionError('CONTEXT_MISSING');
+  // The Bridge is the only transport: MAESTRI_PIPE belongs to a native desktop terminal, not to the container.
+  if (!uuid.test(env.MAESTRI_TERMINAL_ID) || !uuid.test(env.MAESTRI_WORKSPACE_ID) || env.MAESTRI_PIPE ||
+    ![host.maestriExecutable, host.ompExecutable].every(p => posix.isAbsolute(p))) throw new ExecutionError('CLI_UNSUPPORTED');
   return { terminalId: env.MAESTRI_TERMINAL_ID.toLowerCase(), workspaceId: env.MAESTRI_WORKSPACE_ID.toLowerCase() };
 }
 const selectorToken = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$/;
@@ -154,13 +164,10 @@ export function createNative(host: ExecutionHost, cwd: string, run: CliRunner = 
     },
   };
 }
-export function launchCommand(powershell: string, bootstrapPath: string): string {
-  // Only an opaque private file path is in argv. Neither prompt nor capability is embedded.
-  const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
-  const script = `$ErrorActionPreference='Stop'; $launchPath=${quote(bootstrapPath)}; ` +
-    `$launch=[System.IO.File]::ReadAllText($launchPath,[System.Text.Encoding]::UTF8)|ConvertFrom-Json; ` +
-    `$env:npm_config_cache=$launch.npmCacheDirectory; ` +
-    `$env:FACTORY_PASSAGE_BOOTSTRAP=$launchPath; Set-Location -LiteralPath $launch.cwd; ` +
-    `& $launch.ompExecutable @($launch.args); exit $LASTEXITCODE`;
-  return `& ${quote(powershell)} -NoLogo -NoProfile -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
+/** The launcher ships with the build, next to the compiled modules (dist/resources) or in the sources (resources). */
+const launcherPath = fileURLToPath(new URL('../../../../../../../resources/execution/passage-launcher.mjs', import.meta.url));
+export function launchCommand(bootstrapPath: string): string {
+  // Only the opaque private file path is in argv. Neither prompt nor capability is embedded.
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return [process.execPath, launcherPath, bootstrapPath].map(quote).join(' ');
 }

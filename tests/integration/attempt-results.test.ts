@@ -151,8 +151,8 @@ describe('private adapter with real SQL persistence', () => {
     const workspaceId = randomUUID(); const anchorId = randomUUID(); let callbacks!: ChannelCallbacks;
     const frames: unknown[] = []; const recruit = vi.fn(async () => {});
     const adapter = createMaestriOmp({ dataDirectory: f.directory, persistence: f.persistence,
-      host: { maestriExecutable: 'C:\\tools\\maestri.exe', ompExecutable: 'C:\\tools\\omp.exe', powershellExecutable: 'C:\\tools\\powershell.exe',
-        inheritedEnvironment: { MAESTRI_PIPE: 'fixture-only', MAESTRI_WORKSPACE_ID: workspaceId, MAESTRI_TERMINAL_ID: anchorId } } }, loadRoleResources(), {
+      host: { maestriExecutable: '/tools/maestri', ompExecutable: '/tools/omp',
+        inheritedEnvironment: { MAESTRI_HOST: 'fixture-only', MAESTRI_TOKEN: 'fixture-only', MAESTRI_WORKSPACE_ID: workspaceId, MAESTRI_TERMINAL_ID: anchorId } } }, loadRoleResources(), {
       native: { getCatalog: async () => ({ state: 'unavailable', observed_at_ms: 1, diagnostics: [{ code: 'OMP_CATALOG_UNAVAILABLE', message: 'Controlled catalog unavailable.', recovery: 'No catalog call in this fixture.' }] }),
         validate: async () => ({ anchor: { workspaceId, terminalId: anchorId }, ompVersion: '18.11.1' }), recruit, stop: async () => 'uncertain' },
       bootstrap: async () => ({ path: 'fixture-only', removeSecret: async () => {} }),
