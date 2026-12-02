@@ -3,6 +3,7 @@ export * from './github.js';
 export * from './github-setup.js';
 export * from './github-login.js';
 export * from './ai-login.js';
+export * from './first-use.js';
 export * from './workspaces.js';
 export * from './projects.js';
 export * from './preparations.js';

@@ -3,6 +3,7 @@ import { connect, createServer, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { isAbsolute } from 'node:path';
 import type { AiLoginProvider, AiLoginView } from '#contracts';
+import { createMemoryAiConnection, type AiConnection } from './ai-connection.js';
 
 export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE';
 export class AiLoginError extends Error {
@@ -32,6 +33,8 @@ export interface AiLoginOptions {
   spawnProcess?: AiLoginSpawner;
   /** Test seam: the relay that listens on `address:port`; `null` when it could not. */
   startRelay?: AiLoginRelayStarter;
+  /** Where a finished login is recorded, so that the first-use assistant knows it across restarts. Volatile when omitted. */
+  connection?: AiConnection;
   logFailure?: (code: string) => void;
 }
 
@@ -46,6 +49,8 @@ export interface AiLogin {
   /** Writes one line to the stdin of `omp login`: the address of the browser, the code or an API key. */
   paste(text: string): AiLoginView;
   status(): AiLoginView;
+  /** An AI account was connected through the panel (kept by the controller, not by the page). */
+  connected(): boolean;
   close(): Promise<void>;
 }
 
@@ -93,6 +98,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
   const spawnProcess = options.spawnProcess ?? defaultSpawner;
   const startRelay = options.startRelay ?? startTcpRelay;
   const windowMs = options.windowMs ?? 5 * 60_000;
+  const connection = options.connection ?? createMemoryAiConnection();
   const relayEnabled = !isLoopbackAddress(options.relayAddress);
   let state: AiLoginView['state'] = 'idle';
   let provider: AiLoginProvider | null = null;
@@ -153,7 +159,11 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
       if (current === run) current = null;
       if (reason === 'replaced') { release(); return; }
       if (reason === 'expired') { state = 'expired'; errorCode = null; }
-      else if (reason === null && exitCode === 0) { state = 'succeeded'; errorCode = null; }
+      else if (reason === null && exitCode === 0) {
+        // A login that cannot be recorded would leave the student at the same step with no explanation: it is reported as failed.
+        try { connection.save(); state = 'succeeded'; errorCode = null; }
+        catch { options.logFailure?.('AI_CONNECTION_NOT_SAVED'); state = 'failed'; errorCode = 'AI_LOGIN_FAILED'; }
+      }
       else { state = 'failed'; errorCode = reason === 'unavailable' ? 'AI_LOGIN_UNAVAILABLE' : 'AI_LOGIN_FAILED'; }
       release();
       await returnToPanel();
@@ -177,6 +187,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
   return {
     start,
     status: view,
+    connected: () => connection.connected(),
     async openLaunchPage() {
       if (state !== 'running' || !current) throw new AiLoginError('AI_LOGIN_NOT_RUNNING');
       if (!options.portal) throw new AiLoginError('AI_LOGIN_UNAVAILABLE');

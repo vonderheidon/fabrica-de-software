@@ -23,6 +23,8 @@ import { EventConnectionStatus } from './EventConnectionStatus.js';
 import './styles/event-connection-status.css';
 import { useOnboarding } from '../features/onboarding/useOnboarding.js';
 import { InitialSetupDialog } from '../features/onboarding/InitialSetupDialog.js';
+import { FirstUseGate, FirstUseLoading } from '../features/onboarding/FirstUseGate.js';
+import { useFirstUse } from '../features/onboarding/useFirstUse.js';
 import { trackProjectDeletions } from '../features/projects/project-deletion-observer.js';
 import { ShutdownDialog } from '../features/shutdown/ShutdownDialog.js';
 import { DecisionNotification } from '../features/attempts/DecisionNotification.js';
@@ -49,6 +51,10 @@ export function AppShell() {
   const dialogs = useDialogs(route);
   const { dialog, setDialog } = dialogs;
   const onboarding = useOnboarding(true);
+  const firstUse = useFirstUse();
+  // The rest of the panel opens only when the controller says both logins are done (never while it has not answered).
+  const firstUseView = firstUse.view;
+  const gated = firstUseView === null || firstUseView.step !== null;
   const eventState = useControllerEvents();
   const notifications = useLocalNotifications(onboarding.load.snapshot?.settings.settings.installation_id);
   const deletionPollingIntervalMs = onboarding.load.snapshot?.settings.settings.time_defaults.polling_interval_ms ?? 15000;
@@ -101,6 +107,7 @@ export function AppShell() {
   }, [onboarding.load.snapshot, onboarding.refresh, route.tab]);
 
   useEffect(() => {
+    if (gated) return;
     const visit = dashboardVisitRef.current;
     if (route.tab !== 'dashboard' || visit === 0 || handledDashboardVisitRef.current === visit || !onboarding.load.snapshot) return;
     if (visit > 1 && readyDashboardVisit !== visit) return;
@@ -120,7 +127,12 @@ export function AppShell() {
     returnFocusRef.current = document.querySelector<HTMLElement>('[data-initial-setup-trigger]') ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setWizardDialogTitle('Configuração inicial');
     dialogs.open('initial-setup');
-  }, [dialog, dialogs, onboarding.load.loading, onboarding.load.refreshing, onboarding.load.snapshot, readyDashboardVisit, route.error, route.params, route.tab]);
+  }, [dialog, dialogs, gated, onboarding.load.loading, onboarding.load.refreshing, onboarding.load.snapshot, readyDashboardVisit, route.error, route.params, route.tab]);
+
+  // A link with a dialog (preparation, profile, ...) cannot open an area that is still blocked; shutdown stays available.
+  useEffect(() => {
+    if (firstUseView?.step && dialog && dialog !== 'shutdown') closeDialogImmediately();
+  }, [dialog, firstUseView?.step]);
 
   useEffect(() => {
     const onHashChange = (): void => {
@@ -409,12 +421,16 @@ export function AppShell() {
       <aside className="sidebar">
         <div className="brand"><span className="mark" aria-hidden="true">nf</span> Nova Fábrica</div>
         <div className="sidebar-navigation"><div className="eyebrow workspace-label">Workspace local</div><nav className="nav" aria-label="Navegação principal">
-          {tabs.map((tab) => <a key={tab} href={buildHash(tab, tab === 'configuracao' ? new URLSearchParams() : route.params)} className={`nav-link${route.tab === tab && !route.error ? ' active' : ''}`} aria-current={route.tab === tab && !route.error ? 'page' : undefined}><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={navSymbols[tab]} /></svg>{navLabels[tab]}</a>)}
+          {tabs.map((tab) => <a key={tab} href={buildHash(tab, tab === 'configuracao' ? new URLSearchParams() : route.params)} className={`nav-link${route.tab === tab && !route.error && !gated ? ' active' : ''}${gated ? ' blocked' : ''}`} aria-current={route.tab === tab && !route.error && !gated ? 'page' : undefined} {...(gated ? { 'aria-disabled': true, tabIndex: -1, onClick: (event: MouseEvent<HTMLAnchorElement>) => event.preventDefault() } : {})}><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={navSymbols[tab]} /></svg>{navLabels[tab]}</a>)}
         </nav><button type="button" className="nav-link sidebar-shutdown" onClick={(event) => openDialog('shutdown', event.currentTarget)}><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v9 M6.34 5.34a8 8 0 1 0 11.32 0" /></svg>Encerrar controlador</button></div>
       </aside>
       <main className="main">
-        <header className="topbar"><span>Nova Fábrica <span className="crumb-separator">/</span><b>{title}</b></span><EventConnectionStatus state={eventState} /></header>
-        <div className="content"><PrincipalScreen route={route} notificationSettings={<LocalNotificationSettings notifications={notifications} />} onOpenDialog={openDialog} onOpenInitialSetup={(trigger) => openDialog('initial-setup', trigger)} onboarding={onboarding} onOpenProfileDialog={(profileId, projectId, trigger) => openDialog('profile', trigger, { ...(projectId ? { projectId } : {}), ...(profileId ? { profileId } : {}) })} onActionError={reportActionError} /></div>
+        <header className="topbar"><span>Nova Fábrica <span className="crumb-separator">/</span><b>{gated ? 'Primeiro uso' : title}</b></span><EventConnectionStatus state={eventState} /></header>
+        <div className="content">{firstUseView === null
+          ? <FirstUseLoading error={firstUse.error} onRetry={() => void firstUse.refresh()} />
+          : firstUseView.step !== null
+            ? <FirstUseGate view={firstUseView} firstUse={firstUse} onboarding={onboarding} />
+            : <PrincipalScreen route={route} notificationSettings={<LocalNotificationSettings notifications={notifications} />} onOpenDialog={openDialog} onOpenInitialSetup={(trigger) => openDialog('initial-setup', trigger)} onboarding={onboarding} onOpenProfileDialog={(profileId, projectId, trigger) => openDialog('profile', trigger, { ...(projectId ? { projectId } : {}), ...(profileId ? { profileId } : {}) })} onActionError={reportActionError} />}</div>
       </main>
     </div>
     {dialog && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}>

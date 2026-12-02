@@ -117,4 +117,5 @@ export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionPr
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
 export { createAiLogin, AiLoginError, containerInterfaceAddress, type AiLogin, type AiLoginOptions, type AiLoginErrorCode, type AiLoginRelay, type AiLoginRelayStarter } from './ai-login.js';
+export { createFileAiConnection, createMemoryAiConnection, type AiConnection } from './ai-connection.js';
 export { createPanelPortal, panelPortalName, PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';

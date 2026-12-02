@@ -34,6 +34,7 @@ import { installOperationRoutes } from './routes/operation.js';
 import { installPortalRoutes } from './routes/portal.js';
 import { installGitHubLoginRoutes } from './routes/github-login.js';
 import { installAiLoginRoutes } from './routes/ai-login.js';
+import { installFirstUseRoutes } from './routes/first-use.js';
 import type { AiLogin, PanelPortal } from '../modules/execution/index.js';
 
 type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'projectsFolder' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
@@ -90,6 +91,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installNotificationRoutes(app, storage);
   installShutdownRoutes(app);
   if (panelPortal) installPortalRoutes(app, panelPortal);
+  installFirstUseRoutes(app, { githubLinked: () => storage.getLinkedGitHubAccount() !== null, aiConnected: () => aiLogin ? aiLogin.connected() : null });
   if (githubLogin) {
     installGitHubLoginRoutes(app, githubLogin);
     app.addHook('preClose', async () => { await githubLogin.close(); });
