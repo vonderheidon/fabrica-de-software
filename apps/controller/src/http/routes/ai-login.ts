@@ -1,0 +1,33 @@
+import type { FastifyInstance } from 'fastify';
+import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
+import { AiLoginPaste, AiLoginStart, AiLoginView, EmptyBody, EmptyQuery, ErrorResponse } from '#contracts';
+import { AiLoginError, PortalError, type AiLogin, type AiLoginErrorCode } from '../../modules/execution/index.js';
+import { OperationError } from '../../modules/storage/index.js';
+import { portalOperationError } from './portal.js';
+
+const failures: Record<AiLoginErrorCode, { status: 400 | 409 | 503; message: string; recovery: string }> = {
+  AI_LOGIN_NOT_RUNNING: { status: 409, message: 'Não há login da IA em andamento.', recovery: 'Inicie o login pelo painel e tente de novo.' },
+  AI_LOGIN_INPUT_INVALID: { status: 400, message: 'O texto colado não é uma linha válida.', recovery: 'Cole o endereço da barra do navegador, o código ou a chave em uma única linha.' },
+  AI_LOGIN_UNAVAILABLE: { status: 503, message: 'O login da IA não pôde ser iniciado.', recovery: 'Confira o OMP da imagem e tente de novo.' },
+};
+
+/** Login of the AI provider from the panel: start `omp login`, take the portal to the provider, paste the address, read the outcome. */
+export function installAiLoginRoutes(instance: FastifyInstance, login: AiLogin): void {
+  const app = instance.withTypeProvider<TypeBoxTypeProvider>();
+  const response = { 200: AiLoginView, '4xx': ErrorResponse, '5xx': ErrorResponse };
+  const translate = (error: unknown): never => {
+    if (error instanceof AiLoginError) {
+      const failure = failures[error.code];
+      throw new OperationError(failure.status, error.code, failure.message, { recovery: failure.recovery });
+    }
+    if (error instanceof PortalError) throw portalOperationError(error);
+    throw error;
+  };
+  app.get('/api/v1/ai-login', { schema: { querystring: EmptyQuery, response } }, async () => login.status());
+  app.post('/api/v1/ai-login', { schema: { querystring: EmptyQuery, body: AiLoginStart, response } }, async request => login.start(request.body.provider).catch(translate));
+  app.post('/api/v1/ai-login/portal', { schema: { querystring: EmptyQuery, body: EmptyBody, response } }, async () => login.openLaunchPage().catch(translate));
+  // The body is a credential or an authorization address: it is only handed to OMP, never stored nor logged.
+  app.post('/api/v1/ai-login/paste', { schema: { querystring: EmptyQuery, body: AiLoginPaste, response } }, async request => {
+    try { return login.paste(request.body.text); } catch (error) { return translate(error); }
+  });
+}

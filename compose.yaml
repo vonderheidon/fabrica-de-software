@@ -24,8 +24,12 @@ services:
       # Em shells sem PWD exportado (PowerShell), defina FACTORY_PROJECTS_HOST_PATH com o caminho completo.
       FACTORY_CONTAINER_NAME: fabrica
       FACTORY_PROJECTS_HOST_PATH: "${FACTORY_PROJECTS_HOST_PATH:-${PWD:-.}/projetos}"
+    # 54545 (Claude) e 1455 (ChatGPT) são as portas de callback do login da IA: o controlador só as atende enquanto um login do painel
+    # está em andamento. Se outro programa do computador já usa uma delas, remova a linha correspondente: o login segue com "colar endereço".
     ports:
       - "127.0.0.1:${FACTORY_PORT:-4310}:${FACTORY_PORT:-4310}"
+      - "127.0.0.1:54545:54545"
+      - "127.0.0.1:1455:1455"
     volumes:
       - ./projetos:/projetos
       - fabrica-data:/data

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToolOptions } from '#contracts';
 import { Value } from '@sinclair/typebox/value';
 import { requestJson } from '../../api/http.js';
+import { AiLoginPanel } from './AiLoginPanel.js';
 
 const tools = ['git', 'gh', 'omp', 'maestri'] as const;
 const labels: Record<typeof tools[number], string> = { git: 'Git', gh: 'GitHub CLI (gh)', omp: 'OMP', maestri: 'Maestri' };
@@ -57,5 +58,5 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
 }
 
 export function ToolsConfigurationPanel({ disabled = false }: { disabled?: boolean }) {
-  return <ToolsSetupPanel disabled={disabled} />;
+  return <><ToolsSetupPanel disabled={disabled} /><AiLoginPanel disabled={disabled} /></>;
 }

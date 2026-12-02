@@ -6,7 +6,7 @@ import { httpLimits } from './http/security/index.js';
 import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubContext, type GitHubHostAccess, type GitHubMutationAuthorization, type GitHubLogin, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext } from './modules/workspaces/index.js';
 import { createPreparations, createQueue, validateScaffoldResources, createDeletionCoordinator } from './modules/projects/index.js';
-import { createExecution, createPanelPortal, ExecutionError, PortalError, withTerminalProcessGroups, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
+import { containerInterfaceAddress, createAiLogin, createExecution, createPanelPortal, ExecutionError, PortalError, withTerminalProcessGroups, type AiLogin, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import { createPipeline, issueContentPrerequisite, type Pipeline } from './modules/pipeline/index.js';
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 
@@ -39,6 +39,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
   let pipeline: Pipeline | undefined;
   let panelPortal: PanelPortal | undefined;
   let githubLogin: GitHubLogin | undefined;
+  let aiLogin: AiLogin | undefined;
   let deletions: ReturnType<typeof createDeletionCoordinator> | undefined;
   try {
     storage.captureLocalHost();
@@ -112,9 +113,14 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     if (githubContext && ghConfigDirectory) githubLogin = createGitHubLogin({ executable: githubContext.executable, configDirectory: ghConfigDirectory,
       cwd: githubContext.cwd, ...(panelPortal ? { portal: panelPortal } : {}),
       logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'github-login' })) });
+    // `omp login` writes the provider credentials to the OMP directory of the volume. The callback relay listens on the container
+    // interface only on the bridge network; on the host network (loopback) the callback reaches OMP directly and there is no relay.
+    if (hostContext.execution) aiLogin = createAiLogin({ executable: hostContext.execution.ompExecutable, cwd: configuration.dataDirectory,
+      environment: hostContext.execution.inheritedEnvironment, relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host,
+      ...(panelPortal ? { portal: panelPortal } : {}), logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'ai-login' })) });
     app = createApp(configuration, storage, undefined, { github, githubSetup: github, githubRuntime: github, workspaces, execution,
       toolObserver },
-      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal, githubLogin);
+      { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions }, panelPortal, githubLogin, aiLogin);
     app.addHook('preClose', async () => { await deletions?.close(); });
     deletions.recover();
   } catch (error) {

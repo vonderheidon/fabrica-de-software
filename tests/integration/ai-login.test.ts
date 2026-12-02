@@ -1,0 +1,220 @@
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { AiLoginView } from '#contracts';
+import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
+import { createApp } from '../../apps/controller/src/http/app.js';
+import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { createAiLogin, PortalError, type AiLoginRelayStarter } from '../../apps/controller/src/modules/execution/index.js';
+
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+const host = '127.0.0.1:4310', origin = `http://${host}`;
+const executable = join(tmpdir(), 'omp');
+/** Simulated `omp login <provider>`: a process whose stdin is recorded and whose exit the test drives. */
+function fakeOmp() {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.emit('close', null, 'SIGTERM'); return true; }) });
+  const written: string[] = [];
+  child.stdin.on('data', chunk => written.push(String(chunk)));
+  return { child: child as unknown as ChildProcessWithoutNullStreams, written, kill: child.kill, exit: (exitCode: number) => child.emit('close', exitCode, null) };
+}
+
+/** The relay double: records where it listens and whether it still does. */
+function fakeRelays(startable = true) {
+  const relays: { address: string; port: number; listening: boolean }[] = [];
+  const startRelay: AiLoginRelayStarter = async (address, port) => {
+    if (!startable) return null;
+    const relay = { address, port, listening: true };
+    relays.push(relay);
+    return { close: async () => { relay.listening = false; } };
+  };
+  return { relays, startRelay };
+}
+
+function setup(options: { relayAddress?: string; windowMs?: number; portalFails?: boolean; relayStartable?: boolean; environment?: NodeJS.ProcessEnv } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'factory-ai-login-'));
+  const storage = openStorage({ dataDirectory: directory });
+  const processes: ReturnType<typeof fakeOmp>[] = [];
+  const spawnProcess = vi.fn((_executable: string, _args: readonly string[], _options: { cwd: string; env: NodeJS.ProcessEnv }) => { const omp = fakeOmp(); processes.push(omp); return omp.child; });
+  const portalCalls: string[] = [];
+  const portal = {
+    navigate: async (address: string) => { if (options.portalFails) throw new PortalError('PORTAL_REJECTED'); portalCalls.push(`navigate ${address}`); },
+    backToPanel: async () => { portalCalls.push('back'); },
+  };
+  const { relays, startRelay } = fakeRelays(options.relayStartable ?? true);
+  const login = createAiLogin({ executable, cwd: directory, environment: options.environment ?? {}, portal, spawnProcess, startRelay,
+    relayAddress: options.relayAddress ?? '127.0.0.1', ...(options.windowMs ? { windowMs: options.windowMs } : {}) });
+  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
+  cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
+  const open = async () => {
+    const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
+    const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };
+    return {
+      status: () => app.inject({ method: 'GET', url: '/api/v1/ai-login', headers }),
+      start: (provider: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login', headers, payload: { provider } }),
+      portal: () => app.inject({ method: 'POST', url: '/api/v1/ai-login/portal', headers, payload: {} }),
+      paste: (text: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login/paste', headers, payload: { text } }),
+    };
+  };
+  return { app, open, processes, spawnProcess, portalCalls, relays, directory };
+}
+
+it('runs omp login for the chosen provider on that provider\'s port and starts no relay on a loopback address', async () => {
+  const f = setup({ relayAddress: '127.0.0.1' });
+  const api = await f.open();
+  expect((await api.status()).json<AiLoginView>()).toEqual({ state: 'idle', provider: null, launch_url: null, relay_active: false, portal_opened: false, expires_at: null, error_code: null });
+
+  const claude = (await api.start('claude')).json<AiLoginView>();
+  expect(claude).toMatchObject({ state: 'running', provider: 'claude', launch_url: 'http://localhost:54545/launch', relay_active: false, error_code: null });
+  expect(f.spawnProcess.mock.calls[0]!.slice(0, 2)).toEqual([executable, ['login', 'anthropic']]);
+
+  // Another provider replaces the running login.
+  const chatgpt = (await api.start('chatgpt')).json<AiLoginView>();
+  expect(chatgpt).toMatchObject({ state: 'running', provider: 'chatgpt', launch_url: 'http://localhost:1455/launch', relay_active: false });
+  expect(f.spawnProcess.mock.calls[1]!.slice(0, 2)).toEqual([executable, ['login', 'openai-codex']]);
+  expect(f.processes[0]!.kill).toHaveBeenCalled();
+  expect(f.processes[1]!.kill).not.toHaveBeenCalled();
+  expect(f.relays).toEqual([]);
+});
+
+it('turns the relay on only for the chosen provider\'s port, only while omp runs', async () => {
+  const f = setup({ relayAddress: '172.18.0.2' });
+  const api = await f.open();
+  expect(f.relays).toEqual([]);
+  expect((await api.status()).json<AiLoginView>().relay_active).toBe(false);
+
+  expect((await api.start('chatgpt')).json<AiLoginView>()).toMatchObject({ state: 'running', relay_active: true });
+  expect(f.relays).toEqual([{ address: '172.18.0.2', port: 1455, listening: true }]);
+  expect((await api.status()).json<AiLoginView>().relay_active).toBe(true);
+
+  f.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'succeeded', relay_active: false }));
+  expect(f.relays).toEqual([{ address: '172.18.0.2', port: 1455, listening: false }]);
+
+  // Claude is the other port; the first relay stays off.
+  await api.start('claude');
+  expect(f.relays.map(relay => [relay.port, relay.listening])).toEqual([[1455, false], [54545, true]]);
+});
+
+it('turns the relay off when omp fails or another provider replaces the login', async () => {
+  const f = setup({ relayAddress: '172.18.0.2' });
+  const api = await f.open();
+  await api.start('claude');
+  f.processes[0]!.exit(1);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'failed', relay_active: false, error_code: 'AI_LOGIN_FAILED' }));
+  expect(f.relays.map(relay => relay.listening)).toEqual([false]);
+
+  await api.start('claude');
+  await api.start('chatgpt');
+  expect(f.relays.map(relay => [relay.port, relay.listening])).toEqual([[54545, false], [54545, false], [1455, true]]);
+});
+
+it('ends the login and shuts the relay when the 5-minute window expires, and a new start runs omp again', async () => {
+  const f = setup({ relayAddress: '172.18.0.2', windowMs: 80 });
+  const api = await f.open();
+  const started = (await api.start('claude')).json<AiLoginView>();
+  expect(started).toMatchObject({ state: 'running', relay_active: true });
+  expect(Date.parse(started.expires_at!)).toBeGreaterThan(Date.now() - 1000);
+  await api.portal();
+
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'expired', relay_active: false, expires_at: null, portal_opened: false, error_code: null }));
+  expect(f.processes[0]!.kill).toHaveBeenCalled();
+  expect(f.relays[0]!.listening).toBe(false);
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']);
+
+  expect((await api.start('claude')).json<AiLoginView>()).toMatchObject({ state: 'running', relay_active: true });
+  expect(f.spawnProcess).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the login running when the relay cannot listen, so the pasted address still concludes it', async () => {
+  const f = setup({ relayAddress: '172.18.0.2', relayStartable: false });
+  const api = await f.open();
+  expect((await api.start('claude')).json<AiLoginView>()).toMatchObject({ state: 'running', relay_active: false });
+  expect((await api.paste('http://localhost:54545/callback?code=a&state=b')).statusCode).toBe(200);
+  f.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().state).toBe('succeeded'));
+});
+
+it('takes the portal to the launch page and brings it back to the panel when omp ends', async () => {
+  const f = setup();
+  const api = await f.open();
+  expect((await api.portal()).statusCode).toBe(409);
+  await api.start('claude');
+  const opened = await api.portal();
+  expect(opened.statusCode).toBe(200);
+  expect(opened.json<AiLoginView>().portal_opened).toBe(true);
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch']);
+
+  f.processes[0]!.exit(0);
+  await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']));
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'succeeded', portal_opened: false, error_code: null });
+  expect((await api.portal()).statusCode).toBe(409);
+});
+
+it('brings the portal back after an error and a new start runs omp again', async () => {
+  const f = setup();
+  const api = await f.open();
+  await api.start('chatgpt');
+  await api.portal();
+  f.processes[0]!.exit(1);
+  await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:1455/launch', 'back']));
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'failed', portal_opened: false, error_code: 'AI_LOGIN_FAILED' });
+  expect((await api.start('chatgpt')).json<AiLoginView>()).toMatchObject({ state: 'running', error_code: null });
+  expect(f.spawnProcess).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the login running when the portal cannot be reached', async () => {
+  const f = setup({ portalFails: true });
+  const api = await f.open();
+  await api.start('claude');
+  const response = await api.portal();
+  expect(response.statusCode).toBe(503);
+  expect(response.json()).toMatchObject({ code: 'PORTAL_REJECTED' });
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'running', portal_opened: false });
+});
+
+it('writes the pasted address, code or API key as one line to the stdin of omp', async () => {
+  const f = setup();
+  const api = await f.open();
+  expect((await api.paste('x')).statusCode).toBe(409);
+  await api.start('claude');
+  const address = 'http://localhost:54545/callback?code=abc&state=def';
+  expect((await api.paste(`  ${address}  `)).statusCode).toBe(200);
+  expect((await api.paste('sk-ant-api03-key')).statusCode).toBe(200);
+  expect(f.processes[0]!.written.join('')).toBe(`${address}\nsk-ant-api03-key\n`);
+  // A line break would answer prompts the student never saw; an empty paste says nothing.
+  expect((await api.paste(`${address}\nnext`)).statusCode).toBe(400);
+  expect((await api.paste('')).statusCode).toBe(400);
+  expect(f.processes[0]!.written.join('')).toBe(`${address}\nsk-ant-api03-key\n`);
+  // What was pasted is neither stored in the view nor echoed.
+  expect(JSON.stringify((await api.status()).json())).not.toContain('code=abc');
+
+  f.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().state).toBe('succeeded'));
+  expect((await api.paste('late')).statusCode).toBe(409);
+});
+
+it('starts one omp for concurrent requests of the same provider and keeps Maestri variables out of it', async () => {
+  const f = setup({ environment: { PI_CODING_AGENT_DIR: '/data/omp', MAESTRI_TOKEN: 'secret', MAESTRI_HOST: 'h' } });
+  const api = await f.open();
+  await Promise.all([api.start('claude'), api.start('claude')]);
+  expect(f.spawnProcess).toHaveBeenCalledTimes(1);
+  const env = f.spawnProcess.mock.calls[0]![2].env;
+  expect(env.PI_CODING_AGENT_DIR).toBe('/data/omp');
+  expect(Object.keys(env).filter(name => name.startsWith('MAESTRI_'))).toEqual([]);
+});
+
+it('refuses without a CSRF token and rejects an unknown provider', async () => {
+  const f = setup();
+  const session = await f.app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
+  const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': 'wrong' };
+  expect((await f.app.inject({ method: 'POST', url: '/api/v1/ai-login', headers, payload: { provider: 'claude' } })).statusCode).toBe(403);
+  const api = await f.open();
+  expect((await api.start('gemini')).statusCode).toBe(400);
+  expect(f.spawnProcess).not.toHaveBeenCalled();
+});

@@ -133,16 +133,18 @@ it('refuses outside the Maestri anchor and without a CSRF token', async () => {
   expect(f.run).not.toHaveBeenCalled();
 });
 
-it('navigates the portal to an address and goes back to the panel in one step', async () => {
+it('navigates the portal to an address and returns to the panel by its address, whatever the history', async () => {
   const f = setup({ portal: 'listed' });
   await f.portal.navigate('https://github.com/login/device');
   expect(f.canvas.address).toBe('https://github.com/login/device');
+  await f.portal.navigate('https://provider.example/oauth/consent');
   await f.portal.backToPanel();
-  expect(f.cli()).toEqual(['portal navigate Fábrica https://github.com/login/device', 'portal back Fábrica']);
+  expect(f.canvas.address).toBe(panelUrl);
+  expect(f.cli()).toEqual(['portal navigate Fábrica https://github.com/login/device', 'portal navigate Fábrica https://provider.example/oauth/consent', `portal navigate Fábrica ${panelUrl}`]);
   for (const address of ['javascript:alert(1)', 'file:///etc/passwd', '--url', 'https://x/ y', '']) {
     await expect(f.portal.navigate(address)).rejects.toMatchObject({ code: 'PORTAL_ADDRESS_INVALID' });
   }
-  expect(f.run).toHaveBeenCalledTimes(2);
+  expect(f.run).toHaveBeenCalledTimes(3);
   const missing = setup();
   await expect(missing.portal.navigate('https://github.com/login/device')).rejects.toMatchObject({ code: 'PORTAL_REJECTED' });
 });

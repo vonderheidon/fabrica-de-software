@@ -14,7 +14,7 @@ export interface PanelPortal {
   openPanel(): Promise<{ state: 'reused' | 'created' }>;
   /** Takes the portal to an address (a login page, for instance). */
   navigate(address: string): Promise<void>;
-  /** Takes the portal back to the panel, one history step back. */
+  /** Takes the portal to the panel address. Not a history step: after a provider's pages and a callback one step back would not land on the panel. */
   backToPanel(): Promise<void>;
 }
 
@@ -90,6 +90,6 @@ export function createPanelPortal(options: PanelPortalOptions): PanelPortal {
       const target = webAddress(address);
       await call(['portal', 'navigate', panelPortalName, target]);
     }),
-    backToPanel: () => guarded(async () => { await call(['portal', 'back', panelPortalName]); }),
+    backToPanel: () => guarded(async () => { await call(['portal', 'navigate', panelPortalName, panelUrl]); }),
   };
 }

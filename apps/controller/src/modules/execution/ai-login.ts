@@ -1,0 +1,206 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { connect, createServer, type Socket } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { isAbsolute } from 'node:path';
+import type { AiLoginProvider, AiLoginView } from '#contracts';
+
+export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE';
+export class AiLoginError extends Error {
+  constructor(readonly code: AiLoginErrorCode) { super(code); this.name = 'AiLoginError'; }
+}
+
+/** What the login needs from the panel portal (`PanelPortal` satisfies it). */
+export interface AiLoginPortal { navigate(address: string): Promise<void>; backToPanel(): Promise<void> }
+
+export type AiLoginSpawner = (executable: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
+
+export interface AiLoginOptions {
+  /** Fixed OMP path of the image (the volume copy). Never chosen by a request. */
+  executable: string;
+  cwd: string;
+  environment?: NodeJS.ProcessEnv;
+  portal?: AiLoginPortal;
+  /**
+   * Address the callback relay would listen on: the IP of the container interface (bridge network), where the published
+   * port arrives. A loopback address (container on the host network) turns the relay off: the callback reaches OMP directly.
+   */
+  relayAddress: string;
+  /** How long a login lasts, and so how long the relay stays up. OMP itself gives up after the same 5 minutes. */
+  windowMs?: number;
+  /** Test seam: callback port per provider. OMP's own ports are fixed by the providers' registered redirect URIs. */
+  ports?: Partial<Record<AiLoginProvider, number>>;
+  spawnProcess?: AiLoginSpawner;
+  /** Test seam: the relay that listens on `address:port`; `null` when it could not. */
+  startRelay?: AiLoginRelayStarter;
+  logFailure?: (code: string) => void;
+}
+
+export interface AiLoginRelay { close(): Promise<void> }
+export type AiLoginRelayStarter = (address: string, port: number) => Promise<AiLoginRelay | null>;
+
+export interface AiLogin {
+  /** Runs `omp login <provider>` and, unless the listen address is loopback, the callback relay of that provider's port. */
+  start(provider: AiLoginProvider): Promise<AiLoginView>;
+  /** Takes the portal to the provider through the launch page of OMP's callback server. */
+  openLaunchPage(): Promise<AiLoginView>;
+  /** Writes one line to the stdin of `omp login`: the address of the browser, the code or an API key. */
+  paste(text: string): AiLoginView;
+  status(): AiLoginView;
+  close(): Promise<void>;
+}
+
+/** OMP provider id and the callback port its redirect URI is registered with. */
+const providers: Record<AiLoginProvider, { id: string; port: number }> = {
+  claude: { id: 'anthropic', port: 54545 },
+  chatgpt: { id: 'openai-codex', port: 1455 },
+};
+
+const defaultSpawner: AiLoginSpawner = (executable, args, options) =>
+  spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+
+export const isLoopbackAddress = (address: string): boolean =>
+  address === 'localhost' || address === '::1' || /^127\./.test(address) || /^::ffff:127\./i.test(address);
+
+/** The IPv4 of the first non-loopback interface (the container's eth0 on the bridge network), or loopback when there is none. */
+export function containerInterfaceAddress(): string {
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) if (entry.family === 'IPv4' && !entry.internal) return entry.address;
+  }
+  return '127.0.0.1';
+}
+
+/** Plain TCP forwarder to OMP's callback server on the container loopback. It does not read the traffic: OMP validates `state`. */
+const startTcpRelay: AiLoginRelayStarter = (address, port) => {
+  const sockets = new Set<Socket>();
+  const server = createServer(client => {
+    const upstream = connect({ host: '127.0.0.1', port });
+    sockets.add(client); sockets.add(upstream);
+    const drop = () => { client.destroy(); upstream.destroy(); sockets.delete(client); sockets.delete(upstream); };
+    client.on('error', drop); upstream.on('error', drop); client.on('close', drop); upstream.on('close', drop);
+    client.pipe(upstream); upstream.pipe(client);
+  });
+  return new Promise(resolve => {
+    // A busy port is not a login failure: the pasted address still concludes it.
+    server.once('error', () => resolve(null));
+    server.listen({ host: address, port }, () => {
+      server.on('error', () => undefined);
+      resolve({ close: () => new Promise<void>(done => { for (const socket of sockets) socket.destroy(); server.close(() => done()); }) });
+    });
+  });
+};
+
+export function createAiLogin(options: AiLoginOptions): AiLogin {
+  const spawnProcess = options.spawnProcess ?? defaultSpawner;
+  const startRelay = options.startRelay ?? startTcpRelay;
+  const windowMs = options.windowMs ?? 5 * 60_000;
+  const relayEnabled = !isLoopbackAddress(options.relayAddress);
+  let state: AiLoginView['state'] = 'idle';
+  let provider: AiLoginProvider | null = null;
+  let port: number | null = null;
+  let portalOpened = false;
+  let expiresAt: string | null = null;
+  let errorCode: AiLoginView['error_code'] = null;
+  type Run = { provider: AiLoginProvider; child: ChildProcessWithoutNullStreams; relay: AiLoginRelay | null; ended: Promise<void>; abandon: (reason: Abandon) => void };
+  type Abandon = 'expired' | 'replaced' | 'unavailable';
+  let current: Run | null = null;
+  let closed = false;
+
+  const view = (): AiLoginView => ({ state, provider, launch_url: port === null ? null : `http://localhost:${port}/launch`,
+    relay_active: current?.relay != null, portal_opened: portalOpened, expires_at: state === 'running' ? expiresAt : null, error_code: errorCode });
+
+  /** Brings the portal back to the panel, which then reads the outcome. A portal that is gone is not a login failure. */
+  async function returnToPanel(): Promise<void> {
+    if (!portalOpened) return;
+    portalOpened = false;
+    try { await options.portal?.backToPanel(); } catch { options.logFailure?.('AI_LOGIN_PORTAL_RETURN_FAILED'); }
+  }
+
+  async function start(requested: AiLoginProvider): Promise<AiLoginView> {
+    if (closed || !isAbsolute(options.executable)) throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
+    if (current) {
+      if (current.provider === requested) return view();
+      // Another provider chosen: the running login is dropped without touching the outcome shown.
+      const replaced = current;
+      replaced.abandon('replaced');
+      await replaced.ended;
+    }
+    // From here to the end of the synchronous part nothing awaits, so two requests never start two processes.
+    if (current) return view();
+    const target = providers[requested];
+    const callbackPort = options.ports?.[requested] ?? target.port;
+    provider = requested; port = callbackPort; portalOpened = false; errorCode = null;
+    expiresAt = new Date(Date.now() + windowMs).toISOString();
+    // The pasted Maestri token and friends are of no use to a login.
+    const env = Object.fromEntries(Object.entries(options.environment ?? process.env).filter(([name]) => !name.startsWith('MAESTRI_')));
+    let child: ChildProcessWithoutNullStreams;
+    try { child = spawnProcess(options.executable, ['login', target.id], { cwd: options.cwd, env: { ...env, NO_COLOR: '1' } }); }
+    catch { state = 'failed'; errorCode = 'AI_LOGIN_UNAVAILABLE'; return view(); }
+    state = 'running';
+
+    let finished = false;
+    let release!: () => void;
+    const ended = new Promise<void>(resolve => { release = resolve; });
+    const run: Run = { provider: requested, child, relay: null, ended, abandon: () => undefined };
+    current = run;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = async (exitCode: number | null, reason: Abandon | null) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      const relay = run.relay;
+      run.relay = null;
+      await relay?.close().catch(() => undefined);
+      if (current === run) current = null;
+      if (reason === 'replaced') { release(); return; }
+      if (reason === 'expired') { state = 'expired'; errorCode = null; }
+      else if (reason === null && exitCode === 0) { state = 'succeeded'; errorCode = null; }
+      else { state = 'failed'; errorCode = reason === 'unavailable' ? 'AI_LOGIN_UNAVAILABLE' : 'AI_LOGIN_FAILED'; }
+      release();
+      await returnToPanel();
+    };
+    // The outcome is settled before the kill: a process that reports its death at once must not turn an expiry into a failure.
+    run.abandon = reason => { void finish(null, reason); try { child.kill(); } catch { /* already gone */ } };
+    // The output is not read (the address of the browser comes from the launch page), but a full pipe would stop OMP.
+    child.stdout.resume(); child.stderr.resume();
+    child.stdin.on('error', () => undefined);
+    child.on('error', () => { void finish(null, 'unavailable'); });
+    child.on('close', exitCode => { void finish(exitCode, null); });
+    timer = setTimeout(() => run.abandon('expired'), windowMs);
+
+    if (relayEnabled) {
+      const relay = await startRelay(options.relayAddress, callbackPort);
+      if (relay) { if (finished) await relay.close(); else run.relay = relay; }
+    }
+    return view();
+  }
+
+  return {
+    start,
+    status: view,
+    async openLaunchPage() {
+      if (state !== 'running' || !current) throw new AiLoginError('AI_LOGIN_NOT_RUNNING');
+      if (!options.portal) throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
+      const address = view().launch_url!;
+      await options.portal.navigate(address);
+      portalOpened = true;
+      // OMP ended while the portal was on its way: nobody else will bring it back.
+      if (state !== 'running') await returnToPanel();
+      return view();
+    },
+    paste(text) {
+      const line = text.trim();
+      if (state !== 'running' || !current) throw new AiLoginError('AI_LOGIN_NOT_RUNNING');
+      // One line only: a break would answer prompts the student never saw.
+      if (line === '' || /[\x00-\x1f\x7f]/.test(line)) throw new AiLoginError('AI_LOGIN_INPUT_INVALID');
+      current.child.stdin.write(`${line}\n`);
+      return view();
+    },
+    async close() {
+      closed = true;
+      const run = current;
+      if (!run) return;
+      run.abandon('replaced');
+      await run.ended;
+    },
+  };
+}

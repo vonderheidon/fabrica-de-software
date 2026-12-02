@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { OnboardingStep, ProfileType } from '#contracts';
 import type { OnboardingController } from './useOnboarding.js';
 import { GitHubSetupPanel } from '../projects/GitHubSetupPanel.js';
+import { AiLoginPanel } from './AiLoginPanel.js';
 import { ProfileForm } from '../projects/ProfileForm.js';
 import { ProjectsFolderPanel } from '../projects/ProjectsFolderPanel.js';
 import { projectsFolderStep } from '../projects/projects-folder.js';
@@ -253,6 +254,7 @@ export function InitialSetupDialog({
       </div>
       {activeStep === 'github' && <>
         <GitHubSetupPanel compactHeading settings={settings} settingsEtag={snapshot.etag} setup={{ ...setup, setSelectedLogin: login => { setGithubSelectionTouched(true); setup.setSelectedLogin(login); } }} disabled={commandBlocked} />
+        <AiLoginPanel disabled={commandBlocked} />
         {!canAdvanceGitHub && setup.verification.status !== 'ready' && <p className="muted" role="status">Verifique o status para consultar a conta ativa. A etapa não avança com uma identidade apenas digitada.</p>}
         {!canAdvanceGitHub && setup.verification.status === 'ready' && <p className="notice compact-notice" role="status">Vincule a conta elegível que está ativa no GitHub CLI antes de avançar.</p>}
       </>}
