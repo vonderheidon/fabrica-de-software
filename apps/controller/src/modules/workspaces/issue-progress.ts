@@ -249,7 +249,16 @@ function sameFile(left: ExistingProgressFile | null, right: ExistingProgressFile
     left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
+// Pipeline events of one attempt (review result, interruption, cancellation) update the same file concurrently.
+// Queued per path they land in call order, each rendering the state current when it was requested; the
+// stat/identity checks then only flag changes made outside this process.
+const queuedWrites = new Map<string, Promise<void>>();
 export async function writeIssueProgressFile(path: string, document: IssueProgressDocument): Promise<void> {
+  const write = (queuedWrites.get(path) ?? Promise.resolve()).catch(() => undefined).then(() => replaceIssueProgressFile(path, document));
+  queuedWrites.set(path, write);
+  try { await write; } finally { if (queuedWrites.get(path) === write) queuedWrites.delete(path); }
+}
+async function replaceIssueProgressFile(path: string, document: IssueProgressDocument): Promise<void> {
   const target = resolve(path);
   const directory = dirname(target);
   if (target !== path || basename(target) !== 'progress.md') throw new IssueProgressError('ISSUE_PROGRESS_PATH_INVALID');
