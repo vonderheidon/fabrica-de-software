@@ -2,67 +2,54 @@
 
 Esteira local que coordena implementação, revisão, correção e entrega de software com Maestri, OMP e GitHub. Oferece os modos ICR, ICR + commit e ICR + commit + PR.
 
-## Executar a partir do repositório
+A Fábrica é distribuída como **um contêiner Linux x64** com o controlador, o OMP, o Git e o gh dentro. No seu computador (Windows, macOS ou Linux) você só precisa do **Maestri** e do **Docker**: sem Node, sem compilador, sem Visual Studio Build Tools.
 
-Use Node.js 24.x e npm. Instale as dependências e compile na raiz do repositório:
+## Começar (aluno)
 
-```bash
-npm ci --cache .cache/npm --no-audit --no-fund
-npm run build
-```
+1. Instale o Maestri e o Docker (Docker Desktop no Windows e no macOS; Docker Engine ou Docker Desktop no Linux).
+2. Crie uma pasta, entre nela e baixe o `compose.yaml` (e, no Linux com Docker Engine, também o `compose.linux.yaml`) da [última release](https://github.com/vonderheidon/fabrica-de-software/releases/latest):
 
-Em um terminal dentro do Maestri, entre na pasta do repositório e execute:
+   ```bash
+   curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.yaml
+   ```
 
-```bash
-npm start
-```
+3. Suba a Fábrica:
 
-Acesse http://127.0.0.1:4310. Git, gh, OMP e a CLI do Maestri têm caminhos fixos; a tela "Ferramentas" só mostra a versão e o estado de cada uma e a conexão com o Maestri. Configure a conta pela interface. Git deve ser 2.45 ou posterior. O servidor usa o bundle compilado em `dist/`: alterações de fonte exigem novo build e reinicialização.
+   ```bash
+   docker compose up -d
+   ```
 
-O endpoint http://127.0.0.1:4310/api/v1/health verifica a disponibilidade HTTP e SQLite. Ele não comprova integração com Maestri, OMP ou providers.
+   No Linux com Docker Engine:
 
-## Executar no contêiner Linux x64
+   ```bash
+   curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.linux.yaml
+   FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d
+   ```
 
-```bash
-docker compose up -d
-```
+4. No Maestri, ligue o ambiente Docker e crie um terminal conectado ao contêiner `fabrica`: é o **Terminal-âncora**. Digite `fabrica` nele. O painel abre como portal no canvas.
+5. Na primeira vez, conecte a conta do GitHub e a conta de IA (Claude ou ChatGPT) no portal.
 
-O `compose.yaml` publica o painel só em `127.0.0.1:${FACTORY_PORT:-4310}` (para outra porta: `FACTORY_PORT=4320 docker compose up -d`). No Terminal-âncora (terminal do Maestri conectado ao contêiner `fabrica`) digite `fabrica` e abra http://127.0.0.1:4310. O contêiner reinicia junto com o Docker; o banco e o estado ficam no volume `/data` e sobrevivem à recriação, e os projetos ficam em `./projetos` (`/projetos` no contêiner, fixa e sem configuração; a tela mostra e copia o caminho no computador e abre o projeto no VS Code anexado ao contêiner). Veja [Fábrica em contêiner](docs/operation/README.md#fábrica-em-contêiner).
+O roteiro completo, com Windows, macOS e Linux passo a passo, está no [manual de operação](docs/operation/README.md#roteiro-do-aluno). Seus projetos ficam em `./projetos`, ao lado do `compose.yaml`; logins, banco e histórico ficam num volume do Docker e sobrevivem a reinícios e atualizações.
 
-**Linux (Docker Engine).** O Bridge do Maestri escuta só em `127.0.0.1` do computador; use a camada extra, que coloca o contêiner na rede do computador (o painel continua só em `127.0.0.1:${FACTORY_PORT:-4310}`):
+Algo deu errado? Veja [Resolução de problemas](docs/operation/README.md#resolução-de-problemas): porta do painel ocupada, portas de login ocupadas, login com Google recusado e macOS com imagem emulada.
 
-```bash
-FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d
-```
+## Professor
 
-O contêiner roda com o seu UID/GID e os arquivos de `./projetos` ficam seus. Requer Docker Compose 2.24.4 ou mais novo. No Docker Desktop (Windows e macOS) use só o `compose.yaml`.
+A turma baixa a imagem do GHCR (`docker compose up -d`) ou recebe o tarball por pendrive (`docker load -i fabrica-<tag>-linux-amd64.tar.gz`). Veja o [roteiro do professor](docs/operation/README.md#roteiro-do-professor).
 
-Consulte o [manual de operação](docs/operation/README.md) para configuração, modos de entrega, revisão web, recuperação e encerramento.
+## Mantenedor
 
-## Validar alterações
-
-```bash
-npm run typecheck
-npm run lint
-npm test
-npm run test:http
-npm run test:acceptance
-```
-
-Depois do build, as verificações do código compilado são:
+O código é editado no computador e executado no contêiner de desenvolvimento (Linux x64, `compose.dev.yaml`). Os comandos `npm` abaixo rodam **dentro dele**:
 
 ```bash
-npm run test:compiled
-npm run test:execution-compiled
+docker compose -f compose.dev.yaml build
+docker compose -f compose.dev.yaml run --rm dev npm run build
+docker compose -f compose.dev.yaml run --rm dev npm run typecheck
+docker compose -f compose.dev.yaml run --rm dev npm run lint
+docker compose -f compose.dev.yaml run --rm dev npm test
 ```
 
-Os comandos disponíveis estão em [package.json](package.json). Testes locais não substituem provas reais de Maestri/OMP, interface, publicação ou aceite do usuário.
-
-Para validar no contêiner Linux x64 (ambiente do mantenedor), consulte [docs/desenvolvimento-conteiner.md](docs/desenvolvimento-conteiner.md).
-
-## Publicar uma release
-
-Cada release publicada no GitHub aciona `.github/workflows/release.yaml`, que publica a imagem em `ghcr.io/<dono>/fabrica:<major>` e anexa à release o tarball de `docker save` (`fabrica-<tag>-linux-amd64.tar.gz`), o `compose.yaml` e o `compose.linux.yaml`. Os passos, inclusive o de tornar o pacote público depois do primeiro push, estão em [docs/operation/README.md](docs/operation/README.md#publicar-a-imagem-e-o-tarball).
+Também existem `npm run test:http`, `npm run test:acceptance`, `npm run test:browser` (Chromium do Playwright, na imagem de desenvolvimento) e, depois do build, `npm run test:compiled` e `npm run test:execution-compiled`. Os scripts estão em [package.json](package.json). Testes locais não substituem provas reais de Maestri/OMP, interface, publicação ou aceite do usuário. O ciclo completo (dependências, validação no ambiente real, smoke da imagem e release) está em [Ciclo do mantenedor](docs/operation/README.md#ciclo-do-mantenedor); detalhes do contêiner de desenvolvimento em [docs/desenvolvimento-conteiner.md](docs/desenvolvimento-conteiner.md).
 
 ## Organização
 
@@ -72,13 +59,14 @@ Cada release publicada no GitHub aciona `.github/workflows/release.yaml`, que pu
 | `apps/web/` | Interface |
 | `packages/contracts/` | Contratos compartilhados |
 | `resources/` | Recursos usados no build e na execução |
-| `scripts/`, `tests/` | Build, empacotamento e validações |
-| `docs/` | Manual de operação, manutenção do Maestri e roadmap |
-| `var/` | Dados locais da instalação; não tratar como cache descartável |
-| `dist/`, `build/` | Compilação e distribuições geradas |
+| `config/container/` | Configuração inicial do OMP e `gitconfig` da imagem |
+| `scripts/`, `tests/` | Build, comando `fabrica`, verificações e testes |
+| `Dockerfile`, `compose*.yaml` | Imagem (estágios `dev` e `runtime`) e composições |
+| `docs/` | Manual de operação, contêiner de desenvolvimento, manutenção do Maestri e roadmap |
 
-## Referências de desenvolvimento
+## Referências
 
+- [Manual de operação](docs/operation/README.md): aluno, professor, mantenedor, problemas e referência técnica.
 - [GLOSSARY.md](GLOSSARY.md): termos e estados.
 - [AGENTS.md](AGENTS.md): regras de trabalho no repositório.
 
