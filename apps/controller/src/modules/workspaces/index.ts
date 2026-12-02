@@ -11,13 +11,14 @@ import { CaptureError } from './capture.js';
 import { createDeliveryDiff } from './diff.js';
 import { createAttemptMaterializer } from './materialize.js';
 import { createEnvironmentRecovery } from './recovery.js';
+import { vscodeAttachUrl } from './vscode.js';
 import { createRetainedVerifier } from './retention.js';
 import { createLocalScaffolder } from './scaffold.js';
 import { createScaffoldRemoteGit } from './remote-scaffold.js';
 import { createLocalPublisher } from './publication.js';
 import { createDeliveryTargetWorkspace } from './delivery-target.js';
 import { createRemotePublisher, type PushAuthorization } from './remote-publication.js';
-import { createDeletionInspector, windowsReferenceDeletionPlatform, nativeDeletionInspectionPlatform } from './deletion.js';
+import { createDeletionInspector, nativeDeletionInspectionPlatform } from './deletion.js';
 import { createProjectStorageInspector, type ProjectStoragePersistence } from './project-storage.js';
 import { createProjectStorageTransitionWorkspace } from './project-storage-transition.js';
 import { createRetainedHistoryMigrator, type RetainedHistoryMigrationStore } from './retained-history-migration.js';
@@ -25,7 +26,8 @@ export { createDeletionInspector, nativeDeletionInspectionPlatform } from './del
 export type { DeletionInspection, DeletionInspectionInput, DeletionInspectionPlatform, DeletionPathClaim, DeletionPathObservation } from './deletion.js';
 export type { LocalCommitResult } from './publication.js';
 export { ScaffoldWorkspaceError, validateScaffoldBranch } from './scaffold.js';
-export type { EnvironmentObservation } from './recovery.js';
+export type { EnvironmentObservation, FolderCapability } from './recovery.js';
+export { vscodeAttachUrl } from './vscode.js';
 export { CaptureError, captureLimits, type CaptureInput, type CapturedContent } from './capture.js';
 export { ProjectStorageError, projectStorageRootRelative, requireAttemptAreaResolver, requireAttemptRootResolver } from './project-storage.js';
 export { IssueProgressError, renderIssueProgress, writeIssueProgressFile } from './issue-progress.js';
@@ -42,11 +44,10 @@ export { gitSafety } from './git.js';
 export { ProjectFolderError, projectFolderBlocker } from './project-folder.js';
 export type { FolderReservation } from './project-folder.js';
 export type { DeliveryTaskInput, DeliveryTargetInspection, TargetCommitResult } from './delivery-target.js';
-export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; openFolder?: (path: string) => Promise<void>; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; historyMigration?: RetainedHistoryMigrationStore }
+export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; containerName?: string; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; historyMigration?: RetainedHistoryMigrationStore }
 export function createWorkspaces(options: WorkspaceOptions) {
   const git: GitReader | undefined = options.context ? createGitReader(options.context) : undefined;
   const listBranches = createBranchLister(options.github,git);
-  const deletionPlatform = process.platform === 'win32' ? windowsReferenceDeletionPlatform() : nativeDeletionInspectionPlatform();
   const projectStorage = createProjectStorageInspector(options.dataDirectory ?? resolve('.'), undefined, options.projectStorage);
   const projectStorageTransition = createProjectStorageTransitionWorkspace(options.dataDirectory ?? resolve('.'));
   const resolveAttemptRoot = projectStorage.resolveAttemptRoot;
@@ -54,7 +55,7 @@ export function createWorkspaces(options: WorkspaceOptions) {
   const migrateLegacyIssueHistory = createRetainedHistoryMigrator(options.dataDirectory, git, options.historyMigration, resolveAttemptRoot);
   const deliveryTargetWorkspace = createDeliveryTargetWorkspace(options.github,options.dataDirectory,git,undefined,resolveAttemptRoot);
   const sharedAttempt = createAttemptMaterializer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace);
-  return { ...createProjectFolderWorkspace(options.github,git), ...createDeletionInspector(deletionPlatform), ...createInspector(options.github, git), ...createLocalScaffolder(git), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, options.openFolder, undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
+  return { ...createProjectFolderWorkspace(options.github,git), ...createDeletionInspector(nativeDeletionInspectionPlatform()), ...createInspector(options.github, git), ...createLocalScaffolder(git), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, options.containerName === undefined ? undefined : (folder: string) => vscodeAttachUrl(options.containerName!, folder), undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
     ...(options.historyMigration ? { migrateLegacyIssueHistory } : {}), prepareAttempt: createWorkspacePreparer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace),
     captureDelivery: createCapturer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), getDeliveryDiff: createDeliveryDiff(options.dataDirectory, git, undefined, resolveAttemptRoot),
     listBranches,

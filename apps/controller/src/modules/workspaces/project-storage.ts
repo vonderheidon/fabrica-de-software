@@ -52,6 +52,15 @@ export function projectStorageRootRelative(projectId: string, locationKey: strin
   return `var/factory/projects/${projectId}/v${layoutVersion}/${locationKey}`;
 }
 
+/**
+ * Roots are stored as `var/factory/projects/<id>/v<n>/<key>`. Physically they live under the state directory
+ * (`/data` in the container): the `var/factory/` prefix is only the stored name of that directory.
+ */
+export function projectStorageStateParts(rootRelative: string): string[] {
+  if (!rootRelative.startsWith('var/factory/')) throw new ProjectStorageError('PROJECT_STORAGE_PATH_INVALID');
+  return rootRelative.slice('var/factory/'.length).split('/');
+}
+
 export function issueHistoryRepositoryRelative(issueNumber: number): string {
   if (!Number.isSafeInteger(issueNumber) || issueNumber < 1 || issueNumber > 2_147_483_647) throw new ProjectStorageError('PROJECT_STORAGE_REFERENCE_INVALID');
   return issueHistoryRepositoryReference(issueNumber);
@@ -87,7 +96,6 @@ function statIdentity(stat: Awaited<ReturnType<typeof lstat>>): { volume_id: str
 /** Inspects only an existing project-owned root; it never creates or moves filesystem entries. */
 export function createProjectStorageInspector(dataDirectory: string, canonicalize: (path: string) => Promise<string> = realpath,
   persistence?: ProjectStoragePersistence) {
-  const installationRoot = resolve(dataDirectory, '..', '..');
   const pending = new Map<string, Promise<string>>();
   async function ensureDirectory(path: string): Promise<void> {
     try { await mkdir(path); } catch (error) {
@@ -108,11 +116,11 @@ export function createProjectStorageInspector(dataDirectory: string, canonicaliz
       if (location) {
         const observed = await inspector.inspectProjectStorageRoot(projectId, location.location_key, location.layout_version);
         persistence.assertProjectStorageLocation(observed);
-        return resolve(installationRoot, ...location.path.split('/'));
+        return resolve(dataDirectory, ...projectStorageStateParts(location.path));
       }
       const rootRelative = projectStorageRootRelative(projectId, 'managed');
-      let current = installationRoot;
-      for (const part of rootRelative.split('/')) { current = resolve(current, part); await ensureDirectory(current); }
+      let current = dataDirectory;
+      for (const part of projectStorageStateParts(rootRelative)) { current = resolve(current, part); await ensureDirectory(current); }
       const observed = await inspector.inspectProjectStorageRoot(projectId, 'managed');
       persistence.recordProjectStorageLocation(observed);
       return current;
@@ -123,15 +131,14 @@ export function createProjectStorageInspector(dataDirectory: string, canonicaliz
     async inspectProjectStorageRoot(projectId: string, locationKey: string, layoutVersion = 1) {
       try {
       const rootRelative = projectStorageRootRelative(projectId, locationKey, layoutVersion);
-      const install = await canonicalize(installationRoot);
       const data = await canonicalize(dataDirectory);
-      if (install !== installationRoot || data !== resolve(install, 'var', 'factory')) throw new ProjectStorageError('PROJECT_STORAGE_INSTALLATION_INVALID');
-      const target = resolve(install, ...rootRelative.split('/'));
-      if (!safeRelative(rootRelative) || relative(install, target).startsWith(`..${sep}`) || isAbsolute(relative(install, target))) {
+      if (data !== dataDirectory) throw new ProjectStorageError('PROJECT_STORAGE_INSTALLATION_INVALID');
+      const target = resolve(data, ...projectStorageStateParts(rootRelative));
+      if (!safeRelative(rootRelative) || relative(data, target).startsWith(`..${sep}`) || isAbsolute(relative(data, target))) {
         throw new ProjectStorageError('PROJECT_STORAGE_PATH_INVALID');
       }
-      const parts = rootRelative.split('/');
-      let path = install;
+      const parts = projectStorageStateParts(rootRelative);
+      let path = data;
       const ancestors: ProjectStorageObjectIdentity['ancestors'] = [];
       for (const part of parts) {
         path = resolve(path, part);
@@ -166,7 +173,7 @@ export function createProjectStorageInspector(dataDirectory: string, canonicaliz
     resolveProjectRelativeReference(projectId: string, locationKey: string, reference: string, layoutVersion = 1): string {
       const root = projectStorageRootRelative(projectId, locationKey, layoutVersion);
       if (!safeRelative(reference)) throw new ProjectStorageError('PROJECT_STORAGE_REFERENCE_INVALID');
-      const rootPath = resolve(installationRoot, ...root.split('/'));
+      const rootPath = resolve(dataDirectory, ...projectStorageStateParts(root));
       const target = resolve(rootPath, ...reference.split('/'));
       const pathFromRoot = relative(rootPath, target);
       if (!pathFromRoot || pathFromRoot === '..' || pathFromRoot.startsWith(`..${sep}`) || isAbsolute(pathFromRoot)) {
@@ -196,7 +203,7 @@ export function createProjectStorageInspector(dataDirectory: string, canonicaliz
       try {
         const observation = await inspector.inspectProjectStorageRoot(projectId, current.location_key, current.layout_version);
         persistence.assertProjectStorageLocation(observation);
-        return resolve(installationRoot, ...current.path.split('/'));
+        return resolve(dataDirectory, ...projectStorageStateParts(current.path));
       } catch (error) {
         const operationId = view.active_transition_operation_id;
         const transition = operationId && persistence.getStorageTransition?.(operationId);
@@ -213,7 +220,7 @@ export function createProjectStorageInspector(dataDirectory: string, canonicaliz
             destination.object_identity.object_id !== expectedIdentity.object_id) {
           throw new ProjectStorageError('PROJECT_STORAGE_TRANSITION_DESTINATION_CHANGED');
         }
-        return resolve(installationRoot, ...transition.destination_relative.split('/'));
+        return resolve(dataDirectory, ...projectStorageStateParts(transition.destination_relative));
       }
     },
     async resolveAttemptWorkspace(attemptId: string): Promise<string> {

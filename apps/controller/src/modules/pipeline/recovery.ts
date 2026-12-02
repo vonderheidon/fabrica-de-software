@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CancelAttempt, Delivery, RemoveResource, RemovalPlan } from '#contracts';
 import { OperationError, type RecoveryCommand, type ResourceSnapshot } from '../storage/index.js';
-import type { EnvironmentObservation } from '../workspaces/index.js';
+import type { EnvironmentObservation, FolderCapability } from '../workspaces/index.js';
 import type { PipelineDependencies } from './start.js';
 
 export interface RecoveryContext { operationId: string; expectedRevision: string | undefined }
@@ -66,13 +66,13 @@ export function createRecovery(deps: PipelineDependencies, enqueue: (task: () =>
     if (!resource) throw new OperationError(404, 'RESOURCE_NOT_FOUND', 'The native session resource is not registered.');
     return { surface, resource };
   }
-  async function folder(attemptId: string, resourceId: string) {
+  async function folder(attemptId: string, resourceId: string): Promise<{ snapshot: ResourceSnapshot; capability: FolderCapability }> {
     const snapshot = storage.getResourceSnapshot(attemptId, resourceId);
     if (snapshot.resource.kind !== 'implementation') unavailable('RESOURCE_UNAVAILABLE');
     if (snapshot.resource.removed || !snapshot.resource.owned || snapshot.removalPending) {
       return { snapshot, capability: { available: false, reason: snapshot.resource.removed ? 'RESOURCE_REMOVED' : snapshot.removalPending ? 'REMOVAL_IN_PROGRESS' : 'RESOURCE_NOT_OWNED' } };
     }
-    const capability = workspaces.folderCapability ? await workspaces.folderCapability(attemptId) : { available: false, reason: 'NATIVE_OPEN_UNAVAILABLE' };
+    const capability: FolderCapability = workspaces.folderCapability ? await workspaces.folderCapability(attemptId) : { available: false, reason: 'RESOURCE_MISSING' };
     if (storage.getResourceSnapshot(attemptId, resourceId).stamp !== snapshot.stamp) unavailable('RESOURCE_CHANGED');
     return { snapshot, capability };
   }
@@ -154,20 +154,8 @@ export function createRecovery(deps: PipelineDependencies, enqueue: (task: () =>
     },
     async getFolder(attemptId: string, resourceId: string) {
       const { snapshot, capability } = await folder(attemptId, resourceId);
-      return { resourceId, locationDisplay: snapshot.resource.reference, openCapability: capability, eventCursor: snapshot.eventCursor };
-    },
-    async openFolder(attemptId: string, resourceId: string, context: RecoveryContext) {
-      const command: RecoveryCommand = { ...context, attemptId, resourceId, kind: 'folder.open', body: {} };
-      const old = storage.recoverRecovery(command); if (old) return old;
-      supported(); const { snapshot, capability } = await folder(attemptId, resourceId);
-      if (!capability.available || !workspaces.openEnvironment) unavailable('NATIVE_OPEN_UNAVAILABLE');
-      const accepted = storage.acceptRecovery(command, snapshot.stamp);
-      if (accepted.created) enqueue(async () => {
-        try { supported(); const current = await folder(attemptId, resourceId); if (!current.capability.available) unavailable('NATIVE_OPEN_UNAVAILABLE');
-          await workspaces.openEnvironment!(attemptId); storage.finishRecovery(context.operationId, 'confirmed'); }
-        catch (error) { storage.finishRecovery(context.operationId, 'unknown'); throw error; }
-      });
-      return accepted.operation;
+      return { resourceId, locationDisplay: snapshot.resource.reference, openCapability: { available: capability.available, reason: capability.reason },
+        vscodeUrl: capability.available ? capability.vscodeUrl ?? null : null, eventCursor: snapshot.eventCursor };
     },
   };
 }

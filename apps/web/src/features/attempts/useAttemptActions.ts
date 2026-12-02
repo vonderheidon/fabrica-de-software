@@ -8,7 +8,7 @@ import { HttpError, requestJson, requestJsonWithMetadata } from '../../api/http.
 type AttemptResources = Static<typeof AttemptResourcesSchema>;
 type FolderSurface = Static<typeof FolderSurfaceSchema>;
 type PassageInteraction = Static<typeof PassageInteractionSchema>;
-type OperationKind = 'cancel' | 'capture' | 'remove' | 'open-terminal' | 'open-folder' | 'revalidate';
+type OperationKind = 'cancel' | 'capture' | 'remove' | 'open-terminal' | 'revalidate';
 type ActionOperation = { kind: OperationKind; id: string; accepted: OperationAccepted | null; view: OperationView | null; uncertain: boolean };
 type Snapshot = { passages: Static<typeof HttpPassageSummary>[]; resources: AttemptResources | null; producerResult: ProducerResult; plans: Record<string, { value: RemovalPlan; etag: string | null }>; folders: Record<string, FolderSurface>; interactions: Record<string, PassageInteraction>; surfaceErrors: Record<string, string>; error: string | null };
 type ActionState = Snapshot & { identity: string; operation: ActionOperation | null; busy: boolean; actionErrors: Record<string, string>; copied: string | null };
@@ -144,11 +144,6 @@ export function useAttemptActions(attemptId: string, attempt: AttemptDetail | nu
     await send(`remove:${resourceId}`, 'remove', `/api/v1/attempts/${encodeURIComponent(attemptId)}/resources/${encodeURIComponent(resourceId)}/remove`, removeResourceBody(plan.value.plan_hash), { 'If-Match': plan.etag });
   }, [attemptId, send, state.plans]);
 
-  const openFolder = useCallback((resourceId: string) => {
-    if (!state.folders[resourceId]?.open_capability.available) return;
-    void send(`folder:${resourceId}`, 'open-folder', `/api/v1/attempts/${encodeURIComponent(attemptId)}/resources/${encodeURIComponent(resourceId)}/folder/open`, {});
-  }, [attemptId, send, state.folders]);
-
   const openTerminal = useCallback((passageId: string) => {
     if (!state.interactions[passageId]?.open_capability.available) return;
     void send(`terminal:${passageId}`, 'open-terminal', `/api/v1/attempts/${encodeURIComponent(attemptId)}/passages/${encodeURIComponent(passageId)}/interaction/open`, {});
@@ -176,5 +171,5 @@ export function useAttemptActions(attemptId: string, attempt: AttemptDetail | nu
         : state.operation.accepted ? 'accepted' : 'uncertain'
     : null;
 
-  return { ...state, ...(state.identity === snapshotIdentity ? {} : { operation: null, busy: false, actionErrors: {}, copied: null }), ...(loadedIdentity === snapshotIdentity ? {} : emptySnapshot()), refresh, revalidate, cancel, retryCaptureFor, requestRemoval, openFolder, openTerminal, copyReference, cancelStatus: state.identity === snapshotIdentity ? cancelStatus : null };
+  return { ...state, ...(state.identity === snapshotIdentity ? {} : { operation: null, busy: false, actionErrors: {}, copied: null }), ...(loadedIdentity === snapshotIdentity ? {} : emptySnapshot()), refresh, revalidate, cancel, retryCaptureFor, requestRemoval, openTerminal, copyReference, cancelStatus: state.identity === snapshotIdentity ? cancelStatus : null };
 }

@@ -1,5 +1,5 @@
 import { mkdir, readdir, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { ProjectFolderInspection } from '#contracts';
 import type { GitHub } from '../github/index.js';
 import { cloneArguments, directoryIdentity, observeClone, pathExists } from './clone-support.js';
@@ -21,8 +21,6 @@ export interface ProjectFolderReservationInput { projectsRoot: string; destinati
 export interface ProjectFolderCloneInput { root: string; repositoryUrl: string; baseBranch: string }
 export interface ProjectFolderVerificationInput { root: string; repositoryId: string; baseBranch: string; adopted: boolean; identity: string | null }
 
-const sameFolder = (left: string, right: string) => process.platform === 'win32' ? win32.resolve(left).toLowerCase() === win32.resolve(right).toLowerCase() : left === right;
-
 export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository'>, git?: GitReader) {
   async function requireIdentity(root: string, identity: string | null): Promise<void> {
     if (identity === null) return;
@@ -32,7 +30,7 @@ export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository
   async function parentIsProjectsRoot(projectsRoot: string, destination: string): Promise<void> {
     const parent = await realpath(dirname(destination)).catch(() => null);
     const root = await realpath(projectsRoot).catch(() => null);
-    if (!parent || !root || !sameFolder(parent, root) || !sameFolder(dirname(destination), projectsRoot)) fail('IMPORT_FOLDER_INVALID');
+    if (!parent || !root || parent !== root || dirname(destination) !== projectsRoot) fail('IMPORT_FOLDER_INVALID');
   }
   async function reserve(input: ProjectFolderReservationInput): Promise<FolderReservation> {
     if (!git) return fail('CONTEXT_UNAVAILABLE');

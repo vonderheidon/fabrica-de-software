@@ -1,4 +1,4 @@
-import { posix, win32 } from 'node:path';
+import { posix } from 'node:path';
 import type Database from 'better-sqlite3';
 import { OperationError } from './operations.js';
 
@@ -30,19 +30,15 @@ export function assertAttemptProjectAvailable(db: Database.Database, attemptId: 
 }
 
 export function normalizedDeletionPath(path: string): string {
-  const windows = /^[A-Za-z]:[\\/]/u.test(path);
-  const paths = windows ? win32 : posix;
-  if (!paths.isAbsolute(path) || /[\u0000-\u001f]/u.test(path)) {
+  if (!posix.isAbsolute(path) || /[\u0000-\u001f]/u.test(path)) {
     throw new OperationError(409, 'PROJECT_DELETION_PATH_UNCERTAIN', 'O vínculo não tem um caminho absoluto conferido.', {
       recovery: 'Confira a origem ou a pasta antes de salvar o vínculo.',
     });
   }
-  const normalized = paths.normalize(path).replace(/[\\/]$/u, '');
-  return windows ? normalized.toLowerCase() : normalized;
+  return posix.normalize(path).replace(/\/$/u, '');
 }
 function overlaps(a: string, b: string): boolean {
-  const separator = /^[A-Za-z]:/u.test(a) ? '\\' : '/';
-  return a === b || a.startsWith(`${b}${separator}`) || b.startsWith(`${a}${separator}`);
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 /** Candidates include the supplied lexical and the externally inspected canonical path.
  * No filesystem call is allowed here. Pending targets keep both representations.
@@ -60,8 +56,7 @@ export function assertDeletionPathsAvailable(db: Database.Database, candidates: 
       if (effective === null) {
         const metadata = JSON.parse(target.identity_json) as { ancestors?: { path: string; resolvedPath: string }[] };
         const parent = metadata.ancestors?.at(-1);
-        const paths = /^[A-Za-z]:[\\/]/u.test(target.authorized_path) ? win32 : posix;
-        if (parent) effective = paths.resolve(parent.resolvedPath, paths.relative(parent.path, target.authorized_path));
+        if (parent) effective = posix.resolve(parent.resolvedPath, posix.relative(parent.path, target.authorized_path));
       }
       if ([target.authorized_path, effective].some(value => value !== null && overlaps(path, normalizedDeletionPath(value)))) {
         deletionPending(target.operation_id);

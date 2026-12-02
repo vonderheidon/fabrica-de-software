@@ -2,12 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as directoryFs from 'node:fs/promises';
 import Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ConfigurationOptions, ConfigurationSaved, ConfigurationView, ExecutionCatalog, GitHubSetupOptions, NativeSelectionResult, ProjectRegistered, SettingsSaved, ToolOptions, HttpQueueObservation as QueueObservation,
+  ConfigurationOptions, ConfigurationSaved, ConfigurationView, ExecutionCatalog, GitHubSetupOptions, ProjectRegistered, SettingsSaved, ToolOptions, HttpQueueObservation as QueueObservation,
   SettingsView, type ConfigurationUpdate, type ExecutionProfile, type ProfileChanges, type GitHubProjectDetails, type GitHubProjectSelection, type GitHubQueryResult,
   type IssueContext, type OriginInspection, type ProjectDetail, type ProjectItem, type ProjectPage, type SessionResponse, type SettingsUpdate,
 } from '#contracts';
@@ -15,14 +14,11 @@ import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createProjectDeletionPersistence } from '../../apps/controller/src/modules/storage/project-deletions.js';
-import { createProjects, type ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
+import { type ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { createQueue } from '../../apps/controller/src/modules/projects/queue.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const original = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...original, realpath: vi.fn(original.realpath) };
-});
 
 async function queueFixture() {
   const f = fixture(); const headers = await session(f);
@@ -39,10 +35,10 @@ async function queueFixture() {
       body: { project_changes: changes }, configuration, globalChanges: {} });
   }
   const configure = (changes: ConfigurationUpdate['project_changes']) => configureProject(projectId, changes);
-  configure({ source: { kind: 'local', location: f.directory }, github_project: mapping, automation_enabled: true });
+  configure({ source: { kind: 'local', location: f.project }, github_project: mapping, automation_enabled: true });
   const configuredSource = f.storage.getConfiguration(projectId).view.configuration.source;
   f.inspectOrigin.mockResolvedValue({ state: 'identified', source: { kind: configuredSource.kind, location: configuredSource.location },
-    local: { root: f.directory, headSha: 'a'.repeat(40), dirty: false }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
+    local: { root: f.project, headSha: 'a'.repeat(40), dirty: false }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
     remote: { name: 'origin', url: 'https://github.com/test-org/repo', confirmed: true,
       repository: { id: 'REPO_test', owner: { id: 'OWNER_test', login: 'test-org' }, name: 'repo', url: 'https://github.com/test-org/repo', defaultBranch: 'main', isArchived: false, isPrivate: true },
       branch: { repositoryId: 'REPO_test', name: 'main', sha: 'a'.repeat(40) } },
@@ -64,7 +60,7 @@ describe('complete Ready observations without dispatch', () => {
   it('refuses automatic work when the default controller account context is unavailable, even with configured automation', async () => {
     const f = await queueFixture();
     const settings = f.storage.getGlobalConfiguration();
-    const changes = { automation_enabled: true, projects_root: f.directory };
+    const changes = { automation_enabled: true, projects_root: f.projectsRoot };
     f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: settings.etag, body: { changes }, changes });
     const record = vi.spyOn(f.storage, 'recordQueueObservations');
     const response = await f.app.inject({ method: 'GET', url: '/api/v1/queue', headers: f.headers });
@@ -163,7 +159,7 @@ describe('complete Ready observations without dispatch', () => {
     const f = await queueFixture();
     const secondId = (await register(f, f.headers, 'Second project')).json<ProjectDetail>().project.id;
     const secondMapping = { ...mapping, id: 'PVT_second' };
-    f.configureProject(secondId, { source: { kind: 'local', location: f.directory }, github_project: secondMapping, automation_enabled: true });
+    f.configureProject(secondId, { source: { kind: 'local', location: f.project }, github_project: secondMapping, automation_enabled: true });
     const repository = structuredClone(f.contexts[0]!.repository);
     const secondContexts: IssueContext[] = [6, 4, 5].map((number) => ({
       ...structuredClone(f.contexts[0]!), id: `SECOND_ISSUE_${number}`, number, url: `https://github.com/test-org/repo/issues/${number}`,
@@ -327,10 +323,13 @@ const projectDetails: GitHubProjectDetails = { project: { id: mapping.id, owner:
     { id: mapping.status_option_ids.delivered, name: 'Done' },
   ] }] };
 function complete<T>(data: T): GitHubQueryResult<T> { return { state: 'complete', data, diagnostics: [], retryAtMs: null }; }
-function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependencies, 'selectProjectsDirectory' | 'toolObserver'> = {}, execution: ProjectDependencies['execution'] | null | undefined = undefined) {
+function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependencies, 'toolObserver'> = {}, execution: ProjectDependencies['execution'] | null | undefined = undefined, folderOptions: { mounted?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-projects-')); directories.push(directory);
+  const projectsRoot = join(directory, 'projetos'); const project = join(projectsRoot, 'repo');
+  mkdirSync(join(project, '.git'), { recursive: true });
+  const projectsFolder = projectsFolderAt(projectsRoot, folderOptions);
   const storage = openStorage({ dataDirectory: directory, busyTimeoutMs: 25 }); resources.push(storage);
-  const inspection: OriginInspection = { state: 'identified', source: { kind: 'local', location: directory }, local: { root: directory, headSha: 'a'.repeat(40), dirty: true }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' }, remote: null,
+  const inspection: OriginInspection = { state: 'identified', source: { kind: 'local', location: project }, local: { root: project, headSha: 'a'.repeat(40), dirty: true }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' }, remote: null,
     diagnostics: [{ code: 'REMOTE_MISSING', message: 'No remote.', recovery: 'Configure remote.' }, { code: 'LOCAL_CHANGES_EXCLUDED', message: 'Dirty excluded.', recovery: 'Use committed base.' }], githubDiagnostics: [], retryAtMs: null, executionReady: false };
   const inspectOrigin = vi.fn(async (): Promise<OriginInspection> => structuredClone(inspection));
   const listBranches = vi.fn(async () => ({branches:['feature/local-only','main'],state:'complete' as const,message:null}));
@@ -353,11 +352,11 @@ function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependenc
   const configuration = loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory);
   const resolvedExecution = execution === undefined ? { getCatalog: vi.fn(async () => structuredClone(profileCatalog)) } : execution;
   const app = createApp(configuration, storage, undefined, realAdapters
-    ? { ...selectionCallbacks, ...(resolvedExecution ? { execution: resolvedExecution } : {}) }
-    : { github, githubSetup, workspaces: { inspectOrigin,listBranches }, ...selectionCallbacks, ...(resolvedExecution ? { execution: resolvedExecution } : {}) }); resources.push(app);
+    ? { projectsFolder, ...selectionCallbacks, ...(resolvedExecution ? { execution: resolvedExecution } : {}) }
+    : { github, githubSetup, workspaces: { inspectOrigin,listBranches }, projectsFolder, ...selectionCallbacks, ...(resolvedExecution ? { execution: resolvedExecution } : {}) }); resources.push(app);
   const db = new Database(join(directory, 'factory.sqlite')); db.pragma('foreign_keys = ON'); resources.push(db);
   createProjectDeletionPersistence(db);
-  return { app, storage, db, directory, github, githubSetup, inspectOrigin,listBranches, inspection, execution: resolvedExecution };
+  return { app, storage, db, directory, projectsRoot, project, projectsFolder, github, githubSetup, inspectOrigin,listBranches, inspection, execution: resolvedExecution };
 }
 type Fixture = ReturnType<typeof fixture>;
 async function session(f: Fixture) {
@@ -365,16 +364,13 @@ async function session(f: Fixture) {
   return { ...bootstrap, cookie: String(r.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': r.json<SessionResponse>().csrf_token };
 }
 async function register(f: Fixture, headers: Record<string, string>, name = 'Test project', key = randomUUID()) {
-  return f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { ...headers, 'idempotency-key': key }, payload: { name, source: { kind: 'local', location: f.directory }, base_branch: 'main' } });
+  return f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { ...headers, 'idempotency-key': key }, payload: { name, source: { kind: 'local', location: f.project }, base_branch: 'main' } });
 }
 type SettingsTestCommand = Omit<SettingsUpdate, 'profile_changes'> & { profile_changes?: ProfileChangesInput };
 async function putSettings(f: Fixture, headers: Record<string, string>, body: SettingsTestCommand, etag = f.storage.getGlobalConfiguration().etag, key = randomUUID()) {
   const profileChanges = normalizeProfileChanges(body.profile_changes);
   const payload = { ...body, ...(profileChanges === undefined ? {} : { profile_changes: profileChanges }) };
   return f.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: { ...headers, 'if-match': etag, 'idempotency-key': key }, payload });
-}
-async function selectSetting(f: Fixture, headers: Record<string, string>, payload: Record<string, unknown>) {
-  return f.app.inject({ method: 'POST', url: '/api/v1/settings/selections', headers, payload });
 }
 describe('GitHub CLI and account observation', () => {
   it('returns sanitized active-account observations without binding or writing settings', async () => {
@@ -459,15 +455,13 @@ async function reopenController(f: Fixture): Promise<void> {
   }
   const storage = openStorage({ dataDirectory: f.directory, busyTimeoutMs: 25 }); resources.push(storage);
   const configuration = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(configuration, storage, undefined, { github: f.github, workspaces: { inspectOrigin: f.inspectOrigin } }); resources.push(app);
+  const app = createApp(configuration, storage, undefined, { github: f.github, workspaces: { inspectOrigin: f.inspectOrigin }, projectsFolder: f.projectsFolder }); resources.push(app);
   f.storage = storage;
   f.app = app;
 }
 afterEach(async () => {
   for (const r of resources.splice(0).reverse()) await r.close();
   for (const d of directories.splice(0)) rmSync(d, { recursive: true });
-  const originalFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  vi.mocked(directoryFs.realpath).mockImplementation(originalFs.realpath);
   vi.restoreAllMocks();
 });
 
@@ -533,7 +527,7 @@ describe('project registration and lightweight catalog', () => {
     const f = fixture(); const headers = await session(f); const registration = await register(f, headers);
     const project = registration.json<ProjectDetail>().project;
     const expectedCode = missing === 'remote' ? 'REMOTE_UNCONFIRMED' : missing === 'published_base' ? 'CODE_NOT_PUBLISHED' : 'PROJECT_REQUIRED';
-    const projectFields = missing === 'remote' ? {} : { source: { kind: 'local' as const, location: f.directory } };
+    const projectFields = missing === 'remote' ? {} : { source: { kind: 'local' as const, location: f.project } };
     if (missing !== 'remote') {
       const repository = { id: 'REPOSITORY_test', name: 'repository', owner: { id: 'OWNER_test', login: 'test-org' },
         url: 'https://github.com/test-org/repository', defaultBranch: 'main', isPrivate: true, isArchived: false };
@@ -599,9 +593,9 @@ describe('project registration and lightweight catalog', () => {
   });
   it('stores canonical GitHub identity from inspection rather than trusting caller IDs or folder names', async () => {
     const f = fixture(); const headers = await session(f);
-    f.inspection.source = { kind: 'local', location: f.directory };
+    f.inspection.source = { kind: 'local', location: f.project };
     f.inspection.remote = { name: 'origin', url: 'git@github.com:test-org/repository.git', confirmed: true, branch: null, repository: { id: 'REPOSITORY_test', name: 'repository', owner: { id: 'OWNER_test', login: 'test-org' }, url: 'https://github.com/test-org/repository', defaultBranch: 'main', isPrivate: true, isArchived: false } };
-    const r = await f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { ...headers, 'idempotency-key': randomUUID() }, payload: { name: 'Unrelated name', source: { kind: 'local', location: f.directory }, base_branch: 'main' } });
+    const r = await f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { ...headers, 'idempotency-key': randomUUID() }, payload: { name: 'Unrelated name', source: { kind: 'local', location: f.project }, base_branch: 'main' } });
     expect(r.statusCode).toBe(201); expect(r.json<ProjectDetail>().project.source).toMatchObject({ repository_id: 'REPOSITORY_test', repository_url: 'https://github.com/test-org/repository' });
   });
   it('uses a bounded cursor tied to filters, account, installation and stable name/ID order', async () => {
@@ -620,7 +614,7 @@ describe('project registration and lightweight catalog', () => {
   });
   it('rejects invalid schemas, IDs, missing keys, session and CSRF without writes', async () => {
     const f = fixture(); const headers = await session(f);
-    const body = { name: 'Test', source: { kind: 'local', location: f.directory }, base_branch: 'main' };
+    const body = { name: 'Test', source: { kind: 'local', location: f.project }, base_branch: 'main' };
     for (const [extra, payload, status] of [
       [{ cookie: '' }, body, 401], [{ 'x-csrf-token': '' }, body, 403], [{ 'idempotency-key': '' }, body, 400],
       [{}, { ...body, name: ' ' }, 400], [{}, { ...body, source: { ...body.source, repositoryId: 'forged' } }, 400], [{}, { ...body, unexpected: true }, 400],
@@ -697,19 +691,16 @@ describe('global and aggregate configuration', () => {
   });
   it('recovers the original settings receipt after reopen before path validation and stale CAS', async () => {
     const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag; const key = randomUUID();
-    const body: SettingsUpdate = { changes: { projects_root: f.directory } };
-    vi.mocked(directoryFs.realpath).mockClear().mockResolvedValueOnce(f.directory);
+    const body: SettingsUpdate = { changes: { projects_root: f.projectsRoot } };
     const first = await putSettings(f, headers, body, etag, key);
     expect(first.statusCode).toBe(200);
     const receipt = first.json<SettingsSaved>().receipt;
-    vi.mocked(directoryFs.realpath).mockClear().mockRejectedValue(new Error('Path validation must not repeat'));
     await reopenController(f);
     const currentHeaders = await session(f);
     const replay = await putSettings(f, currentHeaders, body, etag, key);
     expect(replay.statusCode).toBe(200);
     expect(replay.json<SettingsSaved>().receipt).toEqual(receipt);
     expect(replay.json<SettingsSaved>().operation_id).toBe(key);
-    expect(directoryFs.realpath).not.toHaveBeenCalled();
     const operation = await f.app.inject({ url: `/api/v1/operations/${key}`, headers: currentHeaders });
     expect(operation.statusCode).toBe(200);
     expect(operation.json()).toMatchObject({ operation_id: key, state: 'succeeded', receipt });
@@ -804,7 +795,7 @@ describe('global and aggregate configuration', () => {
     const definitions = [{ id: 'check', command: 'npm.cmd test', cwd_relative: '.' }];
     const payloads: Record<string, unknown>[] = [
       { project_changes: { checks: definitions } },
-      { project_changes: { source: { kind: 'local', location: f.directory, checks: definitions } } },
+      { project_changes: { source: { kind: 'local', location: f.project, checks: definitions } } },
       { project_changes: { correction_limit: 4, checks: definitions }, global_changes: { time_defaults: { polling_interval_ms: 23000 }, checks: definitions } },
       { project_changes: { correction_limit: '4' } },
     ];
@@ -901,44 +892,6 @@ describe('global and aggregate configuration', () => {
     const r = await app.inject({ url: `/api/v1/projects/${id}/configuration-options`, headers: h }); expect(r.statusCode).toBe(200);
     expect(r.json<ConfigurationOptions>()).toMatchObject({ completeness: 'unavailable', projects: { items: [], has_more: false }, diagnostics: [{ code: 'CONTEXT_UNAVAILABLE' }] });
   });
-  it('exposes only fixed native selections, validates the candidates and never saves them implicitly', async () => {
-    const directoryBase = mkdtempSync(join(tmpdir(), 'selection paths - ')); directories.push(directoryBase);
-    const selectedDirectory = join(directoryBase, 'projetos á café'); mkdirSync(selectedDirectory);
-    const selectProjectsDirectory = vi.fn(async () => selectedDirectory);
-    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
-    const openProbe = vi.spyOn(directoryFs, 'open');
-
-    const folder = await selectSetting(f, headers, { kind: 'projects_root' });
-    expect(folder.statusCode).toBe(200);
-    expect(Value.Check(NativeSelectionResult, folder.json())).toBe(true);
-    expect(folder.json()).toMatchObject({ state: 'selected', kind: 'projects_root', path: selectedDirectory });
-    expect(openProbe.mock.calls.some(([path, flags, mode]) => String(path).includes('.nova-fabrica-write-probe-') && flags === 'wx' && mode === 0o600)).toBe(true);
-    expect(await directoryFs.readdir(selectedDirectory)).toEqual([]);
-    const projectDirectory = await selectSetting(f, headers, { kind: 'project_directory' });
-    expect(projectDirectory.statusCode).toBe(200);
-    expect(projectDirectory.json()).toMatchObject({ state: 'selected', kind: 'project_directory', path: selectedDirectory });
-    expect(selectProjectsDirectory).toHaveBeenCalledTimes(2);
-    expect(f.storage.getSettings().projects_root).toBeNull();
-    expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toEqual({ projects_root_confirmed_at_ms: null });
-    expect(f.db.prepare('SELECT count(*) AS count FROM operation_requests').get()).toEqual({ count: 0 });
-
-    const invalidRequest = await selectSetting(f, headers, { kind: 'projects_root', path: selectedDirectory, command: 'whoami', argv: ['--version'] });
-    expect(invalidRequest.statusCode).toBe(400);
-    expect(selectProjectsDirectory).toHaveBeenCalledTimes(2);
-    openProbe.mockRestore();
-  });
-
-  it('has no executable selection: every executable kind is refused before any selector opens', async () => {
-    const selectProjectsDirectory = vi.fn(async () => null);
-    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
-    for (const kind of ['gh_executable', 'git_executable', 'maestri_executable', 'omp_executable', 'powershell_executable']) {
-      const response = await selectSetting(f, headers, { kind });
-      expect(response.statusCode, kind).toBe(400);
-    }
-    expect(selectProjectsDirectory).not.toHaveBeenCalled();
-    expect(f.db.prepare('SELECT count(*) AS count FROM operation_requests').get()).toEqual({ count: 0 });
-  });
-
   it('shows the real version and state of Git, gh, OMP and Maestri read-only, apart from the Maestri connection', async () => {
     const observed = (tool: 'git' | 'gh' | 'omp' | 'maestri', version: string) => ({ tool, state: 'observed' as const, version, cause: null, affectedRequirements: [], observedAtMs: 1 });
     const toolObserver: ToolObserver = { observe: async () => [observed('git', '2.47.3'), observed('gh', '2.70.0'), observed('maestri', 'maestri 1.9.0'),
@@ -973,160 +926,52 @@ describe('global and aggregate configuration', () => {
     }
     const settings = (await f.app.inject({ url: '/api/v1/settings', headers })).json<Record<string, unknown>>();
     expect(settings).not.toHaveProperty('tool_preferences');
-    expect(settings.selection_capabilities).toEqual({ projects_root: expect.anything() });
+    expect(settings.projects_folder).toEqual({ container_path: f.projectsRoot, host_path: null, state: 'ready', diagnostic: null });
   });
 
-  it('reports unavailable and cancelled selections without changing the saved root', async () => {
-    const unavailable = fixture(); const unavailableHeaders = await session(unavailable);
-    const missing = await selectSetting(unavailable, unavailableHeaders, { kind: 'projects_root' });
-    expect(missing.statusCode).toBe(200);
-    expect(missing.json()).toMatchObject({ state: 'unavailable', kind: 'projects_root', diagnostic: 'NATIVE_SELECTION_UNAVAILABLE' });
-
-    const selectProjectsDirectory = vi.fn(async () => null);
-    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
-    const before = f.storage.getGlobalConfiguration();
-    const cancelled = await selectSetting(f, headers, { kind: 'projects_root' });
-    expect(cancelled.statusCode).toBe(200);
-    expect(cancelled.json()).toEqual({ state: 'cancelled', kind: 'projects_root' });
-    expect(f.storage.getGlobalConfiguration()).toEqual(before);
-  });
-
-  it('rejects a selected root replaced by a junction or symlink before save writes into its target', async () => {
-    let selectedDirectory = '';
-    const selectProjectsDirectory = vi.fn(async () => selectedDirectory);
-    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
-    selectedDirectory = join(f.directory, 'raiz escolhida á'); const outside = join(f.directory, 'fora da raiz');
-    const previousRoot = join(f.directory, 'raiz anterior'); mkdirSync(previousRoot); mkdirSync(selectedDirectory); mkdirSync(outside);
-    expect((await putSettings(f, headers, { changes: { projects_root: previousRoot } })).statusCode).toBe(200);
-    const previousConfirmation = f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get();
-    const selection = await selectSetting(f, headers, { kind: 'projects_root' });
-    expect(selection.json()).toMatchObject({ state: 'selected', path: selectedDirectory });
-    vi.mocked(directoryFs.realpath).mockImplementation(async path => String(path) === selectedDirectory ? outside : String(path));
-    const saved = await putSettings(f, headers, { changes: { projects_root: selectedDirectory } });
-    expect(saved.statusCode).toBe(400);
-    expect(f.storage.getSettings().projects_root).toBe(previousRoot);
-    expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toEqual(previousConfirmation);
-    expect(await directoryFs.readdir(outside)).toEqual([]);
-  });
-
-  it('opens only one selector across kinds and sessions while the first native window is unresolved', async () => {
-    let completeSelection: ((value: string | null) => void) | undefined;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => { markStarted = resolve; });
-    const selectProjectsDirectory = vi.fn(() => new Promise<string | null>((resolve) => { completeSelection = resolve; markStarted?.(); }));
-    const f = fixture(false, { selectProjectsDirectory }); const firstHeaders = await session(f); const secondHeaders = await session(f);
-    const first = selectSetting(f, firstHeaders, { kind: 'projects_root' });
-    await started;
-    const second = await selectSetting(f, secondHeaders, { kind: 'project_directory' });
-    expect(second.statusCode).toBe(409);
-    expect(second.json()).toMatchObject({ code: 'NATIVE_SELECTION_IN_PROGRESS', message: 'Já existe uma seleção em andamento. Conclua ou cancele a janela aberta e tente novamente.' });
-    expect(selectProjectsDirectory).toHaveBeenCalledTimes(1);
-    completeSelection?.(null);
-    expect((await first).json()).toMatchObject({ state: 'cancelled' });
-  });
-
-  it('removes the handler deadline only from native selection', async () => {
-    const f = fixture(false, { selectProjectsDirectory: async () => null });
-    const limits = new Map<string, number>();
-    f.app.addHook('onRequest', async (request) => {
-      limits.set(request.routeOptions.url ?? '', request.routeOptions.handlerTimeout);
-    });
-    const headers = await session(f);
-    const response = await f.app.inject({ method: 'POST', url: '/api/v1/settings/selections', headers, payload: { kind: 'projects_root' } });
-    expect(response.statusCode).toBe(200);
-    expect(limits.get('/api/v1/settings/selections')).toBe(0);
-    expect(limits.get('/api/v1/session')).toBe(15_000);
-  });
-
-  it('keeps the picker open without a deadline and preserves exclusivity until user cancellation', async () => {
-    let completeSelection: ((value: string | null) => void) | undefined;
-    let receivedSignal: AbortSignal | undefined;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => { markStarted = resolve; });
-    const selectProjectsDirectory = vi.fn((signal?: AbortSignal) => {
-      receivedSignal = signal;
-      return new Promise<string | null>((resolve) => { completeSelection = resolve; markStarted?.(); });
-    });
-    const f = fixture(false, { selectProjectsDirectory });
-    const selections = createProjects({ storage: f.storage, github: f.github, workspaces: { inspectOrigin: f.inspectOrigin }, directoryBase: f.directory, selectProjectsDirectory });
-    vi.useFakeTimers();
-    try {
-      const first = selections.selectSetting({ kind: 'projects_root' });
-      await started;
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(receivedSignal?.aborted).toBe(false);
-      await expect(selections.selectSetting({ kind: 'project_directory' })).rejects.toMatchObject({ statusCode: 409, code: 'NATIVE_SELECTION_IN_PROGRESS' });
-      completeSelection?.(null);
-      expect(await first).toMatchObject({ state: 'cancelled', kind: 'projects_root' });
-      expect(f.storage.getSettings().projects_root).toBeNull();
-    } finally { vi.useRealTimers(); }
-  });
-
-  it('requests native closure on client cancellation and ignores the late path', async () => {
-    let completeSelection: ((value: string | null) => void) | undefined;
-    let receivedSignal: AbortSignal | undefined;
-    let markStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => { markStarted = resolve; });
-    const selectProjectsDirectory = vi.fn((signal?: AbortSignal) => {
-      receivedSignal = signal;
-      return new Promise<string | null>((resolve) => { completeSelection = resolve; markStarted?.(); });
-    });
-    const f = fixture(false, { selectProjectsDirectory });
-    const selections = createProjects({ storage: f.storage, github: f.github, workspaces: { inspectOrigin: f.inspectOrigin }, directoryBase: f.directory, selectProjectsDirectory });
-    const client = new AbortController();
-    const pending = selections.selectSetting({ kind: 'projects_root' }, client.signal);
-    await started;
-    client.abort();
-    expect(receivedSignal?.aborted).toBe(true);
-    await expect(selections.selectSetting({ kind: 'project_directory' })).rejects.toMatchObject({ statusCode: 409, code: 'NATIVE_SELECTION_CANCELLED' });
-    completeSelection?.(f.directory);
-    expect(await pending).toMatchObject({ state: 'unavailable', kind: 'projects_root', diagnostic: 'NATIVE_SELECTION_CANCELLED' });
-    expect(f.storage.getSettings().projects_root).toBeNull();
-  });
-
-  it('persists validated directories and separate time and artifact choices', async () => {
+  it('persists the fixed projects folder and separate time and artifact choices', async () => {
     const f = fixture(); const headers = await session(f);
-    // This sandbox denies realpath even for the workspace. Only canonicalization is controlled;
-    // stat/access still inspect the actual authorized directory. Production retains realpath.
-    const selectedDirectory = process.cwd();
-    vi.mocked(directoryFs.realpath).mockResolvedValueOnce(selectedDirectory);
-    const r = await putSettings(f, headers, { changes: { projects_root: selectedDirectory,
+    const r = await putSettings(f, headers, { changes: { projects_root: f.projectsRoot,
       time_defaults: { question_ttl: { state: 'configured', value: 0, unit: 'ms' } },
       artifact_policy: { automatic_deletion: false } } });
     expect(r.statusCode, r.body).toBe(200); const view = r.json<SettingsView>();
-    expect(view.settings.projects_root?.toLowerCase()).toBe(selectedDirectory.toLowerCase());
+    expect(view.settings.projects_root).toBe(f.projectsRoot);
     expect(view.settings.time_defaults.question_ttl).toEqual({ state: 'configured', value: 0, unit: 'ms' });
     expect(view.settings).not.toHaveProperty('costDefaults'); expect(view.settings.artifact_policy.automatic_deletion).toBe(false);
     expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toMatchObject({ projects_root_confirmed_at_ms: expect.any(Number) });
-    expect((await putSettings(f, headers, { changes: { projects_root: null } })).statusCode).toBe(200);
-    expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toEqual({ projects_root_confirmed_at_ms: null });
   });
 
-  it('changes only the future projects root and clears its confirmation when removed', async () => {
+  it('saving the fixed projects folder leaves registered projects and their data untouched, and any other root is refused', async () => {
     const f = fixture(); const headers = await session(f);
-    writeFileSync(join(f.directory, 'existing-project-data.txt'), 'preserve this project data');
+    writeFileSync(join(f.project, 'existing-project-data.txt'), 'preserve this project data');
     const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
     const projectBefore = f.storage.getConfiguration(projectId);
-    const firstRoot = join(f.directory, 'root one'); const secondRoot = join(f.directory, 'root café two');
-    mkdirSync(firstRoot); mkdirSync(secondRoot);
-    expect((await putSettings(f, headers, { changes: { projects_root: firstRoot } })).statusCode).toBe(200);
-    const firstConfirmation = f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get() as { projects_root_confirmed_at_ms: number | null };
-    expect(firstConfirmation.projects_root_confirmed_at_ms).not.toBeNull();
-    expect((await putSettings(f, headers, { changes: { projects_root: secondRoot } })).statusCode).toBe(200);
-    expect(f.storage.getSettings().projects_root).toBe(secondRoot);
-    expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toMatchObject({ projects_root_confirmed_at_ms: expect.any(Number) });
+    const otherRoot = join(f.directory, 'root café two'); mkdirSync(otherRoot);
+    expect((await putSettings(f, headers, { changes: { projects_root: f.projectsRoot } })).statusCode).toBe(200);
+    expect(f.storage.getSettings().projects_root).toBe(f.projectsRoot);
+    const confirmation = f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get() as { projects_root_confirmed_at_ms: number | null };
+    expect(confirmation.projects_root_confirmed_at_ms).not.toBeNull();
+    const refused = await putSettings(f, headers, { changes: { projects_root: otherRoot } });
+    expect(refused.statusCode).toBe(400); expect(refused.json()).toMatchObject({ code: 'DIRECTORY_INVALID' });
+    expect(f.storage.getSettings().projects_root).toBe(f.projectsRoot);
+    expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toEqual(confirmation);
     const projectAfter = f.storage.getConfiguration(projectId);
     expect(projectAfter.view.configuration).toEqual(projectBefore.view.configuration);
-    expect(projectAfter.view.configuration.source.location).toBe(f.directory);
-    expect(readFileSync(join(f.directory, 'existing-project-data.txt'), 'utf8')).toBe('preserve this project data');
-    expect((await putSettings(f, headers, { changes: { projects_root: null } })).statusCode).toBe(200);
-    expect(f.db.prepare('SELECT projects_root_confirmed_at_ms FROM factory_settings').get()).toEqual({ projects_root_confirmed_at_ms: null });
-    expect(f.storage.getConfiguration(projectId).view.configuration).toEqual(projectBefore.view.configuration);
+    expect(projectAfter.view.configuration.source.location).toBe(f.project);
+    expect(readFileSync(join(f.project, 'existing-project-data.txt'), 'utf8')).toBe('preserve this project data');
   });
-  it.each(['missing-directory', '\\\\server\\share', 'https://example.com', 'invalid\u0000directory'])('rejects unavailable or nonlocal directory %s without partial save', async (projectsRoot) => {
+  it.each([['missing-directory'], ['\\\\server\\share'], ['https://example.com'], ['invalid\u0000directory'], [null], ['sibling']])('rejects projects root %s other than the fixed folder without partial save', async (candidate) => {
     const f = fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
-    const r = await putSettings(f, headers, { changes: { time_defaults: { polling_interval_ms: 23000 }, projects_root: projectsRoot }, profile_changes: [profile] });
-    expect(r.statusCode).toBe(400); expect(f.storage.getGlobalConfiguration()).toEqual(before);
+    const projectsRoot = candidate === 'sibling' ? join(f.directory, 'sibling') : candidate;
+    if (candidate === 'sibling') mkdirSync(projectsRoot!);
+    const r = await f.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: { ...headers, 'if-match': before.etag, 'idempotency-key': randomUUID() },
+      payload: { changes: { time_defaults: { polling_interval_ms: 23000 }, projects_root: projectsRoot }, profile_changes: normalizeProfileChanges([profile]) } });
+    expect(r.statusCode).toBe(400); expect(r.json()).toMatchObject({ code: 'DIRECTORY_INVALID' }); expect(f.storage.getGlobalConfiguration()).toEqual(before);
+  });
+  it('refuses the fixed projects folder while it is not mounted, without partial save', async () => {
+    const f = fixture(false, {}, undefined, { mounted: false }); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
+    const r = await putSettings(f, headers, { changes: { time_defaults: { polling_interval_ms: 23000 }, projects_root: f.projectsRoot }, profile_changes: [profile] });
+    expect(r.statusCode).toBe(409); expect(r.json()).toMatchObject({ code: 'PROJECTS_FOLDER_NOT_MOUNTED' }); expect(f.storage.getGlobalConfiguration()).toEqual(before);
   });
   it('rechecks composite revisions after asynchronous mapping validation and refuses all requested writes', async () => {
     const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
@@ -1146,7 +991,7 @@ describe('global and aggregate configuration', () => {
     const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     expect(f.storage.getConfiguration(id).view.configuration.source.repository_id).toBe('REPOSITORY_test');
     f.inspection.remote = null;
-    const r = await putConfiguration(f, headers, id, { project_changes: { source: { kind: 'local', location: f.directory }, base_branch: 'release' } });
+    const r = await putConfiguration(f, headers, id, { project_changes: { source: { kind: 'local', location: f.project }, base_branch: 'release' } });
     expect(r.statusCode).toBe(409); expect(r.json<{ code: string }>().code).toBe('PROJECT_FOLDER_NOT_CLONE');
     expect(f.storage.getConfiguration(id).view.configuration.source.repository_id).toBe('REPOSITORY_test');
   });
@@ -1212,11 +1057,11 @@ describe('global and aggregate configuration', () => {
     f.db.prepare('UPDATE factory_settings SET account_id=?,designated_host=?,revision=revision+1').run('ACCOUNT_test', hostname());
     const current = f.storage.getConfiguration(projectId);
     const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...currentConfiguration } = current.view.configuration;
-    const configuration = { ...currentConfiguration, source: { kind: 'local' as const, location: f.directory, repository_id: 'REPO_test', repository_url: 'https://github.com/test-org/repo' }, github_project: mapping, automation_enabled: true };
+    const configuration = { ...currentConfiguration, source: { kind: 'local' as const, location: f.project, repository_id: 'REPO_test', repository_url: 'https://github.com/test-org/repo' }, github_project: mapping, automation_enabled: true };
     f.storage.saveConfiguration({ operationId: randomUUID(), projectId, expectedRevision: current.etag,
-      body: { project_changes: { source: { kind: 'local', location: f.directory }, github_project: mapping, automation_enabled: true } }, configuration, globalChanges: {} });
-    vi.mocked(f.inspectOrigin).mockResolvedValue({ state: 'identified', source: { kind: 'local', location: f.directory },
-      local: { root: f.directory, headSha: 'a'.repeat(40), dirty: false }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
+      body: { project_changes: { source: { kind: 'local', location: f.project }, github_project: mapping, automation_enabled: true } }, configuration, globalChanges: {} });
+    vi.mocked(f.inspectOrigin).mockResolvedValue({ state: 'identified', source: { kind: 'local', location: f.project },
+      local: { root: f.project, headSha: 'a'.repeat(40), dirty: false }, base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
       remote: { name: 'origin', url: 'https://github.com/test-org/repo', confirmed: true,
         repository: { id: 'REPO_test', owner: { id: 'OWNER_test', login: 'test-org' }, name: 'repo', url: 'https://github.com/test-org/repo', defaultBranch: 'main', isArchived: false, isPrivate: true },
         branch: { repositoryId: 'REPO_test', name: 'main', sha: 'a'.repeat(40) } },
@@ -1410,7 +1255,7 @@ describe('onboarding facts and durable completion', () => {
     const binding = await putSettings(f, headers, { changes: {}, account_binding: { action: 'bind', account_id: 'ACCOUNT_test' } });
     expect(binding.statusCode).toBe(200);
     expect(f.storage.getGlobalConfiguration().view.onboarding.first_incomplete_step).toBe('projects_root');
-    const directory = await putSettings(f, headers, { changes: { projects_root: f.directory } });
+    const directory = await putSettings(f, headers, { changes: { projects_root: f.projectsRoot } });
     expect(directory.statusCode).toBe(200);
     expect(f.storage.getGlobalConfiguration().view.onboarding.first_incomplete_step).toBe('profiles');
     const reviewer: ExecutionProfile = { ...profile, name: 'Test exact reviewer', profile_type: 'reviewer' };
@@ -1422,9 +1267,8 @@ describe('onboarding facts and durable completion', () => {
     expect(f.storage.getGlobalConfiguration().view.onboarding.prerequisites).toEqual([]);
   }
 
-  it('derives the first incomplete step and host selection capabilities without GitHub or OMP reads', async () => {
-    const selectProjectsDirectory = vi.fn(async () => null);
-    const f = fixture(false, { selectProjectsDirectory }); const headers = await session(f);
+  it('derives the first incomplete step and the projects folder state without GitHub or OMP reads', async () => {
+    const f = fixture(false); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
     const response = await f.app.inject({ url: '/api/v1/settings', headers });
     expect(response.statusCode).toBe(200);
@@ -1432,7 +1276,7 @@ describe('onboarding facts and durable completion', () => {
     expect(response.json<SettingsView>()).toMatchObject({
       profile_counts: { all: 0, implementer: 0, reviewer: 0 },
       onboarding: { suppressed: false, completed_at_ms: null, first_incomplete_step: 'github' },
-      selection_capabilities: { projects_root: { available: true } },
+      projects_folder: { container_path: f.projectsRoot, host_path: null, state: 'ready', diagnostic: null },
       event_cursor: expect.any(String),
     });
     expect(response.json<SettingsView>().onboarding.prerequisites.map(({ code }) => code)).toEqual([
@@ -1450,7 +1294,7 @@ describe('onboarding facts and durable completion', () => {
     expect(configuration.statusCode).toBe(200);
     expect(Value.Check(ConfigurationView, configuration.json())).toBe(true);
     expect(configuration.json<ConfigurationView>()).toMatchObject({ onboarding: { first_incomplete_step: 'github' },
-      selection_capabilities: { projects_root: { available: true } } });
+      projects_folder: { container_path: f.projectsRoot, host_path: null, state: 'ready', diagnostic: null } });
   });
 
   it('persists suppression independently and rejects client supplied completion facts', async () => {
@@ -1541,7 +1385,7 @@ describe('onboarding facts and durable completion', () => {
     expect(f.db.prepare("SELECT count(*) AS count FROM operation_requests WHERE operation_kind='settings.onboarding.update'").get()).toEqual({ count: 0 });
 
     vi.mocked(f.github.getIdentity).mockResolvedValue(complete({ id: 'ACCOUNT_test', login: 'test-user' }));
-    vi.mocked(directoryFs.realpath).mockRejectedValueOnce(Object.assign(new Error('path unavailable'), { code: 'ENOENT' }));
+    rmSync(f.projectsRoot, { recursive: true });
     const folderFailure = await putSettings(f, headers, { changes: {}, onboarding_changes: { complete: true } }, etag);
     expect(folderFailure.statusCode).toBe(409);
     expect(f.storage.getGlobalConfiguration().view.onboarding.completed_at_ms).toBeNull();
@@ -1552,7 +1396,7 @@ describe('onboarding facts and durable completion', () => {
     const f = fixture(); const headers = await session(f); await prepareCompletion(f, headers);
     const etag = f.storage.getGlobalConfiguration().etag;
     vi.mocked(f.github.getIdentity).mockImplementationOnce(async () => {
-      const concurrentSave = await putSettings(f, headers, { changes: { projects_root: f.directory } });
+      const concurrentSave = await putSettings(f, headers, { changes: { projects_root: f.projectsRoot } });
       expect(concurrentSave.statusCode).toBe(200);
       return complete({ id: 'ACCOUNT_test', login: 'test-user' });
     });
@@ -1582,7 +1426,7 @@ describe('onboarding facts and durable completion', () => {
     const completed = await putSettings(f, headers, { changes: {}, onboarding_changes: { complete: true } });
     expect(completed.statusCode).toBe(200);
     const completionTime = completed.json<SettingsSaved>().onboarding.completed_at_ms;
-    vi.mocked(directoryFs.realpath).mockRejectedValueOnce(Object.assign(new Error('path unavailable'), { code: 'ENOENT' }));
+    rmSync(f.projectsRoot, { recursive: true });
     const folderCheck = await f.app.inject({ method: 'POST', url: '/api/v1/diagnostics?scope=host',
       headers: { ...headers, 'idempotency-key': randomUUID() }, payload: { checks: ['configuration'] } });
     expect(folderCheck.statusCode).toBe(202);
@@ -1594,8 +1438,8 @@ describe('onboarding facts and durable completion', () => {
     const profiles = f.storage.getGlobalConfiguration().view.profiles;
     const profileDeletion = await putSettings(f, headers, { changes: {}, profile_changes: profiles.map(({ id }) => ({ action: 'delete' as const, id })) });
     expect(profileDeletion.statusCode).toBe(200);
-    const rootRemoval = await putSettings(f, headers, { changes: { projects_root: null } });
-    expect(rootRemoval.statusCode).toBe(200);
+    const rootChanges = { projects_root: null };
+    f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: rootChanges }, changes: rootChanges });
     const current = await f.app.inject({ url: '/api/v1/settings', headers });
     expect(current.json<SettingsView>().onboarding).toEqual({ suppressed: false, completed_at_ms: completionTime, first_incomplete_step: null, prerequisites: [] });
     expect(current.json<SettingsView>().profile_counts).toEqual({ all: 0, implementer: 0, reviewer: 0 });

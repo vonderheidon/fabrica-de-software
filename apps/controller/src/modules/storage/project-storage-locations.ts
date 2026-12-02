@@ -9,7 +9,6 @@ interface StoredLocation extends Omit<ProjectStorageLocation, 'current'> {
   project_id: string; root_relative: string; object_identity_json: string; is_current: number; revision: number; created_at_ms: number;
 }
 
-const normalizedPath = (path: string): string => process.platform === 'win32' ? path.toLocaleLowerCase('en-US') : path;
 function safeRootRelative(value: string, projectId: string): boolean {
   return value.length <= 32768 && value.startsWith(`var/factory/projects/${projectId}/`) && !value.includes('\\') && !value.includes(':') &&
     !/[\x00-\x1f\x7f]/.test(value) &&
@@ -79,11 +78,11 @@ export function createProjectStorageLocations(db: Database.Database) {
           sameKey.layout_version === observation.layout_version) return mapLocation(sameKey);
         throw new OperationError(409, 'PROJECT_STORAGE_TRANSITION_REQUIRED', 'A localização atual precisa de uma transição verificada antes de ser substituída.');
       }
-      const pathKey = normalizedPath(observation.root_relative);
+      const pathKey = observation.root_relative;
       const identityKey = identityTuple(encodedIdentity);
       const occupied = db.prepare<[], { project_id: string; location_key: string; root_relative: string; object_identity_json: string }>(`SELECT project_id,location_key,root_relative,object_identity_json
         FROM project_storage_locations WHERE is_current=1`).all().find(row => {
-        const otherPath = normalizedPath(row.root_relative);
+        const otherPath = row.root_relative;
         return identityTuple(row.object_identity_json) === identityKey || pathKey === otherPath || pathKey.startsWith(`${otherPath}/`) || otherPath.startsWith(`${pathKey}/`);
       });
       if (occupied) throw new OperationError(409, 'PROJECT_STORAGE_ROOT_SHARED', 'A pasta já pertence a outra localização gerenciada.');

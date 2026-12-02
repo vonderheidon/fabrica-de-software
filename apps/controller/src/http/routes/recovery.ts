@@ -34,8 +34,4 @@ export function installRecoveryRoutes(instance: FastifyInstance, pipeline: Pipel
     return sendOperationAccepted(reply, request.id, storage, op.operation_id);
   });
   app.get('/api/v1/attempts/:attemptId/resources/:resourceId/folder', { schema: { params: ResourceParams, querystring: EmptyQuery, response: { 200: FolderSurface, ...errors } } }, async request => toHttpFolderSurface(await inspected(() => pipeline.getFolder(request.params.attemptId, request.params.resourceId))));
-  app.post('/api/v1/attempts/:attemptId/resources/:resourceId/folder/open', { schema: { params: ResourceParams, querystring: EmptyQuery, body: EmptyBody, response: { 202: OperationAccepted, ...errors } } }, async (request, reply) => {
-    const op = await inspected(() => pipeline.openFolder(request.params.attemptId, request.params.resourceId, commandHeaders(request)));
-    return sendOperationAccepted(reply, request.id, storage, op.operation_id);
-  });
 }

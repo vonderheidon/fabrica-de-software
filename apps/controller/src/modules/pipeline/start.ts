@@ -21,7 +21,7 @@ export interface PipelineDependencies {
   github?: Pick<GitHub, 'getIssueContextById'>;
   storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareReadyStart' | 'prepareDecisionSuccessor'>; execution: Execution;
   queue?: Pick<Queue, 'observe' | 'revalidateForDispatch'>;
-  workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'openEnvironment' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
+  workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
   observeTools: () => Promise<ToolObservation[]>;
   publication?: Pick<PublicationDependencies, 'github' | 'workspaces'>;
   hostName?: string;

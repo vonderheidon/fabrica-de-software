@@ -553,7 +553,7 @@ export function createPublication(deps: PublicationDependencies) {
     await deps.workspaces.verifyRetainedDelivery(snapshot.delivery!);
     if (snapshot.mode === 'icr') {
       const environment = await deps.workspaces.folderCapability(id);
-      if (!environment.available && environment.reason !== 'NATIVE_OPEN_UNAVAILABLE') blocked('ICR_ENVIRONMENT_UNAVAILABLE');
+      if (!environment.available) blocked('ICR_ENVIRONMENT_UNAVAILABLE');
       const resources = storage.getResources(id);
       if (!resources.entries.some(r => r.kind === 'implementation' && r.owned && !r.removed && r.launchState === 'ready')) blocked('ICR_ENVIRONMENT_UNAVAILABLE');
     }

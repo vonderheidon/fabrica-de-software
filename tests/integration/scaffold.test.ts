@@ -8,6 +8,7 @@ import { Value } from '@sinclair/typebox/value';
 import { HttpCreationView, HttpScaffoldOptions, CreationView, ScaffoldOptions, ScaffoldPlanned, type CreateScaffold, type ScaffoldInput, type SessionResponse } from '#contracts';
 import { toHttpScaffoldPlan, toHttpCreationView } from '../../apps/controller/src/http/observation-views.js';
 import { createScaffold, type ScaffoldDependencies } from '../../apps/controller/src/modules/projects/index.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import { loadScaffoldCatalog, renderEngineering, renderScaffoldReadme } from '../../apps/controller/src/modules/projects/scaffold-resources.js';
 import { createLocalScaffolder } from '../../apps/controller/src/modules/workspaces/scaffold.js';
 import { ScaffoldWorkspaceError } from '../../apps/controller/src/modules/workspaces/scaffold-path-guard.js';
@@ -88,7 +89,7 @@ function fixture() {
     createBoardOperation: vi.fn<NonNullable<ScaffoldDependencies['github']['createBoardOperation']>>(async (operation, _target, _repository, _account, authorize, markSent) => { if (operation.kind !== 'verify_board') { await authorize(); markSent(); } return boardResult(operation); }),
     reconcileBoardOperation: vi.fn<NonNullable<ScaffoldDependencies['github']['reconcileBoardOperation']>>(async operation => boardResult(operation)),
   };
-  const logFailure = vi.fn(); const scaffold = createScaffold({ storage, github, workspaces, logFailure }); cleanup.push(() => scaffold.close());
+  const logFailure = vi.fn(); const scaffold = createScaffold({ storage, github, workspaces, projectsFolder: projectsFolderAt(projectsRoot), logFailure }); cleanup.push(() => scaffold.close());
   const db = new Database(join(directory,'data','factory.sqlite')); cleanup.push(() => { db.close(); });
   db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,1,1,1)').run(login, login);
   db.prepare('UPDATE factory_settings SET account_id=?').run(login);
@@ -107,7 +108,7 @@ async function customTemplate(f: ReturnType<typeof fixture>, files: { path: stri
   for (const [index, name] of ['issue-tracker', 'domain', 'triage-labels'].entries()) writeFileSync(join(resourcesDirectory, 'engineering', `${name}.md`), resources[index]!, 'utf8');
   const catalogPath = join(resourcesDirectory, 'catalog.v1.json');
   writeFileSync(catalogPath, JSON.stringify({ formatVersion: 1, id: 'factory.engineering', templates: [{ id: 'custom.v1', label: 'Custom', files }] }), 'utf8');
-  const scaffold = createScaffold({ storage: f.storage, github: f.github, workspaces: f.workspaces, logFailure: f.logFailure, resourcesDirectory });
+  const scaffold = createScaffold({ storage: f.storage, github: f.github, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.projectsRoot), logFailure: f.logFailure, resourcesDirectory });
   cleanup.push(() => scaffold.close());
   return { scaffold, resourcesDirectory, catalogPath };
 }

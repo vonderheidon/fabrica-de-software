@@ -30,9 +30,10 @@ async function mount(locked = false, mapped = false, savedDraft?: DraftValue, wi
       artifact_policy: { format_version: 1, automatic_deletion: false } },
     profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
-    selection_capabilities: { projects_root: { available: false } },
+    projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null },
   };
   const configuration: ConfigurationView = { ...settings, deletion: null, prerequisites: [],
+    folder: { container_path: '/projetos/app', host_path: 'C:\\Users\\dev\\projetos\\app', available: true, vscode_url: 'vscode://vscode-remote/attached-container+abc/projetos/app' },
     storage: { managed_root: null, original_path: 'C:\\source', locations: [], transition_plan: null,
       active_transition_operation_id: null, state: 'current', cause: null, recovery: null },
     configuration_lock: locked ? { attempt_id: 'active-attempt' } : null,
@@ -99,24 +100,17 @@ it('omits manual check controls and preserves project edits, DOM and focused ref
     expect.stringContaining('Comando do check'), expect.stringContaining('Timeout do check'),
   ]));
 });
-it('replaces the source selector with Pasta do projeto and shows PROJECT_FOLDER_NOT_CLONE on that field after saving', async () => {
+it('shows the fixed Pasta do projeto with host path, copy and the VS Code link instead of a folder picker', async () => {
   const container = await mount();
   expect(container.textContent).not.toContain('Tipo da origem');
   expect(container.textContent).not.toContain('Localização da origem');
-  expect(container.textContent).toContain('Clone de acme/app');
-  expect(container.textContent).toContain('Em checkout: main');
-  const original = metadata.getMockImplementation()!;
-  metadata.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === '/api/v1/settings/selections') return { data: { kind: 'project_directory', state: 'selected', path: 'C:\\other', observed_at_ms: 1 }, etag: null };
-    if (init?.method === 'PUT') throw new HttpError(409, 'PROJECT_FOLDER_NOT_CLONE', 'Não é clone de acme/app.', null, [], null, null, null);
-    return original(path, init);
-  });
-  await act(async () => button(container, 'Trocar pasta').click());
-  expect(container.querySelector<HTMLInputElement>('#project-folder')!.value).toBe('C:\\other');
-  await act(async () => button(container, 'Salvar configuração').click());
-  const put = metadata.mock.calls.find(([, init]) => init?.method === 'PUT')!;
-  expect(String(put[1].body)).toContain('"source":{"kind":"local","location":"C:\\\\other"}');
-  expect(container.querySelector('#project-folder')!.closest('.form-field')!.textContent).toContain('Não é clone de acme/app');
+  expect(container.textContent).not.toContain('Trocar pasta');
+  expect(container.textContent).not.toContain('Selecionar pasta');
+  const folder = container.querySelector('.project-folder-display')!;
+  expect(folder.textContent).toContain('/projetos/app');
+  expect(folder.textContent).toContain('C:\\Users\\dev\\projetos\\app');
+  expect(folder.querySelector('a')?.getAttribute('href')).toBe('vscode://vscode-remote/attached-container+abc/projetos/app');
+  expect(button(container as HTMLElement, 'Copiar caminho')).toBeTruthy();
 });
 it('keeps missing associations through draft selection and a failed save, then updates only after a receipt', async () => {
   const container = await mount(false, false, undefined, true);

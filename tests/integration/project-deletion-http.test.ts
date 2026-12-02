@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeletionPreview, SessionResponse } from '#contracts';
@@ -9,6 +10,7 @@ import { createGitHub } from '../../apps/controller/src/modules/github/index.js'
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createDeletionInspector } from '../../apps/controller/src/modules/workspaces/index.js';
 import { attemptFixture } from '../fixtures/attempt.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -18,7 +20,7 @@ async function fixture() {
   const f = await attemptFixture(undefined, undefined, undefined, undefined, false, 'github');
   cleanup.push(() => f.close());
   // Metadata-only, controlled filesystem. These tests never delete a real path.
-  const inspector = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
+  const inspector = createDeletionInspector({
     policyVersion: 'http-controlled-reference/v1', safeReferenceRemoval: true,
     observe: async path => ({ path, resolvedPath: path, kind: 'directory', identity: path.toLowerCase(),
       ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume' }] }) });
@@ -27,7 +29,7 @@ async function fixture() {
   // Keep acceptance pending for deterministic assertions; resume uses the real coordinator.
   const schedule = vi.spyOn(coordinator, 'schedule').mockResolvedValue();
   const config = loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(config, f.storage, undefined, { github: { ...createGitHub(), ...f.github }, workspaces: f.workspaces },
+  const app = createApp(config, f.storage, undefined, { github: { ...createGitHub(), ...f.github }, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory) },
     { github: f.github, workspaces: f.workspaces }, f.pipeline, undefined, undefined, { workspaces, coordinator });
   cleanup.push(async () => { await coordinator.close(); await app.close(); });
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: {
@@ -96,7 +98,7 @@ describe('project deletion HTTP boundary', () => {
     await f.coordinator.schedule(accepted.id);
     await f.coordinator.drain();
     expect(f.storage.getProjectDeletion(accepted.id)).toEqual({ operation_id: accepted.id, state: 'succeeded' });
-    const folder = join(f.directory, 'fresh-clone');
+    const folder = join(f.directory, 'fresh-clone'); mkdirSync(join(folder, '.git'), { recursive: true });
     f.observation.source = { kind: 'local', location: folder };
     const response = await f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: {
       ...f.headers, 'idempotency-key': randomUUID(),

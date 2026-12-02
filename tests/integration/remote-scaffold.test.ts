@@ -11,6 +11,7 @@ import { openStorage } from '../../apps/controller/src/modules/storage/index.js'
 import { acceptCreation } from '../../apps/controller/src/modules/storage/creations.js';
 import { readOperation } from '../../apps/controller/src/modules/storage/operations.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createRemoteScaffolder } from '../../apps/controller/src/modules/github/scaffold.js';
 import { GraphQLReader } from '../../apps/controller/src/modules/github/transport.js';
@@ -99,7 +100,7 @@ async function fixture(failure = '') {
     }),
     reconcileScaffoldGit: vi.fn<NonNullable<ScaffoldDependencies['workspaces']['reconcileScaffoldGit']>>(async (_plan,e) => confirmed(e)),
   };
-  const scaffold = createScaffold({ storage,github,workspaces,logFailure: vi.fn() }); cleanup.push(() => scaffold.close());
+  const scaffold = createScaffold({ storage,github,workspaces,projectsFolder: projectsFolderAt(directory),logFailure: vi.fn() }); cleanup.push(() => scaffold.close());
   const options = await scaffold.getOptions(); const template = options.templates[0]!;
   const input: ScaffoldInputV3 = { name: 'Local name',templateId: template.id,templateDigest: template.digest,destinationRelative: 'project',
     creationMode: 'remote_push',baseBranch: 'release/base',triageEnabled: false,boardName: 'Kanban custom',
@@ -277,9 +278,9 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
     await f.scaffold.close(); f.storage.close();
     const reopened = openStorage({ dataDirectory: f.directory,busyTimeoutMs: 10 }); cleanup.push(() => reopened.close());
     f.storage = reopened; f.setStorage(reopened); f.storage.interruptCreations();
-    f.scaffold = createScaffold({ storage: reopened,github: f.github,workspaces: f.workspaces,logFailure: vi.fn() }); cleanup.push(() => f.scaffold.close());
+    f.scaffold = createScaffold({ storage: reopened,github: f.github,workspaces: f.workspaces,projectsFolder: projectsFolderAt(f.directory),logFailure: vi.fn() }); cleanup.push(() => f.scaffold.close());
     const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_LOG_LEVEL: 'silent' },f.directory),f.storage,
-      undefined,undefined,undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
+      undefined,{ projectsFolder: projectsFolderAt(f.directory) },undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
     const base = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers: base,payload: {} });
     const operationId = randomUUID();
@@ -301,7 +302,7 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
   it('serves strict V3 plans, requires board_name and resumes the same complete creation without duplicate effects', async () => {
     const f = await fixture();
     const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_LOG_LEVEL: 'silent' },f.directory),f.storage,
-      undefined,undefined,undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
+      undefined,{ projectsFolder: projectsFolderAt(f.directory) },undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
     const base = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers: base,payload: {} });
     const headers = { ...base,cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<SessionResponse>().csrf_token };
@@ -394,7 +395,7 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
   });
   it('serves protected creation reconciliation with creation scope and original Location',async () => {
     const f = await fixture('baseline_push'); const op = await f.scaffold.create(await f.authorize(),randomUUID()); await f.scaffold.drain();
-    const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_LOG_LEVEL: 'silent' },f.directory),f.storage,undefined,undefined,undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
+    const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_LOG_LEVEL: 'silent' },f.directory),f.storage,undefined,{ projectsFolder: projectsFolderAt(f.directory) },undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
     const url = `/api/v1/scaffold/creations/${op.resource.id}/reconcile`; const base = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     expect((await app.inject({ method: 'POST',url,headers: base,payload: {} })).statusCode).toBe(401);
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers: base,payload: {} });

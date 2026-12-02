@@ -37,6 +37,8 @@ const codeLabels: Readonly<Record<string, string>> = {
   GITHUB_IDENTITY_UNAVAILABLE: 'Identidade da conta GitHub não confirmada', RATE_LIMITED: 'Limite temporário do GitHub',
   PROJECTS_ROOT_REQUIRED: 'Pasta dos projetos necessária', PROJECTS_ROOT_UNAVAILABLE: 'Pasta dos projetos indisponível',
   PROJECTS_ROOT_CHANGED: 'A pasta dos projetos mudou', PROJECTS_ROOT_NOT_CONFIRMED: 'Pasta dos projetos não confirmada',
+  PROJECT_FOLDER_UNAVAILABLE: 'Pasta do projeto indisponível', PROJECTS_FOLDER_NOT_MOUNTED: 'Pasta dos projetos não montada',
+  PROJECTS_FOLDER_NOT_WRITABLE: 'Pasta dos projetos sem permissão de escrita', PROJECT_FOLDER_INVALID: 'Pasta fora da lista de /projetos',
   CONFIGURATION_RECORDED: 'Configuração consultada', EXECUTION_REVALIDATION_REQUIRED: 'Nova validação necessária antes de iniciar',
   IMPLEMENTER_PROFILE_REQUIRED: 'Perfil de Implementador necessário', REVIEWER_PROFILE_REQUIRED: 'Perfil de Revisor necessário',
   PROFILE_REQUIRED: 'Perfil de execução necessário', PROFILE_TYPE_CHANGE_BLOCKED: 'Perfil ainda usado por projetos',
@@ -85,9 +87,13 @@ const projectImportCopy: Readonly<Record<string, OperatorCopy>> = {
   IMPORT_VERIFICATION_FAILED: { title: 'Pasta não confirmada', cause: 'A pasta clonada não corresponde ao repositório ou à branch base esperados.', nextAction: 'Confira a pasta e tente novamente com outro nome.' },
   IMPORT_CLEANUP_FAILED: { title: 'Pasta criada não removida', cause: 'O cadastro falhou e a pasta criada por esta operação não pôde ser removida.', nextAction: 'Confira e remova a pasta manualmente antes de tentar novamente.' },
   IMPORT_INTERRUPTED: { title: 'Cadastro interrompido', cause: 'O controlador foi encerrado antes de concluir o cadastro.', nextAction: 'Tente novamente; o cadastro recomeça a partir do estado confirmado.' },
-  PROJECT_FOLDER_NOT_CLONE: { title: 'Pasta não é clone do repositório', cause: 'A pasta escolhida não é um clone do repositório deste projeto.', nextAction: 'Escolha a pasta que contém o clone deste repositório.' },
-  PROJECT_FOLDER_MISSING: { title: 'Pasta do projeto ausente', cause: 'Este projeto não tem uma Pasta do projeto local confirmada.', nextAction: 'Em Configurar projeto, selecione a pasta que contém o clone do repositório e salve.' },
-  SOURCE_KIND_UNSUPPORTED: { title: 'Cadastro por URL indisponível aqui', cause: 'A origem GitHub não é gravada diretamente; o cadastro por URL clona o repositório para a Pasta do projeto.', nextAction: 'Use Adicionar existente → Repositório GitHub ou selecione uma pasta local.' },
+  PROJECT_FOLDER_NOT_CLONE: { title: 'Pasta não é clone do repositório', cause: 'A pasta escolhida não é um clone do repositório deste projeto.', nextAction: 'Escolha um checkout Git da lista de /projetos.' },
+  PROJECT_FOLDER_MISSING: { title: 'Pasta do projeto ausente', cause: 'Este projeto não tem uma Pasta do projeto local confirmada.', nextAction: 'Clone o repositório dentro de ./projetos e cadastre o projeto pela lista.' },
+  PROJECT_FOLDER_UNAVAILABLE: { title: 'Pasta do projeto indisponível', cause: 'A pasta do projeto não existe mais dentro de /projetos.', nextAction: 'Restaure a pasta em ./projetos e consulte o projeto novamente.' },
+  PROJECTS_FOLDER_NOT_MOUNTED: { title: 'Pasta dos projetos não montada', cause: '/projetos não está montada a partir de ./projetos.', nextAction: 'Suba a fábrica pelo compose com ./projetos montada em /projetos e verifique de novo.' },
+  PROJECTS_FOLDER_NOT_WRITABLE: { title: 'Pasta dos projetos sem permissão de escrita', cause: 'O contêiner não consegue gravar em /projetos.', nextAction: 'Ajuste as permissões de ./projetos no computador e verifique de novo.' },
+  PROJECT_FOLDER_INVALID: { title: 'Pasta fora da lista de /projetos', cause: 'A pasta escolhida não é um checkout Git direto de /projetos.', nextAction: 'Escolha um item da lista de /projetos.' },
+  SOURCE_KIND_UNSUPPORTED: { title: 'Cadastro por URL indisponível aqui', cause: 'A origem GitHub não é gravada diretamente; o cadastro por URL clona o repositório para a Pasta do projeto.', nextAction: 'Use Adicionar existente → Repositório GitHub ou escolha um checkout da lista de /projetos.' },
 };
 
 const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
@@ -218,22 +224,22 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   PROJECTS_ROOT_REQUIRED: {
     title: 'Confirme a pasta dos projetos',
     cause: 'A pasta necessária para novos projetos ainda não foi confirmada.',
-    nextAction: 'Abra Configuração, escolha uma pasta acessível e valide o acesso de gravação.',
+    nextAction: 'Abra Configuração e confirme a pasta fixa /projetos.',
   },
   PROJECTS_ROOT_UNAVAILABLE: {
     title: 'Revise a pasta dos projetos',
     cause: 'A pasta salva não está acessível para leitura e gravação neste momento.',
-    nextAction: 'Abra Configuração e selecione uma pasta acessível para confirmar novamente.',
+    nextAction: 'Confira se ./projetos está montada e gravável e confirme /projetos novamente em Configuração.',
   },
   PROJECTS_ROOT_CHANGED: {
     title: 'Confirme novamente a pasta',
     cause: 'A pasta observada difere daquela que foi confirmada anteriormente.',
-    nextAction: 'Abra Configuração e valide a pasta atual antes de continuar.',
+    nextAction: 'Abra Configuração e confirme /projetos novamente antes de continuar.',
   },
   PROJECTS_ROOT_NOT_CONFIRMED: {
     title: 'Confirme a pasta dos projetos',
     cause: 'A pasta informada ainda não tem uma confirmação válida.',
-    nextAction: 'Abra Configuração, escolha a pasta e conclua a validação.',
+    nextAction: 'Abra Configuração e confirme a pasta fixa /projetos.',
   },
   IMPLEMENTER_PROFILE_REQUIRED: {
     title: 'Configure um perfil de Implementador',
@@ -350,7 +356,7 @@ const errorCopy: Readonly<Record<string, string>> = {
   SUMMARY_CHANGED: 'O resumo mudou. Revise os dados atuais antes de autorizar novamente.',
   ATTEMPT_ACTIVE: 'Esta issue já tem uma tentativa em andamento. Consulte-a antes de preparar outra.',
   PROJECTS_ROOT_REQUIRED: 'Confirme a pasta dos projetos em Configuração antes de continuar.',
-  PROJECTS_ROOT_UNAVAILABLE: 'A pasta dos projetos não está acessível. Escolha outra pasta e valide novamente.',
+  PROJECTS_ROOT_UNAVAILABLE: 'A pasta dos projetos não está acessível. Confira a montagem de ./projetos e verifique de novo.',
   PROFILE_ACTIVE_ATTEMPT_BLOCKED: 'Uma tentativa ativa usa este perfil. Aguarde o resultado antes de alterá-lo.',
   PROFILE_DELETE_BLOCKED: 'Um ou mais projetos ainda usam este perfil. Substitua-o nas configurações indicadas.',
   PROFILE_TYPE_CHANGE_BLOCKED: 'Um ou mais projetos usam este perfil neste papel. Substitua a seleção antes de mudar o tipo.',

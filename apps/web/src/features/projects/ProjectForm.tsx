@@ -3,7 +3,8 @@ import { CustomSelect } from '../../app/CustomSelect.js';
 import { BranchSelector } from './BranchSelector.js';
 import { DeliveryBranchCards } from '../delivery/DeliveryBranchCards.js';
 import { WorkspaceCleanupField } from '../delivery/WorkspaceCleanupField.js';
-import { ProjectFolderField, repositoryLabel } from './ProjectFolderField.js';
+import { ProjectFolderDisplay } from './ProjectFolderDisplay.js';
+import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
 import { ProjectImportPanel } from './ProjectImportPanel.js';
 import { readProjectImportSession } from './project-import-model.js';
 import { ProjectConfigurationDialog } from './ProjectConfigurationDialog.js';
@@ -24,10 +25,9 @@ import { getControllerInstanceId } from '../../api/http.js';
 import { profilesForRole } from './profile-collection.js';
 import { GitHubSetupPanel } from './GitHubSetupPanel.js';
 import { ToolsConfigurationPanel } from '../onboarding/ToolsSetupPanel.js';
-import { ProjectsFolderField } from './ProjectsFolderField.js';
+import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
 import { MinutesField } from './MinutesField.js';
 import { useGitHubSetup } from './useGitHubSetup.js';
-import { nativeSelectionMessage, useNativeSelection } from './useNativeSelection.js';
 import { FieldHelp, fieldGuidanceFor } from './FieldHelp.js';
 import { OperatorDiagnosticCard } from '../../app/OperatorSupport.js';
 import { ProjectDeletionAction } from './ProjectDeletionAction.js';
@@ -222,7 +222,6 @@ function NumberField({ label, value, onChange, min, max, step = 1, unit }: {
 type RegistrationDraft = { name: string; kind: 'local' | 'github'; location: string; baseBranch: string; commandId: string | null };
 const registrationDraftKey = 'project-registration';
 export function ProjectRegistrationForm({ identity, onRegistered }: { identity: string; onRegistered: (projectId: string) => void }) {
-  const folderSelection = useNativeSelection();
   const [form, setForm] = useState<RegistrationDraft>(() => getDraft<RegistrationDraft>(identity, registrationDraftKey) ?? { name: '', kind: readProjectImportSession() ? 'github' : 'local', location: '', baseBranch: 'main', commandId: null });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<(ProjectRegistered) | null>(null);
@@ -236,11 +235,6 @@ export function ProjectRegistrationForm({ identity, onRegistered }: { identity: 
       return next;
     });
   }
-  useEffect(() => {
-    if (folderSelection.state.status === 'selected' && folderSelection.state.kind === 'project_directory' && form.kind === 'local') {
-      updateForm({ location: folderSelection.state.path, commandId: null });
-    }
-  }, [folderSelection.state]);
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -273,10 +267,10 @@ export function ProjectRegistrationForm({ identity, onRegistered }: { identity: 
       <div className="creation-group-heading creation-repository-heading field-full"><h3>Origem do projeto</h3><span>Local ou GitHub</span></div>
       {kindField}
       <BranchSelector source={{ kind: 'local', location: form.location }} value={form.baseBranch} onChange={(value) => updateForm({baseBranch:value,commandId:null})} error={fieldMessage('base_branch')} />
-      <div className="field-full"><div className="registration-folder-field"><label htmlFor="registration-folder">Pasta local existente *</label><div className="registration-folder-row"><input id="registration-folder" value={form.location} readOnly placeholder="Selecione a pasta do projeto" aria-describedby="registration-folder-help" /><button type="button" disabled={busy || folderSelection.state.status === 'selecting'} onClick={() => void folderSelection.select('project_directory')}>{folderSelection.state.status === 'selecting' ? 'Abrindo janela…' : form.location ? 'Trocar pasta' : 'Selecionar pasta'}</button></div><small id="registration-folder-help">Escolha uma pasta que já contenha um repositório Git.</small>{fieldMessage('source.location') && <p className="error" role="alert">{fieldMessage('source.location')}</p>}{folderSelection.state.status !== 'idle' && folderSelection.state.status !== 'selected' && <p role="status">{nativeSelectionMessage(folderSelection.state)}</p>}</div></div>
+      <ProjectsFolderChooser value={form.location} onSelect={(location) => updateForm({ location, commandId: null })} disabled={busy} error={fieldMessage('source.location')} />
     </div>
     <div className="creation-destination-preview"><span>Sobre o cadastro</span><p className="registration-source-note">A pasta permanece intacta. As execuções usam apenas o conteúdo commitado no Git.</p></div>
-    <div className="form-actions creation-form-footer"><p id="registration-guidance">{busy ? 'Aguarde a confirmação do cadastro.' : missingFields.length ? `Preencha: ${missingFields.join(', ')}.` : 'Depois de adicionar, configure os pré-requisitos do projeto.'}</p><button type="submit" className="primary" aria-describedby="registration-guidance" disabled={busy || folderSelection.state.status === 'selecting' || missingFields.length > 0}>{busy ? 'Cadastrando…' : 'Adicionar existente'}</button></div>
+    <div className="form-actions creation-form-footer"><p id="registration-guidance">{busy ? 'Aguarde a confirmação do cadastro.' : missingFields.length ? `Preencha: ${missingFields.join(', ')}.` : 'Depois de adicionar, configure os pré-requisitos do projeto.'}</p><button type="submit" className="primary" aria-describedby="registration-guidance" disabled={busy || missingFields.length > 0}>{busy ? 'Cadastrando…' : 'Adicionar existente'}</button></div>
   </form>;
 }
 
@@ -292,7 +286,6 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
   const readyView = load.status === 'ready' && load.identity === identity ? load.view : null;
   const globalSettingsView: SettingsView | null = !projectId && readyView && !('configuration' in readyView) ? readyView : null;
   const globalSettingsEtag = globalSettingsView && load.status === 'ready' ? load.etag : null;
-  const nativeSelection = useNativeSelection();
   const githubSetup = useGitHubSetup({
     enabled: projectId === null,
     settings: globalSettingsView,
@@ -425,13 +418,6 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     updateDraft((current) => current.project ? ({ ...current, project: update(current.project) }) : current);
   }
 
-  const baselineSource = load.status === 'ready' && isConfigurationView(load.view) ? load.view.configuration.source : null;
-  function selectProjectFolder(location: string): void {
-    updateProject((current) => baselineSource?.kind === 'local' && baselineSource.location === location ? { ...current, source: baselineSource } : { ...current, source: { kind: 'local', location } });
-    setSaveState((current) => current.status === 'error' && current.code === 'PROJECT_FOLDER_NOT_CLONE' ? { status: 'idle' } : current);
-  }
-  const folderError = saveState.status === 'error' && saveState.code === 'PROJECT_FOLDER_NOT_CLONE'
-    ? `Não é clone de ${repositoryLabel(baselineSource?.repository_url) ?? 'este repositório'}. Escolha a pasta que contém o clone deste repositório.` : null;
 
   async function refreshCurrent(operation: SaveOperation): Promise<{ view: EditableView; etag: string }> {
     const expectedIdentity = operation.identity;
@@ -485,8 +471,8 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     const baseGlobal: GlobalConfiguration = { ...baseline.settings, profiles: baseline.profiles };
     const globalChanges: Partial<GlobalConfiguration> = {};
     if (revalidateProjectsRoot) {
-      if (projectId || draft.global.projects_root === null) return;
-      globalChanges.projects_root = draft.global.projects_root;
+      if (projectId) return;
+      globalChanges.projects_root = baseline.projects_folder.container_path;
     } else if (!projectId) {
       for (const key of ['projects_root', 'automation_enabled', 'time_defaults', 'artifact_policy'] as const) {
         if (!same(baseGlobal[key], draft.global[key])) Object.assign(globalChanges, { [key]: draft.global[key] });
@@ -552,17 +538,14 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       setLoad({ status: 'ready', identity, view: saved, etag }); setConflictView(null);
       setSaveState({ status: 'saved', operationId, message: 'Salvo após confirmação do recibo.' });
       projectDiagnostic.refresh();
-      if (Object.hasOwn(globalChanges, 'projects_root')) {
-        setProjectsRootSaveError(null);
-        if (nativeSelection.candidates.projects_root === saved.settings.projects_root) nativeSelection.clearCandidate('projects_root');
-      }
+      if (Object.hasOwn(globalChanges, 'projects_root')) setProjectsRootSaveError(null);
       onSaveIssue(null, expectedIdentity);
     } catch (error: unknown) {
       const http = error instanceof HttpError ? error : null;
       const uncertain = !(error instanceof RangeError) && (!http || http.status === 401 || http.status >= 500);
       if (!uncertain) finishConfigurationSave(operationIdForRequest);
       if (!saveLifecycleRef.current.isCurrent(identityRef.current, operation)) return;
-      if (http && (http.code === 'DIRECTORY_INVALID' || http.code === 'PROJECTS_ROOT_INVALID' || http.code === 'PROJECTS_ROOT_UNAVAILABLE' || http.fieldErrors.some((field) => field.field === 'projects_root' || field.field.endsWith('.projects_root')))) {
+      if (http && (http.code === 'DIRECTORY_INVALID' || http.code === 'PROJECTS_ROOT_INVALID' || http.code === 'PROJECTS_ROOT_UNAVAILABLE' || http.code === 'PROJECTS_FOLDER_NOT_MOUNTED' || http.code === 'PROJECTS_FOLDER_NOT_WRITABLE' || http.fieldErrors.some((field) => field.field === 'projects_root' || field.field.endsWith('.projects_root')))) {
         setProjectsRootSaveError({ message: http.message, requestId: http.requestId });
       }
       if (uncertain) { setUncertainId(operationIdForRequest); setCanResend(false); setRecoveryMessage('Gravação ainda não confirmada. Consulte o resultado antes de qualquer novo comando.'); }
@@ -654,13 +637,11 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       conditions={<GlobalConditions diagnostic={globalDiagnostic} section="github" />}
     />}
     {!projectId && <section className="card form-section settings-operation"><div className="panel-title"><span className="eyebrow">Ambiente local</span><h2>Pasta e perfis</h2><p>Local dos projetos e papéis disponíveis para novas execuções.</p></div><div className="form-grid">
-      <ProjectsFolderField
-        persistedValue={settings?.projects_root ?? null}
-        value={draft.global.projects_root}
-        capability={load.view.selection_capabilities.projects_root}
-        selection={nativeSelection}
-        onChange={(value) => updateGlobal('projects_root', value)}
-        onRevalidate={projectId === null ? () => void save(true) : null}
+      <ProjectsFolderPanel
+        folder={load.view.projects_folder}
+        persistedRoot={settings?.projects_root ?? null}
+        onConfirm={() => void save(true)}
+        onRecheck={retryConfiguration}
         saveError={projectsRootSaveError}
         disabled={saveState.status === 'saving' || githubSettingsPending}
       />
@@ -693,7 +674,9 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       <fieldset disabled={Boolean(configurationLock)} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} aria-label="Configuração do projeto">
       <p className="project-configuration-hint">A issue deve pertencer ao quadro selecionado, inclusive no início manual.</p>
       <div className="form-grid">
-        <ProjectFolderField projectId={projectId} location={draft.project.source.location} kind={draft.project.source.kind} repositoryUrl={baselineSource?.repository_url ?? draft.project.source.repository_url} disabled={Boolean(configurationLock)} error={folderError} onSelect={selectProjectFolder} />
+        {isConfigurationView(load.view) && load.view.folder
+          ? <ProjectFolderDisplay folder={load.view.folder} />
+          : <p className="notice compact-notice field-full" role="status">Este projeto ainda não tem uma pasta em /projetos.</p>}
         <div className="field-full delivery-block" role="group" aria-labelledby="project-delivery-heading">
           <h3 id="project-delivery-heading">Entrega</h3>
           <div className="form-grid">

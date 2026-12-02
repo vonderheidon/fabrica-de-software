@@ -23,9 +23,9 @@ async function fixture() {
     if (args.includes('ls-files')) return { exitCode: 0, stdout: [...new Set([...f.base.keys(), ...f.untracked])].map(x => x + '\0').join('') };
     return f.run(cwd, args, options);
   };
-  const open = vi.fn(async () => {});
-  const recovery = createEnvironmentRecovery(root, run, open, async p => p, async () => root, async () => f.implementation);
-  return { ...f, root, retained, run, open, recovery };
+  const vscodeUrl = vi.fn((folder: string) => `vscode://test${folder}`);
+  const recovery = createEnvironmentRecovery(root, run, vscodeUrl, async p => p, async () => root, async () => f.implementation);
+  return { ...f, root, retained, run, vscodeUrl, recovery };
 }
 describe('bounded environment recovery with real fixture files and controlled Git', () => {
   it('deletes exactly the confirmed implementation and preserves retained metadata, evidence and neighboring environments', async () => {
@@ -59,16 +59,14 @@ describe('bounded environment recovery with real fixture files and controlled Gi
     f.refs.set(f.retained.gitRef!, ref);
     await expect(f.recovery.removeEnvironment(f.input.attemptId, [f.retained], plan.stamp, () => { throw new Error('revoked'); })).rejects.toThrow('revoked');
     expect(existsSync(f.implementation)).toBe(true);
-    await expect(f.recovery.openEnvironment('../operator')).rejects.toMatchObject({ code: 'RESOURCE_PATH_INVALID' });
-    expect(f.open).not.toHaveBeenCalled();
+    await expect(f.recovery.folderCapability('../operator')).rejects.toMatchObject({ code: 'RESOURCE_PATH_INVALID' });
   });
-  it('opens only the fixed registered path, rechecks existence and reports unsupported native context', async () => {
-    const f = await fixture(); await f.recovery.openEnvironment(f.input.attemptId);
-    expect(f.open).toHaveBeenCalledExactlyOnceWith(f.implementation);
-    const unsupported = createEnvironmentRecovery(f.root, f.run, undefined, async p => p, async () => f.root, async () => f.implementation);
-    expect(await unsupported.folderCapability(f.input.attemptId)).toEqual({ available: false, reason: 'NATIVE_OPEN_UNAVAILABLE' });
-    await expect(unsupported.openEnvironment(f.input.attemptId)).rejects.toMatchObject({ code: 'NATIVE_OPEN_UNAVAILABLE' });
-    expect((await unsupported.folderCapability(randomUUID())).available).toBe(false);
+  it('links only the fixed registered path to VS Code and reports a missing folder', async () => {
+    const f = await fixture();
+    expect(await f.recovery.folderCapability(f.input.attemptId)).toEqual({ available: true, reason: null, vscodeUrl: `vscode://test${f.implementation}` });
+    expect(f.vscodeUrl).toHaveBeenCalledExactlyOnceWith(f.implementation);
+    const without = createEnvironmentRecovery(f.root, f.run, undefined, async p => p, async () => f.root, async () => f.implementation);
+    expect(await without.folderCapability(f.input.attemptId)).toEqual({ available: true, reason: null });
   });
   it('rejects controlled canonical redirection without touching a neighboring manual directory', async () => {
     const f = await fixture(); const outside = resolve(f.root, 'manual'); await mkdir(outside); await writeFile(resolve(outside, 'keep.txt'), 'keep');

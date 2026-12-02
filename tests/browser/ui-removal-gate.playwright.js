@@ -55,9 +55,7 @@ async (page) => {
     profiles,
     profile_counts: { all: 2, implementer: 1, reviewer: 1 },
     onboarding: { suppressed: true, completed_at_ms: now, first_incomplete_step: null, prerequisites: [] },
-    selection_capabilities: {
-      projects_root: { available: false, reason_code: 'CONTROLLED_TEST' },
-    },
+    projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null },
     event_cursor: '1',
   };
   const mapping = {

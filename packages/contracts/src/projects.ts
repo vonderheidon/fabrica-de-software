@@ -1,6 +1,6 @@
 import { DeletionSummary } from './deletion-summary.js';
 import { Kind, Type, TypeRegistry, type Static } from '@sinclair/typebox';
-import { ArtifactPolicy, Capability, DeliveryMode, FactorySettings, OperationId, OperationReceipt, OperationWarning, Page, TimeDefaults } from './base.js';
+import { ArtifactPolicy, DeliveryMode, FactorySettings, OperationId, OperationReceipt, OperationWarning, Page, TimeDefaults } from './base.js';
 import { GitHubDiagnostic, GitHubProject, GitHubProjectOwner, StatusField } from './github.js';
 import { AccountBinding } from './github-setup.js';
 import { OriginSource, ProjectStorageView } from './workspaces.js';
@@ -88,10 +88,27 @@ export const OnboardingChanges = Type.Object({
   complete: Type.Optional(Type.Literal(true)),
 }, { ...closed, minProperties: 1 });
 export type OnboardingChanges = Static<typeof OnboardingChanges>;
-export const SelectionCapabilities = Type.Object({
-  projects_root: Capability,
+/** A Pasta dos projetos is fixed in the container; the host path comes from the compose and is only displayed and copied. */
+export const ProjectsFolderState = Type.Union((['ready', 'not_mounted', 'not_writable'] as const).map(value => Type.Literal(value)));
+export type ProjectsFolderState = Static<typeof ProjectsFolderState>;
+export const ProjectsFolderStatus = Type.Object({
+  container_path: text(4096), host_path: nullable(4096), state: ProjectsFolderState,
+  /** Null exactly when the state is `ready`. */
+  diagnostic: Type.Union([Prerequisite, Type.Null()]),
 }, closed);
-export type SelectionCapabilities = Static<typeof SelectionCapabilities>;
+export type ProjectsFolderStatus = Static<typeof ProjectsFolderStatus>;
+export const ProjectsFolderEntry = Type.Object({
+  name: text(255), container_path: text(4096), host_path: nullable(4096), vscode_url: text(8192),
+}, closed);
+export type ProjectsFolderEntry = Static<typeof ProjectsFolderEntry>;
+/** Direct subfolders of the Pasta dos projetos that are Git checkouts: the candidates of the registration. */
+export const ProjectsFolderView = Type.Object({ ...ProjectsFolderStatus.properties, projects: Type.Array(ProjectsFolderEntry, { maxItems: 1000 }) }, closed);
+export type ProjectsFolderView = Static<typeof ProjectsFolderView>;
+/** Observed by the controller when the project is read: where it lives and whether its folder still exists. */
+export const ProjectFolder = Type.Object({
+  container_path: text(32768), host_path: nullable(32768), available: Type.Boolean(), vscode_url: text(8192),
+}, closed);
+export type ProjectFolder = Static<typeof ProjectFolder>;
 export const GlobalConfiguration = Type.Object({
   ...Type.Pick(FactorySettings, ['projects_root', 'automation_enabled', 'time_defaults', 'artifact_policy']).properties,
   profiles: Type.Array(StoredExecutionProfile, { maxItems: 100 }),
@@ -103,16 +120,6 @@ export const GlobalChanges = Type.Partial(Type.Object({
   time_defaults: Type.Partial(TimeDefaults), artifact_policy: Type.Partial(ArtifactPolicy),
 }, closed));
 export type GlobalChanges = Static<typeof GlobalChanges>;
-export const NativeSelectionKind = Type.Union(['projects_root', 'project_directory'].map((kind) => Type.Literal(kind)));
-export type NativeSelectionKind = Static<typeof NativeSelectionKind>;
-export const NativeSelectionRequest = Type.Object({ kind: NativeSelectionKind }, closed);
-export type NativeSelectionRequest = Static<typeof NativeSelectionRequest>;
-export const NativeSelectionResult = Type.Union([
-  Type.Object({ state: Type.Literal('cancelled'), kind: NativeSelectionKind }, closed),
-  Type.Object({ state: Type.Literal('unavailable'), kind: NativeSelectionKind, diagnostic: text(128) }, closed),
-  Type.Object({ state: Type.Literal('selected'), kind: NativeSelectionKind, path: text(32768), observed_at_ms: timestamp }, closed),
-]);
-export type NativeSelectionResult = Static<typeof NativeSelectionResult>;
 export const SettingsUpdate = Type.Object({
   changes: GlobalChanges,
   onboarding_changes: Type.Optional(OnboardingChanges),
@@ -195,6 +202,7 @@ export const ProjectSummary = Type.Object({
   id: OperationId, name: text(256), account_id: nullable(), source: ProjectConfiguration.properties.source,
   base_branch: text(1024), revision, current_revision_id: OperationId,
   prerequisites: Type.Array(Prerequisite, { maxItems: 100 }),
+  folder: Type.Optional(ProjectFolder),
 }, closed);
 export type ProjectSummary = Static<typeof ProjectSummary>;
 export const ProjectParams = Type.Object({ projectId: OperationId }, closed);
@@ -214,7 +222,7 @@ export const SettingsView = Type.Object({
   profiles: Type.Array(StoredExecutionProfile, { maxItems: 100 }),
   profile_counts: ProfileCounts,
   onboarding: OnboardingView,
-  selection_capabilities: SelectionCapabilities,
+  projects_folder: ProjectsFolderStatus,
   event_cursor: cursor,
 }, closed);
 export type SettingsView = Static<typeof SettingsView>;
@@ -223,7 +231,7 @@ export const SettingsSaved = Type.Object({
   warnings: Type.Optional(Type.Array(OperationWarning, { maxItems: 10 })),
 }, closed);
 export type SettingsSaved = Static<typeof SettingsSaved>;
-export const ConfigurationView = Type.Object({ deletion, configuration_lock: Type.Optional(Type.Union([Type.Object({ attempt_id: Type.String() }, closed), Type.Null()])), configuration: ProjectRevision, storage: ProjectStorageView, ...SettingsView.properties, prerequisites: Type.Array(Prerequisite) }, closed);
+export const ConfigurationView = Type.Object({ deletion, configuration_lock: Type.Optional(Type.Union([Type.Object({ attempt_id: Type.String() }, closed), Type.Null()])), configuration: ProjectRevision, storage: ProjectStorageView, ...SettingsView.properties, prerequisites: Type.Array(Prerequisite), folder: Type.Optional(ProjectFolder) }, closed);
 export type ConfigurationView = Static<typeof ConfigurationView>;
 export const ConfigurationSaved = Type.Object({ ...ConfigurationView.properties, operation_id: OperationId, receipt: OperationReceipt }, closed);
 export type ConfigurationSaved = Static<typeof ConfigurationSaved>;

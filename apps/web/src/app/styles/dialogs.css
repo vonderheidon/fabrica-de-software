@@ -119,8 +119,6 @@
 .onboarding-footer-hint { grid-column: 1 / -1; line-height: 1.4; }
 .dialog .onboarding-footer-secondary, .dialog .onboarding-step-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .dialog .onboarding-step-actions { justify-content: flex-end; }
-.dialog .projects-folder-input-row { align-items: center; }
-.dialog .projects-folder-input-row > button { flex: 0 0 auto; height: 44px; min-height: 44px; white-space: nowrap; padding: 10px 16px; }
 .dialog .onboarding-footer-secondary .quiet-button { margin: 0; background: transparent; color: var(--muted); border-color: transparent; }
 .dialog .onboarding-footer-secondary .quiet-button:enabled:hover { background: #eef0f3; color: var(--fg); }
 .dialog .tools-setup { display: grid; gap: 16px; border-top: 1px solid var(--border); padding-top: 20px; }
@@ -138,7 +136,6 @@
   .dialog .project-storage-paths > div { grid-template-columns: minmax(0, 1fr) auto; }
   .project-storage-paths dt { grid-column: 1 / -1; }
   .dialog[role='dialog'][data-dialog='initial-setup'] { --dialog-padding: 16px; }
-  .dialog .projects-folder-input-row { align-items: stretch; }
   .onboarding-step-content:has(.onboarding-tools-step:not([hidden]), .github-setup-compact) > .onboarding-step-heading { padding-right: 0; }
   .tools-detection-action, .github-verification-action { position: static; justify-self: start; }
   .dialog[data-dialog='initial-setup'] .onboarding-stepper { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; overflow: visible; padding-bottom: 12px; }

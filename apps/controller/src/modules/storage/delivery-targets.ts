@@ -51,7 +51,7 @@ export function sealDeliveryTarget(db: Database.Database, plan: DeliveryTargetPl
     const prior = db.prepare<[string,string], { operation_id: string }>('SELECT operation_id FROM delivery_targets WHERE attempt_id=? AND delivery_id=? ORDER BY created_at_ms,rowid LIMIT 1').get(plan.attempt_id,plan.delivery_id);
     if (prior) {
       const old = readDeliveryTarget(db,prior.operation_id);
-      if (old.repository_id !== plan.repository_id || old.local_path.toLowerCase() !== plan.local_path.toLowerCase() ||
+      if (old.repository_id !== plan.repository_id || old.local_path !== plan.local_path ||
           old.base_sha !== plan.base_sha || old.local_identity.base_sha !== plan.local_identity.base_sha || old.content_identity !== plan.content_identity) {
         throw new OperationError(409,'DELIVERY_TARGET_CHANGED','O destino anterior permanece selado; reconcilie-o antes de escolher outro.');
       }

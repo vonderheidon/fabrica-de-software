@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { OperationView, SettingsSaved, SettingsView, type ExecutionCatalog, type SessionResponse, type SettingsUpdate } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import type { ControllerConfiguration } from '../../apps/controller/src/config.js';
 import type { ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { openStorage, type Storage } from '../../apps/controller/src/modules/storage/index.js';
@@ -60,11 +61,11 @@ function setupDependencies(directory: string, accountId: string, login: string, 
     getCatalog: async (): Promise<ExecutionCatalog> => ({ state: 'loaded', executor: 'maestri-omp', executor_version: 'fixture', observed_at_ms: 1,
       models: [{ provider: 'provider', provider_name: 'Provider', model: 'model', model_name: 'Model', efforts: ['high'] }] }),
   };
-  return { github, githubSetup, execution };
+  return { github, githubSetup, execution, projectsFolder: projectsFolderAt(join(directory, 'projects-root')) };
 }
 
 function controllerConfiguration(dataDirectory: string): ControllerConfiguration {
-  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, logLevel: 'silent' };
+  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, containerName: 'fabrica', logLevel: 'silent' };
 }
 
 async function bootstrap(app: ReturnType<typeof createApp>) {

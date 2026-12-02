@@ -2,14 +2,13 @@ import { lstat, mkdir, realpath, rename } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import { ProjectStorageObjectIdentity, type ProjectStorageObjectIdentity as Identity } from '#contracts';
-import { ProjectStorageError, projectStorageRootRelative, createProjectStorageInspector } from './project-storage.js';
+import { ProjectStorageError, projectStorageRootRelative, projectStorageStateParts, createProjectStorageInspector } from './project-storage.js';
 
 function identityKey(identity: Identity): string { return `${identity.volume_id}:${identity.object_id}`; }
 function absent(error: unknown): boolean { return error instanceof Error && 'code' in error && error.code === 'ENOENT'; }
 
 export function createProjectStorageTransitionWorkspace(dataDirectory: string,
   canonicalize: (path: string) => Promise<string> = realpath) {
-  const installationRoot = resolve(dataDirectory, '..', '..');
   const inspector = createProjectStorageInspector(dataDirectory, canonicalize);
 
   async function destinationExists(path: string): Promise<boolean> {
@@ -18,11 +17,11 @@ export function createProjectStorageTransitionWorkspace(dataDirectory: string,
 
   async function ensureDestinationParent(destination: string): Promise<void> {
     const parent = resolve(destination, '..');
-    const fromRoot = relative(installationRoot, parent);
+    const fromRoot = relative(dataDirectory, parent);
     if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
       throw new ProjectStorageError('STORAGE_TRANSITION_PATH_INVALID');
     }
-    let current = installationRoot;
+    let current = dataDirectory;
     for (const part of fromRoot.split(sep)) {
       current = resolve(current, part);
       try { await mkdir(current); } catch (error) {
@@ -40,7 +39,7 @@ export function createProjectStorageTransitionWorkspace(dataDirectory: string,
     const destinationRelative = projectStorageRootRelative(projectId, 'managed', sourceLayoutVersion + 1);
     if (sourcePath !== expectedSource) throw new ProjectStorageError('STORAGE_TRANSITION_SOURCE_INVALID');
     const source = await inspector.inspectProjectStorageRoot(projectId, 'managed', sourceLayoutVersion);
-    const destination = resolve(installationRoot, ...destinationRelative.split('/'));
+    const destination = resolve(dataDirectory, ...projectStorageStateParts(destinationRelative));
     if (await destinationExists(destination)) throw new ProjectStorageError('STORAGE_TRANSITION_DESTINATION_EXISTS');
     return { source, destination_relative: destinationRelative };
   }
@@ -52,8 +51,8 @@ export function createProjectStorageTransitionWorkspace(dataDirectory: string,
         input.destination_relative !== projectStorageRootRelative(input.project_id, 'managed', Number(sourceParts[2]) + 1)) {
       throw new ProjectStorageError('STORAGE_TRANSITION_PATH_INVALID');
     }
-    const source = resolve(installationRoot, ...input.source_relative.split('/'));
-    const destination = resolve(installationRoot, ...input.destination_relative.split('/'));
+    const source = resolve(dataDirectory, ...projectStorageStateParts(input.source_relative));
+    const destination = resolve(dataDirectory, ...projectStorageStateParts(input.destination_relative));
     let sourcePresent = false;
     try { await lstat(source); sourcePresent = true; } catch (error) { if (!absent(error)) throw new ProjectStorageError('STORAGE_TRANSITION_SOURCE_UNAVAILABLE'); }
     const destinationPresent = await destinationExists(destination);

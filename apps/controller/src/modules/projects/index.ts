@@ -1,14 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, open, realpath, stat, unlink } from 'node:fs/promises';
-import { isAbsolute, join, resolve, win32 } from 'node:path';
+import { createHash } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import {
-  ConfigurationOptionsQuery, ConfigurationUpdate, NativeSelectionRequest, ProjectConfiguration, ProjectRegistration, SettingsUpdate, ToolOptions,
+  ConfigurationOptionsQuery, ConfigurationUpdate, ProjectConfiguration, ProjectRegistration, SettingsUpdate, ToolOptions,
   ExecutionCatalog, GitHubSetupOptions, ProfileChanges, StorageTransitionCommand, type StorageTransitionCommand as StorageTransitionCommandValue,
   V3StatusMapping, type CatalogQuery, type ConfigurationOptions, type GlobalChanges, type OriginInspection,
-  type OnboardingChanges, type SelectionCapabilities, type StoredExecutionProfile,
-  type NativeSelectionResult, type ToolObservation, type ToolStatus,
+  type OnboardingChanges, type Prerequisite, type ProjectFolder, type StoredExecutionProfile,
+  type ToolObservation, type ToolStatus,
 } from '#contracts';
 import { OperationError, type ConfigurationCommand, type Storage, type StoredOperation } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
@@ -17,6 +14,7 @@ import { githubReference } from '../workspaces/index.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
 import { createToolObserver, type ToolObserver } from '../tools/index.js';
 import { createQueue } from './queue.js';
+import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
 export { createProjectDeletions } from './project-deletions.js';
@@ -32,66 +30,17 @@ export interface ProjectDependencies {
   githubSetup?: Pick<GitHub, 'observeExecutable' | 'getAuthenticationAccounts'>;
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
   workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
-  directoryBase: string;
-  selectProjectsDirectory?: (signal?: AbortSignal) => Promise<string | null>;
+  projectsFolder: ProjectsFolder;
   toolObserver?: ToolObserver;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
 export { createQueue, QueueSummaryChanged, type Queue } from './queue.js';
+export { createProjectsFolder, type ProjectsFolder } from './projects-folder.js';
 function fail(status: 400 | 404 | 409 | 412 | 428 | 503, code: string, message: string): never { throw new OperationError(status, code, message); }
 function rejectGitHubSource(source: ProjectRegistration['source'] | undefined): void {
   if (source?.kind === 'github') fail(400, 'SOURCE_KIND_UNSUPPORTED', 'Repositórios GitHub são cadastrados por URL, que clona para a Pasta do projeto. Informe uma pasta local.');
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const selectionCloseConfirmationMs = 5_000;
-const selectionConflictMessage = 'Já existe uma seleção em andamento. Conclua ou cancele a janela aberta e tente novamente.';
-interface ActiveSelection { diagnostic: string | null }
-
-async function proveDirectoryWritable(directory: string): Promise<void> {
-  const probePath = join(directory, `.nova-fabrica-write-probe-${randomUUID()}`);
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  let ownsProbe = false;
-  let failure: unknown;
-  try {
-    handle = await open(probePath, 'wx', 0o600);
-    ownsProbe = true;
-    await handle.writeFile('Nova Fabrica write access probe', 'utf8');
-    await handle.sync();
-  } catch (error) {
-    failure = error;
-  } finally {
-    if (handle) {
-      try { await handle.close(); } catch (error) { failure ??= error; }
-    }
-    if (ownsProbe) {
-      try { await unlink(probePath); } catch (error) { failure ??= error; }
-    }
-  }
-  if (failure !== undefined) throw failure;
-}
-
-async function canonicalProjectsRoot(directoryBase: string, supplied: string): Promise<string> {
-  if (!supplied.trim() || /[\x00-\x1f\x7f]/.test(supplied) || /^(?:\\\\|\/\/)/.test(supplied)) throw new Error('DIRECTORY_INVALID');
-  const requested = resolve(directoryBase, supplied);
-  const directory = await realpath(requested);
-  const samePath = process.platform === 'win32'
-    ? win32.resolve(requested).toLowerCase() === win32.resolve(directory).toLowerCase()
-    : requested === directory;
-  if (!samePath) throw new Error('DIRECTORY_INVALID');
-  if (!isAbsolute(directory) || /^(?:\\\\|\/\/)/.test(directory) || !(await stat(directory)).isDirectory()) throw new Error('DIRECTORY_INVALID');
-  await access(directory, constants.R_OK | constants.W_OK);
-  await proveDirectoryWritable(directory);
-  return directory;
-}
-
-async function readableProjectDirectory(supplied: string): Promise<string> {
-  if (!isAbsolute(supplied) || /[\x00-\x1f\x7f]/.test(supplied) || /^(?:\\\\|\/\/)/.test(supplied)) throw new Error('DIRECTORY_INVALID');
-  const directory = await realpath(supplied);
-  if (!(await stat(directory)).isDirectory()) throw new Error('DIRECTORY_INVALID');
-  await access(directory, constants.R_OK);
-  return directory;
-}
-
 function precondition(actual: string, expected: string | undefined): void {
   if (expected === undefined) fail(428, 'PRECONDITION_REQUIRED', 'If-Match is required.');
   if (actual !== expected) fail(412, 'REVISION_CONFLICT', 'Configuration changed. Reload current data and reapply your draft.');
@@ -106,21 +55,15 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
   }
   if (!Value.Check(ProjectConfiguration, configuration)) fail(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
 }
-export function createProjects({ storage, github, githubSetup, execution, workspaces, directoryBase, selectProjectsDirectory,
+
+export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder,
   toolObserver = createToolObserver() }: ProjectDependencies) {
   const queue = createQueue({ storage, github, workspaces });
-  const unavailableSelection = (target: string): SelectionCapabilities['projects_root'] => ({
-    available: false,
-    reason_code: 'NATIVE_SELECTION_UNAVAILABLE',
-    reason: `A seleção nativa de ${target} não está disponível neste host.`,
-    recovery: 'Inicie a fábrica pelo host que oferece a seleção nativa e consulte novamente.',
-  });
-  const selectionCapabilities: SelectionCapabilities = {
-    projects_root: selectProjectsDirectory ? { available: true } : unavailableSelection('pasta'),
-  };
-  function settingsView() {
+  const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
+    recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
+  async function settingsView() {
     const editable = storage.getGlobalConfiguration();
-    return { ...editable, view: { ...editable.view, selection_capabilities: selectionCapabilities } };
+    return { ...editable, view: { ...editable.view, projects_folder: await projectsFolder.status() } };
   }
   async function configurationView(projectId: string) {
     const editable = storage.getConfiguration(projectId);
@@ -146,69 +89,35 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
             recovery: 'Confira a pasta gerenciada e consulte novamente antes de autorizar a transição.' } } };
       }
     }
-    return { ...editable, view: { ...editable.view, storage: storageView, selection_capabilities: selectionCapabilities } };
+    const folder = editable.view.configuration.source.kind === 'local' ? await projectsFolder.describe(editable.view.configuration.source.location) : undefined;
+    return { ...editable, view: { ...editable.view, storage: storageView, projects_folder: await projectsFolder.status(), ...(folder ? { folder } : {}) } };
   }
-  let activeSelection: ActiveSelection | null = null;
+  /** The folder fact is observed now: a project whose folder vanished reads as unavailable, without touching its stored record. */
+  async function withFolder<T extends { source: { kind: 'local' | 'github'; location: string }; prerequisites: Prerequisite[] }>(summary: T): Promise<T & { folder?: ProjectFolder }> {
+    if (summary.source.kind !== 'local') return summary;
+    const folder = await projectsFolder.describe(summary.source.location);
+    return folder.available ? { ...summary, folder } : { ...summary, folder, prerequisites: [...summary.prerequisites, folderUnavailable] };
+  }
+  async function projectDetail(id: string) {
+    const current = storage.getProject(id);
+    const project = await withFolder(current.view.project);
+    return { ...current, view: { ...current.view, project, prerequisites: [...current.view.prerequisites, ...project.prerequisites.filter(item => item.code === folderUnavailable.code)] } };
+  }
   async function normalizedGlobals(changes: GlobalChanges): Promise<GlobalChanges> {
-    const result = { ...changes };
-    for (const key of ['projects_root'] as const) {
-      const supplied = changes[key];
-      if (supplied === undefined || supplied === null) continue;
-      try {
-        result[key] = await canonicalProjectsRoot(directoryBase, supplied);
-      } catch (error) {
-        if (error instanceof OperationError) throw error;
-        fail(400, 'DIRECTORY_INVALID', 'The directory is unavailable or cannot be written.');
-      }
+    const supplied = changes.projects_root;
+    if (supplied === undefined) return changes;
+    if (supplied !== projectsFolder.path) fail(400, 'DIRECTORY_INVALID', `A Pasta dos projetos é fixa em ${projectsFolder.path}.`);
+    const folder = await projectsFolder.status();
+    if (folder.state !== 'ready') {
+      throw new OperationError(409, folder.diagnostic?.code ?? 'PROJECTS_FOLDER_UNAVAILABLE', folder.diagnostic?.message ?? 'A Pasta dos projetos não está acessível.',
+        { recovery: folder.diagnostic?.recovery ?? 'Monte a pasta projetos e verifique de novo.' });
     }
-    return result;
-  }
-  async function selectSetting(input: NativeSelectionRequest, callerSignal?: AbortSignal): Promise<NativeSelectionResult> {
-    if (!Value.Check(NativeSelectionRequest, input)) fail(400, 'NATIVE_SELECTION_INVALID', 'Choose a supported native selection.');
-    if (activeSelection) throw new OperationError(409, activeSelection.diagnostic ?? 'NATIVE_SELECTION_IN_PROGRESS', selectionConflictMessage);
-    const select = selectProjectsDirectory;
-    if (!select) return { state: 'unavailable', kind: input.kind, diagnostic: 'NATIVE_SELECTION_UNAVAILABLE' };
-
-    const controller = new AbortController();
-    const current: ActiveSelection = { diagnostic: null };
-    activeSelection = current;
-    let cancellationDiagnostic: string | null = null;
-    let closeConfirmationTimer: ReturnType<typeof setTimeout> | undefined;
-    const abortSelection = (diagnostic: string) => {
-      if (controller.signal.aborted) return;
-      cancellationDiagnostic = diagnostic;
-      current.diagnostic = diagnostic;
-      controller.abort();
-      closeConfirmationTimer = setTimeout(() => {
-        if (activeSelection === current) current.diagnostic = 'NATIVE_SELECTION_CLOSE_UNCONFIRMED';
-      }, selectionCloseConfirmationMs);
-      closeConfirmationTimer.unref?.();
-    };
-    const onCallerAbort = () => abortSelection('NATIVE_SELECTION_CANCELLED');
-    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
-    if (callerSignal?.aborted) onCallerAbort();
-    try {
-      const candidate = await Promise.resolve().then(() => select(controller.signal));
-      if (controller.signal.aborted) return { state: 'unavailable', kind: input.kind, diagnostic: cancellationDiagnostic ?? 'NATIVE_SELECTION_CANCELLED' };
-      if (candidate === null) return { state: 'cancelled', kind: input.kind };
-      try {
-        const path = input.kind === 'project_directory'
-          ? await readableProjectDirectory(candidate)
-          : await canonicalProjectsRoot(directoryBase, candidate);
-        if (controller.signal.aborted) return { state: 'unavailable', kind: input.kind, diagnostic: cancellationDiagnostic ?? 'NATIVE_SELECTION_CANCELLED' };
-        return { state: 'selected', kind: input.kind, path, observed_at_ms: Date.now() };
-      } catch {
-        return { state: 'unavailable', kind: input.kind, diagnostic: input.kind === 'project_directory' ? 'PROJECT_DIRECTORY_UNAVAILABLE' : 'PROJECTS_ROOT_UNAVAILABLE' };
-      }
-    } catch {
-      return { state: 'unavailable', kind: input.kind, diagnostic: cancellationDiagnostic ?? 'NATIVE_SELECTION_FAILED' };
-    } finally {
-      if (closeConfirmationTimer) clearTimeout(closeConfirmationTimer);
-      callerSignal?.removeEventListener('abort', onCallerAbort);
-      if (activeSelection === current) activeSelection = null;
-    }
+    return changes;
   }
   async function inspect(source: ProjectRegistration['source'], baseBranch: string) {
+    if (!await projectsFolder.isProjectCheckout(source.location)) {
+      fail(400, 'PROJECT_FOLDER_INVALID', `A pasta do projeto deve ser uma subpasta direta de ${projectsFolder.path} que seja um checkout Git.`);
+    }
     const observation: OriginInspection = await workspaces.inspectOrigin({ source: { kind: source.kind, location: source.location }, baseBranch });
     if (observation.state === 'invalid' || !observation.source) {
       if (observation.state === 'unavailable') fail(503, 'ORIGIN_UNAVAILABLE', 'Origin inspection requires the authorized host context.');
@@ -259,8 +168,8 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
         { affected_requirements: ['RF-15'], recovery: 'Publique a branch-base configurada e confira se o commit remoto corresponde ao commit observado na origem.' });
     }
   }
-  function settingsResponse(operation: StoredOperation, warnings?: Array<{ code: string; message: string }>) {
-    return { ...settingsView(), operationId: operation.operation_id, receipt: receipt(operation), ...(warnings?.length ? { warnings } : {}) };
+  async function settingsResponse(operation: StoredOperation, warnings?: Array<{ code: string; message: string }>) {
+    return { ...await settingsView(), operationId: operation.operation_id, receipt: receipt(operation), ...(warnings?.length ? { warnings } : {}) };
   }
   async function configurationResponse(projectId: string, operation: StoredOperation) {
     return { ...await configurationView(projectId), operationId: operation.operation_id, receipt: receipt(operation) };
@@ -425,23 +334,23 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     }
   }
   return {
-    listProjects: (query: CatalogQuery) => storage.listProjects(query),
-    getProject: (id: string) => storage.getProject(id),
+    async listProjects(query: CatalogQuery) {
+      const page = storage.listProjects(query);
+      return { ...page, items: await Promise.all(page.items.map(withFolder)) };
+    },
+    getProject: projectDetail,
     getSettings: settingsView,
+    getProjectsFolder: () => projectsFolder.view(),
     async validateProjectsRoot(): Promise<void> {
       const current = storage.getGlobalConfiguration().view.settings.projects_root;
       if (current === null) fail(409, 'PROJECTS_ROOT_REQUIRED', 'A pasta dos projetos não está configurada.');
-      let canonical: string;
-      try { canonical = await canonicalProjectsRoot(directoryBase, current); }
-      catch {
-        throw new OperationError(409, 'PROJECTS_ROOT_UNAVAILABLE', 'A pasta dos projetos não está acessível para leitura e gravação.');
-      }
-      if (canonical !== current) fail(409, 'PROJECTS_ROOT_CHANGED', 'A pasta dos projetos mudou desde a confirmação.');
+      const folder = await projectsFolder.status();
+      if (folder.state !== 'ready') throw new OperationError(409, 'PROJECTS_ROOT_UNAVAILABLE', folder.diagnostic?.message ?? 'A pasta dos projetos não está acessível para leitura e gravação.');
+      if (current !== projectsFolder.path) fail(409, 'PROJECTS_ROOT_CHANGED', 'A pasta dos projetos registrada não é a pasta fixa do contêiner.');
     },
     getGitHubOptions,
     getExecutionOptions,
     getToolOptions,
-    selectSetting,
     getConfiguration: configurationView,
     async transitionStorage(projectId: string, body: StorageTransitionCommandValue, context: CommandContext) {
       if (!Value.Check(StorageTransitionCommand, body)) fail(400, 'STORAGE_TRANSITION_INVALID', 'A autorização de transição é inválida.');
@@ -521,7 +430,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
         operation = storage.registerProject({ ...context, body, source: origin.source, originNotes: origin.notes });
       }
       receipt(operation);
-      return { ...storage.getProject(operation.resource.id), operationId: operation.operation_id };
+      return { ...await projectDetail(operation.resource.id), operationId: operation.operation_id };
     },
     async saveSettings(body: SettingsUpdate, context: CommandContext) {
       if (!Value.Check(SettingsUpdate, body)) fail(400, 'SETTINGS_INVALID', 'Settings changes are invalid.');
@@ -579,18 +488,18 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
               affected_requirements: ['RF-23'], recovery: 'Confira a conta ativa no GitHub CLI e vincule a conta observada pela fábrica.',
             });
           }
-          let verifiedRoot: string;
-          try { verifiedRoot = await canonicalProjectsRoot(directoryBase, settings.projects_root); }
-          catch {
-            throw new OperationError(409, 'ONBOARDING_PROJECTS_ROOT_INVALID', 'A pasta dos projetos não está mais acessível para leitura e gravação.', {
-              affected_requirements: ['RF-23'], recovery: 'Abra Configuração, escolha uma pasta acessível e confirme novamente.',
+          const folder = await projectsFolder.status();
+          if (folder.state !== 'ready' || folder.diagnostic) {
+            throw new OperationError(409, 'ONBOARDING_PROJECTS_ROOT_INVALID', folder.diagnostic?.message ?? 'A Pasta dos projetos não está acessível para leitura e gravação.', {
+              affected_requirements: ['RF-23'], recovery: folder.diagnostic?.recovery ?? 'Monte a pasta projetos e verifique de novo.',
             });
           }
-          if (verifiedRoot !== settings.projects_root) {
-            throw new OperationError(409, 'ONBOARDING_PROJECTS_ROOT_CHANGED', 'A pasta dos projetos mudou desde a última confirmação.', {
-              affected_requirements: ['RF-23'], recovery: 'Confirme novamente a pasta atual antes de concluir.',
+          if (settings.projects_root !== projectsFolder.path) {
+            throw new OperationError(409, 'ONBOARDING_PROJECTS_ROOT_CHANGED', 'A Pasta dos projetos registrada não é a pasta fixa do contêiner.', {
+              affected_requirements: ['RF-23'], recovery: 'Confirme novamente a Pasta dos projetos antes de concluir.',
             });
           }
+          const verifiedRoot = projectsFolder.path;
           const latest = storage.getGlobalConfiguration();
           precondition(latest.etag, context.expectedRevision);
           if (latest.view.settings.account_id !== settings.account_id || latest.view.settings.projects_root !== settings.projects_root ||

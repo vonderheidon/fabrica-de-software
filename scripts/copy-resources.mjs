@@ -27,16 +27,9 @@ for (const name of ['implementer.v1.json', 'reviewer.v1.json']) {
   copyFileSync(new URL(name, roles), new URL(name, distributedRoles));
 }
 cpSync(new URL('../resources/templates/', import.meta.url), new URL('../dist/resources/templates/', import.meta.url), { recursive: true });
-cpSync(new URL('../resources/deletion/', import.meta.url), new URL('../dist/resources/deletion/', import.meta.url), { recursive: true });
 
 if (process.platform === 'win32') {
-  const nativeDirectory = new URL('../dist/resources/native-selection/', import.meta.url);
-  mkdirSync(nativeDirectory, { recursive: true });
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET', process.arch === 'ia32' ? 'Framework' : 'Framework64', 'v4.0.30319', 'csc.exe');
-  const compiled = spawnSync(compiler, ['/nologo', '/target:exe', '/optimize+',
-    `/out:${fileURLToPath(new URL('picker.exe', nativeDirectory))}`,
-    fileURLToPath(new URL('../resources/native-selection/picker.cs', import.meta.url))], { windowsHide: true, encoding: 'utf8' });
-  if (compiled.error || compiled.status !== 0) throw new Error(`NATIVE_PICKER_BUILD_FAILED: ${compiled.stdout ?? ''}`);
   const executionDirectory = new URL('../dist/resources/execution/', import.meta.url);
   mkdirSync(executionDirectory, { recursive: true });
   const job = spawnSync(compiler, ['/nologo', '/target:exe', '/optimize+',

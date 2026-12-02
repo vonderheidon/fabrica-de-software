@@ -7,6 +7,7 @@ import { installQueueRoutes } from '../../apps/controller/src/http/routes/queue.
 import { createProjects } from '../../apps/controller/src/modules/projects/index.js';
 import { collect, GraphQLReader, queryLimits, type CommandResponse } from '../../apps/controller/src/modules/github/transport.js';
 import { toHttpQueueObservation } from '../../apps/controller/src/http/observation-views.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import { BackendMeasurement } from '../fixtures/backend-measurement.js';
 import { observationScenarios, withObservationFixture } from '../fixtures/observation-baseline.js';
 import { observationOracle } from '../fixtures/observation-oracle.js';
@@ -50,7 +51,7 @@ for (const scenario of observationScenarios.slice(0, 2)) {
         const unexpected = async () => { throw new Error('UNEXERCISED_SETUP_OPERATION'); };
         const projects = createProjects({ storage: f.storage, github: { ...f.github,
           getProjectOwner: unexpected, listProjects: unexpected, validateProjectSelection: unexpected },
-          workspaces: f.workspaces, directoryBase: f.directory });
+          workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory) });
         installQueueRoutes(app, { ...projects, getQueue: query => f.read(context, query) });
         await app.ready();
         try {

@@ -25,7 +25,7 @@ async function mount(diagnostics = view(), github?: GitHubSetupOptions, accountI
       artifact_policy: { format_version: 1, automatic_deletion: false } },
     profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
-    selection_capabilities: { projects_root: { available: false } },
+    projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null },
   };
   request.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === '/api/v1/settings') return settings;
@@ -99,11 +99,9 @@ it('locates independent conditions, consolidates missing profiles and never post
 });
 it.each([400, 412])('preserves draft and save failure %s through GitHub status refresh', async (status) => {
   const container = await mount();
-  const input = container.querySelector<HTMLInputElement>('#projects-root-path')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'C:\\draft');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const input = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((node) => node.closest('label')?.textContent?.includes('Automação global habilitada'))!;
+  if (!input.checked) await act(async () => input.click());
+  expect(input.checked).toBe(true);
   const normal = metadata.getMockImplementation()!;
   metadata.mockImplementation((path: string, init?: RequestInit) => init?.method === 'PUT'
     ? Promise.reject(new HttpError(status, status === 412 ? 'REVISION_CONFLICT' : 'DIRECTORY_INVALID', 'Pasta recusada.', null, [], null, null, null)) : normal(path, init));
@@ -113,7 +111,7 @@ it.each([400, 412])('preserves draft and save failure %s through GitHub status r
   const sent = metadata.mock.calls.find(([, init]) => init?.method === 'PUT');
   expect(new Headers(sent?.[1].headers).get('If-Match')).toBe('"original"');
   await act(async () => button(container, 'Verificar status').click());
-  expect(input.value).toBe('C:\\draft');
+  expect(input.checked).toBe(true);
   expect(container.textContent).toContain(failure);
   expect(metadata.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
   if (status === 412) expect(container.textContent).toContain('Dados atuais consultados em separado');

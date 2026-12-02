@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
-import { win32, posix } from 'node:path';
+import { posix } from 'node:path';
 import { blocksDeletion, type DeletionBlocker, type DeletionPreview, type DeletionTarget } from '#contracts';
-import { observeWindowsReference, observeWindowsReferences, removeWindowsReference } from './windows-reference.js';
 
 export interface DeletionPathClaim {
   readonly key: string;
@@ -34,9 +33,6 @@ export interface DeletionPathObservation {
   readonly ancestors: readonly { path: string; identity: string; resolvedPath: string }[];
 }
 export interface DeletionInspectionPlatform {
-  readonly pathStyle: 'windows' | 'posix';
-  /** Must be established for the observed volume, not inferred from the OS. */
-  readonly caseSensitive: boolean;
   readonly policyVersion: string;
   readonly safeReferenceRemoval: boolean;
   observe(path: string): Promise<DeletionPathObservation>;
@@ -64,16 +60,11 @@ const blocker = (reason: string, recovery: string): DeletionBlocker => ({ reason
 
 /** Read-only. No authorization, directory discovery, recursive inventory or removal. */
 export function createDeletionInspector(platform: DeletionInspectionPlatform = nativeDeletionInspectionPlatform()) {
-  const paths = platform.pathStyle === 'windows' ? win32 : posix;
+  const paths = posix;
+  /** Exact POSIX comparison: no case folding, no drive letters. */
   const normalize = (path: string): string => {
-    if (!paths.isAbsolute(path) || /[\u0000-\u001f]/u.test(path) || path.length > 4096 ||
-      (platform.pathStyle === 'windows' && (!/^[A-Za-z]:[\\/]/u.test(path) ||
-        /[:<>"|?*]/u.test(path.slice(2)) || path.split(/[\\/]/u).slice(1).some(part => /[. ]$/u.test(part) || part === '..' || part === '.' ||
-          /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part))))) {
-      throw new Error('DELETION_PATH_UNCERTAIN');
-    }
-    const normalized = paths.normalize(path).replace(/[\\/]$/u, '');
-    return platform.caseSensitive ? normalized : normalized.toLowerCase();
+    if (!paths.isAbsolute(path) || /[\u0000-\u001f]/u.test(path) || path.length > 4096) throw new Error('DELETION_PATH_UNCERTAIN');
+    return paths.normalize(path).replace(/\/$/u, '');
   };
   const contains = (parent: string, child: string): boolean => parent === child || child.startsWith(`${parent}${paths.sep}`);
   const overlaps = (a: string, b: string): boolean => contains(a, b) || contains(b, a);
@@ -162,7 +153,7 @@ export function createDeletionInspector(platform: DeletionInspectionPlatform = n
       'Use uma composição do host com remoção por referência de objeto e proteção de ancestrais validada.'));
     if (observations.length !== claims.length) fail();
     const authorizationDigest = fingerprint({ project: input.projectId, revision: input.projectRevision,
-      inventory: input.inventoryVersion, policy: platform.policyVersion, caseSensitive: platform.caseSensitive,
+      inventory: input.inventoryVersion, policy: platform.policyVersion,
       safeReferenceRemoval: platform.safeReferenceRemoval, source: input.sourceKind, claims, observations, protectedObservations });
     return { policyVersion: platform.policyVersion, inventoryVersion: input.inventoryVersion, observations, claims,
       preview: { project_id: input.projectId, project_name: input.projectName, project_revision: input.projectRevision,
@@ -223,22 +214,10 @@ export function createDeletionInspector(platform: DeletionInspectionPlatform = n
       recovery: platform.safeReferenceRemoval && platform.removeReference ? null : 'Use uma composição do host com a primitiva segura validada.' }) };
 }
 
-/** Local NTFS adapter qualified by the native adversarial proof suite.
- * Absence is rechecked immediately before SQL finalization, without reserving
- * empty names against creations by other processes after that observation.
- */
-export function windowsReferenceDeletionPlatform(): DeletionInspectionPlatform {
-  return { pathStyle: 'windows', caseSensitive: false,
-    policyVersion: 'project-deletion-paths/windows-ntfs-handles-v2',
-    safeReferenceRemoval: true, observe: observeWindowsReference, observeMany: observeWindowsReferences, removeReference: removeWindowsReference };
-}
-
 /** Node supplies useful observations, but no handle-relative deletion guarantee. */
 export function nativeDeletionInspectionPlatform(): DeletionInspectionPlatform {
-  return { pathStyle: process.platform === 'win32' ? 'windows' : 'posix', caseSensitive: process.platform !== 'win32',
-    policyVersion: 'project-deletion-paths/v1-node-observation-only', safeReferenceRemoval: false,
+  return { policyVersion: 'project-deletion-paths/v1-node-observation-only', safeReferenceRemoval: false,
     async observe(path) {
-      const paths = process.platform === 'win32' ? win32 : posix;
       const ancestors: { path: string; identity: string; resolvedPath: string }[] = [];
       // Bigint identity avoids loss of precision on file IDs.
       const objectIdentity = async (p: string): Promise<string> => {
@@ -246,8 +225,8 @@ export function nativeDeletionInspectionPlatform(): DeletionInspectionPlatform {
         if (stat.ino === 0n) throw new Error('DELETION_IDENTITY_UNAVAILABLE');
         return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
       };
-      const parts: string[] = []; let parent = paths.dirname(path);
-      while (true) { parts.unshift(parent); const next = paths.dirname(parent); if (next === parent) break; parent = next; }
+      const parts: string[] = []; let parent = posix.dirname(path);
+      while (true) { parts.unshift(parent); const next = posix.dirname(parent); if (next === parent) break; parent = next; }
       for (const part of parts) {
         const stat = await lstat(part).catch((error: unknown) => {
           if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;

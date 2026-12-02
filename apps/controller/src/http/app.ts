@@ -12,7 +12,7 @@ import { httpLimits, installSecurity } from './security/index.js';
 import { installEventRoutes } from './routes/events.js';
 import { installNotificationRoutes } from './routes/notifications.js';
 import { installShutdownRoutes } from './routes/shutdown.js';
-import { createProjects, createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectDependencies } from '../modules/projects/index.js';
+import { createProjects, createProjectsFolder, createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectDependencies } from '../modules/projects/index.js';
 import { createGitHub, type GitHubClient } from '../modules/github/index.js';
 import { createWorkspaces } from '../modules/workspaces/index.js';
 import { createProjectDeletions, createDeletionCoordinator } from '../modules/projects/index.js';
@@ -32,7 +32,7 @@ import { installScaffoldRoutes } from './routes/scaffold.js';
 import { createDiagnostics, type DiagnosticDependencies } from '../modules/diagnostics/index.js';
 import { installOperationRoutes } from './routes/operation.js';
 
-type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'selectProjectsDirectory' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
+type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'projectsFolder' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
 
 export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }) {
   const app = Fastify({
@@ -72,10 +72,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false, useDefaults: false } },
   }).withTypeProvider<TypeBoxTypeProvider>();
 
-  // Human interaction with the native picker has no deadline. Other routes retain their limits.
-  app.addHook('onRoute', (route) => {
-    if (route.url !== '/api/v1/settings/selections') route.handlerTimeout ??= httpLimits.handlerTimeoutMs;
-  });
+  app.addHook('onRoute', (route) => { route.handlerTimeout ??= httpLimits.handlerTimeoutMs; });
 
   app.addHook('onClose', async () => { storage.close(); });
   const webRoot = resolve(import.meta.dirname, '../../../../web');
@@ -91,16 +88,18 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   const defaultGitHub = projectDependencies?.githubRuntime ?? createGitHub();
   const github = projectDependencies?.github ?? defaultGitHub;
   const workspaces = projectDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub,
-    dataDirectory: configuration.dataDirectory, projectStorage: storage });
-  const projects = createProjects({ storage, github, githubSetup: projectDependencies?.githubSetup ?? defaultGitHub, workspaces, directoryBase: configuration.dataDirectory,
+    dataDirectory: configuration.dataDirectory, projectStorage: storage, containerName: configuration.containerName });
+  const projectsFolder = projectDependencies?.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory,
+    hostPath: configuration.projectsHostPath, containerName: configuration.containerName });
+  const projects = createProjects({ storage, github, githubSetup: projectDependencies?.githubSetup ?? defaultGitHub, workspaces, projectsFolder,
     ...(projectDependencies?.execution ? { execution: projectDependencies.execution } : {}),
-    ...(projectDependencies?.selectProjectsDirectory ? { selectProjectsDirectory: projectDependencies.selectProjectsDirectory } : {}),
     ...(projectDependencies?.toolObserver ? { toolObserver: projectDependencies.toolObserver } : {}) });
   installProjectRoutes(app, projects);
   // Test doubles without the clone methods fall back to the real adapters; imports never run on a partial one.
   const projectImports = createProjectImports({ storage,
     github: supportsProjectImportGitHub(github) ? github : defaultGitHub,
     workspaces: supportsProjectImportWorkspaces(workspaces) ? workspaces : createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage }),
+    projectsFolder,
     logFailure: code => app.log.error({ code }, 'Project import stopped') });
   installProjectImportRoutes(app, projectImports, storage);
   // Resume accepted or running imports once the controller is ready (boot, and HTTP tests that reopen storage).
@@ -118,9 +117,9 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   storage.interruptAttempts();
   const execution = providedPipeline ? null : createExecution({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
     validatePassageScope: async binding => { if (!await pipeline.revalidateScope(binding)) throw new ExecutionError('RESULT_INVALID'); } });
-  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage });
+  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, containerName: configuration.containerName });
   storage.interruptCreations();
-  const scaffold = createScaffold({ storage, github: scaffoldDependencies?.github ?? defaultGitHub, workspaces: scaffoldDependencies?.workspaces ?? attemptWorkspaces,
+  const scaffold = createScaffold({ storage, github: scaffoldDependencies?.github ?? defaultGitHub, workspaces: scaffoldDependencies?.workspaces ?? attemptWorkspaces, projectsFolder,
     logFailure: code => app.log.error({ code }, 'Scaffold creation stopped') });
   installScaffoldRoutes(app,scaffold,storage);
   const pipeline = providedPipeline ?? createPipeline({ storage, preparations, execution: execution!,

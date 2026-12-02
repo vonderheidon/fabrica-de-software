@@ -76,19 +76,15 @@ export function readSettingsView(db: Database.Database): SettingsView {
     if (profileCounts.reviewer === 0) onboardingPrerequisites.push({ code: 'REVIEWER_PROFILE_REQUIRED',
       message: 'Falta um perfil Revisor ativo.', recovery: 'Crie um perfil Revisor em Configuração > Perfis.' });
   }
-  const unavailableSelection = {
-    available: false,
-    reason_code: 'NATIVE_SELECTION_UNAVAILABLE',
-    reason: 'A seleção nativa não está disponível nesta composição do host.',
-    recovery: 'Inicie a fábrica pelo host que oferece a seleção nativa e consulte novamente.',
-  } as const;
+  // The folder is observed on the filesystem by the projects module, which replaces this placeholder.
+  const projectsFolder = { container_path: '/projetos', host_path: null, state: 'not_mounted', diagnostic: null } as const;
   const view = {
     settings,
     profiles,
     profile_counts: profileCounts,
     onboarding: { suppressed: onboardingRow.onboarding_suppressed === 1, completed_at_ms: completedAt,
       first_incomplete_step: firstIncompleteStep, prerequisites: onboardingPrerequisites },
-    selection_capabilities: { projects_root: unavailableSelection },
+    projects_folder: projectsFolder,
     event_cursor: eventCursor(db),
   };
   if (!Value.Check(SettingsView, view)) throw new StorageError('SETTINGS_INVALID');

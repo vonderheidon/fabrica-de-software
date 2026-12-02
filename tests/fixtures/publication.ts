@@ -64,7 +64,7 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
       body: { project_changes: changes }, configuration: { ...configuration,...changes }, globalChanges: {} });
   }
   const verifyRetainedDelivery = vi.fn(async () => {});
-  const folderCapability = vi.fn(async () => ({ available: false, reason: 'NATIVE_OPEN_UNAVAILABLE' }));
+  const folderCapability = vi.fn(async () => ({ available: true, reason: null as string | null }));
   const reconcileLocalCommit = vi.fn<Workspaces['reconcileLocalCommit']>(async () => ({ state: 'unknown', receipt: null, reason: 'COMMIT_NOT_OBSERVED' }));
   async function authorizeMutation(authorize: GitHubEffectRequest['authorize']): Promise<void> {
     if (!authorize) return;

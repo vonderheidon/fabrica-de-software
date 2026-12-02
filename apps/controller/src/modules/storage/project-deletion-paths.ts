@@ -28,7 +28,8 @@ export function readProjectDeletionPaths(db: Database.Database, projectId: strin
     path: string; ownerKind: 'project' | 'attempt'; ownerId: string }[] = [];
   if (project.source.kind === 'local') targets.push({ key: `original:${projectId}`, kind: 'original_directory',
     path: project.source.location, ownerKind: 'project', ownerId: projectId });
-  const installationRoot = resolve(dataDirectory, '..', '..');
+  /** Stored `var/factory/<rest>` names the state directory itself (`/data` in the container). */
+  const physical = (relativePath: string) => resolve(dataDirectory, ...relativePath.split('/').slice(2));
   const storageLocations = db.prepare<[string], { id: string; location_key: string; root_relative: string }>(`SELECT id,location_key,root_relative
     FROM project_storage_locations WHERE project_id=? ORDER BY location_key,revision,id`).all(projectId);
   const knownStoragePaths = new Set(storageLocations.map(location => location.root_relative));
@@ -40,7 +41,7 @@ export function readProjectDeletionPaths(db: Database.Database, projectId: strin
       continue;
     }
     targets.push({ key: `managed:${location.location_key}:${location.id}`, kind: 'exclusive_workspace',
-      path: resolve(installationRoot, ...location.root_relative.split('/')), ownerKind: 'project', ownerId: projectId });
+      path: physical(location.root_relative), ownerKind: 'project', ownerId: projectId });
   }
   const transitions = db.prepare<[string], { operation_id: string; source_relative: string; destination_relative: string }>(
     `SELECT operation_id,source_relative,destination_relative FROM project_storage_transitions WHERE project_id=? ORDER BY created_at_ms,operation_id`).all(projectId);
@@ -54,7 +55,7 @@ export function readProjectDeletionPaths(db: Database.Database, projectId: strin
       if (knownStoragePaths.has(relativePath)) continue;
       knownStoragePaths.add(relativePath);
       targets.push({ key: `storage-transition:${transition.operation_id}:${label}`, kind: 'exclusive_workspace',
-        path: resolve(installationRoot, ...relativePath.split('/')), ownerKind: 'project', ownerId: projectId });
+        path: physical(relativePath), ownerKind: 'project', ownerId: projectId });
     }
   }
   const attempts = db.prepare<[string], { id: string }>('SELECT id FROM attempts WHERE project_id=? ORDER BY id').all(projectId);
@@ -97,11 +98,11 @@ export function readProjectDeletionPaths(db: Database.Database, projectId: strin
   const deliveryTargets = db.prepare<[string], { operation_id: string; attempt_id: string; local_path: string }>(`SELECT t.operation_id,t.attempt_id,t.local_path
     FROM delivery_targets t JOIN attempts a ON a.id=t.attempt_id WHERE a.project_id=? ORDER BY t.operation_id`).all(projectId);
   for (const target of deliveryTargets) {
-    if (!Value.Check(OperationId,target.operation_id) || !Value.Check(OperationId,target.attempt_id) || !/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(target.local_path)) {
+    if (!Value.Check(OperationId,target.operation_id) || !Value.Check(OperationId,target.attempt_id) || !target.local_path.startsWith('/')) {
       blockers.push({ reason: 'Um clone de entrega não tem identidade de caminho válida.', recovery: 'Confira o destino registrado antes de tentar excluir o projeto.', advisory: true });
       continue;
     }
-    const original = project.source.kind === 'local' && resolve(project.source.location).toLowerCase() === resolve(target.local_path).toLowerCase();
+    const original = project.source.kind === 'local' && resolve(project.source.location) === resolve(target.local_path);
     if (!original) targets.push({ key: `delivery-target:${target.operation_id}`,kind: 'exclusive_workspace',path: target.local_path,ownerKind: 'attempt',ownerId: target.attempt_id });
   }
   for (const resource of resources) {
@@ -136,7 +137,7 @@ export function readProjectDeletionPaths(db: Database.Database, projectId: strin
     ...creations.filter(c => c.project_id !== projectId || project.source.kind !== 'local' || c.destination !== project.source.location).map(c => c.destination),
     ...imports.filter(i => i.project_id !== projectId).map(i => i.destination),
     ...otherBootstraps,
-    ...validOtherStorageLocations.map(location => resolve(installationRoot, ...location.root_relative.split('/'))),
+    ...validOtherStorageLocations.map(location => physical(location.root_relative)),
     resolve(dataDirectory, 'factory.sqlite'), resolve(dataDirectory, 'controller-lock.sqlite')];
   const settings = readSettings(db);
   const schema = db.prepare<[], { version: number; checksum: string }>('SELECT version,checksum FROM schema_migrations ORDER BY version').all();

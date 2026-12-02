@@ -619,22 +619,13 @@ td:first-child, th:first-child { padding-left: 0; }
 .github-diagnostics .notice { margin: 0; }
 .projects-folder-field { min-width: 0; }
 .projects-folder-field > label { display: block; margin-bottom: 6px; font-weight: 650; }
-.projects-folder-input-row { display: flex; align-items: end; gap: 10px; }
-.projects-folder-input-row input { flex: 1 1 auto; min-width: 0; }
-.projects-folder-input-row button, .github-binding-controls button { min-height: 44px; }
-.projects-folder-saved-value { display: grid; gap: 5px; min-width: 0; margin: 5px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
-.projects-folder-saved-value .mono, .projects-folder-candidate .mono { overflow-wrap: anywhere; }
-.projects-folder-candidate { display: grid; gap: 8px; padding: 12px; border: 1px dashed #c8a580; border-radius: 6px; background: #fffdf9; }
-.projects-folder-candidate p { display: grid; gap: 5px; margin: 0; }
-.selection-message { margin: 6px 0 0; font-size: 12px; }
-.selection-message-warning { padding: 9px 11px; border-left: 3px solid #b86b17; background: #fff8ed; color: #70430f; }
+.github-binding-controls button { min-height: 44px; }
 .github-setup-panel button, .projects-folder-field button { min-height: 42px; }
 @media (max-width: 650px) {
   .github-account-summary { grid-template-columns: 1fr; }
   .github-account-list li { grid-template-columns: 1fr; gap: 5px; }
   .github-binding-controls { grid-template-columns: 1fr; }
-  .projects-folder-input-row { align-items: stretch; flex-direction: column; }
-  .projects-folder-input-row button, .github-binding-action button { width: 100%; }
+  .github-binding-action button { width: 100%; }
 }
 .onboarding-dashboard-card { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-left: 4px solid var(--accent); }
 .onboarding-dashboard-card h2 { margin: 4px 0 6px; }

@@ -4,16 +4,18 @@ import { CreateScaffold, ScaffoldInput, type CreationBoardOperation, type Creati
 import { OperationError, type Storage } from '../storage/index.js';
 import type { GitHub, GitHubBeforeSendContext } from '../github/index.js';
 import { ScaffoldWorkspaceError, validateScaffoldBranch, type Workspaces } from '../workspaces/index.js';
+import type { ProjectsFolder } from './projects-folder.js';
 import { engineeringSummary, fileDigest, loadScaffoldCatalog, renderEngineering, renderScaffoldReadme, scaffoldDigest } from './scaffold-resources.js';
 
 export interface ScaffoldDependencies {
   storage: Storage;
   github: Pick<GitHub, 'getIdentity'> & Partial<Pick<GitHub, 'scaffoldRemoteCapability' | 'inspectScaffoldRemote' | 'createScaffoldRepository' | 'reconcileScaffoldRepository' | 'describeScaffoldRepository' | 'scaffoldBoardCapability' | 'createBoardOperation' | 'reconcileBoardOperation'>>;
   workspaces: Pick<Workspaces, 'scaffoldCapability' | 'inspectScaffoldDestination' | 'createLocalScaffold'> & Partial<Pick<Workspaces, 'executeScaffoldGit' | 'reconcileScaffoldGit'>>;
+  projectsFolder: Pick<ProjectsFolder, 'path' | 'status'>;
   logFailure: (code: string) => void;
   resourcesDirectory?: string;
 }
-export function createScaffold({ storage, github, workspaces, logFailure, resourcesDirectory }: ScaffoldDependencies) {
+export function createScaffold({ storage, github, workspaces, projectsFolder, logFailure, resourcesDirectory }: ScaffoldDependencies) {
   const jobs = new Set<Promise<void>>(); let closing = false;
   const account = async (context?: GitHubBeforeSendContext) => {
     const observed = await github.getIdentity();
@@ -40,9 +42,11 @@ export function createScaffold({ storage, github, workspaces, logFailure, resour
     catch { throw new OperationError(400, 'SCAFFOLD_BRANCH_INVALID', 'Select a valid Git branch name.'); }
     const configuration = storage.getGlobalConfiguration(); const s = configuration.view.settings;
     if (!s.projects_root) throw new OperationError(409, 'PROJECTS_ROOT_REQUIRED', 'Configure the local projects root before planning.');
+    const folder = await projectsFolder.status();
+    if (folder.state !== 'ready') throw new OperationError(409, folder.diagnostic?.code ?? 'PROJECTS_FOLDER_UNAVAILABLE', folder.diagnostic?.message ?? 'A Pasta dos projetos não está acessível.');
     const catalog = await loadScaffoldCatalog(resourcesDirectory); const template = catalog.templates.find(t => t.id === input.templateId);
     if (!template || template.digest !== input.templateDigest) throw new OperationError(409, 'SCAFFOLD_TEMPLATE_CHANGED', 'The selected template changed or is unavailable. Reload options.');
-    const destination = await workspaces.inspectScaffoldDestination(s.projects_root, input.destinationRelative).catch(error => {
+    const destination = await workspaces.inspectScaffoldDestination(projectsFolder.path, input.destinationRelative).catch(error => {
       throw new OperationError(409, error instanceof ScaffoldWorkspaceError ? error.code : 'SCAFFOLD_DESTINATION_UNAVAILABLE', 'The new destination is unavailable, exists or redirects outside the configured root.');
     });
     const files = renderEngineering(template.id === 'engineering.v1' ? renderScaffoldReadme(template.files, input) : template.files, catalog.engineering, input.triageEnabled);
@@ -210,8 +214,12 @@ export function createScaffold({ storage, github, workspaces, logFailure, resour
       const catalog = await loadScaffoldCatalog(resourcesDirectory); const configuration = storage.getGlobalConfiguration();
       const pending = prerequisites(); const projectsRoot = configuration.view.settings.projects_root;
       if (projectsRoot) {
-        try { await workspaces.inspectScaffoldDestination(projectsRoot, randomUUID()); }
-        catch { pending.push({ code: 'PROJECTS_ROOT_UNAVAILABLE', message: 'The configured projects root is inaccessible or redirected.', recovery: 'Choose an accessible local directory.' }); }
+        const folder = await projectsFolder.status();
+        if (folder.diagnostic) pending.push(folder.diagnostic);
+        else {
+          try { await workspaces.inspectScaffoldDestination(projectsFolder.path, randomUUID()); }
+          catch { pending.push({ code: 'PROJECTS_ROOT_UNAVAILABLE', message: 'A Pasta dos projetos está inacessível ou redirecionada.', recovery: 'Confira a pasta projetos ao lado do compose.yaml.' }); }
+        }
       }
       const observed = await account();
       return { catalog: { id: catalog.id, version: catalog.version, digest: catalog.digest },

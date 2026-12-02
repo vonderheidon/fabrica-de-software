@@ -56,6 +56,22 @@ describe('project storage location identity and reads', () => {
     expect(f.storage.getProjectStorageLocations(firstId)).toMatchObject([{ id: firstStored.id, path: firstRelative, current: true }]);
   });
 
+  it('keeps the issue environments under the state directory itself, not under an installation root (/data in the container)', async () => {
+    const installationRoot = mkdtempSync(join(tmpdir(), 'factory-state-dir-')); directories.push(installationRoot);
+    const dataDirectory = resolve(installationRoot, 'data'); mkdirSync(dataDirectory);
+    const storage = openStorage({ dataDirectory }); stores.push(storage);
+    const source = { kind: 'local' as const, location: installationRoot };
+    const projectId = storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined,
+      body: { name: 'Container project', source, base_branch: 'main' }, source, originNotes: [] }).resource.id;
+    const inspector = createProjectStorageInspector(dataDirectory, undefined, storage);
+    const root = await inspector.ensureProjectStorageRoot(projectId);
+    expect(root).toBe(resolve(dataDirectory, 'projects', projectId, 'v1', 'managed'));
+    expect(existsSync(resolve(installationRoot, 'var'))).toBe(false);
+    expect(storage.getProjectStorageView(projectId).managed_root).toBe(projectStorageRootRelative(projectId, 'managed'));
+    expect(inspector.resolveProjectRelativeReference(projectId, 'managed', 'issues/7/workspace')).toBe(resolve(root, 'issues', '7', 'workspace'));
+    expect(await inspector.ensureProjectStorageRoot(projectId)).toBe(root);
+  });
+
   it('rejects escaped paths, shared identities and replacement without a verified transition', async () => {
     const f = fixture(); const firstId = f.project('First'); const secondId = f.project('Second');
     const inspector = createProjectStorageInspector(f.dataDirectory);

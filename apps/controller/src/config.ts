@@ -27,7 +27,27 @@ export interface ControllerConfiguration {
   readonly port: number;
   readonly browserOrigin: string;
   readonly dataDirectory: string;
+  /** Pasta dos projetos in the container. Fixed: the compose mounts `./projetos` here. */
+  readonly projectsDirectory: string;
+  /** Where the compose mounts the Pasta dos projetos on the computer (FACTORY_PROJECTS_HOST_PATH); displayed and copied only. */
+  readonly projectsHostPath: string | null;
+  /** `container_name` of the compose service (FACTORY_CONTAINER_NAME); names the container in the VS Code attach link. */
+  readonly containerName: string;
   readonly logLevel: string;
+}
+
+export const projectsDirectory = '/projetos';
+
+function hostPath(value: string | undefined): string | null {
+  if (value === undefined || value === '') return null;
+  if (value.length > 4096 || !value.trim() || /[\x00-\x1f\x7f]/.test(value)) throw new ConfigurationError();
+  return value;
+}
+
+function containerName(value: string | undefined): string {
+  const name = value === undefined || value === '' ? 'fabrica' : value;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name)) throw new ConfigurationError();
+  return name;
 }
 
 /** Absolute, normalized POSIX path without trailing slash (so never the filesystem root). */
@@ -60,6 +80,9 @@ export function loadConfiguration(
     port,
     browserOrigin: origin,
     dataDirectory: stateDirectory(environment.FACTORY_STATE_DIR) ?? resolve(installationRoot, 'var/factory'),
+    projectsDirectory,
+    projectsHostPath: hostPath(environment.FACTORY_PROJECTS_HOST_PATH),
+    containerName: containerName(environment.FACTORY_CONTAINER_NAME),
     logLevel: raw.FACTORY_LOG_LEVEL,
   });
 }

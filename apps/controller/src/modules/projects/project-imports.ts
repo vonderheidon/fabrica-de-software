@@ -1,8 +1,9 @@
-import { join } from 'node:path';
+import { posix } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import { ProjectImportRequest, type ProjectFolderInspection, type ProjectFolderInspectionRequest, type ProjectImportStepName, type ProjectImportView } from '#contracts';
 import type { GitHub } from '../github/index.js';
 import { OperationError, type ProjectImportAdvance, type ProjectImportCleanup, type ProjectImportWork, type Storage, type StoredOperation } from '../storage/index.js';
+import type { ProjectsFolder } from './projects-folder.js';
 import { ProjectFolderError, githubReference, validBranch, type Workspaces } from '../workspaces/index.js';
 
 export interface ProjectImportDependencies {
@@ -10,6 +11,7 @@ export interface ProjectImportDependencies {
     | 'advanceProjectImport' | 'completeProjectImport' | 'failProjectImport' | 'resumableProjectImports'>;
   github: Pick<GitHub, 'getRepository' | 'resolveBranch'>;
   workspaces: ProjectImportWorkspaces;
+  projectsFolder: Pick<ProjectsFolder, 'path' | 'status' | 'isDirectChild'>;
   logFailure: (code: string) => void;
 }
 export type ProjectImportWorkspaces = Pick<Workspaces, 'inspectOrigin' | 'reserveProjectFolder' | 'resetCreatedProjectFolder' | 'cloneProjectFolder'
@@ -35,7 +37,7 @@ class ImportFailure extends Error { constructor(readonly code: string) { super(c
 const stop = (code: string): never => { throw new ImportFailure(code); };
 
 /** Installation-scoped coordinator: accepts URL registrations and drives each one from its durable step, also after a restart. */
-export function createProjectImports({ storage, github, workspaces, logFailure }: ProjectImportDependencies) {
+export function createProjectImports({ storage, github, workspaces, projectsFolder, logFailure }: ProjectImportDependencies) {
   const active = new Map<string, Promise<void>>();
   let closing = false;
 
@@ -151,12 +153,13 @@ export function createProjectImports({ storage, github, workspaces, logFailure }
       }
       if (!validFolderName(body.folder_name)) throw new OperationError(400, 'IMPORT_FOLDER_INVALID', 'Informe um nome de pasta simples, sem separadores nem caracteres reservados.');
       if (body.base_branch !== undefined && !validBranch(body.base_branch)) throw new OperationError(400, 'BASE_BRANCH_INVALID', 'Informe um nome de branch válido.');
-      const root = storage.getSettings().projects_root;
-      if (!root) {
-        throw new OperationError(409, 'PROJECTS_ROOT_REQUIRED', 'Defina a Pasta dos projetos nas configurações antes de cadastrar por URL.',
-          { recovery: 'Escolha a Pasta dos projetos e tente novamente.' });
+      const folder = await projectsFolder.status();
+      if (folder.state !== 'ready') {
+        throw new OperationError(409, folder.diagnostic?.code ?? 'PROJECTS_FOLDER_UNAVAILABLE', folder.diagnostic?.message ?? 'A Pasta dos projetos não está acessível.',
+          { recovery: folder.diagnostic?.recovery ?? 'Monte a pasta projetos e tente novamente.' });
       }
-      const plan = { projectsRoot: root, destination: join(root, body.folder_name), repositoryUrl: `https://github.com/${reference.owner}/${reference.name}` };
+      const root = projectsFolder.path;
+      const plan = { projectsRoot: root, destination: posix.join(root, body.folder_name), repositoryUrl: `https://github.com/${reference.owner}/${reference.name}` };
       const accepted = storage.acceptProjectImport(command, plan);
       void schedule(accepted.operation.resource.id);
       return accepted.operation;
@@ -167,6 +170,9 @@ export function createProjectImports({ storage, github, workspaces, logFailure }
       const source = storage.getConfiguration(projectId).view.configuration.source;
       if (!source.repository_id || !source.repository_url) {
         return { location: body.location, clone: 'unavailable', repository: null, checkout: null, diagnostic: 'REPOSITORY_UNKNOWN', observed_at_ms: Date.now() };
+      }
+      if (!projectsFolder.isDirectChild(body.location)) {
+        return { location: body.location, clone: 'unavailable', repository: null, checkout: null, diagnostic: 'PROJECT_FOLDER_INVALID', observed_at_ms: Date.now() };
       }
       return workspaces.inspectProjectFolder(body.location, source.repository_id, source.repository_url);
     },

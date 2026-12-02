@@ -20,6 +20,7 @@ import { PublicationDialog } from './PublicationDialog.js';
 import { formatMinuteValue } from '../projects/time-minutes.js';
 import { OperatorState, UnknownState } from '../../app/OperatorSupport.js';
 import { operatorCodeLabel, operatorErrorMessage, operatorFactLabel, operatorState, operatorVisibleFactValue } from '../../app/operator-language.js';
+import { attemptVscodeHref } from '../projects/projects-folder.js';
 
 const sections: readonly DetailSection[] = ['rounds', 'passages', 'criteria', 'reviews', 'findings', 'questions', 'effects', 'resources'];
 const labels: Record<DetailSection, string> = {
@@ -311,8 +312,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
             </div>}
             {resource.kind === 'implementation' && <div className="attempt-recovery-actions">
               {folder && <><button type="button" aria-label="Copiar local da pasta" onClick={() => void actions.copyReference(`folder:${resource.id}`, folder.location_display)}>Copiar local</button>{actions.copied === `folder:${resource.id}` && <span className="success" role="status">Local copiado.</span>}
-                <button type="button" onClick={() => actions.openFolder(resource.id)} disabled={!folder.open_capability.available || actions.busy} title={folder.open_capability.available ? undefined : 'Abertura da pasta indisponível'}>Abrir pasta</button></>}
-              {folder && !folder.open_capability.available && <><p className="muted">Não foi possível abrir a pasta nesta sessão do host.</p></>}
+                {attemptVscodeHref(folder.vscode_url, folder.open_capability) ? <a className="button-link" href={attemptVscodeHref(folder.vscode_url, folder.open_capability) ?? undefined}>Abrir no VS Code</a> : <span className="muted" role="status">Abrir no VS Code indisponível{folder.open_capability.reason ? `: ${operatorCodeLabel(folder.open_capability.reason)}` : '.'}</span>}</>}
               {plan && <div className="attempt-removal-plan" id={`removal-plan-${resource.id}`}>
                 <h4>Plano de remoção</h4>
                 <div className="attempt-evidence-columns"><div><b>Será perdido</b><ul>{plan.value.losses.map((item) => <li key={item}>{item}</li>)}</ul></div><div><b>Será preservado</b><ul>{plan.value.preserved_references.map((item) => <li key={item}>{item}</li>)}</ul></div></div>
@@ -326,7 +326,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
       </details>}
       {actions.operation && <div className={actions.operation.uncertain || actions.operation.view?.state === 'failed' ? 'queue-error' : 'notice'} role="status">
         <b>{actions.operation.kind === 'cancel' ? actions.cancelStatus === 'stopped' ? 'Parada comprovada' : actions.cancelStatus === 'cleanup-uncertain' ? 'Limpeza incerta' : actions.cancelStatus === 'accepted' ? 'Pedido de cancelamento aceito' : 'Pedido de cancelamento em consulta'
-          : actions.operation.kind === 'revalidate' ? 'Revalidação da tentativa' : actions.operation.kind === 'capture' ? 'Repetição da captura' : actions.operation.kind === 'remove' ? 'Remoção do ambiente' : actions.operation.kind === 'open-terminal' ? 'Abertura do terminal' : 'Abertura da pasta'} · {operationStateLabel(actions.operation.view?.state ?? (actions.operation.accepted ? 'accepted' : 'unknown'))}</b>
+          : actions.operation.kind === 'revalidate' ? 'Revalidação da tentativa' : actions.operation.kind === 'capture' ? 'Repetição da captura' : actions.operation.kind === 'remove' ? 'Remoção do ambiente' : 'Abertura do terminal'} · {operationStateLabel(actions.operation.view?.state ?? (actions.operation.accepted ? 'accepted' : 'unknown'))}</b>
         <p>{actions.operation.accepted ? 'Recibo de aceitação recebido.' : 'Resposta sem confirmação; consulte o estado antes de qualquer nova ação.'}</p>
         {actions.operation.view?.error && <p>{operatorErrorMessage(actions.operation.view.error.code, actions.operation.view.error.message)}</p>}
 

@@ -2,9 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectFolderInspection, ProjectImportStep, ProjectImportView } from '#contracts';
+import type { ProjectImportStep, ProjectImportView } from '#contracts';
 import { ProjectRegistrationForm } from './ProjectForm.js';
-import { ProjectFolderField, folderInspectionLabels, repositoryLabel } from './ProjectFolderField.js';
 import { destinationPreview, readProjectImportSession, suggestedFolderName, writeProjectImportSession } from './project-import-model.js';
 import { setDraft } from '../../app/drafts.js';
 import { HttpError } from '../../api/http.js';
@@ -194,47 +193,5 @@ describe('GitHub registration by URL', () => {
     const keys = request.mock.calls.filter(([path]) => path === '/api/v1/projects/imports').map(([, init]) => new Headers(init.headers).get('Idempotency-Key'));
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
-  });
-});
-
-describe('Pasta do projeto in Configurar projeto', () => {
-  const inspection = (changes: Partial<ProjectFolderInspection>): ProjectFolderInspection => ({
-    location: 'C:\\repo', clone: 'same_repository', repository: 'acme/app', checkout: { kind: 'branch', name: 'main' }, diagnostic: null, observed_at_ms: 1, ...changes,
-  });
-  it('labels the clone state and checkout in Portuguese', () => {
-    expect(folderInspectionLabels(inspection({}), null)).toEqual({ clone: 'Clone de acme/app', checkout: 'Em checkout: main', ok: true });
-    expect(folderInspectionLabels(inspection({ clone: 'other_repository', checkout: { kind: 'detached' } }), null)).toEqual({ clone: 'Não é clone de acme/app', checkout: 'Em checkout: detached HEAD', ok: false });
-    expect(folderInspectionLabels(inspection({ clone: 'not_clone', repository: null, checkout: null }), 'acme/fallback')).toEqual({ clone: 'Não é clone de acme/fallback', checkout: null, ok: false });
-    expect(folderInspectionLabels(inspection({ clone: 'unavailable', checkout: null }), null).clone).toContain('indisponível');
-    expect(repositoryLabel('https://github.com/acme/app.git')).toBe('acme/app');
-  });
-
-  it('inspects the folder, shows labels, the URL as information and reports a native selection', async () => {
-    request.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === `/api/v1/projects/${projectId}/folder-inspection`) return inspection({ clone: 'other_repository', checkout: { kind: 'detached' }, location: JSON.parse(String(init?.body)).location });
-      throw new Error(`Unexpected request ${path}`);
-    });
-    metadata.mockResolvedValue({ data: { kind: 'project_directory', state: 'selected', path: 'C:\\other', observed_at_ms: 1 }, etag: null });
-    const onSelect = vi.fn();
-    const container = document.createElement('div'); document.body.append(container);
-    const root = createRoot(container); roots.push(root);
-    await act(async () => root.render(createElement(ProjectFolderField, { projectId, location: 'C:\\repo', kind: 'local', repositoryUrl: url, disabled: false, error: null, onSelect })));
-    expect(container.querySelector<HTMLInputElement>('#project-folder')!.readOnly).toBe(true);
-    expect(container.textContent).toContain('Não é clone de acme/app');
-    expect(container.textContent).toContain('Em checkout: detached HEAD');
-    expect(container.textContent).toContain(url);
-    expect(container.textContent).toContain('Somente informação');
-    await act(async () => button(container, 'Trocar pasta').click());
-    expect(onSelect).toHaveBeenCalledWith('C:\\other');
-  });
-
-  it('asks for a folder when the project still has a GitHub source', async () => {
-    const container = document.createElement('div'); document.body.append(container);
-    const root = createRoot(container); roots.push(root);
-    await act(async () => root.render(createElement(ProjectFolderField, { projectId, location: url, kind: 'github', repositoryUrl: url, disabled: false, error: null, onSelect: vi.fn() })));
-    expect(container.textContent).toContain('Pasta do projeto ausente');
-    expect(container.querySelector<HTMLInputElement>('#project-folder')!.value).toBe('');
-    expect(request).not.toHaveBeenCalled();
-    expect(button(container, 'Selecionar pasta')).toBeTruthy();
   });
 });

@@ -11,7 +11,7 @@ import { createPipeline, issueContentPrerequisite, type Pipeline } from './modul
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
-export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost; openFolder?: (path: string) => Promise<void>; selectProjectsDirectory?: (signal?: AbortSignal) => Promise<string | null> }
+export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
 
 /** Composition of the image: gh authenticates through GH_CONFIG_DIR on the volume and Git through the gh credential helper. */
 export function imageHostContext(): ControllerHostContext {
@@ -54,7 +54,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
       ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}) });
     const workspaces = createWorkspaces({ github, dataDirectory: configuration.dataDirectory,
       projectStorage: storage, historyMigration: storage,
-      ...(gitContext ? { context: gitContext } : {}), ...(hostContext.githubMutationAuthorization ? { pushAuthorization: hostContext.githubMutationAuthorization } : {}), ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}), ...(hostContext.openFolder ? { openFolder: hostContext.openFolder } : {}) });
+      ...(gitContext ? { context: gitContext } : {}), ...(hostContext.githubMutationAuthorization ? { pushAuthorization: hostContext.githubMutationAuthorization } : {}), ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}), containerName: configuration.containerName });
     execution = (dependencies.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
       projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
       projectStorageAreaForAttempt: workspaces.resolveAttemptArea,
@@ -99,7 +99,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
         return tools;
       }, logFailure });
     app = createApp(configuration, storage, undefined, { github, githubSetup: github, githubRuntime: github, workspaces, execution,
-      ...(hostContext.selectProjectsDirectory ? { selectProjectsDirectory: hostContext.selectProjectsDirectory } : {}), toolObserver },
+      toolObserver },
       { github, workspaces }, pipeline, { github, workspaces }, { execution }, { workspaces, coordinator: deletions });
     app.addHook('preClose', async () => { await deletions?.close(); });
     deletions.recover();

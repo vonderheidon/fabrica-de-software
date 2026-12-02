@@ -30,7 +30,7 @@ async function fixture(kind: 'local' | 'github' = 'local', accountScoped = false
   let release: (() => void) | undefined;
   let wait: Promise<void> | undefined;
   const remove = vi.fn(async () => { if (wait) await wait; if (fail) throw Object.assign(new Error(), { code: 'EBUSY' }); present = false; });
-  const workspaces = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true, policyVersion: 'controlled/v1', safeReferenceRemoval: true,
+  const workspaces = createDeletionInspector({ policyVersion: 'controlled/v1', safeReferenceRemoval: true,
     observe: async path => ({ path, resolvedPath: path === source.location && !present ? null : path,
       kind: path === source.location && !present ? 'absent' : 'directory', identity: path === source.location && !present ? null : substituted && path === source.location ? 'replacement' : path,
       ancestors: [{ path: '/', identity: 'root', resolvedPath: '/' }] }), removeReference: remove });

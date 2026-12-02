@@ -125,7 +125,7 @@ it('consults before identical replay, shares recovery clicks and refuses a chang
   const { fetch } = setup();
   const { Value } = await import('@sinclair/typebox/value');
   const { SettingsView } = await import('#contracts');
-  const settings = Value.Create({ ...SettingsView, properties: { ...SettingsView.properties, event_cursor: { ...SettingsView.properties.event_cursor, default: '0' } } });
+  const settings = Value.Create({ ...SettingsView, properties: { ...SettingsView.properties, event_cursor: { ...SettingsView.properties.event_cursor, default: '0' }, projects_folder: { ...SettingsView.properties.projects_folder, default: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null } } } });
   settings.settings.installation_id = 'installation'; settings.settings.account_id = 'account';
   fetch.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(response({}, 404))
     .mockResolvedValueOnce(response(settings)).mockResolvedValueOnce(response(pending));

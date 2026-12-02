@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { access, lstat, open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ScaffoldPlan, CreationStep } from '#contracts';
 import { GitReadError, type GitReader, type GitResponse } from './git.js';
 import { acquireScaffoldPathGuard, ScaffoldWorkspaceError, type ScaffoldPathGuardFactory } from './scaffold-path-guard.js';
@@ -20,7 +20,7 @@ export function validateScaffoldBranch(branch: string): void {
     branch.split('/').some(s => !s || s.startsWith('.') || s.endsWith('.') || /\.lock$/i.test(s) || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(s))) throw new ScaffoldWorkspaceError('SCAFFOLD_BRANCH_INVALID');
 }
 function pathParts(path: string): string[] {
-  if (!path || path.length > 1024 || isAbsolute(path) || win32.isAbsolute(path) || /[\\:<>"|?*\x00-\x1f\x7f]/.test(path)) throw new ScaffoldWorkspaceError('SCAFFOLD_PATH_INVALID');
+  if (!path || path.length > 1024 || isAbsolute(path) || /[\\:<>"|?*\x00-\x1f\x7f]/.test(path)) throw new ScaffoldWorkspaceError('SCAFFOLD_PATH_INVALID');
   const parts = path.split('/');
   if (parts.some(p => !p || p === '.' || p === '..' || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p))) throw new ScaffoldWorkspaceError('SCAFFOLD_PATH_INVALID');
   return parts;

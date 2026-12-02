@@ -8,16 +8,15 @@ const projectId = '00000000-0000-4000-8000-000000000001';
 function fixture() {
   const objects = new Map<string, DeletionPathObservation>();
   const observation = (path: string): DeletionPathObservation => objects.get(path) ?? {
-    path, resolvedPath: path, identity: path.toLowerCase(), kind: 'directory',
-    ancestors: [{ path: 'C:\\', identity: 'volume:1', resolvedPath: 'C:\\' }],
+    path, resolvedPath: path, identity: path, kind: 'directory',
+    ancestors: [{ path: '/', identity: 'volume:1', resolvedPath: '/' }],
   };
-  const platform: DeletionInspectionPlatform = { pathStyle: 'windows', caseSensitive: false,
-    policyVersion: 'test/validated-reference-removal-v1', safeReferenceRemoval: true,
+  const platform: DeletionInspectionPlatform = { policyVersion: 'test/validated-reference-removal-v1', safeReferenceRemoval: true,
     observe: async path => observation(path) };
   const input: DeletionInspectionInput = { projectId, projectName: 'Projeto', projectRevision: 2, sourceKind: 'local',
-    inventoryVersion: 'a'.repeat(64), blockers: [], containers: ['C:\\Projects'], originalProtectedPaths: ['C:\\Factory'],
-    protectedPaths: ['C:\\Other'], targets: [{ key: 'original', kind: 'original_directory',
-      path: 'C:\\Projects\\Espaços 日本', ownerKind: 'project', ownerId: projectId }] };
+    inventoryVersion: 'a'.repeat(64), blockers: [], containers: ['/projects'], originalProtectedPaths: ['/factory'],
+    protectedPaths: ['/other'], targets: [{ key: 'original', kind: 'original_directory',
+      path: '/projects/Espaços 日本', ownerKind: 'project', ownerId: projectId }] };
   return { objects, observation, platform, input };
 }
 describe('read-only deletion path conference', () => {
@@ -30,22 +29,28 @@ describe('read-only deletion path conference', () => {
     expect(second.preview.authorization_digest).toBe(first.preview.authorization_digest);
     expect(calls).toBe(16); // Four roots, twice per inspection. No readdir/content port.
   });
-  it.each(['C:\\', 'c:\\OTHER', 'C:\\Other\\child', 'C:\\Factory', 'C:\\Factory\\source', 'C:\\Projects',
-    'C:\\Projects\\..\\Other', 'C:\\Projects\\trailing.', '\\\\server\\share', 'relative', 'C:\\Projects\\x:stream'])('blocks unsafe lexical target %s', async path => {
+  it.each(['/', '/other', '/other/child', '/factory', '/factory/source', '/projects',
+    '/projects/../other', 'relative', 'C:\\Projects'])('blocks unsafe lexical target %s', async path => {
     const f = fixture();
     const result = await createDeletionInspector(f.platform).inspectProjectDeletion({ ...f.input,
       targets: [{ ...f.input.targets[0]!, path }] });
     expect(result.preview.can_confirm).toBe(false);
     expect(result.preview.blockers.length).toBeGreaterThan(0);
   });
+  it('compares paths exactly: a name that differs only by case is another path', async () => {
+    const f = fixture();
+    const result = await createDeletionInspector(f.platform).inspectProjectDeletion({ ...f.input,
+      targets: [{ ...f.input.targets[0]!, path: '/OTHER/child' }] });
+    expect(result.preview.can_confirm).toBe(true);
+  });
   it.each(['symlink', 'junction', 'directory'] as const)('protects effective paths and aliases (%s)', async kind => {
     const f = fixture(); const path = f.input.targets[0]!.path;
-    f.objects.set(path, { ...f.observation(path), kind, resolvedPath: 'c:\\OTHER\\child' });
+    f.objects.set(path, { ...f.observation(path), kind, resolvedPath: '/other/child' });
     expect((await createDeletionInspector(f.platform).inspectProjectDeletion(f.input)).preview.can_confirm).toBe(false);
   });
   it('blocks equal object IDs even with unrelated lexical and resolved names', async () => {
     const f = fixture(); const path = f.input.targets[0]!.path;
-    f.objects.set(path, { ...f.observation(path), identity: f.observation('C:\\Other').identity });
+    f.objects.set(path, { ...f.observation(path), identity: f.observation('/other').identity });
     expect((await createDeletionInspector(f.platform).inspectProjectDeletion(f.input)).preview.can_confirm).toBe(false);
   });
   it.each(['EACCES', 'EBUSY', 'ENOENT', 'EPERM'])('does not turn failed resolution %s into absence', async code => {
@@ -68,8 +73,8 @@ describe('read-only deletion path conference', () => {
     const before = await inspector.inspectProjectDeletion(f.input); const path = f.input.targets[0]!.path;
     const observed = f.observation(path);
     f.objects.set(path, { ...observed, ...(change === 'object' ? { identity: 'replacement' }
-      : change === 'resolution' ? { resolvedPath: 'C:\\Elsewhere' }
-        : { ancestors: [{ path: 'C:\\', identity: 'replacement', resolvedPath: 'C:\\' }] }) });
+      : change === 'resolution' ? { resolvedPath: '/elsewhere' }
+        : { ancestors: [{ path: '/', identity: 'replacement', resolvedPath: '/' }] }) });
     const after = await inspector.inspectProjectDeletion(f.input, before);
     expect(after.preview.can_confirm).toBe(false);
     expect(after.preview.authorization_digest).not.toBe(before.preview.authorization_digest);
@@ -99,7 +104,7 @@ describe('read-only deletion path conference', () => {
     const authorized = await inspector.inspectProjectDeletion(f.input);
     const path = f.input.targets[0]!.path;
     f.objects.set(path, { ...f.observation(path), kind: 'absent', identity: null, resolvedPath: null,
-      ancestors: [{ path: 'C:\\', identity: 'replacement', resolvedPath: 'C:\\' }] });
+      ancestors: [{ path: '/', identity: 'replacement', resolvedPath: '/' }] });
     expect((await inspector.inspectProjectDeletion(f.input, authorized)).preview.can_confirm).toBe(false);
   });
   it('blocks changes during inspection and never emits a partially confirmable set', async () => {
@@ -202,7 +207,7 @@ describe('reference removal orchestration', () => {
   it.each(['EACCES', 'EBUSY', 'IDENTITY_CHANGED', 'UNSAFE'])('stops all subsequent effects on %s and sanitizes the failure', async code => {
     const f = fixture();
     const input = { ...f.input, targets: [...f.input.targets, { ...f.input.targets[0]!,
-      key: 'second', path: 'C:\\Projects\\second' }] };
+      key: 'second', path: '/projects/second' }] };
     let effects = 0;
     const inspector = createDeletionInspector({ ...f.platform, removeReference: async () => {
       effects++; throw Object.assign(new Error('private content or path'), { code });

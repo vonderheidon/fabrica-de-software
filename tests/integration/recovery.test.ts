@@ -31,11 +31,10 @@ async function environmentFixture() {
   const observation = { exists: true, contentSafe: true, stamp: 'filesystem-identity', reason: null, fileCount: 5, bytes: 123 };
   const inspectEnvironment = vi.fn(async () => ({ ...observation }));
   const removeEnvironment = vi.fn(async (_id, _deliveries, _stamp, gate: () => void) => { gate(); });
-  const folderCapability = vi.fn(async () => ({ available: true, reason: null }));
-  const openEnvironment = vi.fn(async () => {});
-  Object.assign(f.workspaces, { inspectEnvironment, removeEnvironment, folderCapability, openEnvironment });
+  const folderCapability = vi.fn(async (): Promise<{ available: boolean; reason: string | null; vscodeUrl?: string }> => ({ available: true, reason: null, vscodeUrl: 'vscode://vscode-remote/attached-container+7b7d/data/environment' }));
+  Object.assign(f.workspaces, { inspectEnvironment, removeEnvironment, folderCapability });
   const resource = f.storage.getResources(f.id).entries.find(r => r.kind === 'implementation')!;
-  return { ...f, resource, observation, inspectEnvironment, removeEnvironment, folderCapability, openEnvironment };
+  return { ...f, resource, observation, inspectEnvironment, removeEnvironment, folderCapability };
 }
 
 describe('revocation and explicit retry', () => {
@@ -186,15 +185,13 @@ describe('removal and native opening', () => {
     await expect(f.pipeline.removeResource(f.id, f.resource.id, { ...body, planHash: latest.view.planHash }, { ...c, operationId: randomUUID(), expectedRevision: latest.etag })).rejects.toMatchObject({ code: 'REMOVAL_IN_PROGRESS' });
     expect(f.removeEnvironment).toHaveBeenCalledTimes(1);
   });
-  it('opens only the registered folder; revalidates availability and deduplicates accepted requests', async () => {
-    const f = await environmentFixture(); const c = f.context();
-    expect((await f.pipeline.getFolder(f.id, f.resource.id)).openCapability.available).toBe(true);
-    await f.pipeline.openFolder(f.id, f.resource.id, c); await f.pipeline.drain();
-    expect(f.openEnvironment).toHaveBeenCalledExactlyOnceWith(f.id); expect(f.storage.getOperation(c.operationId)?.state).toBe('succeeded');
-    f.folderCapability.mockResolvedValue({ available: false, reason: null });
-    expect((await f.pipeline.openFolder(f.id, f.resource.id, c)).state).toBe('succeeded');
-    await expect(f.pipeline.openFolder(f.id, f.resource.id, f.context())).rejects.toMatchObject({ code: 'NATIVE_OPEN_UNAVAILABLE' });
-    await expect(f.pipeline.openFolder(f.id, randomUUID(), f.context())).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+  it('links only the registered environment folder to VS Code and follows its availability', async () => {
+    const f = await environmentFixture();
+    expect(await f.pipeline.getFolder(f.id, f.resource.id)).toMatchObject({ openCapability: { available: true, reason: null },
+      vscodeUrl: 'vscode://vscode-remote/attached-container+7b7d/data/environment' });
+    f.folderCapability.mockResolvedValue({ available: false, reason: 'RESOURCE_MISSING' });
+    expect(await f.pipeline.getFolder(f.id, f.resource.id)).toMatchObject({ openCapability: { available: false, reason: 'RESOURCE_MISSING' }, vscodeUrl: null });
+    await expect(f.pipeline.getFolder(f.id, randomUUID())).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
   });
   it('opens the same current native passage or reports unsupported context without recruiting', async () => {
     const f = await fixture(); const a = f.storage.getAttempt(f.id); const open = vi.fn(async () => {});
@@ -210,13 +207,6 @@ describe('removal and native opening', () => {
     await expect(f.pipeline.removeResource(f.id, f.resource.id, { planHash: p.view.planHash, confirmed: true }, c)).rejects.toBeDefined();
     expect(f.storage.getOperation(c.operationId)).toBeNull(); expect(f.removeEnvironment).not.toHaveBeenCalled(); f.db.exec('DROP TRIGGER fixture_removal');
   });
-  it('rechecks native capability after durable acceptance and records uncertainty without calling the native hook', async () => {
-    const f = await environmentFixture(); const c = f.context();
-    f.folderCapability.mockResolvedValueOnce({ available: true, reason: null }).mockResolvedValue({ available: false, reason: null });
-    await f.pipeline.openFolder(f.id, f.resource.id, c); await f.pipeline.drain();
-    expect(f.openEnvironment).not.toHaveBeenCalled(); expect(f.storage.getOperation(c.operationId)?.state).toBe('unknown');
-    await f.pipeline.openFolder(f.id, f.resource.id, c); expect(f.openEnvironment).not.toHaveBeenCalled();
-  });
   it('marks accepted native/removal intentions unknown on restart without deleting or opening again', async () => {
     const f = await environmentFixture(); const c = f.context();
     const snapshot = f.storage.getResourceSnapshot(f.id, f.resource.id);
@@ -226,7 +216,7 @@ describe('removal and native opening', () => {
       body: { planHash: p.view.planHash, confirmed: true } }, snapshot.stamp);
     f.storage.interruptAttempts();
     expect(f.storage.getOperation(c.operationId)?.state).toBe('unknown'); expect(f.storage.getOperation(removalId)?.state).toBe('unknown');
-    expect(f.removeEnvironment).not.toHaveBeenCalled(); expect(f.openEnvironment).not.toHaveBeenCalled();
+    expect(f.removeEnvironment).not.toHaveBeenCalled();
     expect(f.storage.getResources(f.id).entries.find(r => r.id === f.resource.id)?.removed).toBe(false);
   });
 });

@@ -28,7 +28,7 @@ import { openStorage } from './index.js';
 
 const close: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const action of close.splice(0).reverse()) await action(); });
-const inspector = () => createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
+const inspector = () => createDeletionInspector({
   policyVersion: 'controlled-reference-capability/v1', safeReferenceRemoval: true,
   observe: async path => ({ path, resolvedPath: path, kind: 'directory', identity: path.toLowerCase(),
     ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume-root' }] }) });
@@ -67,7 +67,7 @@ describe('durable project deletion acceptance and shared authorization barrier',
       expectedRevision: `"${attemptId}:${f.storage.getAttempt(attemptId).revision}"` });
     f.storage.finishPublicationRequest(publicationId, 'unknown', 'EFFECT_UNRESOLVED');
     const removed = new Set<string>();
-    const workspaces = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
+    const workspaces = createDeletionInspector({
       policyVersion: 'controlled-reference-capability/v1', safeReferenceRemoval: true,
       removeReference: async observation => { removed.add(observation.path); },
       observe: async path => ({ path, resolvedPath: removed.has(path) ? null : path,
@@ -98,7 +98,7 @@ describe('durable project deletion acceptance and shared authorization barrier',
       expect(f.execution.cancelAttempt).toHaveBeenCalled();
       removed.add(observation.path);
     });
-    const workspaces = createDeletionInspector({ pathStyle: 'posix', caseSensitive: true,
+    const workspaces = createDeletionInspector({
       policyVersion: 'controlled-reference-capability/v1', safeReferenceRemoval: true, removeReference,
       observe: async path => ({ path, resolvedPath: removed.has(path) ? null : path,
         kind: removed.has(path) ? 'absent' : 'directory', identity: removed.has(path) ? null : path.toLowerCase(),

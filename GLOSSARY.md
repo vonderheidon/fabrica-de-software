@@ -20,6 +20,10 @@ _Avoid_: Pasta como identidade, GitHub Project como sinônimo
 Checkout Git local do projeto, mantido pelo operador, onde as entregas com commit aterrissam. É distinta do ambiente da issue, onde o trabalho acontece isolado.
 _Avoid_: Projeto original, ambiente da issue, destino escolhido por tentativa
 
+**Pasta dos projetos**:
+Pasta fixa `/projetos` do contêiner, montada de `./projetos` ao lado do `compose.yaml`, onde ficam os checkouts Git dos projetos do aluno. Só as suas subpastas diretas que são checkouts Git podem ser cadastradas; clone e scaffold criam a pasta ali. O banco guarda o caminho do contêiner; o caminho do host só é exibido e copiado.
+_Avoid_: Raiz configurável, pasta escolhida pelo aluno
+
 **Kanban monitorado**:
 GitHub Project explicitamente associado a um projeto para selecionar e acompanhar issues.
 _Avoid_: Projeto cadastrado

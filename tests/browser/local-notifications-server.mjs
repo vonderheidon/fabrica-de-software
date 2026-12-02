@@ -7,8 +7,7 @@ const installation = id(99), attempt = id(1), streams = new Set(), claims = new 
 let sequence = 0;
 const settings = { settings: { id: 'local', installation_id: installation, account_id: 'account', projects_root: 'projects', automation_enabled: false, revision: 1,
   time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } }, artifact_policy: { format_version: 1, automatic_deletion: false } },
-  profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '0', onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, selection_capabilities: {} };
-settings.selection_capabilities.projects_root = { available: false, reason: 'CONTROLLED' };
+  profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '0', onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null } };
 const page = () => ({ items: [], has_more: false, next_cursor: null, event_cursor: String(sequence) });
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1:4310');

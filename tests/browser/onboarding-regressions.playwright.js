@@ -12,11 +12,11 @@ async (page) => {
   const response = await page.request.get(`${origin}/api/v1/settings`);
   assert(response.ok(), 'The local controller must provide the settings fixture');
   const settings = await response.json();
-  settings.settings.projects_root = 'C:\\Projects';
+  settings.settings.projects_root = '/projetos';
   settings.profiles = [];
   settings.profile_counts = { all: 0, implementer: 0, reviewer: 0 };
   settings.onboarding = { suppressed: false, completed_at_ms: null, first_incomplete_step: 'profiles', prerequisites: [] };
-  settings.selection_capabilities = { projects_root: { available: true } };
+  settings.projects_folder = { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null };
   const catalog = {
     state: 'loaded', executor: 'maestri-omp', executor_version: 'regression-fixture', observed_at_ms: 1,
     models: [
@@ -28,25 +28,10 @@ async (page) => {
   const onPageError = error => errors.push(error.message);
   page.on('pageerror', onPageError);
   const unexpectedWrites = [];
-  let selectionCount = 0;
-  let finishSelection;
-  const selectionFinished = new Promise(resolve => { finishSelection = resolve; });
-  let selectionRequest;
-  let selectionFailed = false;
-  const onRequestFailed = request => { if (request === selectionRequest) selectionFailed = true; };
-  page.on('requestfailed', onRequestFailed);
   const apiHandler = async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/v1/session') { await route.continue(); return; }
-    if (path === '/api/v1/settings/selections') {
-      selectionCount += 1;
-      selectionRequest = request;
-      assert(request.postDataJSON().kind === 'projects_root', 'The folder button must request the folder picker');
-      await selectionFinished;
-      await route.fulfill({ json: { state: 'cancelled', kind: 'projects_root', path: null } });
-      return;
-    }
     if (request.method() !== 'GET') {
       unexpectedWrites.push(`${request.method()} ${path}`);
       await route.abort();
@@ -70,21 +55,8 @@ async (page) => {
     const advanceRoot = dialog.getByRole('button', { name: 'Continuar para a pasta', exact: true });
     assert(await advanceRoot.isEnabled(), 'Persisted GitHub confirmation must allow advancing without verifying again');
     await advanceRoot.click();
-    await dialog.locator('#projects-root-path').waitFor();
+    await dialog.getByText('/projetos', { exact: false }).first().waitFor();
     passed.push('Persisted GitHub confirmation allows advancing without another GitHub query');
-
-    await page.clock.install();
-    await dialog.getByRole('button', { name: 'Selecionar pasta', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Aguardando a janela…', exact: true }).waitFor();
-    await page.clock.fastForward(600_000);
-    assert(selectionCount === 1, 'A pending selection must neither repeat nor disappear after ten minutes');
-    assert(!selectionFailed, 'The browser must not abort the native selection because of elapsed time');
-    assert(await dialog.getByRole('button', { name: 'Aguardando a janela…', exact: true }).isDisabled(), 'A pending picker must prevent duplicate openings');
-    finishSelection();
-    await dialog.getByText('Seleção cancelada.', { exact: false }).waitFor();
-    assert(await dialog.locator('#projects-root-path').inputValue() === 'C:\\Projects', 'Cancellation must preserve the existing folder');
-    await page.clock.resume();
-    passed.push('Folder selection survives ten minutes, stays exclusive and preserves the folder on cancellation');
 
     await dialog.getByRole('button', { name: 'Continuar para os perfis', exact: true }).click();
     await dialog.getByRole('button', { name: 'Criar perfil de Implementador', exact: true }).click();
@@ -115,10 +87,7 @@ async (page) => {
     passed.push('Changing provider clears incompatible choices without crashing or losing unrelated fields');
     return { passed, pageErrors: errors, unexpectedWrites };
   } finally {
-    finishSelection();
     page.off('pageerror', onPageError);
-    page.off('requestfailed', onRequestFailed);
-    await page.clock.resume();
     await page.unroute('**/api/v1/**', apiHandler);
   }
 }

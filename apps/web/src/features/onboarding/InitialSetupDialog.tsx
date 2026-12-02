@@ -3,9 +3,9 @@ import type { OnboardingStep, ProfileType } from '#contracts';
 import type { OnboardingController } from './useOnboarding.js';
 import { GitHubSetupPanel } from '../projects/GitHubSetupPanel.js';
 import { ProfileForm } from '../projects/ProfileForm.js';
-import { ProjectsFolderField } from '../projects/ProjectsFolderField.js';
+import { ProjectsFolderPanel } from '../projects/ProjectsFolderPanel.js';
+import { projectsFolderStep } from '../projects/projects-folder.js';
 import { useGitHubSetup } from '../projects/useGitHubSetup.js';
-import { useNativeSelection } from '../projects/useNativeSelection.js';
 import { ToolsSetupPanel } from './ToolsSetupPanel.js';
 
 
@@ -13,7 +13,7 @@ type SetupStep = OnboardingStep | 'tools';
 const steps: readonly { id: SetupStep; title: string; description: string }[] = [
   { id: 'tools', title: 'Ferramentas', description: 'Confira as ferramentas disponíveis nesta instalação.' },
   { id: 'github', title: 'Conectar GitHub', description: 'Confirme a conta ativa e vincule a identidade que a fábrica usará.' },
-  { id: 'projects_root', title: 'Escolher a pasta dos projetos', description: 'Escolha e valide a pasta onde novos projetos poderão ser criados.' },
+  { id: 'projects_root', title: 'Confirmar a pasta dos projetos', description: 'Confirme a pasta fixa /projetos, onde ficam os projetos desta instalação.' },
   { id: 'profiles', title: 'Configurar os perfis', description: 'Crie ou confirme os perfis de Implementador e Revisor.' },
 ];
 
@@ -37,8 +37,6 @@ export function InitialSetupDialog({
   const settings = snapshot?.settings ?? null;
   const view = settings?.onboarding ?? null;
   const hasSettings = settings !== null;
-  const settingsEventCursor = settings?.event_cursor;
-  const selection = useNativeSelection();
   const setup = useGitHubSetup({
     enabled: settings !== null,
     settings,
@@ -49,8 +47,6 @@ export function InitialSetupDialog({
   const [toolsReviewed, setToolsReviewed] = useState(false);
   const [githubSelectionTouched, setGithubSelectionTouched] = useState(false);
   const [stepInitialized, setStepInitialized] = useState(false);
-  const [rootPath, setRootPath] = useState('');
-  const rootTouchedRef = useRef(false);
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const [profileType, setProfileType] = useState<ProfileType>('implementer');
   const [profileDirty, setProfileDirty] = useState(false);
@@ -64,10 +60,8 @@ export function InitialSetupDialog({
   const exitContinueRef = useRef<HTMLButtonElement | null>(null);
   const suppressionHandledRef = useRef<string | null>(null);
   const onDraftStateChangeRef = useRef(onDraftStateChange);
-  const selectionRef = useRef(selection);
   const setupRef = useRef(setup);
   onDraftStateChangeRef.current = onDraftStateChange;
-  selectionRef.current = selection;
   setupRef.current = setup;
 
   const firstIncomplete = view?.first_incomplete_step ?? null;
@@ -76,33 +70,15 @@ export function InitialSetupDialog({
   const profileCounts = settings?.profile_counts ?? { all: 0, implementer: 0, reviewer: 0 };
   const missingProfileType: ProfileType | null = profileCounts.implementer === 0 ? 'implementer' : profileCounts.reviewer === 0 ? 'reviewer' : null;
   const hasUnsavedGitHub = Boolean(githubSelectionTouched && settings && setup.selectedAccount && setup.selectedAccount.id !== settings.settings.account_id);
-  const candidateRoot = selection.candidates.projects_root;
   const persistedRoot = settings?.settings.projects_root ?? null;
-  const rootValue = rootTouchedRef.current ? rootPath : persistedRoot ?? '';
-  const hasUnappliedSelection = Boolean(candidateRoot && candidateRoot !== persistedRoot && candidateRoot !== rootValue);
-  const hasUnsaved = !completed && (Boolean(settings && rootValue !== (persistedRoot ?? '')) || hasUnsavedGitHub || hasUnappliedSelection || profileDirty);
-  const saving = onboarding.busy || profileSaving || setup.accountOperation.status === 'saving' || selection.state.status === 'selecting';
+  const hasUnsaved = !completed && (hasUnsavedGitHub || profileDirty);
+  const saving = onboarding.busy || profileSaving || setup.accountOperation.status === 'saving';
   const blockedByUncertain = onboarding.operation.status === 'uncertain' || setup.accountOperation.status === 'uncertain';
   const commandBlocked = saving || blockedByUncertain;
-  const appliedRootSelectionRef = useRef<typeof selection.state | null>(null);
-
-  useEffect(() => {
-    if (activeStep !== 'projects_root' || !candidateRoot || commandBlocked || selection.state.status !== 'selected' || selection.state.kind !== 'projects_root' || appliedRootSelectionRef.current === selection.state) return;
-    appliedRootSelectionRef.current = selection.state;
-    rootTouchedRef.current = true;
-    setRootPath(candidateRoot);
-    selection.clearCandidate('projects_root');
-    if (candidateRoot !== persistedRoot) void onboarding.saveProjectsRoot(candidateRoot);
-  }, [activeStep, candidateRoot, commandBlocked, onboarding.saveProjectsRoot, persistedRoot, selection]);
 
   useEffect(() => {
     onDraftStateChangeRef.current(hasUnsaved, saving);
   }, [hasUnsaved, saving]);
-
-  useEffect(() => {
-    if (!hasSettings || rootTouchedRef.current) return;
-    setRootPath(persistedRoot ?? '');
-  }, [hasSettings, persistedRoot, settingsEventCursor]);
 
   useEffect(() => {
     if (!hasSettings || stepInitialized) return;
@@ -113,14 +89,6 @@ export function InitialSetupDialog({
   useEffect(() => {
     if (stepInitialized) requestAnimationFrame(() => document.getElementById('onboarding-step-title')?.focus());
   }, [activeStep, stepInitialized]);
-
-  useEffect(() => {
-    if (!settings || onboarding.operation.status !== 'confirmed' || onboarding.operation.kind !== 'projects-root') return;
-    if (settings.onboarding.first_incomplete_step !== 'projects_root') {
-      rootTouchedRef.current = false;
-      setRootPath(settings.settings.projects_root ?? '');
-    }
-  }, [onboarding.operation, settings]);
 
   useEffect(() => {
     if (onboarding.operation.status !== 'confirmed' || onboarding.operation.kind !== 'suppress') return;
@@ -141,9 +109,6 @@ export function InitialSetupDialog({
   useEffect(() => {
     if (resetKey === lastResetKeyRef.current) return;
     lastResetKeyRef.current = resetKey;
-    rootTouchedRef.current = false;
-    setRootPath(persistedRoot ?? '');
-    selectionRef.current.clearCandidate('projects_root');
     setupRef.current.resetSelection();
     setGithubSelectionTouched(false);
     profileDirtyRef.current = false;
@@ -152,7 +117,7 @@ export function InitialSetupDialog({
     setProfileFormOpen(false);
     setProfileFormKey((value) => value + 1);
     setPendingStep(null);
-  }, [persistedRoot, resetKey]);
+  }, [resetKey]);
 
   function isStepComplete(step: SetupStep): boolean {
     if (step === 'tools') return toolsReviewed;
@@ -193,9 +158,6 @@ export function InitialSetupDialog({
   }
 
   function resetDrafts(): void {
-    rootTouchedRef.current = false;
-    setRootPath(settings?.settings.projects_root ?? '');
-    selection.clearCandidate('projects_root');
     setup.resetSelection();
     setGithubSelectionTouched(false);
     profileDirtyRef.current = false;
@@ -226,13 +188,14 @@ export function InitialSetupDialog({
     document.getElementById('onboarding-step-title')?.focus();
   }
 
-  function saveRoot(): void {
-    if (!rootValue.trim() || saving || blockedByUncertain) return;
-    void onboarding.saveProjectsRoot(rootValue);
+  function confirmRoot(): void {
+    if (!settings || saving || blockedByUncertain) return;
+    void onboarding.saveProjectsRoot(settings.projects_folder.container_path);
   }
 
   const canAdvanceGitHub = isStepComplete('github') && !blockedByUncertain;
-  const canAdvanceRoot = Boolean(settings && firstIncomplete !== 'projects_root' && settings.settings.projects_root && rootValue === settings.settings.projects_root && !blockedByUncertain);
+  const rootStep = settings ? projectsFolderStep(settings.projects_folder, persistedRoot) : null;
+  const canAdvanceRoot = Boolean(rootStep && !rootStep.blocked && rootStep.confirmed && firstIncomplete !== 'projects_root' && !blockedByUncertain);
   const completionReceiptPending = onboarding.operation.status === 'confirmed' && onboarding.operation.kind === 'complete' && !completed;
   const canComplete = Boolean(settings && firstIncomplete === null && profileCounts.implementer > 0 && profileCounts.reviewer > 0 && !completed && !completionReceiptPending && !blockedByUncertain);
   const latestProfileReceipt = profileReceipt && (profileReceipt.role === 'implementer' ? profileCounts.implementer > 0 : profileCounts.reviewer > 0);
@@ -286,7 +249,7 @@ export function InitialSetupDialog({
     <section className="onboarding-step-content" aria-labelledby="onboarding-step-title">
       <div className="onboarding-step-heading"><span className="eyebrow">Etapa {steps.findIndex((step) => step.id === activeStep) + 1} de {steps.length}</span><h3 id="onboarding-step-title" tabIndex={-1}>{currentStep.title}</h3><p>{currentStep.description}</p></div>
       <div className="onboarding-tools-step" hidden={activeStep !== 'tools'}>
-        <ToolsSetupPanel compactHeading disabled={profileSaving || setup.accountOperation.status === 'saving' || setup.accountOperation.status === 'uncertain' || selection.state.status === 'selecting'} />
+        <ToolsSetupPanel compactHeading disabled={profileSaving || setup.accountOperation.status === 'saving' || setup.accountOperation.status === 'uncertain'} />
       </div>
       {activeStep === 'github' && <>
         <GitHubSetupPanel compactHeading settings={settings} settingsEtag={snapshot.etag} setup={{ ...setup, setSelectedLogin: login => { setGithubSelectionTouched(true); setup.setSelectedLogin(login); } }} disabled={commandBlocked} />
@@ -294,19 +257,15 @@ export function InitialSetupDialog({
         {!canAdvanceGitHub && setup.verification.status === 'ready' && <p className="notice compact-notice" role="status">Vincule a conta elegível que está ativa no GitHub CLI antes de avançar.</p>}
       </>}
       {activeStep === 'projects_root' && <>
-        <ProjectsFolderField
-          persistedValue={settings.settings.projects_root}
-          value={rootValue || null}
-          capability={settings.selection_capabilities.projects_root}
-          selection={selection}
-          confirmSelection={false}
-          onChange={(value) => { rootTouchedRef.current = true; setRootPath(value ?? ''); }}
-          onRevalidate={rootValue.trim() && (rootValue !== persistedRoot || onboarding.operation.status === 'failed' && onboarding.operation.kind === 'projects-root') ? saveRoot : null}
+        <ProjectsFolderPanel
+          folder={settings.projects_folder}
+          persistedRoot={persistedRoot}
+          onConfirm={confirmRoot}
+          onRecheck={() => void onboarding.refresh()}
           saveError={onboarding.operation.status === 'failed' && onboarding.operation.kind === 'projects-root' ? { message: onboarding.operation.message, requestId: onboarding.operation.requestId } : null}
           disabled={commandBlocked}
         />
         {onboarding.operation.status === 'confirmed' && onboarding.operation.kind === 'projects-root' && <div className="save-success" role="status"><p>Pasta dos projetos salva com sucesso.</p></div>}
-        {onboarding.operation.status === 'failed' && onboarding.operation.kind === 'projects-root' && <p className="error" role="alert">{onboarding.operation.message}</p>}
       </>}
       {activeStep === 'profiles' && <>
         <div className="onboarding-profile-progress">

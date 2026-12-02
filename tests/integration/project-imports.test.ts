@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GitHubBranch, GitHubQueryResult, GitHubRepository, OriginInspection, ProjectFolderInspection, ProjectImportView, ProjectPage, RepositoryReference, SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
+import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createProjectFolderWorkspace } from '../../apps/controller/src/modules/workspaces/project-folder.js';
@@ -111,7 +112,7 @@ function launch(directory: string, behavior: GitBehavior) {
   const git = createGit(behavior);
   const workspaces = { ...createProjectFolderWorkspace(github, git), inspectOrigin: createInspectOrigin(behavior) };
   const configuration = loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory);
-  const app = createApp(configuration, storage, undefined, { github, githubSetup, workspaces });
+  const app = createApp(configuration, storage, undefined, { github, githubSetup, workspaces, projectsFolder: projectsFolderAt(join(directory, 'projects')) });
   resources.push(app);
   return { app, storage };
 }
@@ -300,7 +301,7 @@ describe('acceptance rules', () => {
   it('refuses a destination already used by a registered project', async () => {
     const f = await setup();
     await runImport(f, request('Widgets', 'widgets'));
-    const again = await postImport(f, request('Widgets again', 'Widgets'));
+    const again = await postImport(f, request('Widgets again', 'widgets'));
     expect(again.statusCode).toBe(409);
     expect(again.json<{ code: string }>().code).toBe('IMPORT_DESTINATION_RESERVED');
   });
@@ -386,6 +387,8 @@ describe('Configurar projeto', () => {
     expect(await read(detached)).toMatchObject({ clone: 'same_repository', checkout: { kind: 'detached' } });
     expect(await read(plain)).toMatchObject({ clone: 'not_clone', checkout: null });
     expect(await read(join(f.root, 'absent'))).toMatchObject({ clone: 'unavailable', diagnostic: 'FOLDER_UNAVAILABLE' });
+    expect(await read(join(f.root, '..'))).toMatchObject({ clone: 'unavailable', diagnostic: 'PROJECT_FOLDER_INVALID' });
+    expect(await read(`${same}/`)).toMatchObject({ clone: 'unavailable', diagnostic: 'PROJECT_FOLDER_INVALID' });
   });
 
   it("rejects another repository's folder and accepts another clone of the same repository", async () => {

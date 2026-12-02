@@ -78,7 +78,7 @@ function view(row: Row): ProjectImportView {
   if (!Value.Check(ProjectImportView, value)) throw new StorageError('OPERATION_DATA_INVALID');
   return value;
 }
-function sameFolder(column: string): string { return `lower(rtrim(replace(${column},'\\','/'),'/'))`; }
+function sameFolder(column: string): string { return `rtrim(${column},'/')`; }
 
 export function recoverProjectImport(db: Database.Database, command: ProjectImportCommand): StoredOperation | null {
   const hash = hashCommand(command); const settings = readSettings(db);
@@ -104,8 +104,8 @@ export function acceptProjectImport(db: Database.Database, command: ProjectImpor
     }
     assertDeletionPathsAvailable(db, [plan.destination]);
     const reserved = db.prepare<[string, string, string, string], { reason: string }>(
-      `SELECT 'import' AS reason FROM project_imports WHERE destination=? COLLATE NOCASE AND state IN ('accepted','running')
-       UNION ALL SELECT 'creation' FROM project_creations WHERE destination=? COLLATE NOCASE AND state<>'failed'
+      `SELECT 'import' AS reason FROM project_imports WHERE destination=? COLLATE BINARY AND state IN ('accepted','running')
+       UNION ALL SELECT 'creation' FROM project_creations WHERE destination=? COLLATE BINARY AND state<>'failed'
        UNION ALL SELECT 'project' FROM projects p JOIN project_revisions r ON r.id=p.current_revision_id AND r.project_id=p.id
          WHERE r.source_kind='local' AND ${sameFolder('r.source_location')}=${sameFolder('?')}
        UNION ALL SELECT 'project' FROM project_imports WHERE state='completed' AND ${sameFolder('destination')}=${sameFolder('?')} LIMIT 1`,

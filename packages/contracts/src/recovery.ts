@@ -26,5 +26,7 @@ export const RemovalPlan = Type.Object({ resourceId: OperationId, locationDispla
 export type RemovalPlan = Static<typeof RemovalPlan>;
 export const RemoveResource = Type.Object({ planHash: Type.String({ pattern: '^[a-f0-9]{64}$' }), confirmed: Type.Literal(true) }, closed);
 export type RemoveResource = Static<typeof RemoveResource>;
-export const FolderSurface = Type.Object({ resourceId: OperationId, locationDisplay: text, openCapability: RecoveryCapability, eventCursor: Type.String() }, closed);
+export const FolderSurface = Type.Object({ resourceId: OperationId, locationDisplay: text, openCapability: RecoveryCapability,
+  /** Dev Containers attach link to the environment folder; null while the folder is unavailable. */
+  vscodeUrl: Type.Union([Type.String({ minLength: 1, maxLength: 8192 }), Type.Null()]), eventCursor: Type.String() }, closed);
 export const PassageInteraction = Type.Object({ sessionReference: text, openCapability: RecoveryCapability, eventCursor: Type.String() }, closed);
