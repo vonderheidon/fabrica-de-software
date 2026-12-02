@@ -29,6 +29,14 @@ docker compose up -d
 
 O `compose.yaml` publica o painel só em `127.0.0.1:${FACTORY_PORT:-4310}` (para outra porta: `FACTORY_PORT=4320 docker compose up -d`). No Terminal-âncora (terminal do Maestri conectado ao contêiner `fabrica`) digite `fabrica` e abra http://127.0.0.1:4310. O contêiner reinicia junto com o Docker; o banco e o estado ficam no volume `/data` e sobrevivem à recriação, e os projetos ficam em `./projetos` (`/projetos` no contêiner, fixa e sem configuração; a tela mostra e copia o caminho no computador e abre o projeto no VS Code anexado ao contêiner). Veja [Fábrica em contêiner](docs/operation/README.md#fábrica-em-contêiner).
 
+**Linux (Docker Engine).** O Bridge do Maestri escuta só em `127.0.0.1` do computador; use a camada extra, que coloca o contêiner na rede do computador (o painel continua só em `127.0.0.1:${FACTORY_PORT:-4310}`):
+
+```bash
+FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d
+```
+
+O contêiner roda com o seu UID/GID e os arquivos de `./projetos` ficam seus. Requer Docker Compose 2.24.4 ou mais novo. No Docker Desktop (Windows e macOS) use só o `compose.yaml`.
+
 Consulte o [manual de operação](docs/operation/README.md) para configuração, modos de entrega, revisão web, recuperação e encerramento.
 
 ## Validar alterações
