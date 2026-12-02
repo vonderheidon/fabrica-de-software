@@ -132,6 +132,20 @@ describe('complete Ready observations without dispatch', () => {
     expect((await f.queue.observe({})).items[0]?.reasons).toContain('PROJECT_MEMBERSHIP_MISSING');
   });
 
+  it('blocks the project without reading each issue when the observed Status options diverge from the mapping', async () => {
+    const f = await queueFixture();
+    const extra = structuredClone(projectDetails);
+    extra.singleSelectFields[0]!.options.push({ id: 'OPT_archive', name: 'Archive' });
+    vi.mocked(f.github.getProject).mockImplementation(async () => complete(structuredClone(extra)));
+    f.items[0]!.status = { fieldId: mapping.status_field_id, optionId: mapping.status_option_ids.ready };
+    const observed = await f.queue.observe({});
+    expect(f.github.getIssueContextById).not.toHaveBeenCalled();
+    expect(observed.observation).toMatchObject({ complete: false, eligibleTotal: null });
+    expect(observed.observation.diagnostics.map((diagnostic) => diagnostic.code)).toContain('PROJECT_MAPPING_INVALID');
+    expect(observed.items.map((item) => [item.number, item.status, item.eligible, item.reasons.includes('PROJECT_MEMBERSHIP_MISSING')]))
+      .toEqual([[1, 'Ready', false, true], [2, null, false, true], [3, null, false, true]]);
+  });
+
   it('sorts positions when enabled and complete, then breaks ties by number and identity', async () => {
     const f = await queueFixture();
     f.contexts[0]!.number = 7;
