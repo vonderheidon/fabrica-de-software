@@ -10,7 +10,7 @@ import { createRetainedHistoryMigrator } from '../../dist/apps/controller/src/mo
 
 if (process.env.FACTORY_HISTORY_MIGRATION_PROOF !== 'authorized') throw new Error('HISTORY_MIGRATION_PROOF_NOT_AUTHORIZED');
 const executable = (process.env.PATH ?? '').split(delimiter)
-  .map(directory => join(directory, process.platform === 'win32' ? 'git.exe' : 'git')).find(existsSync);
+  .map(directory => join(directory, 'git')).find(existsSync);
 if (!executable) throw new Error('LOCAL_GIT_UNAVAILABLE');
 const git = createGitReader({ kind: 'gh_config', executable });
 const cache = resolve('.cache'); mkdirSync(cache, { recursive: true });
@@ -21,7 +21,7 @@ const managedRoot = join(root, 'managed root'); const sourceAttemptId = randomUU
 const projectId = randomUUID(); const deliveryId = randomUUID(); const issueNumber = 17;
 const source = join(managedRoot, 'git', `${sourceAttemptId}.git`); const checkout = join(root, 'checkout');
 const runSetup = (args, cwd = checkout) => execFileSync(executable, args, {
-  cwd, encoding: 'utf8', windowsHide: true, shell: false, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  cwd, encoding: 'utf8', shell: false, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
 }).trim();
 const db = new Database(':memory:'); db.pragma('foreign_keys = ON');
 try {

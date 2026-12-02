@@ -91,27 +91,23 @@ try {
     await channel.close(); channel = undefined;
   }
 
-  let launcher = 'not_applicable';
-  if (process.platform !== 'win32') {
-    const cwd = join(directory, "Ambiente ç 😀 O'Brien"); mkdirSync(cwd);
-    const recorder = join(cwd, 'argv recorder.cjs');
-    const output = join(cwd, 'observed.json');
-    const argv = [recorder, 'espaço e ação 😀', 'valor&literal', '$(literal)', output];
-    writeFileSync(recorder, "require('node:fs').writeFileSync(process.argv.at(-1),JSON.stringify({argv:process.argv.slice(1),cwd:process.cwd(),bootstrap:process.env.FACTORY_PASSAGE_BOOTSTRAP}),'utf8');", 'utf8');
-    const bootstrapDirectory = join(directory, 'bootstrap'); mkdirSync(bootstrapDirectory, { mode: 0o700 });
-    const bootstrapPath = join(bootstrapDirectory, 'launch.json');
-    writeFileSync(bootstrapPath, JSON.stringify({ cwd, ompExecutable: process.execPath, npmCacheDirectory: join(directory, 'npm-cache'), args: argv }), { encoding: 'utf8', mode: 0o600 });
-    // Execute the complete terminal command so quoting and invocation are exercised too.
-    child = spawn('sh', ['-c', launchCommand(bootstrapPath)], { cwd: directory, shell: false, stdio: ['ignore', 'ignore', 'ignore'] });
-    const exit = await deadline(new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => resolve(code)); }), 15_000);
-    assert.equal(exit, 0);
-    const observed = JSON.parse(readFileSync(output, 'utf8'));
-    assert.deepEqual(observed.argv, argv);
-    assert.equal(observed.cwd, cwd);
-    assert.equal(observed.bootstrap, bootstrapPath);
-    launcher = 'passed_with_node_fixture';
-  }
-  console.log(JSON.stringify({ roles: 'distributed_from_unrelated_cwd', loopbackUtf8: 'passed', eof: 'diagnosed', transportDiagnostics, launcher,
+  const cwd = join(directory, "Ambiente ç 😀 O'Brien"); mkdirSync(cwd);
+  const recorder = join(cwd, 'argv recorder.cjs');
+  const output = join(cwd, 'observed.json');
+  const argv = [recorder, 'espaço e ação 😀', 'valor&literal', '$(literal)', output];
+  writeFileSync(recorder, "require('node:fs').writeFileSync(process.argv.at(-1),JSON.stringify({argv:process.argv.slice(1),cwd:process.cwd(),bootstrap:process.env.FACTORY_PASSAGE_BOOTSTRAP}),'utf8');", 'utf8');
+  const bootstrapDirectory = join(directory, 'bootstrap'); mkdirSync(bootstrapDirectory, { mode: 0o700 });
+  const bootstrapPath = join(bootstrapDirectory, 'launch.json');
+  writeFileSync(bootstrapPath, JSON.stringify({ cwd, ompExecutable: process.execPath, npmCacheDirectory: join(directory, 'npm-cache'), args: argv }), { encoding: 'utf8', mode: 0o600 });
+  // Execute the complete terminal command so quoting and invocation are exercised too.
+  child = spawn('sh', ['-c', launchCommand(bootstrapPath)], { cwd: directory, shell: false, stdio: ['ignore', 'ignore', 'ignore'] });
+  const exit = await deadline(new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => resolve(code)); }), 15_000);
+  assert.equal(exit, 0);
+  const observed = JSON.parse(readFileSync(output, 'utf8'));
+  assert.deepEqual(observed.argv, argv);
+  assert.equal(observed.cwd, cwd);
+  assert.equal(observed.bootstrap, bootstrapPath);
+  console.log(JSON.stringify({ roles: 'distributed_from_unrelated_cwd', loopbackUtf8: 'passed', eof: 'diagnosed', transportDiagnostics, launcher: 'passed_with_node_fixture',
     maestriOmpIntegration: 'not_executed' }));
 } finally {
   socket?.destroy();

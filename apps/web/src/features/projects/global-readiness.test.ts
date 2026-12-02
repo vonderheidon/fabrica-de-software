@@ -54,7 +54,7 @@ it('distinguishes a lost binding, a divergent identity and unavailable reading',
   const lostBinding = await mount(diagnostics);
   expect(lostBinding.querySelector('.github-setup-panel')?.textContent).toContain('O vínculo anterior precisa ser refeito');
   const data: GitHubSetupOptions = {
-    executable: { state: 'observed', path: 'C:\\tools\\gh.exe', version: '2.0', diagnostics: [] },
+    executable: { state: 'observed', path: '/usr/local/bin/gh', version: '2.0', diagnostics: [] },
     linked_account: { id: 'linked', login: 'linked-login' }, observed_account: { id: 'other', login: 'other-login' },
     accounts: [], diagnostics: [], retry_at_ms: null,
   };

@@ -45,7 +45,7 @@ const tokenVariables = ['GH_TOKEN', 'GITHUB_TOKEN'] as const;
 /** "! First copy your one-time code: ABCD-1234" */
 const codePattern = /one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})\b/;
 const defaultSpawner: LoginSpawner = (executable, args, options) =>
-  spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
 
 export function createGitHubLogin(options: GitHubLoginOptions): GitHubLogin {
   const environment = options.environment ?? process.env;

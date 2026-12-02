@@ -29,17 +29,17 @@ if ((${#missing[@]})); then
   fail "esta não é a âncora do Bridge do Maestri (faltam: ${missing[*]})." "${how_to[@]}"
 fi
 
-# Pipe nomeado e executáveis .exe são do Maestri no Windows; no contêiner só vale o Bridge.
+# Pipe nomeado e caminhos que não são POSIX pertencem a um terminal nativo do Maestri; no contêiner só vale o Bridge.
 if [[ -n "${MAESTRI_PIPE:-}" ]]; then
-  fail 'MAESTRI_PIPE está definida: ela pertence a um terminal do Maestri no Windows, não ao Bridge.' "${how_to[@]}"
+  fail 'MAESTRI_PIPE está definida: ela pertence a um terminal nativo do Maestri, não ao Bridge.' "${how_to[@]}"
 fi
 bad=()
 while IFS='=' read -r name value; do
   [[ "$name" == MAESTRI_* && "$name" != MAESTRI_TOKEN ]] || continue
-  if [[ "$value" =~ ^[A-Za-z]:[\\/] || "$value" == *'\'* || "${value,,}" == *.exe ]]; then bad+=("$name"); fi
+  if [[ "$value" =~ ^[A-Za-z]:[\\/] || "$value" == *'\'* ]]; then bad+=("$name"); fi
 done < <(env)
 if ((${#bad[@]})); then
-  fail "valores que não são caminhos POSIX do contêiner (sem pipe, barra invertida nem .exe): ${bad[*]}." "${how_to[@]}"
+  fail "valores que não são caminhos POSIX do contêiner (sem pipe nem barra invertida): ${bad[*]}." "${how_to[@]}"
 fi
 
 [[ "$MAESTRI_HOST" =~ ^(https?://)?[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$ ]] \

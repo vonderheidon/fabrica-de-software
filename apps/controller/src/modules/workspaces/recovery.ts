@@ -67,7 +67,7 @@ export function createEnvironmentRecovery(dataDirectory?: string, git?: GitReade
       const path = resolve(root, ...name.split('/')); const stat = await lstat(path);
       const bytes = await metadataBytes(path, captureLimits.fileBytes); total += bytes.length;
       if (total > captureLimits.totalBytes || (await run(['hash-object', '--stdin'], bytes)).trim() !== match[2]) return false;
-      if (process.platform !== 'win32' && ((stat.mode & 0o111) !== 0) !== (match[1] === '100755')) return false;
+      if (((stat.mode & 0o111) !== 0) !== (match[1] === '100755')) return false;
     }
     const result = await git(root, [`--git-dir=${metadata}`, `--work-tree=${root}`, '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard']);
     if (result.exitCode !== 0) return false;

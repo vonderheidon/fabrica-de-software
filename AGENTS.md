@@ -27,7 +27,7 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 
 - Símbolos de código em inglês. Componentes React em PascalCase, funções e variáveis em camelCase, arquivos auxiliares em kebab-case.
 - Imports relativos usam extensão `.js`; contratos entram pelo alias `#contracts`.
-- A interface pública de cada módulo fica em `index.ts`. Chamadas entre módulos usam essa interface; SQL fica em storage, GH em github, Git em workspaces e Maestri/OMP em execution. `scripts/check-boundaries.mjs` (`npm.cmd run lint`) verifica essas fronteiras.
+- A interface pública de cada módulo fica em `index.ts`. Chamadas entre módulos usam essa interface; SQL fica em storage, GH em github, Git em workspaces e Maestri/OMP em execution. `scripts/check-boundaries.mjs` (`npm run lint`) verifica essas fronteiras.
 - Preserve as opções strict de `config/tsconfig.base.json`, sem `any` explícito nem supressões TypeScript.
 - Comandos de configuração usam operações idempotentes, recibos persistidos e controle de concorrência por ETag/revisão. A UI preserva rascunhos e trata respostas assíncronas pelo contexto de origem.
 - Use caminhos relativos ou resolvidos em runtime. O produto é distribuído e não pode depender de diretórios pessoais ou recursos de uma máquina específica.
@@ -49,8 +49,8 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 
 ## Validação
 
-- Base local: `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd test` e `npm.cmd run build`. Selecione os demais scripts do `package.json` conforme a superfície alterada.
-- `npm.cmd start` usa o bundle de `dist/`: depois de alterar o código, rode o build antes de iniciar.
+- Base local: `npm run typecheck`, `npm run lint`, `npm test` e `npm run build`. Selecione os demais scripts do `package.json` conforme a superfície alterada.
+- `npm start` usa o bundle de `dist/`: depois de alterar o código, rode o build antes de iniciar.
 - A suíte padrão não chama providers, não recruta terminais e não publica recursos externos. Execuções reais com Maestri/OMP/GitHub exigem autorização, com custo e efeitos conhecidos.
 - Compilação e typecheck não comprovam integração nem interface; valide a UI no navegador.
 - Informe o que mudou, o que foi comprovado e o que ficou sem validação. Falha ou evidência parcial não é sucesso.

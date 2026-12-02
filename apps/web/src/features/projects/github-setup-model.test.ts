@@ -3,7 +3,7 @@ import type { GitHubSetupOptions } from '#contracts';
 import { accountBindingAction, eligibleGitHubAccounts, linkedAccountMatchesSettings } from './github-setup-model.js';
 
 const options: GitHubSetupOptions = {
-  executable: { state: 'observed', path: 'C:\\tools\\gh.exe', version: '2.0.0', diagnostics: [] },
+  executable: { state: 'observed', path: '/usr/local/bin/gh', version: '2.0.0', diagnostics: [] },
   linked_account: { id: 'github-linked', login: 'linked-user' },
   observed_account: { id: 'github-active', login: 'active-user' },
   accounts: [

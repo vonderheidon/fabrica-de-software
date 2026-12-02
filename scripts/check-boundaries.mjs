@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -82,9 +82,9 @@ export function inspectSource(filename, source) {
       const shell = ts.isIdentifier(expression) ? shellLaunchers.has(expression.text) : shellLaunchers.has(member);
       const executable = literal && (shell ? /^\s*"([^"]+)"(?:\s|$)|^\s*'([^']+)'(?:\s|$)|^\s*(\S+)/.exec(literal)?.slice(1).find(Boolean) : literal);
       if (executable) {
-        if (/(?:^|[\\/])gh(?:\.(?:exe|cmd|bat))?$/i.test(executable) && owner !== 'github') report('GH belongs to github');
-        if (/(?:^|[\\/])git(?:\.(?:exe|cmd|bat))?$/i.test(executable) && owner !== 'workspaces') report('Git belongs to workspaces');
-        if (/(?:^|[\\/])(?:maestri|omp)(?:\.(?:exe|cmd|bat))?$/i.test(executable) && owner !== 'execution') report('Maestri/OMP belongs to execution');
+        if (/(?:^|[\\/])gh$/i.test(executable) && owner !== 'github') report('GH belongs to github');
+        if (/(?:^|[\\/])git$/i.test(executable) && owner !== 'workspaces') report('Git belongs to workspaces');
+        if (/(?:^|[\\/])(?:maestri|omp)$/i.test(executable) && owner !== 'execution') report('Maestri/OMP belongs to execution');
       }
     }
     if (owner !== 'storage' && (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))) {
@@ -109,8 +109,54 @@ export function inspectTree(directory) {
   return errors;
 }
 
+/** Windows residue the container image no longer supports. Only the Maestri maintenance helpers may keep it. */
+const windowsResidue = [
+  [/win32/i, 'win32 branch'],
+  [/power\s*shell|pwsh/i, 'PowerShell'],
+  [/\.exe\b/i, '.exe executable'],
+  [/windowsHide|core\.longpaths/i, 'Windows-only option'],
+];
+const maintenanceScripts = /^scripts\/wire-[a-z-]+\.ps1$/;
+// The rule's own definition and its test must spell the forbidden words.
+const ruleFiles = new Set(['scripts/check-boundaries.mjs', 'tests/boundaries.test.ts']);
+const windowsResidueFile = /\.(?:ps1|psm1|cs|cmd|bat)$/i;
+
+/** Reports Windows-specific code in a repository file; `filename` is relative to the repository root. */
+export function inspectWindowsResidue(filename, source) {
+  const file = normalize(filename);
+  if (maintenanceScripts.test(file) || ruleFiles.has(file)) return [];
+  const errors = [];
+  if (windowsResidueFile.test(file)) errors.push(`${file}: Windows-only file outside the Maestri maintenance scripts`);
+  const lines = source.split('\n');
+  for (const [pattern, label] of windowsResidue) {
+    const index = lines.findIndex(line => pattern.test(line));
+    if (index >= 0) errors.push(`${file}:${index + 1}: ${label} is forbidden outside the Maestri maintenance scripts`);
+  }
+  return errors;
+}
+
+const portabilityRoots = ['apps', 'packages', 'scripts', 'resources', 'tests', 'config', '.github'];
+const portabilityFiles = ['Dockerfile', 'package.json', '.env.example', '.dockerignore', '.gitattributes', 'compose.yaml', 'compose.dev.yaml', 'compose.linux.yaml', 'compose.test.yaml'];
+const portabilitySkipped = new Set(['node_modules', 'dist', '.cache']);
+const textFile = /\.(?:[cm]?[jt]sx?|json|ya?ml|sh|css|html|ps1|cs|cmd|bat)$|(?:^|\/)[^./]+$/i;
+
+export function inspectPortability(directory = root) {
+  const errors = [];
+  const visit = (path) => {
+    const relativePath = normalize(relative(directory, path));
+    // Historical schema snapshots and migrations are preserved as published.
+    if (relativePath === 'resources/storage' || relativePath.startsWith('apps/controller/src/modules/storage/migrations')) return;
+    const entry = readdirSyncSafe(path);
+    if (entry) { for (const child of entry) if (!portabilitySkipped.has(child.name)) visit(resolve(path, child.name)); return; }
+    if (textFile.test(relativePath)) errors.push(...inspectWindowsResidue(relativePath, readFileSync(path, 'utf8')));
+  };
+  for (const name of [...portabilityRoots, ...portabilityFiles]) if (existsSync(resolve(directory, name))) visit(resolve(directory, name));
+  return errors;
+}
+const readdirSyncSafe = (path) => { try { return readdirSync(path, { withFileTypes: true }); } catch { return undefined; } };
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const errors = ['apps/controller/src', 'apps/web/src', 'packages/contracts/src'].flatMap((path) => inspectTree(resolve(root, path)));
+  const errors = [...['apps/controller/src', 'apps/web/src', 'packages/contracts/src'].flatMap((path) => inspectTree(resolve(root, path))), ...inspectPortability()];
   if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; }
-  else console.log('Module boundaries and TypeScript conventions: OK');
+  else console.log('Module boundaries, TypeScript conventions and Linux-only portability: OK');
 }

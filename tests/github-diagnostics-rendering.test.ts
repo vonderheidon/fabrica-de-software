@@ -5,12 +5,12 @@ import type { GitHubSetupOptions } from '#contracts';
 import { GitHubDiagnostics } from '../apps/web/src/features/projects/GitHubSetupPanel.js';
 
 const candidate = { code: 'GH_CANDIDATE_NOT_FOUND', message: 'Caminho alternativo ausente.', recovery: 'Continuar busca.' };
-const blocked = { code: 'GITHUB_CLI_NOT_FOUND', message: 'GitHub CLI não localizado.', recovery: 'Localize gh.exe.' };
+const blocked = { code: 'GITHUB_CLI_NOT_FOUND', message: 'GitHub CLI não localizado.', recovery: 'Localize gh.' };
 
 function options(observed: boolean): GitHubSetupOptions {
   return {
     executable: observed
-      ? { state: 'observed', path: 'C:\\tools\\gh.exe', version: '2.0.0', diagnostics: Array.from({ length: 6 }, () => candidate) }
+      ? { state: 'observed', path: '/usr/local/bin/gh', version: '2.0.0', diagnostics: Array.from({ length: 6 }, () => candidate) }
       : { state: 'not_found', path: null, version: null, diagnostics: [candidate, blocked] },
     linked_account: null, observed_account: null, accounts: [], diagnostics: observed ? [] : [blocked],
     retry_at_ms: null,

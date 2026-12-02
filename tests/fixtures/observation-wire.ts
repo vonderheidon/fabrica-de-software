@@ -182,7 +182,7 @@ runtime = { createClient, GraphQLReader }) {
   const measuredRunner = meter.runner(run);
   let client: ReturnType<typeof createClient>;
   if (path === 'composed') {
-    const context = { kind: 'gh_config' as const, cwd: 'C:\\synthetic', executable: 'C:\\synthetic\\gh.exe' };
+    const context = { kind: 'gh_config' as const, cwd: 'C:\\synthetic', executable: '/synthetic/gh' };
     client = createGitHub({ context,
       runnerFactory: () => measuredRunner, observeAdmissionWaitMs: durationMs => meter.noteAdmissionWaitMs(durationMs) });
   } else {

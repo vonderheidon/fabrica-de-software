@@ -56,7 +56,6 @@ it('shows state and version of each tool and the Maestri connection', async () =
   expect(tool('OMP')).toContain('TOOL_NOT_FOUND');
   expect(container.textContent).toContain('Sem conexão');
   expect(container.textContent).toContain('MAESTRI_CONTEXT_UNAVAILABLE');
-  expect(container.textContent).not.toContain('PowerShell');
 });
 
 it('maps every Maestri connection state', async () => {

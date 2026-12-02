@@ -54,7 +54,7 @@ function setupDependencies(directory: string, accountId: string, login: string, 
     getIssueContextById: async () => { throw new Error('Unused by account binding.'); },
   };
   const githubSetup: NonNullable<ProjectDependencies['githubSetup']> = {
-    observeExecutable: async () => ({ state: 'observed', path: join(directory, 'gh.exe'), version: '2.1.0', diagnostics: [] }),
+    observeExecutable: async () => ({ state: 'observed', path: join(directory, 'gh'), version: '2.1.0', diagnostics: [] }),
     getAuthenticationAccounts: async () => ({ state: 'observed', accounts: [{ login, active, valid }], diagnostics: [] }),
   };
   const execution: NonNullable<ProjectDependencies['execution']> = {

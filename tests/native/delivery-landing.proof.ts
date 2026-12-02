@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,13 +12,11 @@ import { publicationFixture } from '../fixtures/publication.js';
 import { confirmTerminalStops, leaveReviewerStopUnconfirmed } from '../fixtures/attempt.js';
 
 const roots: string[] = [];
-const lockers: { unlock: () => Promise<void> }[] = [];
 afterEach(async () => {
-  for (const locker of lockers.splice(0)) await locker.unlock().catch(() => {});
   for (const root of roots.splice(0)) await rm(root,{ recursive: true,force: true });
 });
 const complete = <T>(data: T): GitHubQueryResult<T> => ({ state:'complete',data,diagnostics:[],retryAtMs:null });
-const nullDevice = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const nullDevice = '/dev/null';
 const exists = (path: string) => stat(path).then(() => true,() => false);
 
 /** Real Git. The factory's isolated reads see no global file; the operator's own Git reads `operatorGlobal`. */
@@ -26,37 +24,11 @@ function readerFor(operatorGlobal: string): GitReader {
   return async (cwd,args,input?: GitInput) => {
     const commitDate = input?.commitTime === undefined ? {} : { GIT_AUTHOR_DATE:'@' + input.commitTime + ' +0000',GIT_COMMITTER_DATE:'@' + input.commitTime + ' +0000' };
     const indexEnv = input?.indexFile ? { GIT_INDEX_FILE: input.indexFile } : {};
-    const result = spawnSync('git',[...args],{ cwd,encoding:'utf8',input:input?.input,windowsHide:true,shell:false,timeout:60_000,
+    const result = spawnSync('git',[...args],{ cwd,encoding:'utf8',input:input?.input,shell:false,timeout:60_000,
       env:{ ...process.env,...commitDate,...indexEnv,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:input?.isolatedConfig ? nullDevice : operatorGlobal,GIT_TERMINAL_PROMPT:'0' } });
     if (result.error) throw result.error;
     return { exitCode:result.status ?? 1,stdout:result.stdout ?? '' };
   };
-}
-
-async function lockFileForRead(path: string) {
-  if (process.platform !== 'win32') throw new Error('Windows lock probe requires win32');
-  const script = `$fs = [System.IO.File]::Open('${path.replace(/'/g, "''")}', 'Open', 'Read', 'Read'); [Console]::Out.WriteLine('LOCKED'); [Console]::In.ReadLine() | Out-Null; $fs.Dispose()`;
-  const ps = spawn('powershell.exe',['-NoLogo','-NoProfile','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{
-    windowsHide:true,stdio:['pipe','pipe','pipe']
-  });
-  await new Promise<void>((resolve,reject) => {
-    const onData = (chunk: Buffer) => { if (chunk.toString('utf8').includes('LOCKED')) { ps.stdout.off('data',onData); resolve(); } };
-    ps.stdout.on('data',onData);
-    ps.once('error',reject);
-    ps.once('exit',code => reject(new Error('Locker exited early: ' + code)));
-  });
-  let closed = false;
-  const closedPromise = new Promise<void>(resolve => ps.once('close',() => { closed = true; resolve(); }));
-  const locker = {
-    async unlock() {
-      if (closed) return;
-      try { ps.stdin.write('unlock\n'); ps.stdin.end(); } catch { /* ignore */ }
-      await Promise.race([closedPromise,new Promise(resolve => setTimeout(resolve,3000))]);
-      if (!closed) { try { ps.kill(); } catch { /* ignore */ } await closedPromise; }
-    }
-  };
-  lockers.push(locker);
-  return locker;
 }
 
 type FixtureOptions = {
@@ -274,7 +246,7 @@ it('an index.lock owned by another tool blocks and is preserved byte for byte', 
 it('reads the operator CRLF configuration so CRLF files are not dirty, and writes delivered files with that EOL', async () => {
   const f = await fixture({ operatorConfig:'[core]\n\tautocrlf = true\n' });
   expect(f.plan.local_identity.operator_config).toMatchObject({ 'core.autocrlf':'true' });
-  expect(Object.keys(f.plan.local_identity.operator_config!).every(key => /^core\.(autocrlf|eol|safecrlf|filemode|symlinks|ignorecase|longpaths|protectntfs)$/.test(key))).toBe(true);
+  expect(Object.keys(f.plan.local_identity.operator_config!).every(key => /^core\.(autocrlf|eol|safecrlf|filemode|symlinks|ignorecase|protectntfs)$/.test(key))).toBe(true);
   // Touching the file makes Git compare content: only the operator's autocrlf makes CRLF equal to the stored LF.
   const crlf = join(f.folder,'crlf.txt'); expect(await readFile(crlf,'utf8')).toBe('one\r\ntwo\r\n');
   await writeFile(crlf,'one\r\ntwo\r\n');
@@ -312,96 +284,6 @@ it('refuses to inspect a branch that another worktree already holds', async () =
   await expect(f.workspaces.inspectDeliveryTarget(f.folder,f.task,{ approvedRef:f.approvedRef,contentIdentity:f.contentIdentity,baseSha:f.baseSha })).rejects.toMatchObject({ code:'DELIVERY_BRANCH_IN_USE' });
 }, 120_000);
 
-it('repairs partial landing caused by a locked file using reset --mixed and restore --worktree only for pending paths while preserving operator files', async () => {
-  const commands: string[][] = [];
-  let transientLock: { unlock: () => Promise<void> } | null = null;
-  let folderPath = '';
-  const f = await fixture({
-    operatorConfig:'[core]\n\tautocrlf = true\n',
-    baseFiles:[['a.txt','a1\n'],['del.txt','del1\n'],['tracked.txt','base\n'],['other.txt','other\n'],['z-locked.txt','z1\n']],
-    approvedFiles:[['a.txt','a2\n'],['approved.txt','approved only\n'],['nested/new.txt','nested\n'],['tracked.txt','approved change\n'],['z-locked.txt','z2\n']],
-    deletePaths:['del.txt'],
-    wrapReader:base => async (cwd,args,input) => {
-      commands.push([...args]);
-      const response = await base(cwd,args,input);
-      if (transientLock && cwd === folderPath && args.includes('merge')) {
-        await transientLock.unlock();
-        transientLock = null;
-      }
-      return response;
-    },
-  });
-  folderPath = f.folder;
-  await writeFile(join(f.folder,'junk.txt'),'operator untracked\n');
-  await mkdir(join(f.folder,'build'));
-  await writeFile(join(f.folder,'build','out.bin'),'ignored bytes');
-  await writeFile(join(f.folder,'.git','info','exclude'),'build/\n');
-
-  // 1) Transient lock: locked during `merge`, unlocked immediately after so immediate repair succeeds on the spot.
-  transientLock = await lockFileForRead(join(f.folder,'z-locked.txt'));
-  const repairedImmediately = await f.land();
-  expect(repairedImmediately).toMatchObject({ state:'confirmed',reason:null });
-  const sha = repairedImmediately.receipt!.id;
-  expect(await f.git(f.folder,'rev-parse','HEAD')).toBe(sha);
-  expect(await readFile(join(f.folder,'a.txt'),'utf8')).toBe('a2\r\n');
-  expect(await readFile(join(f.folder,'approved.txt'),'utf8')).toBe('approved only\r\n');
-  expect(await readFile(join(f.folder,'nested','new.txt'),'utf8')).toBe('nested\r\n');
-  expect(await readFile(join(f.folder,'z-locked.txt'),'utf8')).toBe('z2\r\n');
-  expect(await exists(join(f.folder,'del.txt'))).toBe(false);
-  expect(await readFile(join(f.folder,'junk.txt'),'utf8')).toBe('operator untracked\n');
-  expect(await readFile(join(f.folder,'build','out.bin'),'utf8')).toBe('ignored bytes');
-  expect(await readFile(f.marker,'utf8').catch(() => '')).toBe('');
-  const restoreCall = commands.find(args => args.includes('restore'));
-  expect(restoreCall).toBeDefined();
-  expect(restoreCall).toContain(`--source=${sha}`);
-  expect(commands.some(args => args.includes('reset') && args.includes('--mixed') && args.includes(sha))).toBe(true);
-
-  // 2) Held lock across landing, then unlocked before retry: partial state blocks with the pending file, then retry repairs only the pending path.
-  let f2Path = '';
-  const restoreInputs: string[] = [];
-  const f2 = await fixture({
-    baseFiles:[['a.txt','a1\n'],['other.txt','other\n'],['z-locked.txt','z1\n']],
-    approvedFiles:[['a.txt','a2\n'],['approved.txt','approved only\n'],['z-locked.txt','z2\n']],
-    wrapReader:base => async (cwd,args,input) => {
-      if (cwd === f2Path && args.includes('restore')) restoreInputs.push(String(input?.input ?? ''));
-      return base(cwd,args,input);
-    },
-  });
-  f2Path = f2.folder;
-  await writeFile(join(f2.folder,'junk.txt'),'keep me\n');
-  const heldLock = await lockFileForRead(join(f2.folder,'z-locked.txt'));
-  const blocked = await f2.land();
-  expect(blocked).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_REPAIR_FAILED',block:{ paths:['z-locked.txt'],pathCount:1 } });
-  expect(await readFile(join(f2.folder,'z-locked.txt'),'utf8')).toBe('z1\n');
-  expect(await readFile(join(f2.folder,'junk.txt'),'utf8')).toBe('keep me\n');
-  expect(restoreInputs).toEqual(['z-locked.txt\0']);
-
-  await heldLock.unlock();
-  restoreInputs.length = 0;
-  const retried = await f2.land();
-  expect(retried).toMatchObject({ state:'confirmed',reason:null });
-  expect(restoreInputs).toEqual(['z-locked.txt\0']);
-  expect(await readFile(join(f2.folder,'z-locked.txt'),'utf8')).toBe('z2\n');
-  expect(await readFile(join(f2.folder,'junk.txt'),'utf8')).toBe('keep me\n');
-  expect(await f2.git(f2.folder,'status','--porcelain','--untracked-files=all')).toBe('?? junk.txt');
-
-  // 3) Locked deleted file: `reset --mixed` updates HEAD/index, `unlink` fails on the locked deleted path, then unlocking completes delivery cleanly.
-  const f3 = await fixture({
-    baseFiles:[['del.txt','del1\n'],['other.txt','other\n']],
-    approvedFiles:[['approved.txt','approved only\n']],
-    deletePaths:['del.txt'],
-  });
-  const delLock = await lockFileForRead(join(f3.folder,'del.txt'));
-  const delBlocked = await f3.land();
-  expect(delBlocked).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_REPAIR_FAILED',block:{ paths:['del.txt'],pathCount:1 } });
-  expect(await exists(join(f3.folder,'del.txt'))).toBe(true);
-  await delLock.unlock();
-  const delRetried = await f3.land();
-  expect(delRetried).toMatchObject({ state:'confirmed',reason:null });
-  expect(await exists(join(f3.folder,'del.txt'))).toBe(false);
-  expect(await readFile(join(f3.folder,'approved.txt'),'utf8')).toBe('approved only\n');
-}, 180_000);
-
 it('refuses partial repair without touching operator work when any dirty path differs from both pre-state and target', async () => {
   // Case 1: HEAD/index at baseSha, partial delivery files on disk + operator edit on other.txt
   const calls1: string[][] = [];
@@ -423,24 +305,6 @@ it('refuses partial repair without touching operator work when any dirty path di
   expect(await f1.git(f1.folder,'rev-parse','HEAD')).toBe(f1.baseSha);
   expect(await readFile(join(f1.folder,'other.txt'),'utf8')).toBe('operator edit\n');
   expect(await readFile(join(f1.folder,'junk.txt'),'utf8')).toBe('untracked edit\n');
-
-  // Case 2: branch/HEAD moved to sha while tracked.txt was edited by operator (differs from pre-state and target)
-  const calls2: string[][] = [];
-  const f2 = await fixture({
-    wrapReader:base => async (cwd,args,input) => { calls2.push([...args]); return base(cwd,args,input); },
-  });
-  const held = await lockFileForRead(join(f2.folder,'tracked.txt'));
-  const blocked2 = await f2.land();
-  expect(blocked2.state).toBe('unknown');
-  await held.unlock();
-  await writeFile(join(f2.folder,'tracked.txt'),'operator modified tracked\n');
-  await writeFile(join(f2.folder,'junk.txt'),'keep untracked\n');
-  calls2.length = 0;
-  const refused2 = await f2.reconcile();
-  expect(refused2).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_LANDING_UNVERIFIED',block:{ paths:['tracked.txt'],pathCount:1 } });
-  expect(calls2.some(args => args.includes('restore'))).toBe(false);
-  expect(await readFile(join(f2.folder,'tracked.txt'),'utf8')).toBe('operator modified tracked\n');
-  expect(await readFile(join(f2.folder,'junk.txt'),'utf8')).toBe('keep untracked\n');
 }, 180_000);
 
 it('reports unknown with the conflicting paths when the operator edits a pending path after reset --mixed already moved the branch', async () => {
@@ -638,7 +502,7 @@ it('refuses gitlink, symlink, NTFS invalid name, filter/working-tree-encoding an
 }, 240_000);
 
 it('resolves local_commit coherently to confirmed, failed_known or unknown after controller restart with real Git and SQLite', async () => {
-  const scenarios = ['confirmed_repaired','failed_known_clean','failed_known_locked','unknown_diverged'] as const;
+  const scenarios = ['confirmed_repaired','failed_known_clean','unknown_diverged'] as const;
   for (const scenario of scenarios) {
     const raw = await fixture();
     const f = await publicationFixture(true,'commit',true,{ temporaryRoot:raw.root,baseSha:raw.baseSha,projectFolder:raw.folder,deliveryBranch:{ kind:'existing' } });
@@ -657,7 +521,6 @@ it('resolves local_commit coherently to confirmed, failed_known or unknown after
       });
       const targetGithub = { ...f.github, resolveBranch: vi.fn(async () => complete({ repositoryId:f.issue.repository.id,name:'main',sha:raw.baseSha })) };
       const realWorkspaces = createDeliveryTargetWorkspace(targetGithub,f.directory,raw.reader,undefined,async () => join(f.directory,'projects',f.projectId,'v1','managed'));
-      const scenarioLocks: Array<{ unlock: () => Promise<void> }> = [];
       f.workspaces.inspectDeliveryTarget.mockImplementation(realWorkspaces.inspectDeliveryTarget);
       f.workspaces.inspectIntegrationTarget.mockImplementation(realWorkspaces.inspectIntegrationTarget);
       Object.assign(f.workspaces,{ verifyDeliveryTarget: realWorkspaces.verifyDeliveryTarget });
@@ -668,17 +531,10 @@ it('resolves local_commit coherently to confirmed, failed_known or unknown after
           return { state:'unknown',receipt:null,reason:'CRASH_BEFORE_WRITE' };
         }
         if (scenario === 'confirmed_repaired') {
-          const lock = await lockFileForRead(join(raw.folder,'tracked.txt'));
-          scenarioLocks.push(lock);
           await realWorkspaces.createLocalCommit(d,e,t,authorize);
-          await lock.unlock();
+          // The commit moved HEAD and the index, but the work tree still holds the pre-delivery file.
+          await writeFile(join(raw.folder,'tracked.txt'),'base\n');
           return { state:'unknown',receipt:null,reason:'CRASH_MID_REPAIR' };
-        }
-        if (scenario === 'failed_known_locked') {
-          const lock = await lockFileForRead(join(raw.folder,'tracked.txt'));
-          scenarioLocks.push(lock);
-          await realWorkspaces.createLocalCommit(d,e,t,authorize);
-          return { state:'unknown',receipt:null,reason:'CRASH_WHILE_LOCKED' };
         }
         // unknown_diverged
         await realWorkspaces.createLocalCommit(d,e,t,authorize);
@@ -711,21 +567,12 @@ it('resolves local_commit coherently to confirmed, failed_known or unknown after
           expect(await readFile(join(raw.folder,'tracked.txt'),'utf8')).toBe('approved change\n');
         } else if (scenario === 'failed_known_clean') {
           expect(reconciled).toMatchObject({ state:'failed_known',reason:'COMMIT_NOT_OBSERVED' });
-        } else if (scenario === 'failed_known_locked') {
-          expect(reconciled).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_REPAIR_FAILED' });
-          expect(storage.getDeliveryDetail(deliveryId,{}).publication.commit).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_REPAIR_FAILED',blocked:{ paths:['tracked.txt'],pathCount:1 } });
-          for (const lock of scenarioLocks.splice(0)) await lock.unlock();
-          publication.complete(f.attemptId,{ deliveryId,authorizedMode:'commit',authorized:true },context());
-          await Promise.all(tasks);
-          expect(storage.getEffect(local.operationId).state).toBe('confirmed');
-          expect(storage.getAttempt(f.attemptId).result).toBe('delivered');
         } else {
           expect(reconciled).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_LANDING_UNVERIFIED' });
           expect(storage.getDeliveryDetail(deliveryId,{}).publication.commit).toMatchObject({ state:'unknown',reason:'PROJECT_FOLDER_LANDING_UNVERIFIED',blocked:{ paths:['tracked.txt'],pathCount:1 } });
           expect(await readFile(join(raw.folder,'tracked.txt'),'utf8')).toBe('operator diverged after crash\n');
         }
       } finally {
-        for (const lock of scenarioLocks.splice(0)) await lock.unlock();
         storage.close();
       }
     } finally { await f.close(); }
@@ -855,14 +702,13 @@ it('never repairs the Pasta do projeto during restart reconciliation when author
     f.workspaces.inspectIntegrationTarget.mockImplementation(realWorkspaces.inspectIntegrationTarget);
     Object.assign(f.workspaces,{ verifyDeliveryTarget: realWorkspaces.verifyDeliveryTarget });
     f.workspaces.reconcileTargetCommit.mockImplementation(realWorkspaces.reconcileLocalCommit);
-    const lock = await lockFileForRead(join(raw.folder,'tracked.txt'));
     f.workspaces.createTargetCommit.mockImplementation(async (d,e,t,authorize) => {
       await realWorkspaces.createLocalCommit(d,e,t,authorize);
-      return { state:'unknown',receipt:null,reason:'CRASH_WHILE_LOCKED' };
+      await writeFile(join(raw.folder,'tracked.txt'),'base\n');
+      return { state:'unknown',receipt:null,reason:'CRASH_MID_REPAIR' };
     });
     await f.implement();
     await f.approve();
-    await lock.unlock();
     const deliveryId = f.status().deliveryId!;
     const local = f.storage.getEffects(f.attemptId).find(e => e.kind === 'local_commit')!;
     expect(await readFile(join(raw.folder,'tracked.txt'),'utf8')).toBe('base\n');

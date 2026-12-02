@@ -29,7 +29,7 @@ class FakeChild extends EventEmitter {
 afterEach(() => { commands.spawn.mockReset(); commands.execFile.mockReset(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 function composedGitHub(runnerFactory: (context: GitHubContext) => GhRunner, observeQuery?: GitHubOptions['observeQuery']) {
-  const context = { kind: 'gh_config' as const, cwd: join(tmpdir(), 'github'), executable: join(tmpdir(), 'gh.exe') };
+  const context = { kind: 'gh_config' as const, cwd: join(tmpdir(), 'github'), executable: join(tmpdir(), 'gh') };
   return { context, github: createGitHub({ context, runnerFactory,
     ...(observeQuery ? { observeQuery } : {}) }) };
 }
@@ -38,16 +38,16 @@ describe('native CLI invocation with fake processes', () => {
   it('fixes delivery commit dates from the durable identity and isolates publication configuration', async () => {
     vi.stubEnv('GIT_AUTHOR_DATE','inherited'); vi.stubEnv('GIT_COMMITTER_DATE','inherited');
     commands.execFile.mockImplementation((_exe,_args,_options,callback) => { callback(null,'c'.repeat(40)+'\n',''); });
-    const git = createGitReader({ kind: 'gh_config',executable: join(tmpdir(),'git.exe') });
+    const git = createGitReader({ kind: 'gh_config',executable: join(tmpdir(),'git') });
     await git(tmpdir(),['commit-tree','a'.repeat(40)],{ input: 'feat: deliver issue #17\n',isolatedConfig: true,commitTime: 1792200000 });
     const env = (commands.execFile.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env;
     expect({ author: env.GIT_AUTHOR_DATE,committer: env.GIT_COMMITTER_DATE,system: env.GIT_CONFIG_NOSYSTEM,global: env.GIT_CONFIG_GLOBAL })
-      .toEqual({ author: '@1792200000 +0000',committer: '@1792200000 +0000',system: '1',global: process.platform === 'win32' ? 'NUL' : '/dev/null' });
+      .toEqual({ author: '@1792200000 +0000',committer: '@1792200000 +0000',system: '1',global: '/dev/null' });
     await expect(git(tmpdir(),[],{ commitTime: Number.NaN })).rejects.toThrow('GIT_DATE_INVALID');
     expect(commands.execFile).toHaveBeenCalledOnce();
   });
   it('observes GH and Git versions locally with explicit contexts and no network query', async () => {
-    const context = { kind: 'gh_config' as const, executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() };
+    const context = { kind: 'gh_config' as const, executable: join(tmpdir(), 'gh'), cwd: tmpdir() };
     commands.execFile.mockImplementation((_exe, _args, _options, callback) => { callback(null, 'gh version 2.80.0 (2026-10-16)\n', ''); });
     expect(await observeGhVersion(context)).toMatchObject({ tool: 'gh', state: 'observed', version: '2.80.0', cause: null, affectedRequirements: [] });
     // Compare selected non-secret fields: assertion failures must never dump inherited env.
@@ -56,7 +56,7 @@ describe('native CLI invocation with fake processes', () => {
     const options = invocation?.[2] as { shell: boolean; timeout: number };
     expect({ shell: options.shell, timeout: options.timeout }).toEqual({ shell: false, timeout: 15000 });
     commands.execFile.mockImplementation((_exe, _args, _options, callback) => { callback(null, 'git version 2.51.0.windows.1\n', ''); });
-    const workspaces = createWorkspaces({ github: createGitHub(), context: { ...context, executable: join(tmpdir(), 'git.exe') }, dataDirectory: tmpdir() });
+    const workspaces = createWorkspaces({ github: createGitHub(), context: { ...context, executable: join(tmpdir(), 'git') }, dataDirectory: tmpdir() });
     expect(await workspaces.observeVersion()).toMatchObject({ tool: 'git', state: 'observed', version: '2.51.0.windows.1', cause: null });
     expect(commands.spawn).not.toHaveBeenCalled();
   });
@@ -64,14 +64,14 @@ describe('native CLI invocation with fake processes', () => {
     expect(await observeGhVersion()).toMatchObject({ state: 'unavailable', version: null, cause: 'CONTEXT_UNAVAILABLE', affectedRequirements: ['RF-22'] });
     expect(commands.execFile).not.toHaveBeenCalled();
     commands.execFile.mockImplementation(() => { throw new Error('synthetic-secret'); });
-    const observation = await observeGhVersion({ kind: 'gh_config', executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() });
+    const observation = await observeGhVersion({ kind: 'gh_config', executable: join(tmpdir(), 'gh'), cwd: tmpdir() });
     expect(observation).toMatchObject({ state: 'unavailable', version: null, cause: 'GH_VERSION_QUERY_FAILED', affectedRequirements: ['RF-22'] });
     expect(JSON.stringify(observation)).not.toContain('synthetic-secret');
   });
   it('uses fixed GH argv, stdin JSON, no shell and handles split UTF-8 without exposing stderr', async () => {
     const child = new FakeChild();
     commands.spawn.mockReturnValue(child);
-    const context = { kind: 'gh_config' as const, executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() };
+    const context = { kind: 'gh_config' as const, executable: join(tmpdir(), 'gh'), cwd: tmpdir() };
     const input = JSON.stringify({ query: 'query FactoryIdentity { viewer { id login } }', variables: {} });
     const pending = createGhRunner(context)(input);
     child.emit('spawn');
@@ -85,16 +85,16 @@ describe('native CLI invocation with fake processes', () => {
     const invocation = commands.spawn.mock.calls[0];
     expect(invocation?.[0]).toBe(context.executable);
     expect(invocation?.[1]).toEqual(['api', 'graphql', '--hostname', 'github.com', '--method', 'POST', '--include', '--input', '-']);
-    const options = invocation?.[2] as { cwd: string; shell: boolean; windowsHide: boolean; env: NodeJS.ProcessEnv };
-    expect({ cwd: options.cwd, shell: options.shell, windowsHide: options.windowsHide, prompt: options.env.GH_PROMPT_DISABLED, debug: options.env.GH_DEBUG })
-      .toEqual({ cwd: context.cwd, shell: false, windowsHide: true, prompt: '1', debug: '' });
+    const options = invocation?.[2] as { cwd: string; shell: boolean; env: NodeJS.ProcessEnv };
+    expect({ cwd: options.cwd, shell: options.shell, prompt: options.env.GH_PROMPT_DISABLED, debug: options.env.GH_DEBUG })
+      .toEqual({ cwd: context.cwd, shell: false, prompt: '1', debug: '' });
     expect(commands.spawn.mock.calls[0]?.[1].join(' ')).not.toContain(input);
   });
   it('refuses the removed windows_keyring capability: only gh_config grants GitHub and Git access', async () => {
-    const legacy = { kind: 'windows_keyring', executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() } as unknown as GitHubContext;
+    const legacy = { kind: 'windows_keyring', executable: join(tmpdir(), 'gh'), cwd: tmpdir() } as unknown as GitHubContext;
     await expect(createGhRunner(legacy)('{}')).rejects.toThrow('CONTEXT_UNAVAILABLE');
     expect(await observeGhVersion(legacy)).toMatchObject({ state: 'unavailable', cause: 'CONTEXT_UNAVAILABLE' });
-    await expect(createGitReader({ kind: 'windows_keyring', executable: join(tmpdir(), 'git.exe') } as never)(tmpdir(), ['--version'])).rejects.toThrow('CONTEXT_UNAVAILABLE');
+    await expect(createGitReader({ kind: 'windows_keyring', executable: join(tmpdir(), 'git') } as never)(tmpdir(), ['--version'])).rejects.toThrow('CONTEXT_UNAVAILABLE');
     expect(commands.spawn).not.toHaveBeenCalled();
     expect(commands.execFile).not.toHaveBeenCalled();
   });
@@ -105,7 +105,7 @@ describe('native CLI invocation with fake processes', () => {
   it('bounds native output and stops its process on timeout', async () => {
     const child = new FakeChild();
     commands.spawn.mockReturnValue(child);
-    const pending = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() })('{}');
+    const pending = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh'), cwd: tmpdir() })('{}');
     child.stdout.write(Buffer.alloc(queryLimits.responseBytes + 1));
     await expect(pending).rejects.toThrow('CLI_UNAVAILABLE');
     expect(child.killed).toBe(true);
@@ -113,7 +113,7 @@ describe('native CLI invocation with fake processes', () => {
     vi.useFakeTimers();
     const timed = new FakeChild();
     commands.spawn.mockReturnValue(timed);
-    const timeout = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() })('{}');
+    const timeout = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh'), cwd: tmpdir() })('{}');
     const assertion = expect(timeout).rejects.toThrow('CLI_UNAVAILABLE');
     await vi.advanceTimersByTimeAsync(queryLimits.timeoutMs);
     await assertion;
@@ -124,7 +124,7 @@ describe('native CLI invocation with fake processes', () => {
     vi.useFakeTimers();
     const child = new FakeChild(); commands.spawn.mockReturnValue(child);
     const onSend = vi.fn();
-    const pending = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() })('{}', onSend);
+    const pending = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh'), cwd: tmpdir() })('{}', onSend);
     const caught = pending.then(() => { throw new Error('EXPECTED_TIMEOUT'); }, value => value);
     child.emit('spawn');
     await vi.advanceTimersByTimeAsync(queryLimits.timeoutMs);
@@ -148,7 +148,7 @@ describe('native CLI invocation with fake processes', () => {
   it('retains a pre-send failure as unsent while physical close is still unknown', async () => {
     vi.useFakeTimers();
     const child = new FakeChild(); commands.spawn.mockReturnValue(child);
-    const pending = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() })('{}');
+    const pending = createGhRunner({ kind: 'gh_config', executable: join(tmpdir(), 'gh'), cwd: tmpdir() })('{}');
     child.stdout.write(Buffer.alloc(queryLimits.responseBytes + 1));
     const error = await pending.then(() => { throw new Error('EXPECTED_RESPONSE_LIMIT'); }, value => value);
     const lifecycle = getGitHubRunnerLifecycle(error);
@@ -189,11 +189,11 @@ describe('native CLI invocation with fake processes', () => {
     expect(await pending).toMatchObject({ state: 'unavailable', diagnostics: [{ code: 'CLI_UNAVAILABLE' }] });
     expect(child.killed).toBe(true);
     expect(child.stdin.read()?.toString()).toContain('FactoryIdentity');
-    expect(commands.spawn.mock.calls[0]?.[0]).toBe(join(tmpdir(), 'gh.exe'));
+    expect(commands.spawn.mock.calls[0]?.[0]).toBe(join(tmpdir(), 'gh'));
     child.close(null);
   });
   it('accepts three field pages with an explicit grouped ceiling and retains the default ceiling', async () => {
-    const context = { kind: 'gh_config' as const, executable: join(tmpdir(), 'gh.exe'), cwd: tmpdir() };
+    const context = { kind: 'gh_config' as const, executable: join(tmpdir(), 'gh'), cwd: tmpdir() };
     // Raw value IDs are used for pagination identity but are not bounded by the decoded membership DTO.
     const nodes = Array.from({ length: 100 }, (_, index) => ({
       __typename: 'ProjectV2ItemFieldSingleSelectValue', id: `${index}-${'A'.repeat(15_000)}`,
@@ -247,24 +247,23 @@ describe('native CLI invocation with fake processes', () => {
     vi.stubEnv('GIT_CONFIG_VALUE_0', 'synthetic-other-worktree');
     vi.stubEnv('GIT_CONFIG_PARAMETERS', 'synthetic-config');
     commands.execFile.mockImplementation((_exe, _args, _options, callback) => { callback(null, 'head-sha\n', 'synthetic-secret'); return {}; });
-    const executable = join(tmpdir(), 'git.exe');
+    const executable = join(tmpdir(), 'git');
     const response = await createGitReader({ kind: 'gh_config', executable })(tmpdir(), ['status', '--porcelain=v2', '-z']);
     expect(response).toEqual({ exitCode: 0, stdout: 'head-sha\n' });
     const invocation = commands.execFile.mock.calls[0];
     expect(invocation?.[0]).toBe(executable);
-    expect(invocation?.[1]).toEqual(['--no-optional-locks', '--no-lazy-fetch', '-c', 'core.fsmonitor=false',
-      ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []), 'status', '--porcelain=v2', '-z']);
-    const options = invocation?.[2] as { shell: boolean; windowsHide: boolean; env: NodeJS.ProcessEnv };
-    expect({ shell: options.shell, windowsHide: options.windowsHide, optionalLocks: options.env.GIT_OPTIONAL_LOCKS,
+    expect(invocation?.[1]).toEqual(['--no-optional-locks', '--no-lazy-fetch', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '-z']);
+    const options = invocation?.[2] as { shell: boolean; env: NodeJS.ProcessEnv };
+    expect({ shell: options.shell, optionalLocks: options.env.GIT_OPTIONAL_LOCKS,
       noLazyFetch: options.env.GIT_NO_LAZY_FETCH, prompt: options.env.GIT_TERMINAL_PROMPT, noReplace: options.env.GIT_NO_REPLACE_OBJECTS })
-      .toEqual({ shell: false, windowsHide: true, optionalLocks: '0', noLazyFetch: '1', prompt: '0', noReplace: '1' });
+      .toEqual({ shell: false, optionalLocks: '0', noLazyFetch: '1', prompt: '0', noReplace: '1' });
     for (const name of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_PARAMETERS']) {
       expect(Object.hasOwn(options.env, name)).toBe(false);
     }
   });
   it('preserves known Git exit codes and sanitizes process failures', async () => {
     commands.execFile.mockImplementation((_exe, _args, _options, callback) => { callback({ code: 1, killed: false }, '', 'private'); return {}; });
-    const read = createGitReader({ kind: 'gh_config', executable: join(tmpdir(), 'git.exe') });
+    const read = createGitReader({ kind: 'gh_config', executable: join(tmpdir(), 'git') });
     expect(await read(tmpdir(), ['rev-parse'])).toEqual({ exitCode: 1, stdout: '' });
     commands.execFile.mockImplementation((_exe, _args, _options, callback) => { callback({ code: 'ENOENT', message: 'private' }, '', 'private'); return {}; });
     await expect(read(tmpdir(), ['status'])).rejects.toThrow('GIT_UNAVAILABLE');

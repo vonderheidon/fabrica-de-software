@@ -7,7 +7,7 @@ function fixture() {
     oracle:{authorized_targets_absent:25,protected_sentinels_unchanged:10,sibling_sql_unchanged:true,no_selected_inventory:true,foreign_key_check_clean:true,minimal_receipts:1},
     execution_stages:{native_observe_many:{total_ms:40,calls:114}},http_responses:[{stage:'accept',duration_ms:2}],accepted_to_completion_ms:60,
     ui:{click_to_submitting_raf_ms:5,click_to_accepted_dom_ms:10}}));
-  const baseline={format_version:1,environment:{platform:'win32'},scenarios};
+  const baseline={format_version:1,environment:{platform:'linux'},scenarios};
   const measured={...structuredClone(baseline),captured_at:'2026-10-24T12:00:00Z'};
   const target={format_version:1,defined_at:'2026-10-24T11:00:00Z',targets:scenarios.map(s=>({layout:s.layout,
     primary:{metric:'execution_stages.native_observe_many.total_ms',baseline_ms:100,target_max_ms:50},total_server:{baseline_ms:120,target_max_ms:80},

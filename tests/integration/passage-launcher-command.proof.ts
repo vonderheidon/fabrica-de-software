@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { launchCommand } from '../../apps/controller/src/modules/execution/index.js';
 
 // Opt-in proof (npm run test:http), outside the standard suite that forbids subprocesses. Real Linux processes: the command is what a managed terminal receives, run by a POSIX shell.
-const posix = describe.skipIf(process.platform === 'win32');
 const secret = 'capability-that-must-stay-in-the-file';
 
 let root: string;
@@ -45,7 +44,7 @@ function launch(path: string, environment: NodeJS.ProcessEnv = {}) {
 }
 const ready = (path: string) => expect.poll(() => existsSync(path), { timeout: 5000 }).toBe(true);
 
-posix('passage launcher', () => {
+describe('passage launcher', () => {
   it('starts OMP from the bootstrap with its exact arguments, cwd and env, inheriting stdio and the exit status', async () => {
     const observed = join(root, 'observed.json');
     const { path, cwd } = await bootstrap(recorder, [observed, 'espaço 😀', '$(literal)', 'a;b', '--continue']);

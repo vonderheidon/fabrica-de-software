@@ -61,7 +61,7 @@ const providers: Record<AiLoginProvider, { id: string; port: number }> = {
 };
 
 const defaultSpawner: AiLoginSpawner = (executable, args, options) =>
-  spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
 
 export const isLoopbackAddress = (address: string): boolean =>
   address === 'localhost' || address === '::1' || /^127\./.test(address) || /^::ffff:127\./i.test(address);

@@ -237,7 +237,7 @@ describe('GitHub operation admission', () => {
   });
 
   it('shares admission across createGitHub runnerFactory instances and isolates separate GitHub instances', async () => {
-    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: '/usr/bin/gh' };
     const pending = new Map<string, ReturnType<typeof deferred<CommandResponse>>>();
     const calls: string[] = [];
     const activeByInstance = new Map<string, number>();
@@ -278,7 +278,7 @@ describe('GitHub operation admission', () => {
   });
 
   it('keeps later createGitHub pages behind earlier FIFO waiters across operation scopes', async () => {
-    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: '/usr/bin/gh' };
     const sent: string[] = [];
     const requests: Array<{ name: string; cursor: string | null; reply: ReturnType<typeof deferred<CommandResponse>> }> = [];
     let active = 0;
@@ -346,7 +346,7 @@ describe('GitHub operation admission', () => {
   });
 
   it('runs T10 authorization reads through createGitHub under three occupied turns', async () => {
-    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: '/usr/bin/gh' };
     const repository = { id: 'R', name: 'repo', url: 'https://github.com/org/repo', isArchived: false, isPrivate: true,
       owner: { id: 'O', login: 'org' }, defaultBranchRef: { name: 'main' } };
     const emptyConnection = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
@@ -445,7 +445,7 @@ describe('GitHub operation admission', () => {
   });
 
   it('rechecks cooldown after createGitHub finishes preparing the mutation runner', async () => {
-    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+    const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: '/usr/bin/gh' };
     const mutationContext = deferred<GitHubContext>();
     const mutationContextStarted = deferred<void>();
     const blockerReplies: Array<ReturnType<typeof deferred<CommandResponse>>> = [];
@@ -499,7 +499,7 @@ describe('GitHub operation admission', () => {
   it('expires a pending createGitHub runner preparation and ignores its late result', async () => {
     vi.useFakeTimers();
     try {
-      const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: 'C:\\gh.exe' };
+      const context: GitHubContext = { kind: 'gh_config', cwd: 'C:\\repo', executable: '/usr/bin/gh' };
       const lateContext = deferred<GitHubContext>();
       const contextResolutionStarted = deferred<void>();
       const blockerReplies: Array<{ reply: ReturnType<typeof deferred<CommandResponse>>; close(): void }> = [];

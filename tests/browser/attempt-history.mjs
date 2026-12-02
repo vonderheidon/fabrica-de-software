@@ -10,7 +10,7 @@ await mkdir(output, { recursive: true });
 const server = createServer(async (req, res) => {
   try {
     const path = resolve(root, 'dist/web', req.url === '/' ? 'index.html' : `.${req.url}`);
-    if (!path.startsWith(resolve(root, 'dist/web') + '/'.replace('/', process.platform === 'win32' ? '\\' : '/'))) throw new Error('path');
+    if (!path.startsWith(resolve(root, 'dist/web') + '/')) throw new Error('path');
     res.setHeader('Content-Type', { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' }[extname(path)] ?? 'application/octet-stream');
     res.end(await readFile(path));
   } catch { res.statusCode = 404; res.end(); }

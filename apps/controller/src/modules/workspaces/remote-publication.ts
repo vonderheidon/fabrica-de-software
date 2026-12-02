@@ -33,7 +33,7 @@ export function createRemotePublisher(dataDirectory?: string, git?: GitReader, a
     const config = await git(repository,[`--git-dir=${repository}`,'config','--get-regexp','^(url\\..*\\.(insteadof|pushinsteadof)|core\\.sshcommand|remote\\..*\\.(push|mirror|receivepack)|push\\.pushoption)$']);
     if (config.exitCode !== 1 || config.stdout !== '') throw new CaptureError('PUSH_CONFIGURATION_UNSUPPORTED');
     const remote = `https://github.com/${i.repositoryOwner}/${i.repositoryName}.git`;
-    const run = (args: string[]) => git(repository,[`--git-dir=${repository}`,'-c','core.hooksPath='+ (process.platform === 'win32' ? 'NUL' : '/dev/null'),
+    const run = (args: string[]) => git(repository,[`--git-dir=${repository}`,'-c','core.hooksPath=/dev/null',
       '-c','protocol.allow=never','-c','protocol.https.allow=always','-c','push.followTags=false',...args]);
     return { i,remote,run };
   }

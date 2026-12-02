@@ -107,7 +107,7 @@ it('takes the portal to the device page and brings it back to the panel when gh 
   f.processes[0]!.exit(0);
   await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate https://github.com/login/device', 'back']));
   expect((await api.status()).json<GitHubLoginView>()).toEqual({ state: 'succeeded', code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', portal_opened: false, error_code: null });
-  if (process.platform !== 'win32') expect(statSync(join(f.configDirectory, 'hosts.yml')).mode & 0o777).toBe(0o600);
+  expect(statSync(join(f.configDirectory, 'hosts.yml')).mode & 0o777).toBe(0o600);
 });
 
 it('brings the portal back with the retry option when gh exits with an error, and a new start runs gh again', async () => {

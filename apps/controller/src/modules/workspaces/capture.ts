@@ -221,7 +221,6 @@ function createCaptureRunner(dataDirectory?: string, git?: GitReader, canonicali
       const args = [`--git-dir=${repository}`, '-c', 'core.bare=true', '-c', `core.hooksPath=${hooks}`, '-c', 'core.attributesFile=', '-c', 'core.fsync=all', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
       const retained = (tail: string[], options?: GitInput) => run(repository, [...args, ...tail], options);
       await retained(['init', '--bare', '--template=', `--object-format=${base.length === 64 ? 'sha256' : 'sha1'}`, repository]);
-      if (process.platform === 'win32') await retained(['config', 'core.longpaths', 'true']);
       await noBorrowedObjects(repository);
       // Fetch into owned storage; no alternates/hardlinks and no references to the removable checkout.
       await retained(['-c', 'protocol.file.allow=always', 'fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--', implementation, base]);

@@ -101,7 +101,7 @@ export function assertPhysicalRecovery(recovery) {
 async function runNode(args) {
   return await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, {
-      cwd: root, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: root, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
     });
     let bytes = 0;

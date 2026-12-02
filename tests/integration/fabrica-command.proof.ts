@@ -45,7 +45,7 @@ function run(environment: Record<string, string>, fabricaHome = home()) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-describe.skipIf(process.platform === 'win32')('fabrica anchor validation', () => {
+describe('fabrica anchor validation', () => {
   it('starts the controller from a valid Bridge anchor without putting the token in argv', () => {
     const volume = omp();
     const result = run({ ...anchor, ...volume.env });
@@ -69,8 +69,7 @@ describe.skipIf(process.platform === 'win32')('fabrica anchor validation', () =>
   });
   it.each([
     [{ MAESTRI_PIPE: '\\\\.\\pipe\\maestri' }, 'MAESTRI_PIPE'],
-    [{ MAESTRI_BIN: 'C:\\Program Files\\Maestri\\maestri.exe' }, 'MAESTRI_BIN'],
-    [{ MAESTRI_BIN: '/usr/local/bin/maestri.exe' }, 'MAESTRI_BIN'],
+    [{ MAESTRI_BIN: 'C:\\Program Files\\Maestri\\maestri' }, 'MAESTRI_BIN'],
     [{ MAESTRI_TERMINAL_ID: 'not-a-uuid' }, 'MAESTRI_TERMINAL_ID'],
     [{ MAESTRI_WORKSPACE_ID: '123' }, 'MAESTRI_WORKSPACE_ID'],
     [{ MAESTRI_HOST: 'host name with spaces' }, 'MAESTRI_HOST'],

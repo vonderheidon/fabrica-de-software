@@ -376,7 +376,7 @@ describe('GitHub CLI and account observation', () => {
   it('returns sanitized active-account observations without binding or writing settings', async () => {
     const f = fixture(); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
-    const path = 'C:\\Program Files\\GitHub CLI\\gh.exe';
+    const path = '/opt/github-cli/bin/gh';
     vi.mocked(f.githubSetup.observeExecutable).mockResolvedValueOnce({
       state: 'observed', path, version: '2.70.0', diagnostics: [],
     });
@@ -404,7 +404,7 @@ describe('GitHub CLI and account observation', () => {
   });
 
   it('keeps the linked account separate from the active account reported by GitHub CLI', async () => {
-    const f = fixture(); const headers = await session(f); const path = 'C:\\Program Files\\GitHub CLI\\gh.exe';
+    const f = fixture(); const headers = await session(f); const path = '/opt/github-cli/bin/gh';
     f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)')
       .run('LINKED_ACCOUNT', 'linked-user', Date.now(), Date.now(), Date.now());
     f.db.prepare("UPDATE factory_settings SET account_id='LINKED_ACCOUNT',revision=revision+1").run();
@@ -426,7 +426,7 @@ describe('GitHub CLI and account observation', () => {
   it('offers no way to save a GitHub executable or tool preferences', async () => {
     const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag;
     const before = f.storage.getGlobalConfiguration();
-    const executable = await putSettings(f, headers, { changes: {}, gh_executable_path: 'C:\\Tools\\GitHub CLI\\gh.exe' } as never, etag);
+    const executable = await putSettings(f, headers, { changes: {}, gh_executable_path: '/opt/tools/github-cli/gh' } as never, etag);
     expect(executable.statusCode).toBe(400);
     const preferences = await putSettings(f, headers, { changes: {}, tool_preferences: { format_version: 1, git: { preferred_path: '/usr/bin/git', last_validated_at_ms: null } } } as never, etag);
     expect(preferences.statusCode).toBe(400);
@@ -913,7 +913,7 @@ describe('global and aggregate configuration', () => {
       maestri: { state: 'observed', version: 'maestri 1.9.0', diagnostic: null }, omp: { state: 'unavailable', version: null, diagnostic: 'TOOL_NOT_FOUND' },
     });
     expect(body.maestri_connection).toEqual({ state: 'unavailable', diagnostic: 'CONTEXT_MISSING' });
-    expect(JSON.stringify(body)).not.toMatch(/candidates|selected_path|preferred_path|powershell/u);
+    expect(JSON.stringify(body)).not.toMatch(/candidates|selected_path|preferred_path/u);
     expect(f.db.pragma('data_version', { simple: true })).toBe(before);
   });
 
@@ -1245,7 +1245,7 @@ describe('OMP execution catalog observation', () => {
 
 describe('onboarding facts and durable completion', () => {
   function observeEligibleAccount(f: Fixture): void {
-    vi.mocked(f.githubSetup.observeExecutable).mockResolvedValue({ state: 'observed', path: 'C:\\Tools\\GitHub CLI\\gh.exe', version: '2.70.0', diagnostics: [] });
+    vi.mocked(f.githubSetup.observeExecutable).mockResolvedValue({ state: 'observed', path: '/opt/tools/github-cli/gh', version: '2.70.0', diagnostics: [] });
     vi.mocked(f.githubSetup.getAuthenticationAccounts).mockResolvedValue({ state: 'observed', diagnostics: [],
       accounts: [{ login: 'test-user', active: true, valid: true }] });
   }

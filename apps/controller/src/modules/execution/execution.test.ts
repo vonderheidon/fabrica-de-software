@@ -609,7 +609,7 @@ describe('native Maestri and launch', () => {
     expect(inheritedAnchor(host)).toEqual({ terminalId: anchorId, workspaceId });
     expect(() => inheritedAnchor({ ...host, inheritedEnvironment: { ...env, MAESTRI_TOKEN: undefined } })).toThrow('CONTEXT_MISSING');
     expect(() => inheritedAnchor({ ...host, inheritedEnvironment: { ...env, MAESTRI_PIPE: '\\\\.\\pipe\\maestri' } })).toThrow('CLI_UNSUPPORTED');
-    expect(() => inheritedAnchor({ ...host, maestriExecutable: 'C:\\Tools\\maestri.exe' })).toThrow('CLI_UNSUPPORTED');
+    expect(() => inheritedAnchor({ ...host, maestriExecutable: 'C:\\Tools\\maestri' })).toThrow('CLI_UNSUPPORTED');
   });
 });
 describe('passage coordination under controlled native dependencies', () => {

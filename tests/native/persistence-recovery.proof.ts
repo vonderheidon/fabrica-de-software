@@ -25,7 +25,7 @@ interface Stop { passageId: string; pid: number; exitCode: number | null; signal
 
 function controller(directory: string, attemptId: string, deliveryId: string) {
   const child = fork(new URL('./persistence-controller.mjs', import.meta.url), [directory, attemptId, deliveryId], {
-    cwd: directory, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], execArgv: [],
+    cwd: directory, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], execArgv: [],
   });
   let sequence = 0; let stderr = ''; let closed = false;
   child.stderr?.on('data', (bytes: Buffer) => { stderr = (stderr + bytes.toString('utf8')).slice(-4000); });

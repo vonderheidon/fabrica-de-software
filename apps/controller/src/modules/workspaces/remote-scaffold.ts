@@ -55,7 +55,7 @@ export function createScaffoldRemoteGit(git?: GitReader, authorization?: Scaffol
       if (origins.exitCode || origins.stdout.trim() !== url) return fail('ORIGIN_NOT_CONFIRMED');
       const config = await run(['config','--get-regexp','^(url\\..*\\.(insteadof|pushinsteadof)|include.*|core\\.sshcommand|remote\\..*\\.(pushurl|push|mirror|receivepack)|push\\.pushoption)$'],false);
       if (config.exitCode !== 1 || config.stdout !== '') throw new ScaffoldWorkspaceError('PUSH_CONFIGURATION_UNSUPPORTED');
-      const network = (args: string[]) => run(['-c','core.hooksPath='+(process.platform === 'win32' ? 'NUL' : '/dev/null'),'-c','protocol.allow=never','-c','protocol.https.allow=always','-c','http.followRedirects=false','-c','push.followTags=false',...args],false);
+      const network = (args: string[]) => run(['-c','core.hooksPath=/dev/null','-c','protocol.allow=never','-c','protocol.https.allow=always','-c','http.followRedirects=false','-c','push.followTags=false',...args],false);
       const inspect = async () => { const r = await network(['ls-remote','--refs',url,i.branchRef!]); return r.exitCode === 0 ? r.stdout.trim() : null; };
       const prior = await inspect();
       if (prior === `${i.commitSha}\t${i.branchRef}`) return { state: 'confirmed',receipt,reason: null,retryAtMs: null };

@@ -6,7 +6,7 @@ import { CaptureError } from './capture.js';
 import type { GitReader, GitResponse } from './git.js';
 
 /** Operator settings that change how Git reads or writes working files; everything else stays isolated. */
-export const operatorConfigKeys = ['core.autocrlf','core.eol','core.safecrlf','core.filemode','core.symlinks','core.ignorecase','core.longpaths','core.protectntfs'] as const;
+export const operatorConfigKeys = ['core.autocrlf','core.eol','core.safecrlf','core.filemode','core.symlinks','core.ignorecase','core.protectntfs'] as const;
 export type OperatorConfig = Record<string,string>;
 const allowed: readonly string[] = operatorConfigKeys;
 const maxListed = 100;
@@ -153,12 +153,12 @@ export function createCheckoutLanding(deps: CheckoutLandingDeps) {
     if (!stat.isDirectory() || stat.isSymbolicLink() || (await readdir(directory)).length) return fail('DELIVERY_HOOKS_DIRECTORY_INVALID');
     return directory.replaceAll('\\','/');
   }
-  /** The operator values come first so the factory's own `longpaths`, hook and fsmonitor settings always win. */
+  /** The operator values come first so the factory's own hook and fsmonitor settings always win. */
   async function writeConfig(root: string,sealed: OperatorConfig | undefined): Promise<string[]> {
     const current = await readOperatorConfig(root);
     if (sealed !== undefined && JSON.stringify(sorted(sealed)) !== JSON.stringify(current)) throw new LandingBlocked('PROJECT_FOLDER_CONFIG_CHANGED');
     const hooks = await emptyHooks();
-    return [...Object.entries(sealed ?? current).flatMap(([key,value]) => ['-c',`${key}=${value}`]),'-c','core.longpaths=true','-c',`core.hooksPath=${hooks}`,'-c','core.fsmonitor=false'];
+    return [...Object.entries(sealed ?? current).flatMap(([key,value]) => ['-c',`${key}=${value}`]),'-c',`core.hooksPath=${hooks}`,'-c','core.fsmonitor=false'];
   }
   async function touchedPaths(plan: Pick<LandingPlan,'retained' | 'baseSha' | 'approvedTree'>): Promise<TouchedPath[]> {
     if (!deps.isolated) return fail('CONTEXT_UNAVAILABLE');

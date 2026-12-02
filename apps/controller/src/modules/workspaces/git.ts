@@ -32,15 +32,13 @@ export function createGitReader(context: GitContext): GitReader {
       environment.GIT_AUTHOR_DATE = `@${input.commitTime} +0000`;
       environment.GIT_COMMITTER_DATE = environment.GIT_AUTHOR_DATE;
     }
-    if (input?.isolatedConfig) { environment.GIT_CONFIG_NOSYSTEM = '1'; environment.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null'; }
+    if (input?.isolatedConfig) { environment.GIT_CONFIG_NOSYSTEM = '1'; environment.GIT_CONFIG_GLOBAL = '/dev/null'; }
     if (input?.indexFile) {
       if (!isAbsolute(input.indexFile)) { reject(new GitReadError('GIT_INDEX_INVALID')); return; }
       environment.GIT_INDEX_FILE = input.indexFile;
     }
-    // Project-scoped UUID paths exceed MAX_PATH even for small repositories.
-    const pathOptions = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
-    const child = execFile(context.executable, [...gitSafety.options, '-c', 'core.fsmonitor=false', ...pathOptions, ...args], {
-      cwd, shell: false, windowsHide: true, timeout: input?.timeoutMs ?? gitLimits.timeoutMs, maxBuffer: gitLimits.responseBytes,
+    const child = execFile(context.executable, [...gitSafety.options, '-c', 'core.fsmonitor=false', ...args], {
+      cwd, shell: false, timeout: input?.timeoutMs ?? gitLimits.timeoutMs, maxBuffer: gitLimits.responseBytes,
       encoding: 'buffer', env: environment,
     }, (error, stdout) => {
       if (error && (typeof error.code !== 'number' || error.killed)) { reject(new GitReadError('GIT_UNAVAILABLE')); return; }

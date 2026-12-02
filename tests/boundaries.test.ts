@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inspectSource, inspectTree } from '../scripts/check-boundaries.mjs';
+import { inspectPortability, inspectSource, inspectTree, inspectWindowsResidue } from '../scripts/check-boundaries.mjs';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -62,22 +62,44 @@ describe('static dependency boundaries', () => {
     expect(inspectSource('apps/controller/src/modules/workspaces/service.ts', "execFile('git', ['status'])")).toEqual([]);
   });
   it('keeps native Maestri/OMP launchers and SDK imports inside execution', () => {
-    expect(inspectSource('apps/controller/src/modules/projects/service.ts', "spawn('omp.exe', [])")).toContain('apps/controller/src/modules/projects/service.ts: Maestri/OMP belongs to execution');
+    expect(inspectSource('apps/controller/src/modules/projects/service.ts', "spawn('omp', [])")).toContain('apps/controller/src/modules/projects/service.ts: Maestri/OMP belongs to execution');
     expect(inspectSource('apps/controller/src/main.ts', "execFile('maestri', ['list'])")).toContain('apps/controller/src/main.ts: Maestri/OMP belongs to execution');
     expect(inspectSource('apps/controller/src/modules/pipeline/index.ts', "import { createAgentSession } from '@oh-my-pi/pi-coding-agent'")).toContain('apps/controller/src/modules/pipeline/index.ts: OMP belongs to execution');
-    expect(inspectSource('apps/controller/src/modules/execution/adapters/native.ts', "spawn('omp.exe', [])")).toEqual([]);
+    expect(inspectSource('apps/controller/src/modules/execution/adapters/native.ts', "spawn('omp', [])")).toEqual([]);
   });
   it.each([
     "import { spawn as launch } from 'node:child_process'; launch('gh', [])",
-    "import * as processes from 'node:child_process'; processes.execFile('maestri.exe', [])",
+    "import * as processes from 'node:child_process'; processes.execFile('maestri', [])",
     "import processes from 'node:child_process'; const executable = 'omp'; processes.spawn(executable, [])",
     "const executable = 'gh'; spawn(executable, [])",
     "import { exec as run } from 'node:child_process'; run('gh api graphql')",
-    "import * as processes from 'node:child_process'; processes['spawn']('omp.exe', [])",
-    "import processes from 'node:child_process'; processes.execSync('\"C:/Program Files/Maestri/maestri.exe\" list')",
-    "execFile('gh.cmd', ['api', 'graphql'])",
-    "spawn('C:/Program Files/Maestri/omp.exe', [])",
+    "import * as processes from 'node:child_process'; processes['spawn']('omp', [])",
+    "import processes from 'node:child_process'; processes.execSync('\"/usr/local/bin/maestri\" list')",
+    "execFile('gh', ['api', 'graphql'])",
+    "spawn('/usr/local/bin/omp', [])",
   ])('detects literal launchers through imports and constants: %s', source => {
     expect(inspectSource('apps/controller/src/modules/projects/service.ts', source).some(e => /GH belongs|Maestri\/OMP belongs/.test(e))).toBe(true);
+  });
+});
+
+describe('Linux-only portability rule', () => {
+  it.each([
+    ["const target = process.platform === 'win32' ? 'a' : 'b';", 'win32 branch'],
+    ["spawn('pwsh', ['-NoProfile'])", 'PowerShell'],
+    ["const shell = 'PowerShell';", 'PowerShell'],
+    ["const git = join(directory, 'git.exe');", '.exe executable'],
+    ["spawn(tool, [], { windowsHide: true });", 'Windows-only option'],
+    ["args.push('-c', 'core.longpaths=true');", 'Windows-only option'],
+  ])('fails %s', (source, label) => {
+    expect(inspectWindowsResidue('apps/controller/src/modules/workspaces/git.ts', source)).toEqual([expect.stringContaining(label)]);
+  });
+  it('fails Windows-only files, including C# resources, but accepts the Maestri maintenance scripts', () => {
+    expect(inspectWindowsResidue('resources/execution/Helper.cs', 'class Helper {}')).toHaveLength(1);
+    expect(inspectWindowsResidue('scripts/tool.ps1', 'Write-Output 1')).toHaveLength(1);
+    expect(inspectWindowsResidue('scripts/wire-request.ps1', "$start = New-Object curl.exe; powershell")).toEqual([]);
+    expect(inspectWindowsResidue('apps/controller/src/modules/workspaces/git.ts', "const nullDevice = '/dev/null';")).toEqual([]);
+  });
+  it('scans the repository and finds none', () => {
+    expect(inspectPortability()).toEqual([]);
   });
 });

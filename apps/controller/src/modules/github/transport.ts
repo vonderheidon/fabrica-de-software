@@ -279,7 +279,7 @@ function execute(context: GitHubContext, args: readonly string[], maxBuffer: num
     }
     try {
       execFile(context.executable, [...args], {
-        cwd: context.cwd, shell: false, windowsHide: true, timeout: timeoutMs, maxBuffer, encoding: 'utf8', env: commandEnvironment(),
+        cwd: context.cwd, shell: false, timeout: timeoutMs, maxBuffer, encoding: 'utf8', env: commandEnvironment(),
       }, (error, stdout) => resolve({ exitCode: error ? 1 : 0, stdout: error ? '' : stdout }));
     } catch {
       resolve({ exitCode: -1, stdout: '' });
@@ -356,7 +356,7 @@ export function createGhRunner(context: GitHubContext): GhRunner {
       return;
     }
     const child = spawn(context.executable, ['api', 'graphql', '--hostname', 'github.com', '--method', 'POST', '--include', '--input', '-'], {
-      cwd: context.cwd, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: context.cwd, shell: false, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_PAGER: '', GH_DEBUG: '' },
     });
     let size = 0;

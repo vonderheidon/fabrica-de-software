@@ -103,7 +103,7 @@ export function createWorkspacePreparer(dataDirectory?: string, git?: GitReader,
         stage = 'CLONE_FAILED';
         const clone = await git(issueDirectory, ['-c', `core.hooksPath=${hooks}`, '-c', 'init.templateDir=', '-c', 'protocol.ext.allow=never',
           'clone', '--no-local', '--no-hardlinks', '--no-checkout', '--no-recurse-submodules', '--template=',
-          ...(process.platform === 'win32' ? ['--config', 'core.longpaths=true'] : []), '--', source, implementation]);
+          '--', source, implementation]);
         if (clone.exitCode !== 0) return failure(stage);
         await plainDirectory(implementation, canonicalize);
         await plainDirectory(metadata, canonicalize);
@@ -122,7 +122,6 @@ export function createWorkspacePreparer(dataDirectory?: string, git?: GitReader,
           const record = /^([0-7]{6}) (blob|commit) ((?:[0-9a-f]{40}|[0-9a-f]{64}))\t([\s\S]+)$/.exec(entry);
           if (!record) return failure('BASE_TREE_INVALID');
           if (record[1] === '160000') return failure('SUBMODULE_UNSUPPORTED');
-          if (record[1] === '120000' && process.platform === 'win32') return failure('SYMLINK_UNSUPPORTED');
           if (record[4]?.split('/').at(-1) === '.gitattributes') {
             const attributes = await runOwned(['cat-file', 'blob', record[3]!]);
             if (attributes.exitCode !== 0) return failure('BASE_ATTRIBUTES_UNAVAILABLE');

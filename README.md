@@ -6,15 +6,15 @@ Esteira local que coordena implementação, revisão, correção e entrega de so
 
 Use Node.js 24.x e npm. Instale as dependências e compile na raiz do repositório:
 
-```powershell
-npm.cmd ci --cache .cache/npm --no-audit --no-fund
-npm.cmd run build
+```bash
+npm ci --cache .cache/npm --no-audit --no-fund
+npm run build
 ```
 
 Em um terminal dentro do Maestri, entre na pasta do repositório e execute:
 
-```powershell
-npm.cmd start
+```bash
+npm start
 ```
 
 Acesse http://127.0.0.1:4310. Git, gh, OMP e a CLI do Maestri têm caminhos fixos; a tela "Ferramentas" só mostra a versão e o estado de cada uma e a conexão com o Maestri. Configure a conta pela interface. Git deve ser 2.45 ou posterior. O servidor usa o bundle compilado em `dist/`: alterações de fonte exigem novo build e reinicialização.
@@ -41,19 +41,19 @@ Consulte o [manual de operação](docs/operation/README.md) para configuração,
 
 ## Validar alterações
 
-```powershell
-npm.cmd run typecheck
-npm.cmd run lint
-npm.cmd test
-npm.cmd run test:http
-npm.cmd run test:acceptance
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run test:http
+npm run test:acceptance
 ```
 
 Depois do build, as verificações do código compilado são:
 
-```powershell
-npm.cmd run test:compiled
-npm.cmd run test:execution-compiled
+```bash
+npm run test:compiled
+npm run test:execution-compiled
 ```
 
 Os comandos disponíveis estão em [package.json](package.json). Testes locais não substituem provas reais de Maestri/OMP, interface, publicação ou aceite do usuário.

@@ -51,13 +51,13 @@ const git = async (cwd, args, input) => {
   gitCommands.push(command);
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1',
-    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
   for (const key of Object.keys(env)) {
     if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG_(?:COUNT|KEY_.*|VALUE_.*|PARAMETERS))$/.test(key)) delete env[key];
   }
   return await new Promise((resolveResult, reject) => {
     const child = execFile('git', ['--no-optional-locks', '--no-lazy-fetch', ...args], {
-      cwd, env, shell: false, windowsHide: true, timeout: 15_000, maxBuffer: 4_194_304, encoding: 'utf8',
+      cwd, env, shell: false, timeout: 15_000, maxBuffer: 4_194_304, encoding: 'utf8',
     }, (error, stdout, stderr) => {
       if (error && typeof error.code === 'number') gitFailure = { command, exitCode: error.code, diagnostic: stderr.slice(-1000) };
       if (error && (typeof error.code !== 'number' || error.killed)) reject(new Error('LOCAL_GIT_UNAVAILABLE'));
@@ -117,7 +117,7 @@ async function handle(action) {
       assert(passage.passageId);
       // Owned physical probes associated with fixture passages, not Maestri terminals.
       const child = fork(new URL('./persistence-probe.mjs', import.meta.url), [], {
-        cwd: join(directory, 'work', attemptId, 'implementation'), windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        cwd: join(directory, 'work', attemptId, 'implementation'), stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       });
       processes.set(passage.passageId, child);
       await new Promise((resolveReady, reject) => {

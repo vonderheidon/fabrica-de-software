@@ -59,7 +59,7 @@ export const EvidenceManifest = Type.Object({
 /** @param {string} root @param {string} path */
 function contained(root, path) {
   const rel = relative(root, path);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel);
+  return rel !== '' && rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
 }
 
 /** Bounded, read-only access; no arbitrary paths, symlinks, junctions or raw errors in output.

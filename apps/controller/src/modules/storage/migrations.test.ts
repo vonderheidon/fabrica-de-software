@@ -34,7 +34,7 @@ describe('schema 63 fixed tools', () => {
     const upgraded = new Database(':memory:'); const fresh = new Database(':memory:');
     try {
       seedDirect(upgraded, 62);
-      upgraded.prepare("UPDATE factory_settings SET gh_executable_path = 'C:\\gh.exe'").run();
+      upgraded.prepare("UPDATE factory_settings SET gh_executable_path = '/usr/bin/gh'").run();
       const { gh_executable_path: _gh, tool_preferences_json: _tools, ...settingsBefore } = upgraded.prepare<[], Record<string, unknown>>('SELECT * FROM factory_settings').get()!;
       expect(columns(upgraded, 'factory_settings')).toEqual(expect.arrayContaining(['gh_executable_path', 'tool_preferences_json']));
       expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 63 });
