@@ -59,6 +59,10 @@ _Avoid_: Terminal Maestri, sessão restaurada após reinício
 Terminal físico Maestri cuja identidade e posse foram registradas pela fábrica. Pode ser reutilizado após uma observação atual confirmar identidade e disponibilidade; incerteza ou ocupação não é liberada por tempo.
 _Avoid_: Terminal manual, sessão lógica
 
+**Terminal-âncora**:
+Terminal Maestri em que o operador abre a fábrica; os terminais gerenciados nascem dele e param quando ele fecha ou a fábrica cai.
+_Avoid_: Terminal do controlador, terminal gerenciado
+
 **Papel**:
 Responsabilidade de Implementador ou Revisor no ciclo, distinta do executor, modelo e especialização.
 _Avoid_: Provider, especialização
