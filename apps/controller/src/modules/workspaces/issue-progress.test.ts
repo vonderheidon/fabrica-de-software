@@ -73,4 +73,14 @@ describe('issue progress file', () => {
     await expect(writeIssueProgressFile(ownedPath, other)).rejects.toMatchObject({ code: 'ISSUE_PROGRESS_IDENTITY_MISMATCH' });
     expect(await readFile(ownedPath, 'utf8')).toContain('issue-24');
   });
+
+  it('queues concurrent writes of the same file in call order instead of refusing the later milestone', async () => {
+    const root = await directory(); directories.push(root);
+    const path = join(root, 'progress.md');
+    const milestones = ['review_started', 'review_result', 'attempt_cancelled'] as const;
+    await Promise.all(milestones.map((milestone, index) =>
+      writeIssueProgressFile(path, { ...document(), milestone, updatedAtMs: document().updatedAtMs + index })));
+    expect(await readFile(path, 'utf8')).toBe(renderIssueProgress({ ...document(), milestone: 'attempt_cancelled', updatedAtMs: document().updatedAtMs + 2 }));
+    expect((await readdir(root)).sort()).toEqual(['progress.md']);
+  });
 });
