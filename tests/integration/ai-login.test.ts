@@ -21,7 +21,7 @@ function fakeOmp() {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.emit('close', null, 'SIGTERM'); return true; }) });
   const written: string[] = [];
   child.stdin.on('data', chunk => written.push(String(chunk)));
-  return { child: child as unknown as ChildProcessWithoutNullStreams, written, kill: child.kill, exit: (exitCode: number) => child.emit('close', exitCode, null) };
+  return { child: child as unknown as ChildProcessWithoutNullStreams, written, kill: child.kill, exit: (exitCode: number) => child.emit('close', exitCode, null), stdout: (text: string) => child.stdout.write(text) };
 }
 
 /** The relay double: records where it listens and whether it still does; `callbacks` deliver the provider's redirect. */
@@ -248,4 +248,22 @@ it('refuses without a CSRF token and rejects an unknown provider', async () => {
   const api = await f.open();
   expect((await api.start('gemini')).statusCode).toBe(400);
   expect(f.spawnProcess).not.toHaveBeenCalled();
+});
+
+it('without a relay (host network), brings the portal back as soon as omp reports the callback, before omp ends', async () => {
+  // On Linux the provider's success page would close its window, unloading the portal, before omp ends.
+  const f = setup({ relayAddress: '127.0.0.1' });
+  const api = await f.open();
+  await api.start('claude');
+  await api.portal();
+  f.processes[0]!.stdout('Waiting for you to finish in the browser\nPaste the address from your browser (or the code it shows): ');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch']);
+  f.processes[0]!.stdout('Finishing sign-');
+  f.processes[0]!.stdout('in\n');
+  await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']));
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'running', portal_opened: false });
+  f.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().state).toBe('succeeded'));
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']);
 });
