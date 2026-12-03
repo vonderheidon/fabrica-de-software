@@ -32,6 +32,7 @@ function omp({ seed = true, volume = false }: { seed?: boolean; volume?: boolean
     writeFileSync(resolve(seedDir, 'omp'), fake('seed'));
     chmodSync(resolve(seedDir, 'omp'), 0o755);
     writeFileSync(resolve(seedDir, 'config.yml'), 'startup:\n  setupWizard: false\n');
+    writeFileSync(resolve(seedDir, 'mcp.json'), '{"mcpServers":{"playwright":{}}}\n');
   }
   if (volume) {
     mkdirSync(resolve(agentDir, 'bin'), { recursive: true });
@@ -87,6 +88,7 @@ describe('fabrica anchor validation', () => {
     const result = run({ ...anchor, ...volume.env });
     expect(result.status).toBe(0);
     expect(readFileSync(resolve(volume.agentDir, 'config.yml'), 'utf8')).toContain('setupWizard: false');
+    expect(readFileSync(resolve(volume.agentDir, 'mcp.json'), 'utf8')).toBe('{"mcpServers":{"playwright":{}}}\n');
     // The seed copy is what ran `update`: exactly one call, before the controller started.
     expect(readFileSync(resolve(volume.agentDir, 'calls'), 'utf8')).toBe('seed update\n');
     expect(JSON.parse(result.stdout).update).toBe('ok');
@@ -94,9 +96,11 @@ describe('fabrica anchor validation', () => {
   it('keeps an existing volume OMP and a config the student already changed', () => {
     const volume = omp({ volume: true });
     writeFileSync(resolve(volume.agentDir, 'config.yml'), 'theme:\n  dark: mine\n');
+    writeFileSync(resolve(volume.agentDir, 'mcp.json'), '{"mcpServers":{}}\n');
     const result = run({ ...anchor, ...volume.env });
     expect(result.status).toBe(0);
     expect(readFileSync(resolve(volume.agentDir, 'config.yml'), 'utf8')).toBe('theme:\n  dark: mine\n');
+    expect(readFileSync(resolve(volume.agentDir, 'mcp.json'), 'utf8')).toBe('{"mcpServers":{}}\n');
     expect(readFileSync(resolve(volume.agentDir, 'calls'), 'utf8')).toBe('volume update\n');
     // `omp update` finds its own binary through PATH, so the volume directory must resolve `omp` first.
     expect(readFileSync(resolve(volume.agentDir, 'resolved'), 'utf8').trim()).toBe(resolve(volume.agentDir, 'bin/omp'));

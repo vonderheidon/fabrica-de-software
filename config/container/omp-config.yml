@@ -10,3 +10,6 @@ theme:
   dark: titanium
   light: light
 hideThinkingBlock: true
+# O Revisor usa o Playwright MCP da imagem (mcp.json); com o navegador nativo ligado, o OMP descarta MCPs de navegador.
+browser:
+  enabled: false

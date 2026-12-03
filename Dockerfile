@@ -78,6 +78,9 @@ RUN set -eu; \
     rm -f omp-linux-x64 SHA256SUMS.txt; \
     /opt/omp-seed/omp --version
 COPY config/container/omp-config.yml /opt/omp-seed/config.yml
+# Prova visual do Revisor: o Playwright MCP (dependência fixada no lockfile) com o Chromium headless da mesma versão.
+# O navegador nativo do OMP fica desligado no config.yml, porque com ele ligado o OMP descarta MCPs de navegador.
+COPY config/container/omp-mcp.json /opt/omp-seed/mcp.json
 # O Git autentica pelo gh (credential helper) e confia nas pastas de /projetos.
 COPY config/container/gitconfig /etc/gitconfig
 ENV NODE_ENV=production \
@@ -86,9 +89,19 @@ ENV NODE_ENV=production \
     FACTORY_STATE_DIR=/data \
     FABRICA_HOME=/app \
     GH_CONFIG_DIR=/data/gh \
-    PI_CODING_AGENT_DIR=/data/omp
+    PI_CODING_AGENT_DIR=/data/omp \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
+# Só o headless shell (o MCP roda headless) e as bibliotecas de sistema que ele exige; o caminho fixo
+# /usr/local/bin/chrome-headless-shell é o que o mcp.json do OMP aponta, qualquer que seja a revisão do Chromium.
+RUN set -eu; \
+    playwright="$(cd node_modules/@playwright/mcp && node -p "path.dirname(require.resolve('playwright/package.json'))")"; \
+    node "$playwright/cli.js" install --with-deps --only-shell chromium; \
+    rm -rf /var/lib/apt/lists/*; \
+    chmod -R a+rX /ms-playwright; \
+    ln -s "$(ls -d /ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64)/chrome-headless-shell" /usr/local/bin/chrome-headless-shell; \
+    /usr/local/bin/chrome-headless-shell --version
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chmod=755 scripts/fabrica /usr/local/bin/fabrica
 USER node

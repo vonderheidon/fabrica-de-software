@@ -83,9 +83,12 @@ else
       warn "o OMP inicial não está na imagem ($omp_seed/omp) e não há OMP em $omp_bin."
     fi
   fi
-  if [[ -f "$omp_seed/config.yml" ]]; then
-    copy_once "$omp_seed/config.yml" "$omp_dir/config.yml" 644 || warn "não foi possível criar $omp_dir/config.yml."
-  fi
+  # Configuração inicial e servidores MCP (o Playwright MCP da prova visual), cada um criado uma única vez.
+  for seeded in config.yml mcp.json; do
+    if [[ -f "$omp_seed/$seeded" ]]; then
+      copy_once "$omp_seed/$seeded" "$omp_dir/$seeded" 644 || warn "não foi possível criar $omp_dir/$seeded."
+    fi
+  done
 fi
 
 # Atualiza o OMP uma vez por execução, antes de qualquer agente. Falha ou demora não impedem o início:

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/src/config/mcp-schema.json",
+  "mcpServers": {
+    "playwright": {
+      "type": "stdio",
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/app/node_modules/@playwright/mcp/cli.js",
+        "--headless",
+        "--browser",
+        "chromium",
+        "--executable-path",
+        "/usr/local/bin/chrome-headless-shell",
+        "--isolated",
+        "--allow-unrestricted-file-access",
+        "--output-dir",
+        "/tmp/playwright-mcp"
+      ]
+    }
+  }
+}

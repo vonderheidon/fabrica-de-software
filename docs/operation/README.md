@@ -365,46 +365,21 @@ No repositório de desenvolvimento, dentro do contêiner de desenvolvimento (`do
 
 Prova Maestri/OMP/Git/GitHub real exige alvo, conta, host, perfis, orçamento e efeitos previamente autorizados; o acesso de manutenção ao Maestri por shell externo está em [manutencao-maestri.md](../manutencao-maestri.md). Não executar providers, recrutar ou publicar como efeito de build/instalação/health. Preflight Maestri é não pago, mas é consulta nativa real. `npm run acceptance:check -- <manifest.json>` verifica consistência de evidência; exit 2 é pendência, não aceite. Para AC-24, `test:execution-compiled` exercita frames/UTF-8/malformed/oversize/EOF com transporte local; TUI/MCP real exige observação separada.
 
-Aceite visual usa Playwright MCP/Chrome de teste: conteúdo, screenshots conferidas, teclado/foco, desktop/mobile e as jornadas previstas. Build não o substitui. Não usar browser pessoal nem alegar inspeção por screenshots não observadas.
+Aceite visual usa o Playwright MCP com o Chromium de teste da imagem: conteúdo, screenshots conferidas, teclado/foco, desktop/mobile e as jornadas previstas. Build não o substitui. Não usar browser pessoal nem alegar inspeção por screenshots não observadas.
 
 ## Playwright MCP no OMP para revisão web
 
-Esta seção descreve a configuração do OMP de quem opera o OMP fora do contêiner. A imagem da Fábrica não inclui Google Chrome nem o Playwright MCP, e a configuração do OMP no contêiner fica no volume, em `/data/omp` (`PI_CODING_AGENT_DIR`); a revisão web dentro do contêiner não é validada por este manual.
+A imagem traz o que a prova visual do Revisor exige, sem download durante o uso:
 
-Revisões com critérios de interface exigem Playwright MCP e Google Chrome instalado no host executor. Ter Playwright disponível no chat do operador não o disponibiliza automaticamente às sessões OMP da fábrica.
+- o `@playwright/mcp`, dependência fixada no `package-lock.json`, em `/app/node_modules/@playwright/mcp`;
+- o Chromium headless (headless shell) da mesma versão do Playwright, em `/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`), com as bibliotecas de sistema que ele exige, acessível em `/usr/local/bin/chrome-headless-shell`;
+- a configuração inicial do OMP: o `fabrica` cria `/data/omp/mcp.json` (servidor `playwright`) e `/data/omp/config.yml` (com `browser.enabled: false`) uma única vez, a partir de `/opt/omp-seed`, sem sobrescrever arquivos que já existam no volume.
 
-Na configuração de usuário do OMP, `~/.omp/agent/mcp.json`, acrescente a entrada abaixo ao objeto `mcpServers`, preservando os demais servidores e configurações:
+O servidor roda com `--headless --isolated` (perfil de teste em memória, separado de qualquer navegador pessoal), `--allow-unrestricted-file-access` (abre páginas por `file://`, necessário para HTML local sem servidor, e grava screenshots no `evidenceDirectory`, fora do checkout) e `--output-dir /tmp/playwright-mcp` (os arquivos automáticos do MCP não sujam o checkout da tentativa).
 
-```json
-{
-  "mcpServers": {
-    "playwright": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@playwright/mcp@0.0.83",
-        "--browser",
-        "chrome",
-        "--isolated",
-        "--allow-unrestricted-file-access"
-      ]
-    }
-  }
-}
-```
+O navegador nativo do OMP fica desligado porque, ligado, o OMP descarta em silêncio os MCPs de navegador, e baixaria por conta própria um Chromium e um WebKit para `/home/node`, fora do volume. Quem mudar `browser.enabled` para `true` em `/data/omp/config.yml` perde o Playwright MCP do Revisor.
 
-Node.js/npm devem estar acessíveis ao OMP para executar `npx`. A versão acima foi validada em 19/10/2026. `--isolated` usa um perfil de teste separado do navegador pessoal; `--allow-unrestricted-file-access` permite abrir páginas por `file://`, necessário para critérios que exigem HTML local sem servidor, e também permite acesso a arquivos fora das raízes do workspace.
-
-Em `~/.omp/agent/config.yml`, configure:
-
-```yaml
-browser:
-  enabled: false
-```
-
-O OMP 18.11.1 suprime servidores de automação como Playwright MCP quando o navegador nativo está habilitado. Desabilitá-lo permite carregar o MCP exigido pelo Revisor. Se houver perfil OMP nomeado ou diretório de configuração personalizado, aplique as entradas na configuração efetivamente usada pelo executor; não apenas na do chat do operador.
-
-Novas sessões carregam a configuração. Em sessões existentes, execute `/mcp reload` e confira `/mcp list`: `playwright` deve aparecer conectado. Antes de uma revisão real, confirme abertura de HTML, inspeção do conteúdo renderizado e screenshot pelo MCP, fechando o navegador de teste ao terminar. A configuração foi validada com 25 ferramentas descobertas no OMP e abertura de HTML local no Chrome isolado; isso comprova o ambiente, não aprova entregas anteriores nem inicia outra tentativa.
+Para conferir num terminal do contêiner: abra o `omp` e rode `/mcp list`; `playwright` deve aparecer conectado. Num volume criado antes desta versão, o `fabrica` cria o `mcp.json`, mas não altera o `config.yml` que já existe; acrescente a ele a chave `browser` com `enabled: false`.
 
 Referências de configuração: [OMP MCP](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md) e [Playwright MCP](https://github.com/microsoft/playwright-mcp).
 
