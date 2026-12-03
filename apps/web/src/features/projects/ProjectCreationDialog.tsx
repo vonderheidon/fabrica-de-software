@@ -47,8 +47,10 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof HttpError ? error.message : fallback;
 }
 
-export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, onPlanEdit, onOpenProject }: {
+export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, onPlanEdit, onOpenProject, onBusyChange }: {
   creationId: string | null;
+  /** True while the creation is being sent or still runs: the dialog must not be closed then. */
+  onBusyChange?: (busy: boolean) => void;
   onCreationId: (creationId: string) => void;
   onPlanReview: () => void;
   onPlanEdit: () => void;
@@ -183,6 +185,9 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
   const destinationPreview = options?.projects_root
     ? `${options.projects_root.replace(/[\\/]+$/, '')}${options.projects_root.includes('\\') ? '\\' : '/'}${form.destinationRelative.trim() || '(pasta do projeto)'}` : null;
   const currentView = creation.status === 'ready' && creation.view.creation.id === creationId && !creation.error ? creation.view : null;
+  const busy = submitting || (currentView !== null && ['pending', 'running'].includes(currentView.creation.state));
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const canReconcile = Boolean(currentView && currentView.creation.state === 'partial' && creation.status === 'ready' && creation.etag &&
     (currentView.remote_effects.some((effect) => ['unknown', 'running', 'failed_known'].includes(effect.state)) ||
       currentView.board_operations.some((effect) => ['unknown', 'running', 'failed_known'].includes(effect.state))));
