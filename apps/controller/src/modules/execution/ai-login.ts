@@ -81,6 +81,12 @@ export function containerInterfaceAddress(): string {
 const callbackRequest = /^GET \/(?:[^\s?/]+\/)*callback[?\s]/;
 
 /**
+ * Line OMP prints as soon as its callback server holds the provider's code, before the token exchange. It marks the same
+ * moment the relay sees, and it also comes without a relay (host network on Linux), where nobody else sees the callback.
+ */
+const callbackReceived = /Finishing sign-in/;
+
+/**
  * Plain TCP forwarder to OMP's callback server on the container loopback. It reads only the request line, to tell the provider's
  * callback apart from the launch page; OMP validates `state` and the code.
  */
@@ -197,8 +203,15 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     };
     // The outcome is settled before the kill: a process that reports its death at once must not turn an expiry into a failure.
     run.abandon = reason => { void finish(null, reason); try { child.kill(); } catch { /* already gone */ } };
-    // The output is not read (the address of the browser comes from the launch page), but a full pipe would stop OMP.
-    child.stdout.resume(); child.stderr.resume();
+    // The address of the browser comes from the launch page; the output is read only for the moment the callback arrives.
+    // The provider's success page closes its own window a few seconds later, taking the portal with it: the portal returns
+    // to the panel at once, not when OMP ends. A full pipe would stop OMP, so both streams keep flowing.
+    let seen = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      seen = (seen + chunk.toString('utf8')).slice(-256);
+      if (callbackReceived.test(seen)) { seen = ''; if (current === run) void returnToPanel(); }
+    });
+    child.stderr.resume();
     child.stdin.on('error', () => undefined);
     child.on('error', () => { void finish(null, 'unavailable'); });
     child.on('close', exitCode => { void finish(exitCode, null); });

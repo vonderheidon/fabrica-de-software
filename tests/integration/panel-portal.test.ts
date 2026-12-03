@@ -26,7 +26,7 @@ function setup(options: { portal?: Portal; anchor?: boolean; infoReply?: CliRepl
   // exists: the portal "Fábrica" is on the canvas; name: what `list` shows; loaded: whether `portal info` can read its page.
   const hidden = options.portal === 'ghost';
   const canvas = { exists: options.portal === 'listed' || options.portal === 'unlisted' || hidden, name: options.portal === 'listed' ? 'Fábrica' : null as string | null,
-    loaded: true, address: options.portal === 'listed' || options.portal === 'unlisted' ? panelUrl : null as string | null };
+    loaded: true, closedByPage: false, address: options.portal === 'listed' || options.portal === 'unlisted' ? panelUrl : null as string | null };
   const created: string[][] = [];
   const absent = { exitCode: 1, stdout: '', stderr: "maestri: error: No portal named 'Fábrica' found. Run \`maestri list\` to see available portals.\n" };
   const run = vi.fn<CliRunner>(async (_executable, args) => {
@@ -50,6 +50,8 @@ function setup(options: { portal?: Portal; anchor?: boolean; infoReply?: CliRepl
       canvas.exists = true; canvas.loaded = false; canvas.name = 'Fábrica'; canvas.address = name ?? null;
       return { exitCode: 0, stdout: 'Created portal "Fábrica"\n' };
     }
+    if (action === 'navigate' && canvas.exists && canvas.closedByPage) return { exitCode: 1, stdout: '', stderr: 'maestri: error: portal not loaded, reload it in the canvas first\n' };
+    if (action === 'edit' && canvas.exists && name === 'Fábrica' && value === '--url') { canvas.address = args[4] ?? null; return { exitCode: 0, stdout: 'ok\n' }; }
     if (action === 'navigate' && canvas.exists && name === 'Fábrica') { canvas.address = value ?? null; return { exitCode: 0, stdout: 'ok\n' }; }
     if (action === 'back' && canvas.exists) return { exitCode: 0, stdout: 'ok\n' };
     return absent;
@@ -148,3 +150,13 @@ it('navigates the portal to an address and returns to the panel by its address, 
   const missing = setup();
   await expect(missing.portal.navigate('https://github.com/login/device')).rejects.toMatchObject({ code: 'PORTAL_REJECTED' });
 });
+
+it('re-points an unloaded portal to the panel with edit when navigate is refused (a page that closed its own window)', async () => {
+  const f = setup({ portal: 'listed' });
+  await f.portal.navigate('http://localhost:54545/launch');
+  f.canvas.loaded = false; f.canvas.closedByPage = true; f.canvas.closedByPage = true;
+  await f.portal.backToPanel();
+  expect(f.canvas.address).toBe(panelUrl);
+  expect(f.cli().slice(-2)).toEqual([`portal navigate Fábrica ${panelUrl}`, `portal edit Fábrica --url ${panelUrl}`]);
+});
+

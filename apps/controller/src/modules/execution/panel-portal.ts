@@ -90,6 +90,11 @@ export function createPanelPortal(options: PanelPortalOptions): PanelPortal {
       const target = webAddress(address);
       await call(['portal', 'navigate', panelPortalName, target]);
     }),
-    backToPanel: () => guarded(async () => { await call(['portal', 'navigate', panelPortalName, panelUrl]); }),
+    backToPanel: () => guarded(async () => {
+      try { await call(['portal', 'navigate', panelPortalName, panelUrl]); }
+      // A portal unloaded by a page that closed its own window refuses `navigate`; `edit --url` still re-points it,
+      // so the panel is what it shows once reloaded.
+      catch { await call(['portal', 'edit', panelPortalName, '--url', panelUrl]); }
+    }),
   };
 }
