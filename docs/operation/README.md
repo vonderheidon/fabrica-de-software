@@ -39,10 +39,24 @@ O contêiner se chama `fabrica`, reinicia junto com o Docker e continua de pé e
 
 ### 2. Abrir o Terminal-âncora (uma vez)
 
-1. No Maestri, ligue o ambiente **Docker** (Docker Container). Ele instala a CLI do Maestri no contêiner e dá ao terminal a conexão (Bridge) que a Fábrica usa.
-2. Crie um **terminal conectado ao contêiner `fabrica`**: é o **Terminal-âncora**, de onde a Fábrica recruta os agentes no canvas.
+Com o contêiner de pé, crie no canvas do Maestri um terminal e abra **Editar Terminal** → aba **Detalhes**. Preencha:
 
-Um shell comum (`docker exec`, o terminal do sistema) **não serve** como âncora: ele não tem a conexão do Bridge. Os nomes dos menus variam com a versão do Maestri; se o contêiner não aparecer, confira `docker ps`.
+| Campo | Valor |
+| --- | --- |
+| Nome do Terminal | Livre, por exemplo `fabrica-controlador` |
+| Comando | Vazio (o terminal abre um shell) |
+| Executa em | **Contêiner Docker** |
+| Diretório de Trabalho | `/projetos` |
+| Contêiner | `fabrica` (use o botão de atualizar se ele não aparecer na lista) |
+| Contexto do Docker | Vazio (contexto local atual) |
+| Usuário | `node`; no Linux com `compose.linux.yaml`, o seu UID (saída de `id -u`) |
+| Shell | `/bin/bash` |
+| Manter processos remotos vivos | Desligado: fechar o terminal deve desligar a Fábrica |
+| Maestro | **Ligado**: só um terminal maestro pode recrutar os agentes da Fábrica |
+
+Clique **Testar** e depois **Salvar**. Ao abrir o terminal, o Maestri instala a sua CLI no contêiner e dá ao terminal a conexão (Bridge) que a Fábrica usa: esse é o **Terminal-âncora**. Os demais campos podem ficar no padrão.
+
+Um shell comum (`docker exec`, o terminal do sistema) **não serve** como âncora: ele não tem a conexão do Bridge. Os nomes dos campos podem variar com a versão do Maestri; se o contêiner não aparecer, confira `docker ps`.
 
 ### 3. Iniciar
 
