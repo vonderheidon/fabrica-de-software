@@ -13,7 +13,7 @@ services:
     ports: !reset []
     extra_hosts: !override
       - "host.docker.internal:127.0.0.1"
-    # Os arquivos criados em /projetos pertencem ao aluno. Sem entrada no passwd da imagem, o HOME do Docker seria `/`:
+    # Os arquivos criados em /projetos pertencem ao usuário do computador. Sem entrada no passwd da imagem, o HOME do Docker seria `/`:
     # o home fica no volume de dados.
     user: "${FABRICA_UID:?defina FABRICA_UID=$(id -u) e FABRICA_GID=$(id -g)}:${FABRICA_GID:?defina FABRICA_UID=$(id -u) e FABRICA_GID=$(id -g)}"
     environment:
@@ -24,7 +24,7 @@ services:
         condition: service_completed_successfully
 
   # Executa uma vez como root, antes do controlador: entrega /data (volume criado com dono `node`) e a pasta
-  # ./projetos (criada pelo Docker como root quando não existe) ao UID/GID do aluno, e cria o home.
+  # ./projetos (criada pelo Docker como root quando não existe) ao UID/GID do usuário, e cria o home.
   permissoes:
     build:
       context: .

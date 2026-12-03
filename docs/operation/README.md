@@ -1,140 +1,69 @@
 # Manual de operação
 
-Este manual cobre a Fábrica em contêiner Linux x64: o roteiro do aluno (do zero à aula), o do professor, o ciclo do mantenedor, a resolução de problemas e a referência técnica de operação. O [README](../../README.md) traz o resumo. O pacote não transporta configuração pessoal, projetos, credenciais ou skills do autor.
+Instalação, uso e resolução de problemas da Fábrica em contêiner Linux x64, seguidos do ciclo do mantenedor e da referência técnica. O [README](../../README.md) traz o resumo. A imagem não transporta configuração pessoal, projetos, credenciais ou skills do autor.
 
-| Quem | Seção |
-| --- | --- |
-| Aluno | [Roteiro do aluno](#roteiro-do-aluno) |
-| Professor | [Roteiro do professor](#roteiro-do-professor) |
-| Mantenedor | [Ciclo do mantenedor](#ciclo-do-mantenedor) |
-| Qualquer um, com problema | [Resolução de problemas](#resolução-de-problemas) |
+## Instalação e uso
 
-## Roteiro do aluno
+### Requisitos
 
-### O que você precisa
-
-- **Maestri**, instalado e aberto. É nele que a Fábrica recruta os agentes e abre o painel.
+- **Maestri**, instalado e aberto: é nele que a Fábrica recruta os agentes e abre o painel.
 - **Docker** com Compose v2 (`docker compose`, não `docker-compose`):
-  - **Windows:** Docker Desktop (backend WSL 2).
-  - **macOS:** Docker Desktop. Em Mac com Apple Silicon a imagem roda emulada; veja [macOS com imagem emulada](#macos-com-imagem-emulada).
-  - **Linux:** Docker Engine com o plugin Compose **2.24.4 ou mais novo** (necessário para o `compose.linux.yaml`) e o seu usuário no grupo `docker`. Com Docker Desktop for Linux, use só o `compose.yaml`, como no Windows e no macOS.
+  - **Windows e macOS:** Docker Desktop (no Windows, backend WSL 2). Em Mac com Apple Silicon a imagem roda emulada; veja [macOS com imagem emulada](#macos-com-imagem-emulada).
+  - **Linux:** Docker Engine com Compose **2.24.4 ou mais novo** e o seu usuário no grupo `docker`. Com Docker Desktop for Linux, siga as instruções do Windows e do macOS.
 - Uma conta do **GitHub** e uma assinatura do **Claude** ou do **ChatGPT** (ou uma chave de API).
-- Internet na primeira vez, para baixar a imagem (a menos que o professor entregue o arquivo: veja o [roteiro do professor](#roteiro-do-professor)).
+- Internet no primeiro uso: imagem, logins e atualização do OMP.
 
-Não é preciso instalar Node, Git, gh nem OMP: tudo já vem dentro do contêiner.
+Node, Git, gh e OMP já vêm dentro do contêiner.
 
-### 1. Baixar o compose
+### 1. Baixar e subir o contêiner
 
-Crie uma pasta para a Fábrica (por exemplo `fabrica`), entre nela e baixe os arquivos da [última release](https://github.com/vonderheidon/fabrica-de-software/releases/latest). Os `compose` da release apontam para a imagem publicada no GHCR: nada é compilado no seu computador.
-
-Windows (PowerShell), macOS e Linux:
+Numa pasta nova (por exemplo `fabrica`), baixe o `compose.yaml` da [última release](https://github.com/vonderheidon/fabrica-de-software/releases/latest) e suba:
 
 ```bash
-mkdir fabrica
-cd fabrica
 curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.yaml
-```
-
-No Windows, use `curl.exe` no lugar de `curl` no PowerShell 5 (onde `curl` é um apelido de outro comando) ou baixe o arquivo pela página da release. **Só no Linux com Docker Engine**, baixe também o `compose.linux.yaml` da mesma release.
-
-A pasta dos seus projetos será `./projetos`, ao lado do `compose.yaml`. O Docker a cria se ela não existir.
-
-### 2. Subir o contêiner
-
-Windows e macOS (e Docker Desktop for Linux):
-
-```bash
 docker compose up -d
 ```
 
-Linux com Docker Engine:
+No PowerShell 5, use `curl.exe` (lá `curl` é apelido de outro comando) ou baixe pela página da release.
+
+**Linux com Docker Engine:** baixe também o `compose.linux.yaml` e suba com os dois arquivos. Ele põe o contêiner na rede do computador, porque o Bridge do Maestri escuta só em `127.0.0.1`, e roda com o seu UID/GID, para que os arquivos de `./projetos` sejam seus:
 
 ```bash
+curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.linux.yaml
 FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d
 ```
 
-No Linux, o `compose.linux.yaml` coloca o contêiner na rede do computador, porque o Bridge do Maestri escuta só em `127.0.0.1`, e roda o contêiner com o seu UID/GID para que os arquivos de `./projetos` sejam seus. Sem `FABRICA_UID` e `FABRICA_GID` o compose recusa e explica.
+**Sem acesso ao GHCR:** baixe da mesma release o `fabrica-<tag>-linux-amd64.tar.gz` e rode `docker load -i fabrica-<tag>-linux-amd64.tar.gz` antes do `docker compose up -d`. A imagem carregada tem a mesma referência do GHCR, e o Compose não baixa nada.
 
-O contêiner se chama `fabrica`, reinicia junto com o Docker e continua de pé entre as aulas: você só repete este passo para atualizar a Fábrica. Confira com `docker ps` (deve aparecer `fabrica` com o estado `Up`).
+O contêiner se chama `fabrica`, reinicia junto com o Docker e continua de pé entre os usos (`docker ps` mostra `fabrica` com o estado `Up`). Os projetos ficam em `./projetos`, ao lado do `compose.yaml`; logins, banco e histórico ficam no volume `fabrica-data`. Para outra porta no painel (padrão `4310`), crie antes um `.env` ao lado do `compose.yaml` com `FACTORY_PORT=4320`.
 
-Para usar outra porta no painel (padrão `4310`), crie um arquivo `.env` ao lado do `compose.yaml` com `FACTORY_PORT=4320` antes de subir. Veja [porta do painel ocupada](#porta-do-painel-ocupada).
-
-### 3. Preparar o Maestri (uma vez)
+### 2. Abrir o Terminal-âncora (uma vez)
 
 1. No Maestri, ligue o ambiente **Docker** (Docker Container). Ele instala a CLI do Maestri no contêiner e dá ao terminal a conexão (Bridge) que a Fábrica usa.
-2. Crie um **terminal conectado ao contêiner `fabrica`**. Esse é o **Terminal-âncora**: nele a Fábrica herda a conexão com o Maestri e, a partir dele, recruta os agentes no seu canvas.
+2. Crie um **terminal conectado ao contêiner `fabrica`**: é o **Terminal-âncora**, de onde a Fábrica recruta os agentes no canvas.
 
-Os nomes exatos dos menus podem variar conforme a versão do Maestri. Se o contêiner `fabrica` não aparecer na lista, confira se ele está de pé (`docker ps`) e se o Maestri enxerga o Docker.
+Um shell comum (`docker exec`, o terminal do sistema) **não serve** como âncora: ele não tem a conexão do Bridge. Os nomes dos menus variam com a versão do Maestri; se o contêiner não aparecer, confira `docker ps`.
 
-Um shell comum (`docker exec`, o terminal do sistema) **não serve** como âncora: ele não tem a conexão do Bridge.
+### 3. Iniciar
 
-### 4. Iniciar a Fábrica no Terminal-âncora
+No Terminal-âncora, digite `fabrica`. O comando confere a âncora, atualiza o OMP (uma falha só avisa) e inicia o controlador. O painel abre como **portal** `Fábrica` no canvas, em `http://127.0.0.1:4310`; um portal `Fábrica` existente é reaproveitado.
 
-No Terminal-âncora, digite:
+Fechar o Terminal-âncora (ou Ctrl+C nele) **desliga a Fábrica** e os terminais gerenciados dela. Para voltar, reabra o Terminal-âncora e digite `fabrica`.
 
-```bash
-fabrica
-```
+### 4. Primeiro uso
 
-O comando confere que o terminal é mesmo a âncora, atualiza o OMP uma vez (se a atualização falhar, avisa e segue com a versão atual) e inicia o controlador. O painel abre sozinho como **portal** chamado `Fábrica` no canvas, em `http://127.0.0.1:4310` (ou a porta que você escolheu). Se já existir um portal `Fábrica`, ele é reaproveitado.
+O painel abre num assistente e bloqueia o resto até as duas contas estarem conectadas. Tudo acontece **dentro do portal**, que volta sozinho ao painel ao fim de cada login.
 
-Fechar o Terminal-âncora (ou Ctrl+C nele) **para a Fábrica** e os terminais gerenciados dela. É o jeito de desligar tudo. Na próxima aula basta abrir o Terminal-âncora e digitar `fabrica` de novo; o contêiner já estará de pé.
+- **GitHub:** **Conectar ao GitHub** copia o código de uso único e leva o portal a `github.com/login/device`; cole o código e autorize.
+- **IA:** **Conectar Claude** ou **Conectar ChatGPT**; entre com a sua conta e autorize em até **5 minutos** (**Tentar de novo** se expirar). Se o retorno automático falhar, o painel mostra **Colar endereço**: veja [portas de login ocupadas](#portas-de-login-ocupadas) e [login com Google recusado](#login-com-google-recusado-no-portal). Sem assinatura, use **Usar chave de API**.
 
-### 5. Logins no portal (primeira vez)
+Em seguida, a configuração inicial confirma a pasta dos projetos (`/projetos`, fixa) e os perfis de Implementador e Revisor. Depois, cadastre projetos: clone por URL do GitHub, crie um novo ou registre uma subpasta de `./projetos` que já seja um checkout Git.
 
-O painel abre num assistente e bloqueia o resto até as duas contas estarem conectadas. Tudo acontece **dentro do portal**; ele volta sozinho ao painel quando o login termina. Os logins ficam no volume `fabrica-data` e sobrevivem a reinícios e atualizações.
+### 5. Usar, atualizar e desligar
 
-**GitHub.** Clique em **Conectar ao GitHub**. O painel copia o código de uso único e leva o portal a `github.com/login/device`: cole o código e autorize. Ao terminar, o portal volta ao painel.
-
-**IA (Claude ou ChatGPT).** Clique em **Conectar Claude** ou **Conectar ChatGPT**. O portal vai até o provedor; entre com a sua conta e autorize. O login tem uma janela de **5 minutos**; se expirar ou falhar, use **Tentar de novo**. Se o retorno automático não funcionar, o painel mostra o campo **Colar endereço**: veja [portas de login ocupadas](#portas-de-login-ocupadas) e [login com Google recusado](#login-com-google-recusado-no-portal). Quem não tem assinatura pode abrir **Usar chave de API**.
-
-Concluídos os dois logins, o assistente não volta. Depois dele, a configuração inicial leva você a confirmar a pasta dos projetos (`/projetos`, fixa) e os perfis de Implementador e Revisor; em seguida, cadastre projetos: clone por URL do GitHub, crie um novo ou registre uma subpasta de `./projetos` que já seja um checkout Git.
-
-### 6. Usar, atualizar e desligar
-
-- **Projetos:** ficam em `./projetos`, no seu computador (a tela mostra e copia o caminho). Os ambientes das issues ficam no volume do Docker, não em `./projetos`; só o commit final chega à sua pasta. O painel oferece **Abrir no VS Code** (precisa da extensão Dev Containers) e **Abrir terminal**.
-- **Atualizar:** o painel avisa quando há versão nova e mostra os comandos. Na pasta do `compose.yaml`:
-
-  ```bash
-  docker compose pull
-  docker compose up -d
-  ```
-
-  (No Linux com Docker Engine, repita `-f compose.yaml -f compose.linux.yaml` e as variáveis `FABRICA_UID`/`FABRICA_GID`.) Projetos, logins e histórico são preservados. **Recriar o contêiner derruba o Terminal-âncora**: reabra-o no Maestri e digite `fabrica`. Nunca use `docker compose down -v`: o `-v` apaga o volume com logins e histórico.
+- **Projetos:** os checkouts ficam em `./projetos` (a tela mostra e copia o caminho). Os ambientes das issues ficam no volume, e só o commit final chega à pasta. O painel oferece **Abrir no VS Code** (extensão Dev Containers) e **Abrir terminal**.
+- **Atualizar:** o painel avisa quando há versão nova. Na pasta do `compose.yaml`, rode `docker compose pull` e `docker compose up -d` (no Linux com Docker Engine, com os mesmos `-f` e variáveis da instalação). Projetos, logins e histórico são preservados. Recriar o contêiner derruba o Terminal-âncora: reabra-o e digite `fabrica`. **Nunca use `docker compose down -v`**: o `-v` apaga o volume com logins e histórico.
 - **Desligar:** feche o Terminal-âncora. `docker compose stop` também para o contêiner.
-
-## Roteiro do professor
-
-A imagem é a mesma por qualquer canal: `ghcr.io/<dono>/fabrica:<major>`. Escolha o canal conforme a rede da sala. Os arquivos de cada release (tarball, `compose.yaml`, `compose.linux.yaml`) estão na [página de releases](https://github.com/vonderheidon/fabrica-de-software/releases).
-
-### Canal 1: GHCR (rede da sala aguenta)
-
-Cada aluno baixa o `compose.yaml` da release e roda `docker compose up -d`: o Docker baixa a imagem do GHCR sem login. Antes da aula:
-
-1. Confirme que o pacote `fabrica` está **público** (passo manual, uma vez: veja [Tornar o pacote público](#tornar-o-pacote-público-passo-manual-depois-do-primeiro-push)). Num computador sem login: `docker logout ghcr.io && docker pull ghcr.io/<dono>/fabrica:<major>`. Se pedir login, o pacote ainda é privado.
-2. Peça que os alunos façam o download **antes** da aula (a imagem é grande para a rede de uma sala inteira). Um `docker compose pull` adianta o trabalho.
-
-### Canal 2: tarball por pendrive ou rede local (internet da sala fraca)
-
-Cada release traz `fabrica-<tag>-linux-amd64.tar.gz`, a imagem em formato `docker save` comprimido.
-
-1. Baixe o tarball e o `compose.yaml` (e o `compose.linux.yaml`, para alunos de Linux com Docker Engine) da release e copie-os para o pendrive ou para um compartilhamento da rede local.
-2. Em cada computador, com os arquivos numa pasta:
-
-   ```bash
-   docker load -i fabrica-<tag>-linux-amd64.tar.gz
-   docker compose up -d   # no Linux com Docker Engine, também -f compose.linux.yaml (e FABRICA_UID/FABRICA_GID)
-   ```
-
-3. O `docker load` restaura a imagem com a **mesma referência do GHCR**; o Compose a encontra no computador e não baixa nada. Confira com `docker image ls` (deve listar `ghcr.io/<dono>/fabrica`).
-
-A imagem é Linux x64: em Mac com Apple Silicon ela roda emulada, e o mesmo tarball serve (veja [macOS com imagem emulada](#macos-com-imagem-emulada)). O primeiro login do GitHub e da IA, e a atualização do OMP no `fabrica`, ainda precisam de internet; avise a turma.
-
-### Antes da aula
-
-- Teste o roteiro inteiro num computador limpo de cada sistema que a turma usa.
-- Confirme a versão que os alunos vão receber (`docker compose pull` baixa a última release do mesmo major).
-- Tenha à mão a seção [Resolução de problemas](#resolução-de-problemas): porta do painel e portas de login ocupadas são os casos mais comuns numa sala.
 
 ## Ciclo do mantenedor
 
@@ -179,7 +108,7 @@ A tag `<major>` avança a cada release do mesmo major. Uma quebra de compatibili
 
 #### Tornar o pacote público (passo manual, depois do primeiro push)
 
-O primeiro push cria o pacote no GHCR como **privado**, e o `GITHUB_TOKEN` não consegue alterar essa visibilidade. Sem o passo abaixo, o `docker compose pull` dos alunos pede login. Uma vez só, depois da primeira release:
+O primeiro push cria o pacote no GHCR como **privado**, e o `GITHUB_TOKEN` não consegue alterar essa visibilidade. Sem o passo abaixo, o `docker compose pull` pede login. Uma vez só, depois da primeira release:
 
 1. No GitHub, abra o perfil ou a organização dona do repositório, aba **Packages**, e entre no pacote `fabrica`.
 2. **Package settings** → **Danger Zone** → **Change visibility** → **Public**, e confirme digitando o nome do pacote.
@@ -255,7 +184,7 @@ As seções abaixo detalham o comportamento da Fábrica para quem opera ou mant�
 
 O controlador só inicia num terminal **do Maestri conectado ao contêiner `fabrica`** (o Terminal-âncora). Não importe variáveis de outro terminal nem invente `MAESTRI_PIPE`, terminal ou workspace. Git, gh, OMP e a CLI do Maestri têm caminhos fixos e não são escolhidos nem pesquisados no `PATH`: `/usr/bin/git`, `/usr/local/bin/gh` (imagem) e `/data/omp/bin/omp` (volume); a CLI do Maestri vem de `MAESTRI_CLI` e, na falta dela, de `$HOME/.maestri/bin/maestri`. Versões observadas não provam conexão Maestri nem acesso ao GitHub.
 
-O aluno inicia com `fabrica` no Terminal-âncora (veja o [roteiro do aluno](#roteiro-do-aluno)). O mantenedor, no contêiner de desenvolvimento, usa `npm start` depois do `npm run build`; ele lê o bundle de `dist/`, e alterações de fonte exigem novo build e reinício. Em ambos os casos valem as mesmas regras de âncora e de caminhos fixos.
+No contêiner de desenvolvimento, `npm start` (depois do `npm run build`) segue as mesmas regras de âncora e de caminhos fixos do `fabrica`; alterações de fonte exigem novo build e reinício.
 
 `GET /api/v1/settings/tool-options` alimenta a tela "Ferramentas", só de leitura: mostra a versão real (`--version`, sem shell) e o estado de Git, gh, OMP e Maestri, e a conexão Maestri aparece separada. Não existem rotas, campos nem controles para escolher executáveis; `PUT /api/v1/settings` rejeita `gh_executable_path` e `tool_preferences`. A migração 062 removeu as colunas `gh_executable_path` e `tool_preferences_json`; as migrações históricas continuam preservadas. A fábrica abre a UI mesmo quando uma ferramenta falta; início, Git local e outras ações dependentes seguem bloqueados até a ferramenta necessária estar disponível. A versão observada das ferramentas continua gravada em cada Tentativa.
 
@@ -267,33 +196,33 @@ O Git precisa oferecer `--no-lazy-fetch` (Git **2.45 ou posterior**). A observa�
 
 Ordem: validar bootstrap → adquirir lock → abrir/conferir migrations e configuração persistida → carregar papéis → validar templates distribuídos → compor scheduler/HTTP → listen loopback. O pré-voo de conexão não é executado antes da UI abrir; a leitura explícita de ferramentas o consulta sem recrutar agente ou chamar provider. Lock ocupado, banco desconhecido/mais novo/corrompido, checksum incompatível ou recurso inválido impedem avanço. Diagnósticos são sanitizados; não registrar ambiente, argv, pipe, tokens ou stderr nativo.
 
-As únicas variáveis de bootstrap são `NODE_ENV`, `FACTORY_BIND_HOST` (`127.0.0.1` ou `0.0.0.0`), `FACTORY_PORT`, `FACTORY_BROWSER_ORIGIN` (sempre `http://127.0.0.1:<porta>`), `FACTORY_LOG_LEVEL` e, só na imagem, `FACTORY_STATE_DIR`. Os defaults estão em `.env.example` e no `compose.yaml`. O banco é fixo em `<raiz da instalação>/var/factory/factory.sqlite`, independentemente do cwd. `FACTORY_DATA_DIR` é ignorada; HTTP e configuração persistida não substituem esse caminho. Git retido, ambientes, evidências e lock usam a mesma raiz operacional `var/factory`. Não inserir senha humana, token, Wire, segredos de provider ou variáveis `VITE_*` no exemplo/bundle.
+As únicas variáveis de bootstrap são `NODE_ENV`, `FACTORY_BIND_HOST` (`127.0.0.1` ou `0.0.0.0`), `FACTORY_PORT`, `FACTORY_BROWSER_ORIGIN` (sempre `http://127.0.0.1:<porta>`), `FACTORY_LOG_LEVEL` e, só na imagem, `FACTORY_STATE_DIR`. Os defaults estão em `.env.example` e no `compose.yaml`. Banco, Git retido, ambientes, evidências e lock ficam no **diretório de estado**: `/data` na imagem (`FACTORY_STATE_DIR`, volume `fabrica-data`) e `<raiz da instalação>/var/factory` fora dela, independentemente do cwd; o banco é `<estado>/factory.sqlite`. `FACTORY_DATA_DIR` é ignorada; HTTP e configuração persistida não substituem esse caminho. Não inserir senha humana, token, Wire, segredos de provider ou variáveis `VITE_*` no exemplo/bundle.
 
-Comandos npm iniciados pelo OMP usam o cache compartilhado da instalação em `var/factory/runtime/npm-cache`. Ele fica fora dos workspaces por issue e dos repositórios Git retidos; `npm_config_cache` é configurada somente no processo OMP e seus filhos. `node_modules` continua dentro do workspace da issue.
+Comandos npm iniciados pelo OMP usam um cache compartilhado em `<estado>/runtime/npm-cache` (`/data/runtime/npm-cache` na imagem). Ele fica fora dos workspaces por issue e dos repositórios Git retidos; `npm_config_cache` é configurada somente no processo OMP e seus filhos. `node_modules` continua dentro do workspace da issue.
 
-Screenshots e relatórios de revisão ficam em `var/factory/projects/<project-id>/v1/managed/issues/<issue-number>/attempts/<attempt-id>/evidence/<delivery-id>`, fora do workspace mutável e do Git retido. Evidências antigas em `.factory-evidence` não são movidas automaticamente; a exclusão autorizada do projeto remove a raiz gerenciada que contém as evidências novas.
+Screenshots e relatórios de revisão ficam em `<estado>/projects/<project-id>/v1/managed/issues/<issue-number>/attempts/<attempt-id>/evidence/<delivery-id>`, fora do workspace mutável e do Git retido. Evidências antigas em `.factory-evidence` não são movidas automaticamente; a exclusão autorizada do projeto remove a raiz gerenciada que contém as evidências novas.
 
 Confirmada a exclusão do projeto, o controlador tenta parar as tentativas próprias e prossegue mesmo que a parada falhe; tentativa em aberto, publicação ou escrita sem confirmação e terminal sem encerramento confirmado não a impedem. Continuam recusando a remoção as proteções de caminho (outro cadastro, a instalação ou recurso compartilhado, raiz de volume, pasta substituída), vínculos com registros de outro projeto, arquivo em uso ou sem permissão, e uma transição de armazenamento ou cópia de histórico ainda em andamento.
 
 Antes de validar uma mudança que depende de pacotes, o Implementador reutiliza a árvore instalada quando ela está coerente. Se precisar reconciliar, escolhe npm, Yarn ou pnpm pelo campo `packageManager` e pelo lockfile do package root, e usa a instalação normal do gerenciador. Gerenciadores conflitantes, ausentes ou sem suporte bloqueiam a instalação e são registrados como impedimento. Não usa instalação limpa nem apaga `node_modules`; depois da instalação, confere mudanças rastreadas e só mantém alterações de lockfile necessárias à tarefa.
 
-O arquivo de conexão temporário do OMP fica em `var/factory/runtime/bootstrap/<passage-id>/launch.json`, com modo `0600` numa pasta `0700`. O Terminal gerenciado executa só `node <raiz>/dist/resources/execution/passage-launcher.mjs <caminho-do-launch.json>`: o lançador recusa arquivo ou pasta com acesso de grupo/outros, ajusta `npm_config_cache`, `FACTORY_PASSAGE_BOOTSTRAP` e o diretório de trabalho, executa o OMP com stdio herdado e repassa `SIGHUP`, `SIGINT`, `SIGQUIT` e `SIGTERM`; nem tarefa nem capacidade vão em argv, e só códigos fixos vão para stderr. Após o handshake, o controlador revoga o arquivo e tenta remover somente a pasta vazia. Uma pasta existente só pode ser reutilizada se estiver vazia ou, quando contém o arquivo de conexão, após confirmar que o terminal anterior parou; conteúdo inesperado bloqueia a reconciliação. A exclusão autorizada do projeto confere e remove resíduos ligados às suas passagens, protegendo os demais projetos. Pastas sem vínculo registrado não são adotadas nem removidas automaticamente.
+O arquivo de conexão temporário do OMP fica em `<estado>/runtime/bootstrap/<passage-id>/launch.json`, com modo `0600` numa pasta `0700`. O Terminal gerenciado executa só `node <raiz>/dist/resources/execution/passage-launcher.mjs <caminho-do-launch.json>`: o lançador recusa arquivo ou pasta com acesso de grupo/outros, ajusta `npm_config_cache`, `FACTORY_PASSAGE_BOOTSTRAP` e o diretório de trabalho, executa o OMP com stdio herdado e repassa `SIGHUP`, `SIGINT`, `SIGQUIT` e `SIGTERM`; nem tarefa nem capacidade vão em argv, e só códigos fixos vão para stderr. Após o handshake, o controlador revoga o arquivo e tenta remover somente a pasta vazia. Uma pasta existente só pode ser reutilizada se estiver vazia ou, quando contém o arquivo de conexão, após confirmar que o terminal anterior parou; conteúdo inesperado bloqueia a reconciliação. A exclusão autorizada do projeto confere e remove resíduos ligados às suas passagens, protegendo os demais projetos. Pastas sem vínculo registrado não são adotadas nem removidas automaticamente.
 
 ## Fábrica em contêiner
 
-A imagem (`Dockerfile`, estágio `runtime`, Linux x64) usa `tini` como init, roda como o usuário `node` (não root, home gravável) e traz `bash`, `curl`, `jq` e o comando `fabrica` no `PATH`. O processo principal é `sleep infinity` sob o `tini`; o controlador só sobe quando o aluno digita `fabrica`, e nunca é o PID 1.
+A imagem (`Dockerfile`, estágio `runtime`, Linux x64) usa `tini` como init, roda como o usuário `node` (não root, home gravável) e traz `bash`, `curl`, `jq` e o comando `fabrica` no `PATH`. O processo principal é `sleep infinity` sob o `tini`; o controlador só sobe quando alguém digita `fabrica` no Terminal-âncora, e nunca é o PID 1.
 
 `docker compose up -d` usa o `compose.yaml`: `container_name: fabrica`, `init`, `restart: unless-stopped`, `extra_hosts` com `host-gateway`, a porta `127.0.0.1:${FACTORY_PORT:-4310}` com o mesmo número nos dois lados, `./projetos:/projetos`, o volume nomeado `fabrica-data` em `/data` e as variáveis `FACTORY_CONTAINER_NAME` (`fabrica`) e `FACTORY_PROJECTS_HOST_PATH` (caminho de `./projetos` no computador; padrão `${PWD}/projetos`, e `./projetos` quando o Compose não recebe `PWD`). O Docker Compose preenche `PWD` com a pasta onde o comando rodou, inclusive no PowerShell; num caminho do Windows o painel mostra e copia o caminho só com `\` (`C:\Users\…\projetos`). O contêiner escuta em `0.0.0.0` (`FACTORY_BIND_HOST` no compose; o padrão da imagem é `127.0.0.1`); o acesso fica restrito ao computador pela publicação da porta no loopback do host.
 
-**Linux (Docker Engine).** `docker compose -f compose.yaml -f compose.linux.yaml up -d` com `FABRICA_UID=$(id -u)` e `FABRICA_GID=$(id -g)` (obrigatórios; sem eles o compose recusa com a instrução). O `compose.linux.yaml` (Compose 2.24.4 ou mais novo, por causa de `!reset` e `!override`) coloca o contêiner em `network_mode: host` para alcançar o Bridge do Maestri, que escuta só em `127.0.0.1`: `ports` fica vazio (o painel escuta direto em `127.0.0.1:${FACTORY_PORT:-4310}` do computador, `FACTORY_BIND_HOST=127.0.0.1`), `extra_hosts` vira só `host.docker.internal:127.0.0.1` (sem `host-gateway`) e o `FACTORY_PORT` do `compose.yaml` continua valendo. Como o endereço de escuta é loopback, o relay do login da IA não liga e o callback (54545 e 1455) chega direto ao OMP pelo loopback do computador; se outro programa já usa a porta do painel, o controlador sai com a mensagem que cita `FACTORY_PORT`. O contêiner roda com `user: FABRICA_UID:FABRICA_GID`, então os arquivos criados em `/projetos` pertencem ao aluno. Como esse UID pode não existir no `passwd` da imagem, `HOME=/data/home` (no volume) e o serviço `permissoes` (uma execução como root antes do controlador, sem rede) entrega `/data` e a pasta `./projetos` (que o Docker cria como root se não existir) ao UID/GID e cria o home. Não use esse arquivo no Docker Desktop, onde a rede do host não é o loopback do computador.
+**Linux (Docker Engine).** `docker compose -f compose.yaml -f compose.linux.yaml up -d` com `FABRICA_UID=$(id -u)` e `FABRICA_GID=$(id -g)` (obrigatórios; sem eles o compose recusa com a instrução). O `compose.linux.yaml` (Compose 2.24.4 ou mais novo, por causa de `!reset` e `!override`) coloca o contêiner em `network_mode: host` para alcançar o Bridge do Maestri, que escuta só em `127.0.0.1`: `ports` fica vazio (o painel escuta direto em `127.0.0.1:${FACTORY_PORT:-4310}` do computador, `FACTORY_BIND_HOST=127.0.0.1`), `extra_hosts` vira só `host.docker.internal:127.0.0.1` (sem `host-gateway`) e o `FACTORY_PORT` do `compose.yaml` continua valendo. Como o endereço de escuta é loopback, o relay do login da IA não liga e o callback (54545 e 1455) chega direto ao OMP pelo loopback do computador; se outro programa já usa a porta do painel, o controlador sai com a mensagem que cita `FACTORY_PORT`. O contêiner roda com `user: FABRICA_UID:FABRICA_GID`, então os arquivos criados em `/projetos` pertencem ao usuário do computador. Como esse UID pode não existir no `passwd` da imagem, `HOME=/data/home` (no volume) e o serviço `permissoes` (uma execução como root antes do controlador, sem rede) entrega `/data` e a pasta `./projetos` (que o Docker cria como root se não existir) ao UID/GID e cria o home. Não use esse arquivo no Docker Desktop, onde a rede do host não é o loopback do computador.
 
 **Pasta dos projetos.** Fica em `/projetos`, ao lado do `compose.yaml` no computador (`./projetos`), sem configuração; não há seletor de pasta nativo. A configuração inicial (`PUT /api/v1/settings` com `projects_root: "/projetos"`, único valor aceito, comparado de forma exata) verifica que `/projetos` é um ponto de montagem (`/proc/self/mountinfo`) e que o controlador consegue gravar nela; senão responde `PROJECTS_FOLDER_NOT_MOUNTED` ou `PROJECTS_FOLDER_NOT_WRITABLE` com o diagnóstico, e a etapa (e a conclusão da configuração inicial) ficam bloqueadas. `GET /api/v1/projects-folder` devolve o estado e só as subpastas diretas de `/projetos` que são checkouts Git (`.git` como pasta ou arquivo, sem symlinks), em ordem exata de nome; o cadastro aceita apenas um desses caminhos (`PROJECT_FOLDER_INVALID` caso contrário), e clone por URL e scaffold criam a pasta dentro de `/projetos`. O banco guarda sempre o caminho do contêiner; o caminho do host (`FACTORY_PROJECTS_HOST_PATH`) só é exibido e copiado. As comparações de caminho são POSIX exatas: sem dobra de maiúsculas, sem barra final, sem `.`/`..` e sem reconhecimento de letra de unidade (`C:\`). Um projeto cuja pasta sumiu aparece como "Pasta do projeto indisponível" (`PROJECT_FOLDER_UNAVAILABLE`) até a pasta voltar. "Abrir no VS Code" é um link `vscode://vscode-remote/attached-container+<hex>/<pasta>` (hex do JSON `{"containerName":"/fabrica"}`) que anexa o VS Code ao contêiner pela extensão Dev Containers; também abre o ambiente da issue, e "Abrir terminal" segue como antes. Os ambientes das issues ficam em `/data/projects/<projeto>/v1/managed/issues/<N>/workspace` (o nome armazenado `var/factory/` designa o diretório de estado, `FACTORY_STATE_DIR`).
 
 `fabrica` só inicia no Terminal-âncora: confere `MAESTRI_HOST`, `MAESTRI_TOKEN`, `MAESTRI_TERMINAL_ID`, `MAESTRI_WORKSPACE_ID` e caminhos POSIX (sem `MAESTRI_PIPE`, barra invertida, letra de unidade nem `.exe`). Fora da âncora, recusa e explica como abrir o terminal certo; as mensagens citam apenas nomes de variáveis, e o token só viaja no ambiente do processo (nunca em argv, log ou banco).
 
-**OMP no volume.** A imagem traz um OMP inicial somente leitura em `/opt/omp-seed/omp` (release mais recente no build, conferida pelo digest sha256 publicado pela API do GitHub) e a configuração inicial `/opt/omp-seed/config.yml` (modelo em `config/container/omp-config.yml`). `PI_CODING_AGENT_DIR=/data/omp`, então o binário fica em `/data/omp/bin/omp` e toda a configuração do OMP no volume. A cada `fabrica`, depois da validação da âncora e antes de iniciar o controlador: (1) o binário da imagem é copiado para o volume só se `/data/omp/bin/omp` ainda não existir; (2) `/data/omp/config.yml` é criado só se não existir, com `startup.setupWizard: false`, `update.auto: false` e as preferências visuais (`symbolPreset`, `theme`, `hideThinkingBlock`), sem `modelRoles`, e nunca é sobrescrito (as alterações do aluno permanecem; a configuração de modelos por Papel continua nos perfis da Fábrica, pelo catálogo `omp models --json`); (3) `omp update` roda uma vez (limite de 180 s, ajustável por `FABRICA_OMP_UPDATE_TIMEOUT`). Falha, demora ou ausência do OMP não impedem o início: `fabrica` avisa no terminal, define `FABRICA_OMP_UPDATE=failed` para o controlador e a tela Ferramentas mostra `OMP_UPDATE_FAILED` junto da versão em uso (a mesma marca vai na observação de OMP de cada Tentativa). A versão exibida em Ferramentas e registrada em cada Tentativa é sempre a observada por `omp --version` no volume, depois da atualização. Recriar o contêiner preserva o OMP atualizado, porque ele vive em `/data`.
+**OMP no volume.** A imagem traz um OMP inicial somente leitura em `/opt/omp-seed/omp` (release mais recente no build, conferida pelo digest sha256 publicado pela API do GitHub) e a configuração inicial em `/opt/omp-seed` (`config.yml` e `mcp.json`, modelos em `config/container/`). `PI_CODING_AGENT_DIR=/data/omp`, então o binário fica em `/data/omp/bin/omp` e toda a configuração do OMP no volume. A cada `fabrica`, depois da validação da âncora e antes de iniciar o controlador: (1) o binário da imagem é copiado para o volume só se `/data/omp/bin/omp` ainda não existir; (2) `/data/omp/config.yml` e `/data/omp/mcp.json` são criados só se não existirem e nunca são sobrescritos (alterações feitas neles permanecem). O `config.yml` traz `startup.setupWizard: false`, `update.auto: false`, `browser.enabled: false` e as preferências visuais (`symbolPreset`, `theme`, `hideThinkingBlock`), sem `modelRoles`: os modelos por Papel vêm dos perfis da Fábrica, pelo catálogo `omp models --json`; (3) `omp update` roda uma vez (limite de 180 s, ajustável por `FABRICA_OMP_UPDATE_TIMEOUT`). Falha, demora ou ausência do OMP não impedem o início: `fabrica` avisa no terminal, define `FABRICA_OMP_UPDATE=failed` para o controlador e a tela Ferramentas mostra `OMP_UPDATE_FAILED` junto da versão em uso (a mesma marca vai na observação de OMP de cada Tentativa). A versão exibida em Ferramentas e registrada em cada Tentativa é sempre a observada por `omp --version` no volume, depois da atualização. Recriar o contêiner preserva o OMP atualizado, porque ele vive em `/data`.
 
-Regras de rede em qualquer instalação: `FACTORY_BIND_HOST` aceita `127.0.0.1` e `0.0.0.0` (`::1` não é mais aceito). A origem do navegador é sempre `http://127.0.0.1:<FACTORY_PORT>`; Host e Origin com `localhost` são recusados. `FACTORY_STATE_DIR` (caminho POSIX absoluto, definido pela imagem como `/data`) substitui `<raiz>/var/factory` como raiz do banco e do estado; fora do contêiner, não a defina. Com a porta ocupada (`EADDRINUSE`), o controlador sai com uma mensagem que cita a porta e `FACTORY_PORT`, sem stack trace.
+Regras de rede em qualquer instalação: `FACTORY_BIND_HOST` aceita `127.0.0.1` e `0.0.0.0` (`::1` não é mais aceito). A origem do navegador é sempre `http://127.0.0.1:<FACTORY_PORT>`; Host e Origin com `localhost` são recusados. Fora do contêiner, não defina `FACTORY_STATE_DIR`. Com a porta ocupada (`EADDRINUSE`), o controlador sai com uma mensagem que cita a porta e `FACTORY_PORT`, sem stack trace.
 
 `npm run test:container` sobe o compose real (projeto `fabrica-smoke`), confere a imagem, a recusa fora da âncora, a resposta em `127.0.0.1`, a ausência de resposta nos IPs não loopback do computador e o banco preservado após recriar o contêiner; depois remove o projeto e o volume. Exige Docker e que não exista um contêiner `fabrica`. Não chama provedores nem o Maestri (a âncora do smoke usa valores fictícios). `npm run test:http` cobre origem única, endereço de escuta, porta ocupada e o comando `fabrica` (requer `bash`, ou seja, Linux).
 
@@ -305,7 +234,7 @@ Regras de rede em qualquer instalação: `FACTORY_BIND_HOST` aceita `127.0.0.1` 
 
 **Primeiro uso guiado.** `GET /api/v1/first-use` devolve `{ "step": "github" | "ai" | null, "github_linked": boolean, "ai_connected": boolean }`, lido do que o controlador guarda e nunca do estado da página: a conta do GitHub vinculada (banco) e a IA conectada (arquivo `ai-connection.json` no diretório de estado, ou seja, no volume `fabrica-data`, gravado quando `omp login` termina com código 0). `step` é `github` enquanto não há conta vinculada, depois `ai` enquanto a IA não está conectada, e `null` quando os dois logins estão concluídos. Com `step` diferente de `null` o painel abre no assistente (conectar o GitHub, depois a IA) e as demais áreas ficam bloqueadas com uma explicação; recarregar a página, abrir outra sessão ou reiniciar/atualizar o contêiner retoma da etapa devolvida pelo controlador. Concluídos os dois logins o assistente não volta. Um controlador sem login da IA (fora da imagem) não exige a etapa `ai`.
 
-**Aviso de atualização.** `GET /api/v1/update-notice` devolve `{ "available", "current_version", "latest_version", "commands" }`. O controlador compara a `version` do próprio `package.json` com a última release de `vonderheidon/fabrica-de-software` (API pública do GitHub, timeout de 5 s; resultado reaproveitado por 6 h, falha por 15 min). Com versão nova, o painel mostra `docker compose pull` e `docker compose up -d` e informa que projetos, logins e histórico são preservados (pasta `projetos` e volume `fabrica-data`). Versão igual ou falha na consulta não mostram nada ao aluno nem bloqueiam o painel: a falha só grava no log do controlador uma linha JSON com `scope: "update-check"` e o código (`UPDATE_CHECK_FAILED`, `UPDATE_RELEASE_LOOKUP_REJECTED`, `UPDATE_RELEASE_TAG_INVALID`).
+**Aviso de atualização.** `GET /api/v1/update-notice` devolve `{ "available", "current_version", "latest_version", "commands" }`. O controlador compara a `version` do próprio `package.json` com a última release de `vonderheidon/fabrica-de-software` (API pública do GitHub, timeout de 5 s; resultado reaproveitado por 6 h, falha por 15 min). Com versão nova, o painel mostra `docker compose pull` e `docker compose up -d` e informa que projetos, logins e histórico são preservados (pasta `projetos` e volume `fabrica-data`). Versão igual, ausência de release (`UPDATE_NO_RELEASE`, informativo) ou falha na consulta não mostram nada no painel nem o bloqueiam: o log do controlador recebe uma linha JSON com `scope: "update-check"` e o código (`UPDATE_CHECK_FAILED`, `UPDATE_RELEASE_LOOKUP_REJECTED`, `UPDATE_RELEASE_TAG_INVALID`).
 
 ## Configurar e iniciar trabalho
 
@@ -314,8 +243,6 @@ Navegue à origem configurada, por padrão `http://127.0.0.1:4310`. Produção s
 HTML, JS e CSS são entregues por GET/HEAD antes da sessão, permitindo a navegação inicial. Somente arquivos presentes no cliente compilado recebem essa permissão; leituras operacionais e SSE exigem sessão, e mutações preservam Origin/JSON/CSRF. A navegação direta (`Sec-Fetch-Site: none`) é permitida somente para esses arquivos; Host/Origin continuam validados. HTML usa `no-store`; assets do build usam cache imutável.
 
 O hostname real é capturado automaticamente antes da preparação, do início e do controle da fila; não há seleção de outra máquina. Maestri usa o contexto herdado do terminal-âncora, sem Workspace ID editável. Em Configuração, confirme a Pasta dos projetos (`/projetos`, fixa) e confira os perfis `maestri-omp` com provider/modelo/esforço exatos. Selecione Implementador e Revisor, branch-base e Project/owner/campo/quatro opções de Status por ID. Tempo ativo, TTL e polling são configuração persistida, não ambiente do bundle. Intervalo de consulta e tempo ativo usam inteiros de 1 a 2.147.483.647 ms, com defaults de 15.000 e 1.800.000 ms. A espera humana não acumula atividade e o TTL permanece independente. Não há configuração de teto financeiro ou de tokens de inferência. Revise o resumo de início; automação exige habilitação explícita e resumo atual. Várias UIs compartilham o worker do controlador.
-
-**Limite de instalação nova:** a superfície atual ainda não oferece vínculo inicial da conta observada ao singleton; observação de conta não faz esse vínculo. Se a conta persistida estiver ausente, mantenha execução bloqueada e registre o impedimento. Não usar seed SQL, conta demonstrativa ou edição manual do banco como procedimento de operação. Este pacote não resolve esse gate preexistente.
 
 O launcher básico habilita scaffold pela política de plano confirmado: consultar ou revisar não cria recursos; a criação exige confirmação explícita dos efeitos do plano. Publicação conserva suas autorizações próprias. Hosts restritos podem compor `startController({githubMutationAuthorization, scaffoldAuthorization, ...})` com alvos previamente autorizados. Consulte os tipos públicos compilados; não obter essas capacidades de body HTTP, flags de ambiente ou credencial no bundle. Abertura nativa/confirmar parada também depende dos callbacks confiáveis do host. Sem capacidade, a UI informa indisponibilidade/incerteza e não cria substituto.
 
@@ -356,7 +283,7 @@ Não apagar WAL/SHM, substituir banco incompatível por vazio, editar ledger/che
 | Criação parcial | Abrir pelo `creationId`, conferir etapas/efeitos conhecidos e Reconciliar. Não adotar destino existente, apagar parcial ou criar outro remoto para contornar unknown. Etapas não iniciadas continuam pendentes. |
 | Cadastro por URL falhou ou foi interrompido | Abrir pelo `importId`, ler a etapa e o diagnóstico (`IMPORT_CLONE_FAILED`, `IMPORT_BASE_BRANCH_NOT_FOUND`, `IMPORT_INTERRUPTED`, `IMPORT_CLEANUP_FAILED`…) e cadastrar de novo com uma nova chave de idempotência. Se `cleanup` for `failed`, conferir a pasta de destino antes de repetir; a fábrica não apaga pastas que não criou. |
 | Lock ocupado | Usar a UI do controlador existente ou encerrar seu proprietário de forma normal. Outro processo/porta/projeto não ganha autoridade. O SO libera a trava ao morrer o proprietário; não apagar o arquivo do lock para forçar acesso. |
-| `MIGRATION_RESOURCES_INVALID` no início | O controlador não conseguiu ler ou validar os recursos SQL distribuídos. No repositório, preserve os finais de linha dos arquivos SQL protegidos por `.gitattributes` e execute `npm run build` no contêiner de desenvolvimento antes de reiniciar. Recompilar não corrige fontes com checksum divergente; nesse caso, restaure os recursos da versão correspondente. Não edite o ledger do banco nem apague `var/factory`. |
+| `MIGRATION_RESOURCES_INVALID` no início | O controlador não conseguiu ler ou validar os recursos SQL distribuídos. No repositório, preserve os finais de linha dos arquivos SQL protegidos por `.gitattributes` e execute `npm run build` no contêiner de desenvolvimento antes de reiniciar. Recompilar não corrige fontes com checksum divergente; nesse caso, restaure os recursos da versão correspondente. Não edite o ledger do banco nem apague o diretório de estado. |
 | Handoff entre contas/instalações | Pausar fila, cancelar/encerrar tentativa anterior e conferir recursos/efeitos. Só então alterar assignee no GitHub e permitir rearmamento observado de Ready na conta nova. A outra instalação tem lock independente; não há lease distribuído nem takeover de In progress. |
 
 ## Provas locais e opt-in real
@@ -365,21 +292,13 @@ No repositório de desenvolvimento, dentro do contêiner de desenvolvimento (`do
 
 Prova Maestri/OMP/Git/GitHub real exige alvo, conta, host, perfis, orçamento e efeitos previamente autorizados; o acesso de manutenção ao Maestri por shell externo está em [manutencao-maestri.md](../manutencao-maestri.md). Não executar providers, recrutar ou publicar como efeito de build/instalação/health. Preflight Maestri é não pago, mas é consulta nativa real. `npm run acceptance:check -- <manifest.json>` verifica consistência de evidência; exit 2 é pendência, não aceite. Para AC-24, `test:execution-compiled` exercita frames/UTF-8/malformed/oversize/EOF com transporte local; TUI/MCP real exige observação separada.
 
-Aceite visual usa o Playwright MCP com o Chromium de teste da imagem: conteúdo, screenshots conferidas, teclado/foco, desktop/mobile e as jornadas previstas. Build não o substitui. Não usar browser pessoal nem alegar inspeção por screenshots não observadas.
-
 ## Playwright MCP no OMP para revisão web
 
-A imagem traz o que a prova visual do Revisor exige, sem download durante o uso:
+A imagem traz o que a prova visual do Revisor exige, sem download durante o uso: o `@playwright/mcp` (fixado no `package-lock.json`, em `/app/node_modules/@playwright/mcp`) e o Chromium headless shell da mesma versão do Playwright, em `/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`), com as bibliotecas de sistema que ele exige e acessível em `/usr/local/bin/chrome-headless-shell`. O servidor `playwright` vem do `/data/omp/mcp.json` semeado pelo `fabrica` (veja [OMP no volume](#fábrica-em-contêiner)).
 
-- o `@playwright/mcp`, dependência fixada no `package-lock.json`, em `/app/node_modules/@playwright/mcp`;
-- o Chromium headless (headless shell) da mesma versão do Playwright, em `/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`), com as bibliotecas de sistema que ele exige, acessível em `/usr/local/bin/chrome-headless-shell`;
-- a configuração inicial do OMP: o `fabrica` cria `/data/omp/mcp.json` (servidor `playwright`) e `/data/omp/config.yml` (com `browser.enabled: false`) uma única vez, a partir de `/opt/omp-seed`, sem sobrescrever arquivos que já existam no volume.
+O servidor roda com `--headless --isolated` (perfil de teste em memória, separado de qualquer navegador pessoal), `--allow-unrestricted-file-access` (abre páginas por `file://`, necessário para HTML local sem servidor, e grava screenshots no `evidenceDirectory`, fora do checkout) e `--output-dir /tmp/playwright-mcp` (os arquivos automáticos do MCP não sujam o checkout da tentativa). Build não substitui essa prova, e o Revisor não alega inspeção por screenshots que não observou.
 
-O servidor roda com `--headless --isolated` (perfil de teste em memória, separado de qualquer navegador pessoal), `--allow-unrestricted-file-access` (abre páginas por `file://`, necessário para HTML local sem servidor, e grava screenshots no `evidenceDirectory`, fora do checkout) e `--output-dir /tmp/playwright-mcp` (os arquivos automáticos do MCP não sujam o checkout da tentativa).
-
-O navegador nativo do OMP fica desligado porque, ligado, o OMP descarta em silêncio os MCPs de navegador, e baixaria por conta própria um Chromium e um WebKit para `/home/node`, fora do volume. Quem mudar `browser.enabled` para `true` em `/data/omp/config.yml` perde o Playwright MCP do Revisor.
-
-Para conferir num terminal do contêiner: abra o `omp` e rode `/mcp list`; `playwright` deve aparecer conectado. Num volume criado antes desta versão, o `fabrica` cria o `mcp.json`, mas não altera o `config.yml` que já existe; acrescente a ele a chave `browser` com `enabled: false`.
+O navegador nativo do OMP fica desligado (`browser.enabled: false`) porque, ligado, o OMP descarta em silêncio os MCPs de navegador e baixa por conta própria um Chromium e um WebKit para `/home/node`, fora do volume. Para conferir num terminal do contêiner: abra o `omp` e rode `/mcp list`; `playwright` deve aparecer conectado.
 
 Referências de configuração: [OMP MCP](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md) e [Playwright MCP](https://github.com/microsoft/playwright-mcp).
 

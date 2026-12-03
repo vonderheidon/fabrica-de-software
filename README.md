@@ -4,38 +4,22 @@ Esteira local que coordena implementação, revisão, correção e entrega de so
 
 A Fábrica é distribuída como **um contêiner Linux x64** com o controlador, o OMP, o Git e o gh dentro. No seu computador (Windows, macOS ou Linux) você só precisa do **Maestri** e do **Docker**: sem Node, sem compilador, sem Visual Studio Build Tools.
 
-## Começar (aluno)
+## Começar
 
 1. Instale o Maestri e o Docker (Docker Desktop no Windows e no macOS; Docker Engine ou Docker Desktop no Linux).
-2. Crie uma pasta, entre nela e baixe o `compose.yaml` (e, no Linux com Docker Engine, também o `compose.linux.yaml`) da [última release](https://github.com/vonderheidon/fabrica-de-software/releases/latest):
+2. Numa pasta nova, baixe o `compose.yaml` da [última release](https://github.com/vonderheidon/fabrica-de-software/releases/latest) e suba a Fábrica:
 
    ```bash
    curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.yaml
-   ```
-
-3. Suba a Fábrica:
-
-   ```bash
    docker compose up -d
    ```
 
-   No Linux com Docker Engine:
+   No Linux com Docker Engine, baixe também o `compose.linux.yaml` e suba com `FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d`. Sem acesso ao GHCR, carregue antes o tarball da release com `docker load -i fabrica-<tag>-linux-amd64.tar.gz`.
 
-   ```bash
-   curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.linux.yaml
-   FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d
-   ```
+3. No Maestri, ligue o ambiente Docker e crie um terminal conectado ao contêiner `fabrica`: é o **Terminal-âncora**. Digite `fabrica` nele. O painel abre como portal no canvas.
+4. Na primeira vez, conecte a conta do GitHub e a conta de IA (Claude ou ChatGPT) no portal.
 
-4. No Maestri, ligue o ambiente Docker e crie um terminal conectado ao contêiner `fabrica`: é o **Terminal-âncora**. Digite `fabrica` nele. O painel abre como portal no canvas.
-5. Na primeira vez, conecte a conta do GitHub e a conta de IA (Claude ou ChatGPT) no portal.
-
-O roteiro completo, com Windows, macOS e Linux passo a passo, está no [manual de operação](docs/operation/README.md#roteiro-do-aluno). Seus projetos ficam em `./projetos`, ao lado do `compose.yaml`; logins, banco e histórico ficam num volume do Docker e sobrevivem a reinícios e atualizações.
-
-Algo deu errado? Veja [Resolução de problemas](docs/operation/README.md#resolução-de-problemas): porta do painel ocupada, portas de login ocupadas, login com Google recusado e macOS com imagem emulada.
-
-## Professor
-
-A turma baixa a imagem do GHCR (`docker compose up -d`) ou recebe o tarball por pendrive (`docker load -i fabrica-<tag>-linux-amd64.tar.gz`). Veja o [roteiro do professor](docs/operation/README.md#roteiro-do-professor).
+Os projetos ficam em `./projetos`, ao lado do `compose.yaml`; logins, banco e histórico ficam num volume do Docker e sobrevivem a reinícios e atualizações. Passo a passo e [resolução de problemas](docs/operation/README.md#resolução-de-problemas) no [manual de operação](docs/operation/README.md#instalação-e-uso).
 
 ## Mantenedor
 
@@ -66,7 +50,7 @@ Também existem `npm run test:http`, `npm run test:acceptance`, `npm run test:br
 
 ## Referências
 
-- [Manual de operação](docs/operation/README.md): aluno, professor, mantenedor, problemas e referência técnica.
+- [Manual de operação](docs/operation/README.md): instalação e uso, mantenedor, problemas e referência técnica.
 - [GLOSSARY.md](GLOSSARY.md): termos e estados.
 - [AGENTS.md](AGENTS.md): regras de trabalho no repositório.
 

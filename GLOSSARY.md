@@ -21,8 +21,8 @@ Checkout Git local do projeto, mantido pelo operador, onde as entregas com commi
 _Avoid_: Projeto original, ambiente da issue, destino escolhido por tentativa
 
 **Pasta dos projetos**:
-Pasta fixa `/projetos` do contêiner, montada de `./projetos` ao lado do `compose.yaml`, onde ficam os checkouts Git dos projetos do aluno. Só as suas subpastas diretas que são checkouts Git podem ser cadastradas; clone e scaffold criam a pasta ali. O banco guarda o caminho do contêiner; o caminho do host só é exibido e copiado.
-_Avoid_: Raiz configurável, pasta escolhida pelo aluno
+Pasta fixa `/projetos` do contêiner, montada de `./projetos` ao lado do `compose.yaml`, onde ficam os checkouts Git dos projetos do usuário. Só as suas subpastas diretas que são checkouts Git podem ser cadastradas; clone e scaffold criam a pasta ali. O banco guarda o caminho do contêiner; o caminho do host só é exibido e copiado.
+_Avoid_: Raiz configurável, pasta escolhida pelo usuário
 
 **Kanban monitorado**:
 GitHub Project explicitamente associado a um projeto para selecionar e acompanhar issues.

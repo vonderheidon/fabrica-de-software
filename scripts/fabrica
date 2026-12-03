@@ -54,7 +54,7 @@ done
 [[ -f "$entry" ]] || fail "o controlador compilado não foi encontrado em $root/dist." 'A imagem está incompleta; reconstrua com "docker compose build".'
 
 # OMP no volume: o binário da imagem vira o do volume só se ainda não existir (depois disso quem o
-# troca é o `omp update`), e a configuração inicial é criada uma única vez, sem sobrescrever o aluno.
+# troca é o `omp update`), e a configuração inicial é criada uma única vez, sem sobrescrever a do usuário.
 omp_dir="${PI_CODING_AGENT_DIR:-/data/omp}"
 omp_seed="${FABRICA_OMP_SEED:-/opt/omp-seed}"
 omp_bin="$omp_dir/bin/omp"

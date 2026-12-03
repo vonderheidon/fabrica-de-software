@@ -37,7 +37,7 @@ RUN npm run build \
  && npm prune --omit=dev
 
 # Estágio de execução: tini como init, usuário não root e o comando `fabrica` no PATH.
-# O banco e o estado ficam em /data (volume); /projetos recebe os projetos do aluno.
+# O banco e o estado ficam em /data (volume); /projetos recebe os projetos do usuário.
 FROM base AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini bash curl jq \
