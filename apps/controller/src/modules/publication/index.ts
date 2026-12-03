@@ -655,7 +655,10 @@ export function createPublication(deps: PublicationDependencies) {
     async observeControllerAccount(): Promise<boolean> {
       supported(); const settings = storage.getSettings(); const identity = await github.getIdentity();
       const observed = identity.state === 'complete' ? identity.data?.id ?? null : null;
-      storage.recordControllerAccount(settings.revision,observed);
+      // Settings saved meanwhile (first use links the account and the projects folder): this observation proves nothing
+      // about the current link, and the next poll observes it again. Not a failure to report.
+      try { storage.recordControllerAccount(settings.revision,observed); }
+      catch (error) { if (error instanceof OperationError && error.code === 'REVISION_CONFLICT') return false; throw error; }
       return observed !== null && observed === settings.account_id;
     },
     complete: (attemptId: string, body: CompletePublication, context: { operationId: string; expectedRevision: string | undefined }) => accept({ ...context, attemptId, body, kind: 'publication.complete' }),

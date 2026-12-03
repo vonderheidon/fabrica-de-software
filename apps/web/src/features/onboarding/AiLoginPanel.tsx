@@ -31,6 +31,7 @@ function AiLoginCard({ controller, disabled }: { controller: AiLoginController; 
       </button>)}
     </div>
     {running && <p className="notice" role="status">Aguardando o login{view.provider ? ` do ${names[view.provider]}` : ''}. A janela dura 5 minutos.</p>}
+    {controller.portalRetry && <button type="button" onClick={() => void controller.openPortal()} disabled={blocked}>Abrir o login no portal</button>}
     {controller.manualStep && <p className="notice" role="status">{controller.manualStep}</p>}
     {view.state === 'succeeded' && <p className="save-success" role="status">Conta de IA conectada{view.provider ? ` (${names[view.provider]})` : ''}.</p>}
     {view.state === 'expired' && <div className="notice" role="alert"><b>Login da IA expirou</b><p>A janela de 5 minutos terminou antes de o login ser concluído. Use "Tentar de novo".</p></div>}

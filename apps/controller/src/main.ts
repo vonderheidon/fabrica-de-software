@@ -124,7 +124,9 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     let updates: Updates | undefined;
     try {
       updates = createUpdates({ currentVersion: readInstalledVersion(new URL('../../../../package.json', import.meta.url)), latestReleaseTag: () => fetchLatestReleaseTag(),
-        logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'update-check' })) });
+        logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'update-check' })),
+        logNotice: code => console.log(JSON.stringify({ level: 'info', code, scope: 'update-check',
+          message: 'Nenhuma versão da Fábrica foi publicada ainda; o aviso de atualização volta a consultar mais tarde.' })) });
     } catch { console.error(JSON.stringify({ level: 'error', code: 'UPDATE_CURRENT_VERSION_INVALID', scope: 'update-check' })); }
     app = createApp(configuration, storage, undefined, { github, githubSetup: github, githubRuntime: github, workspaces, execution,
       toolObserver },

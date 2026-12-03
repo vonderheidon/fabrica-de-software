@@ -111,7 +111,9 @@
 .dialog .project-configuration-hint { margin: 0 0 12px; font-size: 12px; color: var(--muted); }
 .onboarding-step-content:has(.onboarding-tools-step:not([hidden]), .github-setup-compact) { position: relative; }
 .onboarding-step-content:has(.onboarding-tools-step:not([hidden]), .github-setup-compact) > .onboarding-step-heading { padding-right: 160px; }
-.tools-detection-action, .github-verification-action { position: absolute; top: 0; right: 8px; }
+/* Outside the setup dialog (first use) the panel has no step heading to sit beside: the action stays in the flow. */
+.github-verification-action { display: flex; justify-content: flex-end; }
+.tools-detection-action, .onboarding-step-content .github-verification-action { position: absolute; top: 0; right: 8px; }
 .dialog[data-dialog='initial-setup'] .onboarding-step { height: 100%; }
 .dialog #onboarding-step-title:focus { outline: none; }
 .onboarding-scroll-body { display: grid; align-content: start; gap: 24px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 8px 20px 0; scrollbar-gutter: stable; scroll-padding-block: 16px; }
@@ -137,7 +139,7 @@
   .project-storage-paths dt { grid-column: 1 / -1; }
   .dialog[role='dialog'][data-dialog='initial-setup'] { --dialog-padding: 16px; }
   .onboarding-step-content:has(.onboarding-tools-step:not([hidden]), .github-setup-compact) > .onboarding-step-heading { padding-right: 0; }
-  .tools-detection-action, .github-verification-action { position: static; justify-self: start; }
+  .tools-detection-action, .onboarding-step-content .github-verification-action { position: static; justify-self: start; }
   .dialog[data-dialog='initial-setup'] .onboarding-stepper { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; overflow: visible; padding-bottom: 12px; }
   .dialog[data-dialog='initial-setup'] .onboarding-stepper li { min-width: 0; }
   .dialog[data-dialog='initial-setup'] .onboarding-step { align-items: center; gap: 6px; padding: 8px; }

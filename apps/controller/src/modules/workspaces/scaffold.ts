@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ScaffoldPlan, CreationStep } from '#contracts';
 import { GitReadError, type GitReader, type GitResponse } from './git.js';
 import { acquireScaffoldPathGuard, ScaffoldWorkspaceError, type ScaffoldPathGuardFactory } from './scaffold-path-guard.js';
+import type { CommitIdentityResolver } from './commit-identity.js';
 
 export { ScaffoldWorkspaceError } from './scaffold-path-guard.js';
 export function scaffoldOwnership(plan: ScaffoldPlan): string {
@@ -52,7 +53,21 @@ export interface LocalScaffoldInput {
   plan: ScaffoldPlan; files: readonly { path: string; content: string }[];
   record: (step: CreationStep['step'], state: CreationStep['state'], baselineSha?: string) => void;
 }
-export function createLocalScaffolder(git?: GitReader, acquireGuard: ScaffoldPathGuardFactory = acquireScaffoldPathGuard) {
+async function configuredIdentity(git: GitReader, cwd: string): Promise<{ name: string; email: string }> {
+  const identity = await Promise.all(['user.name', 'user.email'].map(async key => {
+    let value: GitResponse;
+    try { value = await git(cwd, ['config', '--get', key]); }
+    catch (error) { throw new ScaffoldWorkspaceError(error instanceof GitReadError ? error.code : 'SCAFFOLD_GIT_CONFIG_FAILED'); }
+    // --get returns 1 only for an absent key. Usage/configuration failures
+    // (including unsupported global options) must retain their real exit.
+    if (value.exitCode !== 0 && value.exitCode !== 1) throw new ScaffoldWorkspaceError(`SCAFFOLD_GIT_CONFIG_FAILED_EXIT_${value.exitCode}`);
+    return value;
+  }));
+  if (identity.some(value => value.exitCode === 1 || !value.stdout.trim() || /[\r\n\x00<>]/.test(value.stdout.trim()))) throw new ScaffoldWorkspaceError('SCAFFOLD_GIT_IDENTITY_REQUIRED');
+  return { name: identity[0]!.stdout.trim(), email: identity[1]!.stdout.trim() };
+}
+/** The initial commit is authored by the linked GitHub account; the Git config is only consulted while no account is linked. */
+export function createLocalScaffolder(git?: GitReader, acquireGuard: ScaffoldPathGuardFactory = acquireScaffoldPathGuard, commitIdentity?: CommitIdentityResolver) {
   return {
     scaffoldCapability() { return { available: git !== undefined, ...(git ? {} : { reason_code: 'CONTEXT_UNAVAILABLE', reason: 'The authorized Git host context is unavailable.', recovery: 'Start the controller in the authorized host context.' }) }; },
     inspectScaffoldDestination,
@@ -63,17 +78,10 @@ export function createLocalScaffolder(git?: GitReader, acquireGuard: ScaffoldPat
         pathParts(file.path); const expected = plan.files.find(f => f.path === file.path);
         return !expected || expected.bytes !== Buffer.byteLength(file.content) || expected.sha256 !== createHash('sha256').update(file.content).digest('hex');
       })) throw new ScaffoldWorkspaceError('SCAFFOLD_PLAN_CHANGED');
-      const identity = await Promise.all(['user.name', 'user.email'].map(async key => {
-        let value: GitResponse;
-        try { value = await git(plan.projectsRoot, ['config', '--get', key]); }
-        catch (error) { throw new ScaffoldWorkspaceError(error instanceof GitReadError ? error.code : 'SCAFFOLD_GIT_CONFIG_FAILED'); }
-        // --get returns 1 only for an absent key. Usage/configuration failures
-        // (including unsupported global options) must retain their real exit.
-        if (value.exitCode !== 0 && value.exitCode !== 1) throw new ScaffoldWorkspaceError(`SCAFFOLD_GIT_CONFIG_FAILED_EXIT_${value.exitCode}`);
-        return value;
-      }));
-      if (identity.some(value => value.exitCode === 1 || !value.stdout.trim() || /[\r\n\x00<>]/.test(value.stdout.trim()))) throw new ScaffoldWorkspaceError('SCAFFOLD_GIT_IDENTITY_REQUIRED');
-      const [authorName, authorEmail] = identity.map(value => value.stdout.trim());
+      let author: { name: string; email: string } | null;
+      try { author = (await commitIdentity?.()) ?? null; }
+      catch { throw new ScaffoldWorkspaceError('COMMIT_IDENTITY_UNAVAILABLE'); }
+      const { name: authorName, email: authorEmail } = author ?? await configuredIdentity(git, plan.projectsRoot);
       // Pin before revalidation and keep the same guard through every write.
       // Directory creation also runs in the helper that owns the pinned handles.
       const guard = await acquireGuard(dirname(plan.destination));

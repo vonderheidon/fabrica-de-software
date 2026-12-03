@@ -24,19 +24,20 @@ function fakeOmp() {
   return { child: child as unknown as ChildProcessWithoutNullStreams, written, kill: child.kill, exit: (exitCode: number) => child.emit('close', exitCode, null) };
 }
 
-/** The relay double: records where it listens and whether it still does. */
+/** The relay double: records where it listens and whether it still does; `callbacks` deliver the provider's redirect. */
 function fakeRelays(startable = true) {
   const relays: { address: string; port: number; listening: boolean }[] = [];
-  const startRelay: AiLoginRelayStarter = async (address, port) => {
+  const callbacks: (() => void)[] = [];
+  const startRelay: AiLoginRelayStarter = async (address, port, onCallback) => {
     if (!startable) return null;
     const relay = { address, port, listening: true };
-    relays.push(relay);
+    relays.push(relay); callbacks.push(onCallback);
     return { close: async () => { relay.listening = false; } };
   };
-  return { relays, startRelay };
+  return { relays, callbacks, startRelay };
 }
 
-function setup(options: { relayAddress?: string; windowMs?: number; portalFails?: boolean; relayStartable?: boolean; environment?: NodeJS.ProcessEnv } = {}) {
+function setup(options: { relayAddress?: string; windowMs?: number; portalFails?: boolean; relayStartable?: boolean; environment?: NodeJS.ProcessEnv; callbackReady?: (port: number) => Promise<boolean> } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-ai-login-'));
   const storage = openStorage({ dataDirectory: directory });
   const processes: ReturnType<typeof fakeOmp>[] = [];
@@ -46,8 +47,9 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
     navigate: async (address: string) => { if (options.portalFails) throw new PortalError('PORTAL_REJECTED'); portalCalls.push(`navigate ${address}`); },
     backToPanel: async () => { portalCalls.push('back'); },
   };
-  const { relays, startRelay } = fakeRelays(options.relayStartable ?? true);
+  const { relays, callbacks, startRelay } = fakeRelays(options.relayStartable ?? true);
   const login = createAiLogin({ executable, cwd: directory, environment: options.environment ?? {}, portal, spawnProcess, startRelay,
+    callbackReady: options.callbackReady ?? (async () => true),
     relayAddress: options.relayAddress ?? '127.0.0.1', ...(options.windowMs ? { windowMs: options.windowMs } : {}) });
   const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -61,7 +63,7 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
       paste: (text: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login/paste', headers, payload: { text } }),
     };
   };
-  return { app, open, processes, spawnProcess, portalCalls, relays, directory };
+  return { app, open, processes, spawnProcess, portalCalls, relays, callbacks, directory };
 }
 
 it('runs omp login for the chosen provider on that provider\'s port and starts no relay on a loopback address', async () => {
@@ -154,6 +156,35 @@ it('takes the portal to the launch page and brings it back to the panel when omp
   await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']));
   expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'succeeded', portal_opened: false, error_code: null });
   expect((await api.portal()).statusCode).toBe(409);
+});
+
+it('brings the portal back to the panel as soon as the callback crosses the relay, before omp ends', async () => {
+  // The provider's success page closes its own window a few seconds later, which would take the portal with it.
+  const f = setup({ relayAddress: '172.18.0.2' });
+  const api = await f.open();
+  await api.start('claude');
+  await api.portal();
+  f.callbacks[0]!();
+  await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']));
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'running', portal_opened: false });
+  f.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().state).toBe('succeeded'));
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']);
+});
+
+it('takes the portal to the launch page only once omp answers on the callback port', async () => {
+  const callbackReady = vi.fn(async (_port: number) => false);
+  const f = setup({ callbackReady });
+  const api = await f.open();
+  await api.start('claude');
+  const refused = await api.portal();
+  expect(refused.statusCode).toBe(503);
+  expect(refused.json()).toMatchObject({ code: 'AI_LOGIN_NOT_READY' });
+  expect(callbackReady).toHaveBeenCalledWith(54545);
+  expect(f.portalCalls).toEqual([]);
+  callbackReady.mockResolvedValue(true);
+  expect((await api.portal()).statusCode).toBe(200);
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch']);
 });
 
 it('brings the portal back after an error and a new start runs omp again', async () => {

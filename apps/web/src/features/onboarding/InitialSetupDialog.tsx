@@ -267,7 +267,6 @@ export function InitialSetupDialog({
           saveError={onboarding.operation.status === 'failed' && onboarding.operation.kind === 'projects-root' ? { message: onboarding.operation.message, requestId: onboarding.operation.requestId } : null}
           disabled={commandBlocked}
         />
-        {onboarding.operation.status === 'confirmed' && onboarding.operation.kind === 'projects-root' && <div className="save-success" role="status"><p>Pasta dos projetos salva com sucesso.</p></div>}
       </>}
       {activeStep === 'profiles' && <>
         <div className="onboarding-profile-progress">

@@ -592,6 +592,17 @@ it('pauses new dispatches for a changed account and clears the pause only after 
   expect(f.execution.startPassage).toHaveBeenCalledTimes(2);
 });
 
+it('treats an account observation overtaken by a settings change as unconfirmed instead of failing', async () => {
+  // First use links the account and saves the projects folder while the pipeline is reading the identity.
+  const f = await fixture(); const { publication } = publicationServiceFixture(f);
+  vi.mocked(f.github.getIdentity).mockImplementationOnce(async () => {
+    f.db.prepare('UPDATE factory_settings SET revision=revision+1').run();
+    return complete({ id: 'ACCOUNT_test', login: 'test-user' });
+  });
+  await expect(publication.observeControllerAccount()).resolves.toBe(false);
+  await expect(publication.observeControllerAccount()).resolves.toBe(true);
+});
+
 it('continues the pending review after resolving authority without another implementation or clone', async () => {
   const f = await fixture(); f.issue.memberships[0]!.statusValues[0]!.optionId = 'DONE_BY_HUMAN';
   await f.implement(); expect(f.status().suspension).toBe('KANBAN_DIVERGENCE');

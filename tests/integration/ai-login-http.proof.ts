@@ -42,25 +42,43 @@ async function startOmpCallbackServer(port: number): Promise<void> {
   cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
 }
 
-const reply = (port: number) =>
-  fetch(`http://${interfaceAddress}:${port}/launch`, { signal: AbortSignal.timeout(2000) }).then(response => response.text(), () => 'no answer');
+const reply = (port: number, path = '/launch') =>
+  fetch(`http://${interfaceAddress}:${port}${path}`, { signal: AbortSignal.timeout(2000) }).then(response => response.text(), () => 'no answer');
 
 async function setup(ports: { claude: number; chatgpt: number }, windowMs?: number) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-ai-relay-'));
   const storage = openStorage({ dataDirectory: directory });
   const processes: ReturnType<typeof fakeOmp>[] = [];
-  const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, ports, ...(windowMs ? { windowMs } : {}),
+  const portalCalls: string[] = [];
+  const portal = { navigate: async (address: string) => { portalCalls.push(`navigate ${address}`); }, backToPanel: async () => { portalCalls.push('back'); } };
+  const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, ports, portal, ...(windowMs ? { windowMs } : {}),
     spawnProcess: () => { const omp = fakeOmp(); processes.push(omp); return omp.child; } });
   const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
   const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };
   return {
-    processes,
+    processes, portalCalls,
+    portal: async () => (await app.inject({ method: 'POST', url: '/api/v1/ai-login/portal', headers, payload: {} })).statusCode,
     status: async () => (await app.inject({ method: 'GET', url: '/api/v1/ai-login', headers })).json<AiLoginView>(),
     start: async (provider: string) => (await app.inject({ method: 'POST', url: '/api/v1/ai-login', headers, payload: { provider } })).json<AiLoginView>(),
   };
 }
+
+it.skipIf(!hasInterface)('brings the portal back to the panel once OMP answers the provider\'s callback, and not for its launch page', async () => {
+  const ports = { claude: await freePort(), chatgpt: await freePort() };
+  await startOmpCallbackServer(ports.claude);
+  const api = await setup(ports);
+  await api.start('claude');
+  // OMP already listens: the readiness probe lets the portal go to the launch page at once.
+  expect(await api.portal()).toBe(200);
+  expect(await reply(ports.claude)).toBe('omp-launch');
+  expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`]);
+
+  expect(await reply(ports.claude, '/callback?code=a&state=b')).toBe('omp-launch');
+  await vi.waitFor(() => expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`, 'back']));
+  expect(await api.status()).toMatchObject({ state: 'running', portal_opened: false });
+});
 
 it.skipIf(!hasInterface)('answers on the callback port only while the login runs, and only on the chosen provider\'s port', async () => {
   const ports = { claude: await freePort(), chatgpt: await freePort() };

@@ -5,7 +5,7 @@ import { isAbsolute } from 'node:path';
 import type { AiLoginProvider, AiLoginView } from '#contracts';
 import { createMemoryAiConnection, type AiConnection } from './ai-connection.js';
 
-export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE';
+export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE' | 'AI_LOGIN_NOT_READY';
 export class AiLoginError extends Error {
   constructor(readonly code: AiLoginErrorCode) { super(code); this.name = 'AiLoginError'; }
 }
@@ -33,13 +33,16 @@ export interface AiLoginOptions {
   spawnProcess?: AiLoginSpawner;
   /** Test seam: the relay that listens on `address:port`; `null` when it could not. */
   startRelay?: AiLoginRelayStarter;
+  /** Test seam: whether OMP answers on its callback port, waiting a few seconds for it to start listening. */
+  callbackReady?: (port: number) => Promise<boolean>;
   /** Where a finished login is recorded, so that the first-use assistant knows it across restarts. Volatile when omitted. */
   connection?: AiConnection;
   logFailure?: (code: string) => void;
 }
 
 export interface AiLoginRelay { close(): Promise<void> }
-export type AiLoginRelayStarter = (address: string, port: number) => Promise<AiLoginRelay | null>;
+/** Starts the relay on `address:port`; `onCallback` runs once OMP answers the provider's redirect to the callback path. */
+export type AiLoginRelayStarter = (address: string, port: number, onCallback: () => void) => Promise<AiLoginRelay | null>;
 
 export interface AiLogin {
   /** Runs `omp login <provider>` and, unless the listen address is loopback, the callback relay of that provider's port. */
@@ -74,14 +77,26 @@ export function containerInterfaceAddress(): string {
   return '127.0.0.1';
 }
 
-/** Plain TCP forwarder to OMP's callback server on the container loopback. It does not read the traffic: OMP validates `state`. */
-const startTcpRelay: AiLoginRelayStarter = (address, port) => {
+/** The request line of a redirect to OMP's callback path (`/callback` for Claude, `/auth/callback` for ChatGPT). */
+const callbackRequest = /^GET \/(?:[^\s?/]+\/)*callback[?\s]/;
+
+/**
+ * Plain TCP forwarder to OMP's callback server on the container loopback. It reads only the request line, to tell the provider's
+ * callback apart from the launch page; OMP validates `state` and the code.
+ */
+const startCallbackRelay: AiLoginRelayStarter = (address, port, onCallback) => {
   const sockets = new Set<Socket>();
   const server = createServer(client => {
     const upstream = connect({ host: '127.0.0.1', port });
     sockets.add(client); sockets.add(upstream);
     const drop = () => { client.destroy(); upstream.destroy(); sockets.delete(client); sockets.delete(upstream); };
     client.on('error', drop); upstream.on('error', drop); client.on('close', drop); upstream.on('close', drop);
+    // A kept-alive connection (the launch page's) can carry the callback later: every request line is checked. A GET
+    // request line fits the first chunk of its request.
+    let callback = false;
+    client.on('data', (chunk: Buffer) => { if (callbackRequest.test(chunk.toString('latin1', 0, Math.min(chunk.length, 512)))) callback = true; });
+    // OMP already holds the code when it answers: the portal can leave its page.
+    upstream.on('data', () => { if (callback) { callback = false; onCallback(); } });
     client.pipe(upstream); upstream.pipe(client);
   });
   return new Promise(resolve => {
@@ -94,9 +109,21 @@ const startTcpRelay: AiLoginRelayStarter = (address, port) => {
   });
 };
 
+/** Polls OMP's callback server on the container loopback until it accepts a connection, for at most `timeoutMs`. */
+function waitForCallbackPort(port: number, timeoutMs = 10_000, intervalMs = 200): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  const attempt = (): Promise<boolean> => new Promise<boolean>(resolve => {
+    const socket = connect({ host: '127.0.0.1', port });
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', () => { socket.destroy(); resolve(false); });
+  }).then(ready => ready || Date.now() >= deadline ? ready : new Promise<boolean>(next => setTimeout(() => next(attempt()), intervalMs)));
+  return attempt();
+}
+
 export function createAiLogin(options: AiLoginOptions): AiLogin {
   const spawnProcess = options.spawnProcess ?? defaultSpawner;
-  const startRelay = options.startRelay ?? startTcpRelay;
+  const startRelay = options.startRelay ?? startCallbackRelay;
+  const callbackReady = options.callbackReady ?? (port => waitForCallbackPort(port));
   const windowMs = options.windowMs ?? 5 * 60_000;
   const connection = options.connection ?? createMemoryAiConnection();
   const relayEnabled = !isLoopbackAddress(options.relayAddress);
@@ -178,7 +205,9 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     timer = setTimeout(() => run.abandon('expired'), windowMs);
 
     if (relayEnabled) {
-      const relay = await startRelay(options.relayAddress, callbackPort);
+      // The provider's success page closes its own window a few seconds after loading, which takes a portal with it:
+      // the portal returns to the panel as soon as the callback is answered, not when OMP ends.
+      const relay = await startRelay(options.relayAddress, callbackPort, () => { if (current === run) void returnToPanel(); });
       if (relay) { if (finished) await relay.close(); else run.relay = relay; }
     }
     return view();
@@ -192,6 +221,9 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
       if (state !== 'running' || !current) throw new AiLoginError('AI_LOGIN_NOT_RUNNING');
       if (!options.portal) throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
       const address = view().launch_url!;
+      // The launch page is served by OMP itself: before it listens the portal would land on an error page.
+      if (!await callbackReady(port!)) throw new AiLoginError('AI_LOGIN_NOT_READY');
+      if (state !== 'running') throw new AiLoginError('AI_LOGIN_NOT_RUNNING');
       await options.portal.navigate(address);
       portalOpened = true;
       // OMP ended while the portal was on its way: nobody else will bring it back.

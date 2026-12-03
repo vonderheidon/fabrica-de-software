@@ -9,6 +9,7 @@ const failures: Record<AiLoginErrorCode, { status: 400 | 409 | 503; message: str
   AI_LOGIN_NOT_RUNNING: { status: 409, message: 'Não há login da IA em andamento.', recovery: 'Inicie o login pelo painel e tente de novo.' },
   AI_LOGIN_INPUT_INVALID: { status: 400, message: 'O texto colado não é uma linha válida.', recovery: 'Cole o endereço da barra do navegador, o código ou a chave em uma única linha.' },
   AI_LOGIN_UNAVAILABLE: { status: 503, message: 'O login da IA não pôde ser iniciado.', recovery: 'Confira o OMP da imagem e tente de novo.' },
+  AI_LOGIN_NOT_READY: { status: 503, message: 'O login da IA ainda está iniciando.', recovery: 'Aguarde alguns segundos e use "Abrir o login no portal".' },
 };
 
 /** Login of the AI provider from the panel: start `omp login`, take the portal to the provider, paste the address, read the outcome. */

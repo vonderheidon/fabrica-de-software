@@ -25,6 +25,9 @@ describe('startup configuration', () => {
     expect(loadConfiguration({ FACTORY_PROJECTS_HOST_PATH: 'C:\\Users\\aluno\\fabrica\\projetos', FACTORY_CONTAINER_NAME: 'fabrica-2' }, root))
       .toMatchObject({ projectsDirectory: '/projetos', projectsHostPath: 'C:\\Users\\aluno\\fabrica\\projetos', containerName: 'fabrica-2' });
     expect(loadConfiguration({ FACTORY_PROJECTS_HOST_PATH: '' }, root).projectsHostPath).toBeNull();
+    // Compose joins the Windows ${PWD} with "/projetos": the path is shown with Windows separators only.
+    expect(loadConfiguration({ FACTORY_PROJECTS_HOST_PATH: 'C:\\Users\\aluno\\fabrica-aluno/projetos' }, root).projectsHostPath).toBe('C:\\Users\\aluno\\fabrica-aluno\\projetos');
+    expect(loadConfiguration({ FACTORY_PROJECTS_HOST_PATH: '/home/aluno/fabrica/projetos' }, root).projectsHostPath).toBe('/home/aluno/fabrica/projetos');
     for (const environment of [{ FACTORY_CONTAINER_NAME: 'a b' }, { FACTORY_CONTAINER_NAME: '/fabrica' }, { FACTORY_PROJECTS_HOST_PATH: '  ' }, { FACTORY_PROJECTS_HOST_PATH: 'a\u0000b' }]) {
       expect(() => loadConfiguration(environment, root)).toThrow(ConfigurationError);
     }

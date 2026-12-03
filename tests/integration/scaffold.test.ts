@@ -29,7 +29,7 @@ afterEach(async () => {
   vi.mocked(directoryFs.realpath).mockImplementation(async path => resolve(String(path)));
   vi.clearAllMocks();
 });
-function fixture() {
+function fixture(options: { commitIdentity?: () => Promise<{ name: string; email: string } | null> } = {}) {
   const cache = resolve('.cache'); mkdirSync(cache,{ recursive: true }); const directory = mkdtempSync(join(cache,'scaffold-test-')); directories.push(directory);
   const projectsRoot = join(directory,'projects'); mkdirSync(projectsRoot);
   const storageOptions = { dataDirectory: join(directory,'data'), busyTimeoutMs: 20 };
@@ -68,7 +68,7 @@ function fixture() {
       url: 'https://github.com/fixture-user/repositorio', operationId: effect.operationId,
       ...(effect.kind === 'create_repository' ? {} : { commitSha: 'a'.repeat(40), branchRef: 'refs/heads/feature/baseline' }) },
   });
-  const workspaces = { ...createLocalScaffolder(git, acquireGuard),
+  const workspaces = { ...createLocalScaffolder(git, acquireGuard, options.commitIdentity),
     executeScaffoldGit: vi.fn<NonNullable<ScaffoldDependencies['workspaces']['executeScaffoldGit']>>(async (_plan, effect, _account, authorize) => { await authorize(); return confirmed(effect); }),
     reconcileScaffoldGit: vi.fn<NonNullable<ScaffoldDependencies['workspaces']['reconcileScaffoldGit']>>(async (_plan, effect) => confirmed(effect)),
   };
@@ -120,6 +120,21 @@ describe('local scaffold planning and durable creation (controlled Git and canon
     expect(existsSync(body.plan.destination)).toBe(false);
     expect(f.scaffold.getCreation(operation.resource.id).creation.diagnostic).toBe('SCAFFOLD_GIT_IDENTITY_REQUIRED');
     expect(f.calls).toEqual([]);
+  });
+  it('authors the initial commit with the linked GitHub account when the Git config has no identity', async () => {
+    const f = fixture({ commitIdentity: async () => ({ name: 'vonderheidon', email: '123+vonderheidon@users.noreply.github.com' }) });
+    const body = await authorized(f); f.clearIdentity();
+    const operation = await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
+    expect(f.scaffold.getCreation(operation.resource.id).creation.state).toBe('completed');
+    const commit = f.calls.find(args => args.includes('commit'))!;
+    expect(commit).toContain('user.name=vonderheidon'); expect(commit).toContain('user.email=123+vonderheidon@users.noreply.github.com');
+  });
+  it('stops before any file when the linked account identity cannot be confirmed', async () => {
+    const f = fixture({ commitIdentity: async () => { throw new Error('COMMIT_IDENTITY_UNAVAILABLE'); } });
+    const body = await authorized(f);
+    const operation = await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
+    expect(f.scaffold.getCreation(operation.resource.id).creation).toMatchObject({ state: 'failed', diagnostic: 'COMMIT_IDENTITY_UNAVAILABLE' });
+    expect(existsSync(body.plan.destination)).toBe(false); expect(f.calls).toEqual([]);
   });
   it.each([3, 128, 129])('preserves git config failure exit %i instead of reporting a missing identity', async exitCode => {
     const f = fixture(); const body = await authorized(f); f.failConfig(exitCode);

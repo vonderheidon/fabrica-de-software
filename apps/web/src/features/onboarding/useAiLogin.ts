@@ -13,6 +13,9 @@ export type AiLoginController = {
   start: (provider: AiLoginProvider, options?: { portal?: boolean }) => Promise<void>;
   /** Sends one line to `omp login`: the address of the browser, the authorization code or an API key. */
   paste: (text: string) => Promise<boolean>;
+  /** OMP was still starting when the portal was to leave: the panel offers to take it to the provider again. */
+  portalRetry: boolean;
+  openPortal: () => Promise<void>;
 };
 
 const pollMs = 2000;
@@ -26,6 +29,7 @@ export function useAiLogin(): AiLoginController {
   const [busy, setBusy] = useState(false);
   const [manualStep, setManualStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [portalRetry, setPortalRetry] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -45,21 +49,35 @@ export function useAiLogin(): AiLoginController {
     return () => { alive = false; clearInterval(timer); };
   }, [running]);
 
+  /** Takes the portal to the provider. A login still starting is retried from the panel; any other refusal leaves the manual path. */
+  const takePortal = useCallback(async (launchUrl: string | null) => {
+    setPortalRetry(false);
+    try { setLogin(await requestJson<AiLoginView>('/api/v1/ai-login/portal', { method: 'POST', body: '{}' })); }
+    catch (failure) {
+      if (failure instanceof HttpError && failure.code === 'AI_LOGIN_NOT_READY') { setPortalRetry(true); setError(`${failure.message} ${failure.recovery ?? ''}`.trim()); return; }
+      setManualStep(`Abra ${launchUrl ?? 'o endereço do login'} no navegador e cole aqui o endereço em que ele terminar.`);
+      if (!(failure instanceof HttpError)) throw failure;
+    }
+  }, []);
+
   const start = useCallback(async (provider: AiLoginProvider, options: { portal?: boolean } = {}) => {
-    setBusy(true); setError(null); setManualStep(null);
+    setBusy(true); setError(null); setManualStep(null); setPortalRetry(false);
     try {
       const view = await requestJson<AiLoginView>('/api/v1/ai-login', { method: 'POST', body: JSON.stringify({ provider }) });
       setLogin(view);
       if (view.state !== 'running' || options.portal === false) return;
-      try { setLogin(await requestJson<AiLoginView>('/api/v1/ai-login/portal', { method: 'POST', body: '{}' })); }
-      catch (failure) {
-        setManualStep(`Abra ${view.launch_url ?? 'o endereço do login'} no navegador e cole aqui o endereço em que ele terminar.`);
-        if (!(failure instanceof HttpError)) throw failure;
-      }
+      await takePortal(view.launch_url);
     } catch (failure) {
       setError(failure instanceof HttpError ? failure.message : 'Não foi possível iniciar o login da IA.');
     } finally { setBusy(false); }
-  }, []);
+  }, [takePortal]);
+
+  const openPortal = useCallback(async () => {
+    setBusy(true); setError(null); setManualStep(null);
+    try { await takePortal(login?.launch_url ?? null); }
+    catch { setError('Não foi possível abrir o login no portal.'); }
+    finally { setBusy(false); }
+  }, [takePortal, login?.launch_url]);
 
   const paste = useCallback(async (text: string) => {
     setBusy(true); setError(null);
@@ -72,5 +90,5 @@ export function useAiLogin(): AiLoginController {
     } finally { setBusy(false); }
   }, []);
 
-  return { login, busy, manualStep, error, start, paste };
+  return { login, busy, manualStep, error, start, paste, portalRetry: portalRetry && running, openPortal };
 }

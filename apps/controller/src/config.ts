@@ -41,7 +41,8 @@ export const projectsDirectory = '/projetos';
 function hostPath(value: string | undefined): string | null {
   if (value === undefined || value === '') return null;
   if (value.length > 4096 || !value.trim() || /[\x00-\x1f\x7f]/.test(value)) throw new ConfigurationError();
-  return value;
+  // A Windows path (drive letter or backslash) completed by the compose with "/projetos" keeps a single separator.
+  return /^[A-Za-z]:[\\/]/.test(value) || value.includes('\\') ? value.replaceAll('/', '\\') : value;
 }
 
 function containerName(value: string | undefined): string {

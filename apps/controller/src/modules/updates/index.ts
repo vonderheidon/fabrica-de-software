@@ -13,10 +13,12 @@ const lookupTimeoutMs = 5_000;
 
 export interface UpdateDependencies {
   currentVersion: string;
-  /** Tag of the repository's latest release. Rejects when it cannot be determined. */
-  latestReleaseTag: () => Promise<string>;
+  /** Tag of the repository's latest release, `null` while none is published. Rejects when it cannot be determined. */
+  latestReleaseTag: () => Promise<string | null>;
   /** Receives only a code: lookup failures belong to the diagnostic log, never to the student. */
   logFailure: (code: string) => void;
+  /** Receives a code that is information, not a failure (no release published yet). */
+  logNotice: (code: string) => void;
   now?: () => number;
 }
 
@@ -38,7 +40,7 @@ export interface Updates {
   notice(): Promise<UpdateNoticeView>;
 }
 
-export function createUpdates({ currentVersion, latestReleaseTag, logFailure, now = Date.now }: UpdateDependencies): Updates {
+export function createUpdates({ currentVersion, latestReleaseTag, logFailure, logNotice, now = Date.now }: UpdateDependencies): Updates {
   let cached: { view: UpdateNoticeView; expiresAtMs: number } | null = null;
   let inFlight: Promise<UpdateNoticeView> | null = null;
   const quiet: UpdateNoticeView = { available: false, current_version: currentVersion, latest_version: null, commands: [] };
@@ -48,6 +50,7 @@ export function createUpdates({ currentVersion, latestReleaseTag, logFailure, no
       const current = parseVersion(currentVersion);
       if (!current) throw new Error('UPDATE_CURRENT_VERSION_INVALID');
       const tag = await latestReleaseTag();
+      if (tag === null) { logNotice('UPDATE_NO_RELEASE'); return { view: quiet, ttlMs: successTtlMs }; }
       const latest = parseVersion(tag);
       if (!latest) throw new Error('UPDATE_RELEASE_TAG_INVALID');
       const available = isNewer(latest, current);
@@ -68,12 +71,14 @@ export function createUpdates({ currentVersion, latestReleaseTag, logFailure, no
   };
 }
 
-/** Tag of the latest published release (GitHub already excludes drafts and prereleases). */
-export async function fetchLatestReleaseTag(repository: string = releaseRepository, fetchImpl: typeof fetch = fetch): Promise<string> {
+/** Tag of the latest published release (GitHub already excludes drafts and prereleases); `null` while the repository has none. */
+export async function fetchLatestReleaseTag(repository: string = releaseRepository, fetchImpl: typeof fetch = fetch): Promise<string | null> {
   const response = await fetchImpl(`https://api.github.com/repos/${repository}/releases/latest`, {
     headers: { accept: 'application/vnd.github+json', 'user-agent': 'fabrica-update-check', 'x-github-api-version': '2022-11-28' },
     signal: AbortSignal.timeout(lookupTimeoutMs),
   });
+  // 404 is GitHub's answer for a repository with no published release yet.
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error('UPDATE_RELEASE_LOOKUP_REJECTED');
   const body: unknown = await response.json();
   const tag = typeof body === 'object' && body !== null && 'tag_name' in body ? body.tag_name : undefined;

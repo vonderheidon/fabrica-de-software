@@ -1,5 +1,5 @@
 import { CustomSelect } from '../../app/CustomSelect.js';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { GitHubSetupOptions, SettingsView } from '#contracts';
 import type { GitHubSettingsOperation, GitHubSetupController } from './useGitHubSetup.js';
 import { FieldHelp } from './FieldHelp.js';
@@ -25,7 +25,17 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = fal
   const settingsMismatch = options !== null && (options.linked_account?.id ?? null) !== settings.settings.account_id;
   const operationBusy = setup.accountOperation.status === 'saving' || disabled;
   const bindingPending = setup.accountOperation.status === 'uncertain' || setup.accountOperation.status === 'saving';
-  const githubLogin = useGitHubLogin({ onSucceeded: () => void setup.verify() });
+  // A login that ends with no linked account links the only eligible one; with several (or none) the operator chooses below.
+  const autoBind = useRef(false);
+  const githubLogin = useGitHubLogin({ onSucceeded: () => { autoBind.current = settings.settings.account_id === null; void setup.verify(); } });
+  const soleEligible = setup.eligibleAccounts.length === 1 ? setup.eligibleAccounts[0]!.login : null;
+  useEffect(() => {
+    if (!autoBind.current || setup.verification.status === 'checking' || setup.verification.status === 'idle') return;
+    // Only the verification started by this login decides: a failed one ends the automatic link.
+    autoBind.current = false;
+    if (setup.verification.status !== 'ready' || !setup.observationCurrent) return;
+    if (soleEligible !== null && setup.bindingAction === 'bind' && setup.selectedLogin === soleEligible) void setup.bindSelectedAccount();
+  }, [setup, soleEligible]);
   const accountActionLabel = setup.bindingAction === 'bind' || settings.settings.account_id === null ? 'Vincular conta' : 'Trocar conta';
 
   return <section className={`card form-section github-setup-panel${compactHeading ? ' github-setup-compact' : ''}`} aria-labelledby={compactHeading ? 'onboarding-step-title' : 'github-setup-title'}>
@@ -127,11 +137,14 @@ function GitHubLoginAction({ login, disabled }: { login: GitHubLoginController; 
     <button type="button" onClick={() => void login.start()} disabled={disabled || login.busy || running} aria-busy={login.busy}>
       {running || login.busy ? 'Conectando ao GitHub…' : retry ? 'Tentar de novo' : 'Conectar ao GitHub'}
     </button>
-    {view.state === 'waiting_authorization' && view.code && <p className="notice" role="status">
-      Digite o código <strong>{view.code}</strong> em github.com/login/device para autorizar a fábrica.
-    </p>}
+    {view.state === 'waiting_authorization' && view.code && <div className="notice github-login-code" role="status">
+      <p>Código de autorização: <strong>{view.code}</strong></p>
+      <p>{login.copied === true ? 'Código copiado. ' : login.copied === false ? 'Não foi possível copiar o código; anote-o. ' : ''}
+        {view.portal_opened ? 'Cole o código na página do GitHub aberta no portal.' : 'Clique em Ir para o GitHub e cole o código na página.'}</p>
+      {!view.portal_opened && <button type="button" className="primary" onClick={() => void login.openDevicePage()} disabled={disabled || login.busy}>Ir para o GitHub</button>}
+    </div>}
     {login.manualStep && <p className="notice" role="status">{login.manualStep}</p>}
-    {view.state === 'succeeded' && <p className="save-success" role="status">Conta conectada ao GitHub. Vincule a conta elegível abaixo.</p>}
+    {view.state === 'succeeded' && <p className="save-success" role="status">Conta conectada ao GitHub.</p>}
     {retry && <div className="notice" role="alert"><b>Login do GitHub não concluído</b><p>{loginFailureMessage(view.error_code)}</p></div>}
     {login.error && <p className="notice" role="alert">{login.error}</p>}
   </div>;
