@@ -74,6 +74,10 @@ export function AppShell() {
   const [wizardResetKey, setWizardResetKey] = useState(0);
   const [wizardHasUnsaved, setWizardHasUnsaved] = useState(false);
   const [wizardSaving, setWizardSaving] = useState(false);
+  // A project creation being sent or still running keeps its dialog open: closing it would hide the progress.
+  const [creationBusy, setCreationBusy] = useState(false);
+  const creationBusyRef = useRef(false);
+  creationBusyRef.current = creationBusy;
   const [pendingWizardNavigation, setPendingWizardNavigation] = useState<string | null>(null);
   const wizardHasUnsavedRef = useRef(false);
   const wizardSavingRef = useRef(false);
@@ -338,6 +342,7 @@ export function AppShell() {
   }
 
   function closeDialog(): void {
+    if ((dialog === 'create' || dialog === 'creation-plan' || dialog === 'partial') && creationBusyRef.current) return;
     if (dialog === 'initial-setup' || dialog === 'project-configuration') {
       requestWizardClose();
       return;
@@ -438,7 +443,7 @@ export function AppShell() {
     </div>
     {dialog && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}>
       <div className={`dialog${dialog === 'profile' ? ' profile-dialog' : ''}${dialog === 'initial-setup' ? ' initial-setup-dialog' : ''}${dialog === 'project-configuration' ? ' project-configuration-dialog' : ''}`} data-dialog={dialog} ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabIndex={-1} onClickCapture={interceptWizardNavigation}>
-        <div className="line dialog-toolbar"><span className="eyebrow">Nova Fábrica</span>{dialog !== 'shutdown' && <button type="button" className="close-button" aria-label={dialog === 'profile' && profileClosePrompt ? 'Voltar à edição do perfil' : 'Fechar diálogo'} onClick={closeDialog} disabled={dialog === 'profile' && profileSavePending || (dialog === 'initial-setup' || dialog === 'project-configuration') && wizardSaving}><CloseIcon /></button>}</div>
+        <div className="line dialog-toolbar"><span className="eyebrow">Nova Fábrica</span>{dialog !== 'shutdown' && <button type="button" className="close-button" aria-label={dialog === 'profile' && profileClosePrompt ? 'Voltar à edição do perfil' : 'Fechar diálogo'} onClick={closeDialog} title={creationBusy && (dialog === 'create' || dialog === 'creation-plan' || dialog === 'partial') ? 'Aguarde a criação terminar' : undefined} disabled={(dialog === 'create' || dialog === 'creation-plan' || dialog === 'partial') && creationBusy || dialog === 'profile' && profileSavePending || (dialog === 'initial-setup' || dialog === 'project-configuration') && wizardSaving}><CloseIcon /></button>}</div>
         <h2 id="dialog-title">{dialog === 'initial-setup' ? wizardDialogTitle : dialog === 'profile' && profileClosePrompt ? 'Descartar alterações do perfil?' : dialog === 'profile' ? (route.params.has('profileId') ? 'Editar perfil' : 'Criar perfil') : dialog === 'diagnostic' ? 'Diagnóstico de acesso' : labelForDialog(dialog)}</h2>
         {dialog === 'shutdown' ? <ShutdownDialog onClose={closeDialog} /> : dialog === 'project-configuration' ? <>
           {wizardClosePrompt ? <section className="dialog-prompt" aria-labelledby="configuration-close-title">
@@ -484,6 +489,7 @@ export function AppShell() {
           window.location.hash = buildHash('projetos', params);
         }} /> : dialog === 'create' || dialog === 'creation-plan' || dialog === 'partial' ? <ProjectCreationDialog
           creationId={dialog === 'partial' ? route.params.get('creationId') : null}
+          onBusyChange={setCreationBusy}
           onCreationId={(creationId) => {
             const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
             params.set('creationId', creationId);
