@@ -96,10 +96,11 @@ it.skipIf(!hasInterface)('answers the provider\'s callback with a page that redi
   expect(callback).toMatchObject({ status: 200, type: expect.stringContaining('text/html') });
   expect(callback!.body).not.toContain('omp-success');
   expect(callback!.body).not.toContain('window.close');
-  expect(callback!.body).toContain(`<meta http-equiv="refresh" content="0; url=${panelUrl}">`);
-  expect(callback!.body).toContain(`location.replace(${JSON.stringify(panelUrl)})`);
-  // The portal is not moved by the controller: the page does it.
-  expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`]);
+  // The page never navigates the portal itself: localhost:<port> -> panel is cross-site and the panel refuses it.
+  expect(callback!.body).toContain('Login recebido');
+  expect(callback!.body).not.toMatch(/http-equiv="refresh"|location\.|<a href/);
+  // The controller moves the portal, with an address-bar navigation the panel accepts.
+  await vi.waitFor(() => expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`, 'back']));
   expect(await api.status()).toMatchObject({ state: 'running', portal_opened: false });
 });
 
@@ -115,7 +116,7 @@ it.skipIf(!hasInterface)('keeps redirecting repeated requests to the panel for a
   api.processes[0]!.exit(0);
   await vi.waitFor(async () => expect(await api.status()).toMatchObject({ state: 'succeeded', relay_active: false }));
   for (const path of ['/callback?code=a&state=b', '/callback?code=a&state=b', '/favicon.ico']) {
-    expect(await answer(ports.claude, path)).toMatchObject({ status: 302, location: panelUrl });
+    expect(await answer(ports.claude, path)).toMatchObject({ status: 200, location: null });
   }
   await vi.waitFor(async () => expect(await answer(ports.claude, '/callback')).toBeNull(), { timeout: 3000 });
 });
@@ -132,7 +133,7 @@ it.skipIf(!hasInterface)('releases the port at once when no callback was answere
   const lingering = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
   expect(await answer(port, '/callback?code=a&state=b')).toMatchObject({ status: 200 });
   await lingering!.close();
-  expect(await answer(port, '/callback')).toMatchObject({ status: 302 });
+  expect(await answer(port, '/callback')).toMatchObject({ status: 200 });
   // A second login on the same port does not wait for the grace period of the first.
   const second = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
   expect(second).not.toBeNull();

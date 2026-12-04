@@ -162,19 +162,20 @@ it('takes the portal to the launch page and brings it back to the panel when omp
   expect((await api.portal()).statusCode).toBe(409);
 });
 
-it('leaves the return to the panel to the relay\'s own page once the callback is answered, without a portal command', async () => {
-  // The relay answers the callback with a page that redirects to the panel (the provider's success page, which closes its
-  // own window and unloads the portal, never reaches it): a `navigate` here would only race that redirect.
+it('takes the portal back to the panel with a portal command as soon as the relay answered the callback', async () => {
+  // The relay's page cannot send the portal to the panel itself: localhost:<port> -> panel is cross-site and the panel
+  // refuses it (FETCH_SITE_NOT_ALLOWED). `portal navigate` counts as an address-bar navigation, which the panel accepts.
   const f = setup({ relayAddress: '172.18.0.2' });
   const api = await f.open();
   await api.start('claude');
   expect(f.panelUrls).toEqual(['http://localhost:4310/']);
   await api.portal();
   f.callbacks[0]!();
+  await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']));
   expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'running', portal_opened: false });
   f.processes[0]!.exit(0);
   await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().state).toBe('succeeded'));
-  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch']);
+  expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']);
 });
 
 it('does not navigate the portal on omp\'s "Finishing sign-in" while the relay is still answering the callback', async () => {

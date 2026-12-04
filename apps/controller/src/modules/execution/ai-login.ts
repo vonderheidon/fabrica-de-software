@@ -116,8 +116,6 @@ const callbackReceived = /Finishing sign-in/;
 /** Relays that already answered a callback and stay up, only redirecting, for a few seconds: by `address:port`, to shut them down. */
 const lingeringRelays = new Map<string, () => Promise<void>>();
 
-const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
 function httpResponse(status: string, headers: Record<string, string>, body: string): string {
   const lines = { ...headers, 'Content-Length': String(Buffer.byteLength(body)), 'Cache-Control': 'no-store', Connection: 'close' };
   return `HTTP/1.1 ${status}\r\n${Object.entries(lines).map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n${body}`;
@@ -125,18 +123,15 @@ function httpResponse(status: string, headers: Record<string, string>, body: str
 
 /**
  * The relay's own answer to the provider's callback. OMP's success page closes its own window, which unloads the portal and
- * leaves it stuck on the callback address; this page takes the portal to the panel instead.
+ * leaves it stuck on the callback address. This page keeps the portal loaded; the controller then takes it to the panel with
+ * `portal navigate`. The page cannot send the portal there itself: a navigation from `localhost:<port>` to the panel is
+ * cross-site, and the panel refuses it (FETCH_SITE_NOT_ALLOWED).
  */
-function callbackPage(panelUrl: string): string {
-  const address = escapeHtml(panelUrl);
-  const body = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${address}">`
-    + `<title>Voltando ao painel</title></head><body><p>Login recebido. Voltando ao painel da Fábrica... <a href="${address}">Abrir o painel</a></p>`
-    + `<script>location.replace(${JSON.stringify(panelUrl).replace(/</g, '\\u003c')})</script></body></html>`;
+function callbackPage(): string {
+  const body = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Login recebido</title></head>'
+    + '<body><p>Login recebido. Voltando ao painel da Fábrica...</p></body></html>';
   return httpResponse('200 OK', { 'Content-Type': 'text/html; charset=utf-8' }, body);
 }
-
-/** What any request gets once the callback was answered: a repetition (the portal retrying) lands on the panel. */
-const panelRedirect = (panelUrl: string): string => httpResponse('302 Found', { Location: panelUrl }, '');
 
 /**
  * Forwarder to OMP's callback server on the container loopback. It reads only the request lines, to tell the provider's callback
@@ -146,13 +141,12 @@ const panelRedirect = (panelUrl: string): string => httpResponse('302 Found', { 
  */
 export function createCallbackRelayStarter(graceMs = 5_000): AiLoginRelayStarter {
   return async (address, port, { panelUrl, onCallback }) => {
-    let target: string;
-    try { target = new URL(panelUrl).href; } catch { return null; }
+    try { new URL(panelUrl); } catch { return null; }
     const key = `${address}:${port}`;
     // A login started right after another one that is still redirecting takes the port over.
     await lingeringRelays.get(key)?.();
-    const redirect = panelRedirect(target);
-    const page = callbackPage(target);
+    const page = callbackPage();
+    const redirect = page;
     const sockets = new Set<Socket>();
     let answered = false;
     const server = createServer(client => {
@@ -313,7 +307,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     if (relayEnabled) {
       // The provider's success page closes its own window a few seconds after loading, which takes a portal with it: the
       // relay answers the callback with a page that redirects to the panel instead, so the portal needs no command from here.
-      const relay = await startRelay(options.relayAddress, callbackPort, { panelUrl: options.panelUrl, onCallback: () => { if (current === run) portalOpened = false; } });
+      const relay = await startRelay(options.relayAddress, callbackPort, { panelUrl: options.panelUrl, onCallback: () => { if (current === run) void returnToPanel(); } });
       if (relay) { if (finished) await relay.close(); else run.relay = relay; }
     }
     return view();
