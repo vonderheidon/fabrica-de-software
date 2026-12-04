@@ -4,8 +4,8 @@ import { dirname } from 'node:path';
 /** Whether an AI account was connected through the panel. It outlives the process: restarts and updates of the container keep it. */
 export interface AiConnection {
   connected(): boolean;
-  /** Records a finished `omp login`. Throws when the record cannot be written. */
-  save(): void;
+  /** Records a finished `omp login` (`subscription`, the default) or a stored API key. Throws when the record cannot be written. */
+  save(method?: 'subscription' | 'api_key'): void;
 }
 
 /** Volatile record, for a controller that runs outside the image. */
@@ -23,10 +23,10 @@ export function createFileAiConnection(path: string): AiConnection {
         return typeof value === 'object' && value !== null && typeof (value as { connected_at?: unknown }).connected_at === 'string';
       } catch { return false; }
     },
-    save() {
+    save(method = 'subscription') {
       mkdirSync(dirname(path), { recursive: true });
       const staging = `${path}.tmp`;
-      writeFileSync(staging, JSON.stringify({ connected_at: new Date().toISOString() }), { mode: 0o600 });
+      writeFileSync(staging, JSON.stringify({ connected_at: new Date().toISOString(), method }), { mode: 0o600 });
       renameSync(staging, path);
     },
   };

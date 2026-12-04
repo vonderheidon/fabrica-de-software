@@ -4,7 +4,7 @@ import { useAiLogin, type AiLoginController } from './useAiLogin.js';
 
 const names: Record<AiLoginProvider, string> = { claude: 'Claude', chatgpt: 'ChatGPT' };
 
-/** Conta de IA: assinatura do Claude ou do ChatGPT conectada pelo portal; a chave de API fica como opção secundária. */
+/** Conta de IA: assinatura do Claude ou do ChatGPT conectada pelo portal; a chave de API fica como opção secundária, salva direto no OMP (sem login). */
 export function AiLoginPanel({ disabled = false }: { disabled?: boolean }) {
   const login = useAiLogin();
   return <AiLoginCard controller={login} disabled={disabled} />;
@@ -48,18 +48,18 @@ function AiLoginCard({ controller, disabled }: { controller: AiLoginController; 
     </>}
     <details className="ai-login-api-key">
       <summary>Usar chave de API</summary>
-      {!running && <div className="form-field">
-        <label htmlFor="ai-login-key-provider">Provedor da chave</label>
-        <select id="ai-login-key-provider" value={keyProvider} onChange={event => setKeyProvider(event.currentTarget.value as AiLoginProvider)} disabled={blocked}>
-          {(Object.keys(names) as AiLoginProvider[]).map(provider => <option key={provider} value={provider}>{names[provider]}</option>)}
-        </select>
-        <button type="button" onClick={() => void controller.start(keyProvider, { portal: false })} disabled={blocked}>Continuar com chave de API</button>
-      </div>}
-      {running && <div className="form-field">
+      <form className="form-field" onSubmit={event => { event.preventDefault(); void controller.saveApiKey(keyProvider, apiKey.trim()).then(saved => { if (saved) setApiKey(''); }); }}>
+        <fieldset className="ai-login-providers" disabled={blocked}>
+          <legend>Provedor da chave</legend>
+          {(Object.keys(names) as AiLoginProvider[]).map(provider => <label key={provider}>
+            <input type="radio" name="ai-login-key-provider" value={provider} checked={keyProvider === provider} onChange={() => setKeyProvider(provider)} /> {names[provider]}
+          </label>)}
+        </fieldset>
         <label htmlFor="ai-login-api-key">Chave de API</label>
         <input id="ai-login-api-key" type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={event => setApiKey(event.currentTarget.value)} disabled={blocked} />
-        <button type="button" onClick={() => void send(apiKey, () => setApiKey(''))} disabled={blocked || apiKey.trim() === ''}>Enviar chave</button>
-      </div>}
+        <button type="submit" disabled={blocked || apiKey.trim() === ''}>Salvar chave</button>
+      </form>
+      {controller.apiKeySaved && <p className="save-success" role="status">IA conectada por chave de API ({names[controller.apiKeySaved.provider]}).</p>}
     </details>
     {controller.error && <p className="notice" role="alert">{controller.error}</p>}
   </section>;

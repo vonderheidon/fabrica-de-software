@@ -28,6 +28,14 @@ export type AiLoginView = Static<typeof AiLoginView>;
 export const AiLoginStart = Type.Object({ provider: AiLoginProvider }, closed);
 export type AiLoginStart = Static<typeof AiLoginStart>;
 
-/** One line for the stdin of `omp login`: the address the browser ended on, the authorization code or an API key. */
+/** One line for the stdin of `omp login`: the address the browser ended on or the authorization code. */
 export const AiLoginPaste = Type.Object({ text: Type.String({ minLength: 1, maxLength: 8192, pattern: '^[^\\x00-\\x1f\\x7f]+$' }) }, closed);
 export type AiLoginPaste = Static<typeof AiLoginPaste>;
+
+/** An API key typed in the panel: one clean line, saved through OMP's own credential path (`omp auth import`), never through `omp login`. */
+export const AiApiKeySave = Type.Object({ provider: AiLoginProvider, key: Type.String({ minLength: 1, maxLength: 4096, pattern: '^[^\\s\\x00-\\x1f\\x7f]+$' }) }, closed);
+export type AiApiKeySave = Static<typeof AiApiKeySave>;
+
+/** The key was stored; the key itself is never echoed back. `method` tells the panel the AI is connected by API key. */
+export const AiApiKeyView = Type.Object({ provider: AiLoginProvider, method: Type.Literal('api_key') }, closed);
+export type AiApiKeyView = Static<typeof AiApiKeyView>;

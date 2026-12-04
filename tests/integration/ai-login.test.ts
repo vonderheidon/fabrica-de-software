@@ -21,7 +21,9 @@ function fakeOmp() {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.emit('close', null, 'SIGTERM'); return true; }) });
   const written: string[] = [];
   child.stdin.on('data', chunk => written.push(String(chunk)));
-  return { child: child as unknown as ChildProcessWithoutNullStreams, written, kill: child.kill, exit: (exitCode: number) => child.emit('close', exitCode, null), stdout: (text: string) => child.stdout.write(text) };
+  let ended = false;
+  child.stdin.on('end', () => { ended = true; });
+  return { child: child as unknown as ChildProcessWithoutNullStreams, written, stdinEnded: () => ended, kill: child.kill, exit: (exitCode: number) => child.emit('close', exitCode, null), stdout: (text: string) => child.stdout.write(text) };
 }
 
 /** The relay double: records where it listens and whether it still does; `callbacks` deliver the provider's redirect. */
@@ -62,6 +64,7 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
       start: (provider: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login', headers, payload: { provider } }),
       portal: () => app.inject({ method: 'POST', url: '/api/v1/ai-login/portal', headers, payload: {} }),
       paste: (text: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login/paste', headers, payload: { text } }),
+      saveKey: (provider: string, key: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login/api-key', headers, payload: { provider, key } }),
     };
   };
   return { app, open, processes, spawnProcess, portalCalls, relays, callbacks, panelUrls, directory };
@@ -282,4 +285,73 @@ it('without a relay (host network), brings the portal back as soon as omp report
   f.processes[0]!.exit(0);
   await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().state).toBe('succeeded'));
   expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']);
+});
+
+/** The API key goes through OMP's own credential path (`omp auth import -`), never through the stdin of `omp login`. */
+const credentialFile = (provider: string, key: string) => ({ version: 1, credentials: [{ provider, credential: { type: 'api_key', key } }] });
+
+it('saves an API key with omp auth import over stdin, without starting omp login', async () => {
+  const f = setup({ environment: { PI_CODING_AGENT_DIR: '/data/omp', MAESTRI_TOKEN: 'secret' } });
+  const api = await f.open();
+  const pending = api.saveKey('claude', 'sk-ant-api03-key');
+  await vi.waitFor(() => expect(f.spawnProcess).toHaveBeenCalledTimes(1));
+  const [spawned, args, options] = f.spawnProcess.mock.calls[0]!;
+  expect([spawned, args]).toEqual([executable, ['auth', 'import', '-']]);
+  // The key travels on stdin only: never in the arguments nor in the environment.
+  expect(JSON.stringify([args, options.env])).not.toContain('sk-ant-api03-key');
+  expect(Object.keys(options.env).filter(name => name.startsWith('MAESTRI_'))).toEqual([]);
+  expect(options.env.PI_CODING_AGENT_DIR).toBe('/data/omp');
+  await vi.waitFor(() => expect(f.processes[0]!.stdinEnded()).toBe(true));
+  expect(JSON.parse(f.processes[0]!.written.join(''))).toEqual(credentialFile('anthropic', 'sk-ant-api03-key'));
+  f.processes[0]!.exit(0);
+  const response = await pending;
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ provider: 'claude', method: 'api_key' });
+  expect(response.body).not.toContain('sk-ant-api03-key');
+  // No OAuth login ran, so the login view is untouched (no 5-minute window, no "expired").
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'idle', provider: null, expires_at: null, error_code: null });
+  expect(f.spawnProcess).toHaveBeenCalledTimes(1);
+});
+
+it('saves a ChatGPT key under the OpenAI API provider, not the subscription provider', async () => {
+  const f = setup();
+  const api = await f.open();
+  const pending = api.saveKey('chatgpt', 'sk-proj-key');
+  await vi.waitFor(() => expect(f.processes[0]?.stdinEnded()).toBe(true));
+  expect(JSON.parse(f.processes[0]!.written.join(''))).toEqual(credentialFile('openai', 'sk-proj-key'));
+  f.processes[0]!.exit(0);
+  expect((await pending).json()).toEqual({ provider: 'chatgpt', method: 'api_key' });
+});
+
+it('reports a clear error when omp refuses the key, never echoes it and keeps the running OAuth login', async () => {
+  const f = setup();
+  const api = await f.open();
+  await api.start('claude');
+  const pending = api.saveKey('claude', 'sk-ant-bad-key');
+  await vi.waitFor(() => expect(f.spawnProcess).toHaveBeenCalledTimes(2));
+  f.processes[1]!.exit(1);
+  const response = await pending;
+  expect(response.statusCode).toBe(400);
+  expect(response.json()).toMatchObject({ code: 'AI_API_KEY_REJECTED' });
+  expect(response.body).not.toContain('sk-ant-bad-key');
+  // The OAuth login that was running keeps running; nothing is recorded as connected.
+  expect((await api.status()).json<AiLoginView>()).toMatchObject({ state: 'running', provider: 'claude', error_code: null });
+  expect(f.processes[0]!.kill).not.toHaveBeenCalled();
+});
+
+it('rejects a key that is not a single clean line, and unknown providers', async () => {
+  const f = setup();
+  const api = await f.open();
+  for (const key of ['', 'two words', 'line\nbreak', 'x'.repeat(5000)]) expect((await api.saveKey('claude', key)).statusCode, key).toBe(400);
+  expect((await api.saveKey('gemini', 'sk-key')).statusCode).toBe(400);
+  expect(f.spawnProcess).not.toHaveBeenCalled();
+});
+
+it('answers unavailable when omp cannot be started for the key', async () => {
+  const f = setup();
+  f.spawnProcess.mockImplementationOnce(() => { throw new Error('ENOENT'); });
+  const api = await f.open();
+  const response = await api.saveKey('claude', 'sk-ant-key');
+  expect(response.statusCode).toBe(503);
+  expect(response.json()).toMatchObject({ code: 'AI_LOGIN_UNAVAILABLE' });
 });

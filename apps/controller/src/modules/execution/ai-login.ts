@@ -2,10 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { connect, createServer, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { isAbsolute } from 'node:path';
-import type { AiLoginProvider, AiLoginView } from '#contracts';
+import type { AiApiKeyView, AiLoginProvider, AiLoginView } from '#contracts';
 import { createMemoryAiConnection, type AiConnection } from './ai-connection.js';
 
-export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE' | 'AI_LOGIN_NOT_READY';
+export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE' | 'AI_LOGIN_NOT_READY' | 'AI_API_KEY_REJECTED';
 export class AiLoginError extends Error {
   constructor(readonly code: AiLoginErrorCode) { super(code); this.name = 'AiLoginError'; }
 }
@@ -57,6 +57,11 @@ export interface AiLogin {
   start(provider: AiLoginProvider): Promise<AiLoginView>;
   /** Takes the portal to the provider through the launch page of OMP's callback server. */
   openLaunchPage(): Promise<AiLoginView>;
+  /**
+   * Stores an API key through OMP's own credential path (`omp auth import -`), with no `omp login` and no 5-minute window.
+   * It never touches the running login nor the stored OAuth credentials.
+   */
+  saveApiKey(provider: AiLoginProvider, key: string): Promise<AiApiKeyView>;
   /** Writes one line to the stdin of `omp login`: the address of the browser, the code or an API key. */
   paste(text: string): AiLoginView;
   status(): AiLoginView;
@@ -70,6 +75,20 @@ const providers: Record<AiLoginProvider, { id: string; port: number }> = {
   claude: { id: 'anthropic', port: 54545 },
   chatgpt: { id: 'openai-codex', port: 1455 },
 };
+
+/** OMP provider id an API key is stored under: the API providers, not the subscription ones (`openai-codex` is the ChatGPT login). */
+const apiKeyProviders: Record<AiLoginProvider, string> = { claude: 'anthropic', chatgpt: 'openai' };
+
+/**
+ * The JSON `omp auth import -` reads (the format of `omp auth export`, version 1): one credential of type `api_key` per provider.
+ * Importing it keeps the stored OAuth credentials and replaces only the earlier API key of that provider. Kept isolated: it is
+ * the one place that knows OMP's credential file format.
+ */
+export function apiKeyImportPayload(provider: AiLoginProvider, key: string): string {
+  return JSON.stringify({ version: 1, credentials: [{ provider: apiKeyProviders[provider], credential: { type: 'api_key', key } }] });
+}
+
+const apiKeyImportTimeoutMs = 15_000;
 
 const defaultSpawner: AiLoginSpawner = (executable, args, options) =>
   spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -300,8 +319,32 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     return view();
   }
 
+  /** Runs `omp auth import -` with the key on stdin. Resolves on exit code 0; the process output is never read nor surfaced. */
+  async function saveApiKey(requested: AiLoginProvider, key: string): Promise<AiApiKeyView> {
+    if (closed || !isAbsolute(options.executable)) throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
+    const env = Object.fromEntries(Object.entries(options.environment ?? process.env).filter(([name]) => !name.startsWith('MAESTRI_')));
+    let child: ChildProcessWithoutNullStreams;
+    try { child = spawnProcess(options.executable, ['auth', 'import', '-'], { cwd: options.cwd, env: { ...env, NO_COLOR: '1' } }); }
+    catch { throw new AiLoginError('AI_LOGIN_UNAVAILABLE'); }
+    const outcome = await new Promise<'saved' | 'rejected' | 'unavailable'>(resolve => {
+      const timer = setTimeout(() => { resolve('unavailable'); try { child.kill(); } catch { /* already gone */ } }, apiKeyImportTimeoutMs);
+      const done = (result: 'saved' | 'rejected' | 'unavailable') => { clearTimeout(timer); resolve(result); };
+      child.stdout.resume(); child.stderr.resume();
+      child.stdin.on('error', () => undefined);
+      child.on('error', () => done('unavailable'));
+      child.on('close', exitCode => done(exitCode === 0 ? 'saved' : 'rejected'));
+      child.stdin.end(apiKeyImportPayload(requested, key));
+    });
+    if (outcome === 'unavailable') throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
+    if (outcome === 'rejected') throw new AiLoginError('AI_API_KEY_REJECTED');
+    // A key that cannot be recorded would leave the student at the same step with no explanation.
+    try { connection.save('api_key'); } catch { options.logFailure?.('AI_CONNECTION_NOT_SAVED'); throw new AiLoginError('AI_LOGIN_UNAVAILABLE'); }
+    return { provider: requested, method: 'api_key' };
+  }
+
   return {
     start,
+    saveApiKey,
     status: view,
     connected: () => connection.connected(),
     async openLaunchPage() {
