@@ -99,6 +99,8 @@ export function useAiLogin(): AiLoginController {
     setBusy(true); setError(null); setApiKeySaved(null);
     try {
       setApiKeySaved(await requestJson<AiApiKeyView>('/api/v1/ai-login/api-key', { method: 'POST', body: JSON.stringify({ provider, key }) }));
+      // The saved key changes the connected account the panel shows; the controller is the one that knows it.
+      requestJson<AiLoginView>('/api/v1/ai-login').then(setLogin, () => undefined);
       return true;
     } catch (failure) {
       setError(failure instanceof HttpError ? `${failure.message} ${failure.recovery ?? ''}`.trim() : 'Não foi possível salvar a chave de API.');

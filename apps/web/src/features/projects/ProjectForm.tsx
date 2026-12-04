@@ -630,6 +630,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     {!projectId && notificationSettings}
     {!projectId && <ToolsConfigurationPanel disabled={saveState.status === 'saving' || Boolean(uncertainId)} />}
     {globalSettingsView && globalSettingsEtag && <GitHubSetupPanel
+      summaryLine
       settings={globalSettingsView}
       settingsEtag={globalSettingsEtag}
       setup={githubSetup}

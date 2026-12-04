@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -9,7 +9,7 @@ import type { AiLoginView } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
-import { createAiLogin, PortalError, type AiLoginRelayStarter } from '../../apps/controller/src/modules/execution/index.js';
+import { createAiLogin, createFileAiConnection, PortalError, type AiLoginRelayStarter } from '../../apps/controller/src/modules/execution/index.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -73,7 +73,7 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
 it('runs omp login for the chosen provider on that provider\'s port and starts no relay on a loopback address', async () => {
   const f = setup({ relayAddress: '127.0.0.1' });
   const api = await f.open();
-  expect((await api.status()).json<AiLoginView>()).toEqual({ state: 'idle', provider: null, launch_url: null, relay_active: false, portal_opened: false, expires_at: null, error_code: null });
+  expect((await api.status()).json<AiLoginView>()).toEqual({ state: 'idle', provider: null, launch_url: null, relay_active: false, portal_opened: false, expires_at: null, error_code: null, connection: null });
 
   const claude = (await api.start('claude')).json<AiLoginView>();
   expect(claude).toMatchObject({ state: 'running', provider: 'claude', launch_url: 'http://localhost:54545/launch', relay_active: false, error_code: null });
@@ -354,4 +354,36 @@ it('answers unavailable when omp cannot be started for the key', async () => {
   const response = await api.saveKey('claude', 'sk-ant-key');
   expect(response.statusCode).toBe(503);
   expect(response.json()).toMatchObject({ code: 'AI_LOGIN_UNAVAILABLE' });
+});
+
+it('exposes the connected account and its method in the status: subscription after a login, API key after a saved key', async () => {
+  const f = setup();
+  const api = await f.open();
+  expect((await api.status()).json<AiLoginView>().connection).toBeNull();
+
+  await api.start('claude');
+  // A login still running connects nothing yet.
+  expect((await api.status()).json<AiLoginView>().connection).toBeNull();
+  f.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect((await api.status()).json<AiLoginView>().connection).toEqual({ provider: 'claude', method: 'subscription' }));
+
+  const pending = api.saveKey('chatgpt', 'sk-proj-key');
+  await vi.waitFor(() => expect(f.processes[1]?.stdinEnded()).toBe(true));
+  f.processes[1]!.exit(0);
+  await pending;
+  expect((await api.status()).json<AiLoginView>().connection).toEqual({ provider: 'chatgpt', method: 'api_key' });
+});
+
+it('keeps the connection record across a restart and reads a record from before the method was stored as a subscription', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'factory-ai-connection-'));
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'ai-connection.json');
+  const first = createFileAiConnection(path);
+  expect(first.current()).toBeNull();
+  first.save('api_key', 'claude');
+  expect(createFileAiConnection(path).current()).toEqual({ provider: 'claude', method: 'api_key' });
+  writeFileSync(path, JSON.stringify({ connected_at: '2026-01-01T00:00:00.000Z' }));
+  expect(createFileAiConnection(path).current()).toEqual({ provider: null, method: 'subscription' });
+  writeFileSync(path, JSON.stringify({ connected_at: '2026-01-01T00:00:00.000Z', method: 'other', provider: 'gemini' }));
+  expect(createFileAiConnection(path).current()).toEqual({ provider: null, method: 'subscription' });
 });

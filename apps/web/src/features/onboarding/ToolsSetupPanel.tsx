@@ -58,5 +58,5 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
 }
 
 export function ToolsConfigurationPanel({ disabled = false }: { disabled?: boolean }) {
-  return <><ToolsSetupPanel disabled={disabled} /><AiLoginPanel disabled={disabled} /></>;
+  return <><ToolsSetupPanel disabled={disabled} /><AiLoginPanel disabled={disabled} summaryLine /></>;
 }

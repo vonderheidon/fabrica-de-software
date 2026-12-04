@@ -236,7 +236,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
   let closed = false;
 
   const view = (): AiLoginView => ({ state, provider, launch_url: port === null ? null : `http://localhost:${port}/launch`,
-    relay_active: current?.relay != null, portal_opened: portalOpened, expires_at: state === 'running' ? expiresAt : null, error_code: errorCode });
+    relay_active: current?.relay != null, portal_opened: portalOpened, expires_at: state === 'running' ? expiresAt : null, error_code: errorCode, connection: connection.current() });
 
   /** Brings the portal back to the panel, which then reads the outcome. A portal that is gone is not a login failure. */
   async function returnToPanel(): Promise<void> {
@@ -285,7 +285,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
       if (reason === 'expired') { state = 'expired'; errorCode = null; }
       else if (reason === null && exitCode === 0) {
         // A login that cannot be recorded would leave the student at the same step with no explanation: it is reported as failed.
-        try { connection.save(); state = 'succeeded'; errorCode = null; }
+        try { connection.save('subscription', requested); state = 'succeeded'; errorCode = null; }
         catch { options.logFailure?.('AI_CONNECTION_NOT_SAVED'); state = 'failed'; errorCode = 'AI_LOGIN_FAILED'; }
       }
       else { state = 'failed'; errorCode = reason === 'unavailable' ? 'AI_LOGIN_UNAVAILABLE' : 'AI_LOGIN_FAILED'; }
@@ -338,7 +338,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     if (outcome === 'unavailable') throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
     if (outcome === 'rejected') throw new AiLoginError('AI_API_KEY_REJECTED');
     // A key that cannot be recorded would leave the student at the same step with no explanation.
-    try { connection.save('api_key'); } catch { options.logFailure?.('AI_CONNECTION_NOT_SAVED'); throw new AiLoginError('AI_LOGIN_UNAVAILABLE'); }
+    try { connection.save('api_key', requested); } catch { options.logFailure?.('AI_CONNECTION_NOT_SAVED'); throw new AiLoginError('AI_LOGIN_UNAVAILABLE'); }
     return { provider: requested, method: 'api_key' };
   }
 

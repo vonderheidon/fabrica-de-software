@@ -11,6 +11,14 @@ export const AiLoginState = Type.Union([Type.Literal('idle'), Type.Literal('runn
 
 export const AiLoginFailure = Type.Union([Type.Literal('AI_LOGIN_FAILED'), Type.Literal('AI_LOGIN_UNAVAILABLE')]);
 
+/** How the AI is connected: `omp login` with a subscription, or an API key stored through `omp auth import`. */
+export const AiConnectionMethod = Type.Union([Type.Literal('subscription'), Type.Literal('api_key')]);
+export type AiConnectionMethod = Static<typeof AiConnectionMethod>;
+
+/** The AI account kept by the controller. `provider` is `null` for a record from before the provider was stored. */
+export const AiConnectionState = Type.Object({ provider: Type.Union([AiLoginProvider, Type.Null()]), method: AiConnectionMethod }, closed);
+export type AiConnectionState = Static<typeof AiConnectionState>;
+
 /** Login of the AI provider driven from the panel. `launch_url` is where the portal goes; `relay_active` tells whether the callback relay is listening now. */
 export const AiLoginView = Type.Object({
   state: AiLoginState,
@@ -22,6 +30,8 @@ export const AiLoginView = Type.Object({
   /** End of the 5-minute window of the running login. */
   expires_at: Type.Union([Type.String({ minLength: 20, maxLength: 40 }), Type.Null()]),
   error_code: Type.Union([AiLoginFailure, Type.Null()]),
+  /** The connected account and how, kept by the controller: `null` while none is. Independent of the state of a login in progress. */
+  connection: Type.Union([AiConnectionState, Type.Null()]),
 }, closed);
 export type AiLoginView = Static<typeof AiLoginView>;
 
