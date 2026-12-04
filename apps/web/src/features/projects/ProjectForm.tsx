@@ -4,8 +4,7 @@ import { BranchSelector } from './BranchSelector.js';
 import { DeliveryBranchCards } from '../delivery/DeliveryBranchCards.js';
 import { WorkspaceCleanupField } from '../delivery/WorkspaceCleanupField.js';
 import { ProjectSummary } from './ProjectSummary.js';
-import { ConfigurationTabs } from './ConfigurationTabs.js';
-import { boardSummary, configurationTabs, showsDeliveryBranchOptions, type ConfigurationTabId } from './project-configuration-model.js';
+import { boardSummary, showsDeliveryBranchOptions } from './project-configuration-model.js';
 import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
 import { ProjectImportPanel } from './ProjectImportPanel.js';
 import { readProjectImportSession } from './project-import-model.js';
@@ -305,7 +304,6 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
   const draftScope = configurationDraftIdentity(accountId, identity);
   const [draft, setDraft] = useState<EditorDraft | null>(null);
   const [projectName, setProjectName] = useState('Configuração do projeto');
-  const [configurationTab, setConfigurationTab] = useState<ConfigurationTabId>('summary');
   const draftRef = useRef<EditorDraft | null>(null);
   const [options, setOptions] = useState<{ key: string; data: ConfigurationOptions } | null>(null);
   const [optionsError, setOptionsError] = useState<{ key: string; message: string } | null>(null);
@@ -684,15 +682,17 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     {uncertainId && <section className="notice"><b>Gravação ainda não confirmada</b><p>O rascunho permanece somente nesta sessão. Consulte a operação original; o comando não será repetido automaticamente.</p><button type="button" onClick={() => void recoverSave()}>Consultar resultado</button>{canResend && <button type="button" onClick={() => void recoverSave(true)}>Reapresentar a mesma operação</button>}</section>}
     {projectId && configurationLock && <div className="notice" role="status"><b>Configuração disponível somente para consulta</b><p>Este projeto tem uma tentativa ou publicação em andamento. Aguarde a conclusão ou cancele a tentativa e aguarde a confirmação da parada para alterar as configurações.</p><a className="button-link" href={`#principal/tentativas?projectId=${encodeURIComponent(projectId)}&attemptId=${encodeURIComponent(configurationLock.attempt_id)}&dialog=detail`}>Ver tentativa</a></div>}
     {projectId && draft.project && <section className="card form-section"><div className="panel-title project-configuration-heading"><h2>{projectName}</h2></div>
-      <ConfigurationTabs label="Seções da configuração do projeto" tabs={configurationTabs.map(tab => tab.id === 'danger' ? { ...tab, tone: 'danger' as const } : tab)} active={configurationTab} onChange={setConfigurationTab} panels={{
-        summary: <ProjectSummary
+      <div className="configuration-sections">
+      <section className="configuration-section" aria-labelledby="configuration-summary-heading"><h3 id="configuration-summary-heading">Resumo</h3>
+        <ProjectSummary
           folder={isConfigurationView(load.view) ? load.view.folder ?? null : null}
           fallbackPath={isConfigurationView(load.view) ? load.view.storage.original_path ?? load.view.storage.managed_root : null}
           board={boardSummary(draft.project.github_project, currentOptions?.projects.items ?? [])}
           implementerName={implementerProfileAvailable ? profileName(implementerProfiles, draft.project.implementer_profile_id) : null}
-          reviewerName={reviewerProfileAvailable ? profileName(reviewerProfiles, draft.project.reviewer_profile_id) : null}
-          onOpenTab={setConfigurationTab} />,
-        delivery: <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Entrega"><div className="delivery-block">
+          reviewerName={reviewerProfileAvailable ? profileName(reviewerProfiles, draft.project.reviewer_profile_id) : null} />
+      </section>
+      <section className="configuration-section" aria-labelledby="configuration-delivery-heading"><h3 id="configuration-delivery-heading">Entrega</h3>
+        <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Entrega"><div className="delivery-block">
           <div className="form-grid">
             <SelectField searchable={false} brief="ICR só revisa; Commit grava na pasta; PR também abre a pull request." label="Modo de entrega padrão" value={draft.project.default_delivery_mode} onChange={(value) => updateProject((current) => ({ ...current, default_delivery_mode: value as ProjectConfiguration['default_delivery_mode'] }))} options={[{ value: 'icr', label: deliveryModeLabel.icr }, { value: 'commit', label: deliveryModeLabel.commit }, { value: 'pr', label: deliveryModeLabel.pr }]} />
             <BranchSelector source={draft.project.source} value={draft.project.base_branch} onChange={(value) => updateProject((current) => ({ ...current, base_branch: value }))} />
@@ -704,8 +704,10 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
           </>}
           <WorkspaceCleanupField compact icr={draft.project.default_delivery_mode === 'icr'} checked={draft.project.cleanup_workspace ?? false} onChange={value => updateProject(current => ({ ...current, cleanup_workspace: value }))} />
           <ProjectConditions diagnostic={projectDiagnostic} section="origin" projectId={projectId} />
-        </div></fieldset>,
-        profiles: <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Perfis e automação">
+        </div></fieldset>
+      </section>
+      <section className="configuration-section" aria-labelledby="configuration-profiles-heading"><h3 id="configuration-profiles-heading">Perfis e automação</h3>
+        <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Perfis e automação">
           <div className="form-grid">
             <SelectField brief="Quem implementa a issue." label="Perfil implementador" value={implementerProfileAvailable ? draft.project.implementer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, implementer_profile_id: value || null }))} options={implementerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />
             <SelectField brief="Quem revisa de forma independente." label="Perfil revisor" value={reviewerProfileAvailable ? draft.project.reviewer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, reviewer_profile_id: value || null }))} options={reviewerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />
@@ -722,25 +724,27 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
               : `Perfis disponíveis: ${implementerProfiles.length === 0 ? 'nenhum Implementador' : ''}${implementerProfiles.length === 0 && reviewerProfiles.length === 0 ? ' e ' : ''}${reviewerProfiles.length === 0 ? 'nenhum Revisor' : ''}.`}</p>
             <a className="button-link" href="#principal/perfis">Abrir Perfis Globais</a>
           </div>}
-        </fieldset>,
-        advanced: <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Avançado">
+        </fieldset>
+      </section>
+      <section className="configuration-section" aria-labelledby="configuration-advanced-heading"><h3 id="configuration-advanced-heading">Quadro e mapeamento de Status</h3>
+        <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Avançado">
           <p className="muted">O quadro do GitHub e o mapeamento de Status já vêm prontos nos projetos criados pela fábrica; só mude se trocar de quadro.</p>
           <ProjectMappingEditor configuration={draft.project} options={currentOptions} optionsError={currentOptionsError} onChange={updateProject} onLoadMore={() => void loadMoreOptions()} />
           <ProjectConditions diagnostic={projectDiagnostic} section="mapping" projectId={projectId} />
           {draft.project.source.kind === 'local' && !draft.project.source.repository_id && <div className="notice"><b>Origem local sem remoto confirmado</b><p>O projeto pode ser consultado e configurado. Confirme o repositório GitHub antes de iniciar uma issue. Só o histórico commitado entra em uma execução; alterações não commitadas ficam de fora.</p></div>}
-        </fieldset>,
-        danger: isConfigurationView(load.view)
-          ? <div className="project-danger-zone"><div><h3>Excluir o projeto</h3><p>Remova o cadastro e os dados locais após conferir o que será perdido. Os recursos do GitHub serão preservados.</p></div><ProjectDeletionAction key={`${projectId}:${accountId ?? ''}`} projectId={projectId} projectRevision={load.view.configuration.revision}
-            installationId={load.view.settings.installation_id} accountId={accountId} hasUnsavedChanges={draft.dirty.length > 0}
-            pollingIntervalMs={load.view.settings.time_defaults.polling_interval_ms} managedRootPath={load.view.storage.managed_root} onProjectNameChange={setProjectName} /></div>
-          : null,
-      }} />
+        </fieldset>
+      </section>
+      </div>
       <ProjectConditions diagnostic={projectDiagnostic} section="global" projectId={projectId} />
       <ProjectConditions diagnostic={projectDiagnostic} section="configuration" projectId={projectId} />
       <ProjectConditions diagnostic={projectDiagnostic} section="issue" projectId={projectId} />
     </section>}
 
-    {!(projectId && configurationTab === 'danger') && <section className="card form-actions-card dialog-actions"><div className="save-feedback" aria-live="polite">
+    {projectId && isConfigurationView(load.view) && <section className="card project-danger-zone"><div><h3>Excluir o projeto</h3><p>Remova o cadastro e os dados locais após conferir o que será perdido. Os recursos do GitHub serão preservados.</p></div><ProjectDeletionAction key={`${projectId}:${accountId ?? ''}`} projectId={projectId} projectRevision={load.view.configuration.revision}
+      installationId={load.view.settings.installation_id} accountId={accountId} hasUnsavedChanges={draft.dirty.length > 0}
+      pollingIntervalMs={load.view.settings.time_defaults.polling_interval_ms} managedRootPath={load.view.storage.managed_root} onProjectNameChange={setProjectName} /></section>}
+
+    <section className="card form-actions-card dialog-actions"><div className="save-feedback" aria-live="polite">
       {!projectId && (saveState.status === 'idle' || saveState.status === 'saved') && <span className="muted">{globalUnchanged ? 'Nenhuma alteração pendente.' : 'Há alterações não salvas.'}</span>}
       {saveState.status === 'saving' && <span role="status">Salvando alterações…</span>}
       {saveState.status === 'saved' && <span className="pill">{saveState.message}</span>}
@@ -750,7 +754,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       {saveState.status === 'conflict' && <span className="conflict-message" role="alert">Conflito: {saveState.message}</span>}
       {saveState.status === 'conflict' && !conflictView && <button type="button" onClick={() => void retryConflictRead()}>Consultar dados atuais</button>}
       {githubSettingsPending && <span role="status">Consulte ou recupere a operação GitHub original antes de salvar outras alterações.</span>}
-      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0 || !projectId && globalUnchanged} onClick={() => void save()}>Salvar configuração</button></section>}
+      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0 || !projectId && globalUnchanged} onClick={() => void save()}>Salvar configuração</button></section>
 
 
   </div>;

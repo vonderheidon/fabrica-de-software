@@ -4,7 +4,6 @@ async (page) => {
   if(url.origin!=='http://127.0.0.1:4310'||!project||!['legacy','managed'].includes(layout)) throw new Error('Open the disposable baseline project URL first');
   const config=page.locator('[data-dialog="project-configuration"]');
   const previewStart=await page.evaluate(()=>performance.now());
-  await config.getByRole('tab',{name:'Zona de perigo',exact:true}).click();
   await config.getByRole('button',{name:'Excluir definitivamente',exact:true}).click();
   const dialog=page.locator('.project-deletion-dialog');
   await page.waitForFunction(()=>{const node=document.querySelector('.project-deletion-dialog button.danger-button');return node&&!node.disabled;});

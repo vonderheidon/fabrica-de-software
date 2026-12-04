@@ -1,16 +1,5 @@
 import type { DeliveryMode, GitHubProject } from '#contracts';
 
-export type ConfigurationTabId = 'summary' | 'delivery' | 'profiles' | 'advanced' | 'danger';
-
-/** Sections of the project configuration, in the order of use; the deletion stays last and apart from the others. */
-export const configurationTabs: readonly { id: ConfigurationTabId; label: string }[] = [
-  { id: 'summary', label: 'Resumo' },
-  { id: 'delivery', label: 'Entrega' },
-  { id: 'profiles', label: 'Perfis e automação' },
-  { id: 'advanced', label: 'Avançado' },
-  { id: 'danger', label: 'Zona de perigo' },
-];
-
 /** The delivery branch only matters when a commit is written to the Pasta do projeto (Commit and PR); ICR writes nothing there. */
 export function showsDeliveryBranchOptions(mode: DeliveryMode): boolean {
   return mode !== 'icr';

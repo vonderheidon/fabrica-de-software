@@ -1,11 +1,8 @@
 import { expect, it } from 'vitest';
-import { boardSummary, configurationTabs, showsDeliveryBranchOptions } from './project-configuration-model.js';
+import { boardSummary, showsDeliveryBranchOptions } from './project-configuration-model.js';
 
 const project = { id: 'PVT_1', title: 'Quadro', url: 'https://github.com/orgs/acme/projects/3', owner: { id: 'O_1', login: 'acme', kind: 'organization' as const } };
 
-it('orders the tabs by use and keeps the deletion last', () => {
-  expect(configurationTabs.map(tab => tab.label)).toEqual(['Resumo', 'Entrega', 'Perfis e automação', 'Avançado', 'Zona de perigo']);
-});
 it('hides the delivery branch options in ICR only', () => {
   expect(showsDeliveryBranchOptions('icr')).toBe(false);
   expect(showsDeliveryBranchOptions('commit')).toBe(true);

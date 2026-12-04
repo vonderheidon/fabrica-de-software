@@ -168,24 +168,22 @@ it('restores current project edits and ignores unsupported draft paths', async (
   expect(payload.project_changes.queue_order).toEqual({ use_board_position: false });
   expect(JSON.stringify(payload)).not.toMatch(/priority_field_id|priority_direction/);
 });
-it('organizes the configuration in tabs, with the folder path once and the deletion apart from Save', async () => {
+it('stacks the configuration sections on one page, with the folder path once and the deletion apart from Save', async () => {
   const container = await mount();
-  const tabs = [...container.querySelectorAll('[role="tab"]')];
-  expect(tabs.map(tab => tab.textContent)).toEqual(['Resumo', 'Entrega', 'Perfis e automação', 'Avançado', 'Zona de perigo']);
-  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
+  expect(container.querySelector('[role="tab"], [role="tablist"], [role="tabpanel"]')).toBeNull();
+  const headings = [...container.querySelectorAll('.configuration-section > h3')].map(item => item.textContent);
+  expect(headings).toEqual(['Resumo', 'Entrega', 'Perfis e automação', 'Quadro e mapeamento de Status']);
   expect(container.textContent).not.toContain('Armazenamento do projeto');
   expect(container.textContent!.split('C:\\Users\\dev\\projetos\\app').length - 1).toBe(2); // path + the `code` command
   expect([...container.querySelectorAll('button')].filter(item => item.textContent === 'Copiar caminho')).toHaveLength(1);
-  const panelOf = (text: string) => [...container.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find(panel => panel.textContent?.includes(text))!;
-  expect(panelOf('Excluir definitivamente').id).not.toBe(panelOf('Modo de entrega padrão').id);
-  expect(panelOf('Mapeamento GitHub Project e Status').hidden).toBe(true);
-  expect(panelOf('Excluir definitivamente').textContent).not.toContain('Salvar configuração');
-  await act(async () => (tabs[4] as HTMLButtonElement).click());
-  expect(panelOf('Excluir definitivamente').hidden).toBe(false);
-  expect([...container.querySelectorAll('button')].some(item => item.textContent === 'Salvar configuração')).toBe(false);
-  await act(async () => (tabs[3] as HTMLButtonElement).click());
-  expect(panelOf('Mapeamento GitHub Project e Status').hidden).toBe(false);
-  expect(button(container, 'Salvar configuração')).toBeTruthy();
+  expect(container.textContent).toContain('Modo de entrega padrão');
+  expect(container.textContent).toContain('Mapeamento GitHub Project e Status');
+  const danger = container.querySelector('.project-danger-zone')!;
+  expect(danger.textContent).toContain('Excluir definitivamente');
+  expect(danger.textContent).not.toContain('Salvar configuração');
+  const last = container.querySelectorAll('.configuration-section');
+  expect(last[last.length - 1]!.compareDocumentPosition(danger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(danger.compareDocumentPosition(button(container, 'Salvar configuração')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it('shows the delivery branch options only for Commit and PR', async () => {
   const container = await mount();

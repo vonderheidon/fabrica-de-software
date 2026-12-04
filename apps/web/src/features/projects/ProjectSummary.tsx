@@ -4,14 +4,13 @@ import { CopyPathButton, OpenInVsCodeLink } from './ProjectFolderDisplay.js';
 import { ProjectFolderBlock } from './ProjectFolderBlock.js';
 
 /** Resumo: where the project lives (the one place the path appears), the linked board and the chosen profiles. */
-export function ProjectSummary({ folder, fallbackPath, board, implementerName, reviewerName, onOpenTab }: {
+export function ProjectSummary({ folder, fallbackPath, board, implementerName, reviewerName }: {
   folder: ProjectFolder | null;
   /** Path of a project that has no folder under /projetos (original local folder or managed root). */
   fallbackPath: string | null;
   board: BoardSummary;
   implementerName: string | null;
   reviewerName: string | null;
-  onOpenTab: (tab: 'profiles' | 'advanced') => void;
 }) {
   return <dl className="project-summary">
     <div className="project-summary-item project-summary-folder">
@@ -32,7 +31,7 @@ export function ProjectSummary({ folder, fallbackPath, board, implementerName, r
       <dt>Quadro do GitHub</dt>
       <dd>
         {board.state === 'none'
-          ? <>Nenhum quadro vinculado. <button type="button" className="link-button" onClick={() => onOpenTab('advanced')}>Vincular em Avançado</button></>
+          ? <>Nenhum quadro vinculado.</>
           : <>{board.title ? <>{board.title}{board.owner ? <span className="muted"> · {board.owner}</span> : null}</> : 'Quadro vinculado'}
             {board.url && <> <a href={board.url} target="_blank" rel="noreferrer">Abrir quadro</a></>}</>}
       </dd>
@@ -42,7 +41,6 @@ export function ProjectSummary({ folder, fallbackPath, board, implementerName, r
       <dd>
         <span>Implementador: {implementerName ?? <span className="muted">não escolhido</span>}</span>
         <span>Revisor: {reviewerName ?? <span className="muted">não escolhido</span>}</span>
-        <button type="button" className="link-button" onClick={() => onOpenTab('profiles')}>Alterar perfis</button>
       </dd>
     </div>
   </dl>;

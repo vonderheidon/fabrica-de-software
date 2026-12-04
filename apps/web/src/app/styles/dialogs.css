@@ -211,23 +211,16 @@
 .dialog .attempt-removal-confirmation { align-items: flex-start; padding: 10px 0; }
 .dialog .attempt-removal-confirmation input[type='checkbox'] { flex: 0 0 18px; width: 18px; height: 18px; margin: 2px 0 0; padding: 0; }
 
-/* Configuração do projeto em abas: Resumo, Entrega, Perfis e automação, Avançado e Zona de perigo. */
-.configuration-tablist { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 18px; scrollbar-width: thin; }
-.configuration-tablist button { flex: 0 0 auto; min-height: 44px; padding: 10px 14px; color: var(--muted); background: transparent; border: 0; border-bottom: 3px solid transparent; border-radius: 5px 5px 0 0; white-space: nowrap; }
-.configuration-tablist button:hover { color: var(--fg); background: #fff2e7; }
-.configuration-tablist button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 650; }
-.configuration-tablist button[data-tone="danger"] { margin-left: auto; color: #8f2f26; }
-.configuration-tablist button[data-tone="danger"][aria-selected="true"] { border-bottom-color: #b3392e; }
-.configuration-tabpanel[hidden] { display: none; }
+/* Configuração do projeto numa página só: Resumo, Entrega, Perfis e automação e Quadro, uma seção abaixo da outra. */
+.configuration-sections { display: grid; gap: 24px; }
+.configuration-section { display: grid; gap: 14px; min-width: 0; padding-top: 18px; border-top: 1px solid var(--border); }
+.configuration-section:first-child { padding-top: 0; border-top: 0; }
+.configuration-section > h3 { margin: 0; }
 .configuration-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 16px; }
-.configuration-tabpanel .delivery-block { gap: 16px; }
+.configuration-section .delivery-block { gap: 16px; }
 .project-summary { display: grid; gap: 18px; margin: 0; }
 .project-summary-item { display: grid; gap: 6px; min-width: 0; }
 .project-summary dt { color: var(--muted); font-size: 12px; font-weight: 650; }
 .project-summary dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; overflow-wrap: anywhere; }
 .project-summary-folder dd { display: block; }
 .project-summary-folder .folder-block .row { gap: 10px; }
-.link-button { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--accent); text-decoration: underline; font-size: inherit; cursor: pointer; }
-.field-label-row { display: flex; align-items: center; gap: 6px; }
-.field-label-row label { margin-bottom: 0; }
-.configuration-tabpanel .project-danger-zone { background: #fffafa; border-radius: 10px; padding: 20px; }
