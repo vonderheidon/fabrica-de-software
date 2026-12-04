@@ -109,8 +109,11 @@ it('shows the fixed Pasta do projeto with host path, copy and the VS Code link i
   const folder = container.querySelector('.project-folder-display')!;
   expect(folder.textContent).toContain('/projetos/app');
   expect(folder.textContent).toContain('C:\\Users\\dev\\projetos\\app');
-  expect(folder.querySelector('a')?.getAttribute('href')).toBe('vscode://vscode-remote/attached-container+abc/projetos/app');
+  expect(folder.querySelector('a')?.getAttribute('href')).toBe('vscode://file/C:/Users/dev/projetos/app');
+  expect(folder.textContent).toContain('Se nada abrir, copie e rode');
+  expect(folder.textContent).toContain('code C:\\Users\\dev\\projetos\\app');
   expect(button(container as HTMLElement, 'Copiar caminho')).toBeTruthy();
+  expect(button(container as HTMLElement, 'Copiar comando')).toBeTruthy();
 });
 it('keeps missing associations through draft selection and a failed save, then updates only after a receipt', async () => {
   const container = await mount(false, false, undefined, true);

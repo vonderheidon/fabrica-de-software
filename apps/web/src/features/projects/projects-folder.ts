@@ -5,6 +5,21 @@ export function vscodeHref(url: string | null | undefined): string | null {
   return typeof url === 'string' && url.startsWith('vscode://') ? url : null;
 }
 
+/** Opens the folder of the computer (not the container) in VS Code: `vscode://file/<path>`, with the drive letter kept as is on Windows. */
+export function vscodeFileHref(hostPath: string | null | undefined): string | null {
+  if (!hostPath) return null;
+  const segments = hostPath.replace(/\\/g, '/').split('/').filter((segment, index) => segment !== '' || index > 0);
+  const encoded = segments.map((segment, index) => (index === 0 && /^[A-Za-z]:$/.test(segment) ? segment : encodeURIComponent(segment)));
+  return `vscode://file/${encoded.join('/').replace(/^\/+/, '')}`;
+}
+
+/** Shell fallback shown next to the link, for when the portal swallows the `vscode://` scheme. */
+export function codeCommand(hostPath: string): string {
+  if (/^[\w@%+=:,./\\-]+$/.test(hostPath)) return `code ${hostPath}`;
+  const windows = /^[A-Za-z]:|\\/.test(hostPath);
+  return `code "${windows ? hostPath : hostPath.replace(/(["$`\\])/g, '\\$1')}"`;
+}
+
 /** The attempt link is live only when the controller says the folder can be opened and gave a usable `vscode://` URL. */
 export function attemptVscodeHref(url: string | null | undefined, capability: { available: boolean }): string | null {
   return capability.available ? vscodeHref(url) : null;

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectsFolderStatus, ProjectsFolderView } from '#contracts';
 import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
 import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
-import { attemptVscodeHref, projectsFolderStep, vscodeHref } from './projects-folder.js';
+import { attemptVscodeHref, codeCommand, projectsFolderStep, vscodeFileHref, vscodeHref } from './projects-folder.js';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../../api/http.js', async (original) => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request }));
@@ -62,6 +62,21 @@ describe('initial setup step for the Pasta dos projetos', () => {
   });
 });
 
+describe('host folder VS Code link', () => {
+  it('builds vscode://file links from the host path of each system', () => {
+    expect(vscodeFileHref('C:\\dev\\projetos\\app')).toBe('vscode://file/C:/dev/projetos/app');
+    expect(vscodeFileHref('/Users/ana/projetos/app')).toBe('vscode://file/Users/ana/projetos/app');
+    expect(vscodeFileHref('/home/ana/meus projetos/app')).toBe('vscode://file/home/ana/meus%20projetos/app');
+    expect(vscodeFileHref(null)).toBeNull();
+    expect(vscodeFileHref('')).toBeNull();
+  });
+  it('builds the code command, quoting only when needed', () => {
+    expect(codeCommand('/home/ana/app')).toBe('code /home/ana/app');
+    expect(codeCommand('C:\\dev\\meus projetos\\app')).toBe('code "C:\\dev\\meus projetos\\app"');
+    expect(codeCommand('/home/ana/meus projetos/a$b')).toBe('code "/home/ana/meus projetos/a\\$b"');
+  });
+});
+
 describe('registration list', () => {
   const view = (changes: Partial<ProjectsFolderView>): ProjectsFolderView => ({ ...ready, projects: [], ...changes });
   it('shows the empty state when /projetos has no Git checkout', async () => {
@@ -76,7 +91,8 @@ describe('registration list', () => {
     expect(request).toHaveBeenCalledWith('/api/v1/projects-folder');
     await act(async () => container.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     expect(onSelect).toHaveBeenCalledWith('/projetos/app');
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('vscode://vscode-remote/attached-container+ab/projetos/app');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('vscode://file/C:/dev/projetos/app');
+    expect(container.textContent).toContain('code C:\\dev\\projetos\\app');
   });
   it('shows the diagnostic when the folder is not ready', async () => {
     request.mockResolvedValue(view({ ...notMounted }));
