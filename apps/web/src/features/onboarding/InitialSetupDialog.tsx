@@ -14,7 +14,7 @@ type SetupStep = OnboardingStep | 'tools';
 const steps: readonly { id: SetupStep; title: string; description: string }[] = [
   { id: 'tools', title: 'Ferramentas', description: 'Confira as ferramentas disponíveis nesta instalação.' },
   { id: 'github', title: 'Conectar GitHub', description: 'Confirme a conta ativa e vincule a identidade que a fábrica usará.' },
-  { id: 'projects_root', title: 'Confirmar a pasta dos projetos', description: 'Confirme a pasta fixa /projetos, onde ficam os projetos desta instalação.' },
+  { id: 'projects_root', title: 'Pasta dos projetos', description: 'É aqui, no seu computador, que ficam os projetos desta instalação.' },
   { id: 'profiles', title: 'Configurar os perfis', description: 'Crie ou confirme os perfis de Implementador e Revisor.' },
 ];
 
@@ -56,6 +56,7 @@ export function InitialSetupDialog({
   const [profileFormKey, setProfileFormKey] = useState(0);
   const [profileReceipt, setProfileReceipt] = useState<{ role: ProfileType; eventCursor: string | null } | null>(null);
   const [pendingStep, setPendingStep] = useState<SetupStep | null>(null);
+  const [advanceAfterRoot, setAdvanceAfterRoot] = useState(false);
   const showExitPrompt = closePrompt || pendingStep !== null;
   const stepReturnFocusRef = useRef<HTMLElement | null>(null);
   const exitContinueRef = useRef<HTMLButtonElement | null>(null);
@@ -197,19 +198,34 @@ export function InitialSetupDialog({
   const canAdvanceGitHub = isStepComplete('github') && !blockedByUncertain;
   const rootStep = settings ? projectsFolderStep(settings.projects_folder, persistedRoot) : null;
   const canAdvanceRoot = Boolean(rootStep && !rootStep.blocked && rootStep.confirmed && firstIncomplete !== 'projects_root' && !blockedByUncertain);
+  const canConfirmRoot = Boolean(rootStep && !rootStep.blocked && !blockedByUncertain && (!rootStep.confirmed || canAdvanceRoot));
   const completionReceiptPending = onboarding.operation.status === 'confirmed' && onboarding.operation.kind === 'complete' && !completed;
   const canComplete = Boolean(settings && firstIncomplete === null && profileCounts.implementer > 0 && profileCounts.reviewer > 0 && !completed && !completionReceiptPending && !blockedByUncertain);
   const latestProfileReceipt = profileReceipt && (profileReceipt.role === 'implementer' ? profileCounts.implementer > 0 : profileCounts.reviewer > 0);
   const profileReceiptPending = profileReceipt !== null && !latestProfileReceipt;
-  const activeStepTitle = steps.find((step) => step.id === activeStep)?.title ?? steps[0]!.title;
+  // The step title is already the heading of the step and its stepper card, so the dialog title does not repeat it.
   const accessibleTitle = showExitPrompt
     ? pendingStep ? 'Confirmar troca de etapa' : 'Confirmar saída da configuração inicial'
     : profileFormOpen ? `Criar perfil de ${profileType === 'implementer' ? 'Implementador' : 'Revisor'}`
-      : completed ? 'Configuração inicial concluída' : activeStepTitle;
+      : completed ? 'Configuração inicial concluída' : 'Configuração inicial';
 
   useEffect(() => {
     onAccessibleTitleChange(accessibleTitle);
   }, [accessibleTitle, onAccessibleTitleChange]);
+
+  // "Confirmar e continuar" saves first and moves on only once the controller confirmed the folder; a failed or uncertain save keeps the step.
+  const operationStatus = onboarding.operation.status;
+  useEffect(() => {
+    if (!advanceAfterRoot) return;
+    if (operationStatus === 'failed' || operationStatus === 'uncertain') { setAdvanceAfterRoot(false); return; }
+    if (canAdvanceRoot && !saving) { setAdvanceAfterRoot(false); requestStep('profiles'); }
+  });
+
+  function confirmRootAndContinue(): void {
+    if (rootStep?.confirmed) { requestStep('profiles'); return; }
+    setAdvanceAfterRoot(true);
+    confirmRoot();
+  }
 
   function suppress(): void {
     if (saving || blockedByUncertain || hasUnsaved) return;
@@ -266,6 +282,7 @@ export function InitialSetupDialog({
           onRecheck={() => void onboarding.refresh()}
           saveError={onboarding.operation.status === 'failed' && onboarding.operation.kind === 'projects-root' ? { message: onboarding.operation.message, requestId: onboarding.operation.requestId } : null}
           disabled={commandBlocked}
+          showConfirm={false}
         />
       </>}
       {activeStep === 'profiles' && <>
@@ -330,7 +347,7 @@ export function InitialSetupDialog({
         {activeStep === 'projects_root' && <button type="button" onClick={() => requestStep('github')} disabled={!canVisitStep('github') || operationBusy}>Voltar</button>}
         {activeStep === 'profiles' && <button type="button" onClick={() => requestStep('projects_root')} disabled={!canVisitStep('projects_root') || operationBusy}>Voltar</button>}
         {activeStep === 'github' && <button type="button" className="primary" onClick={() => requestStep('projects_root')} disabled={!canAdvanceGitHub || operationBusy}>Continuar para a pasta</button>}
-        {activeStep === 'projects_root' && <button type="button" className="primary" onClick={() => requestStep('profiles')} disabled={!canAdvanceRoot || operationBusy}>Continuar para os perfis</button>}
+        {activeStep === 'projects_root' && <button type="button" className="primary" onClick={confirmRootAndContinue} disabled={!canConfirmRoot || operationBusy}>Confirmar e continuar</button>}
         {activeStep === 'profiles' && isFinalSetupState && <button type="button" className="primary" onClick={() => void onboarding.complete()} disabled={!canComplete || operationBusy}>Concluir configuração</button>}
       </div>
     </div>

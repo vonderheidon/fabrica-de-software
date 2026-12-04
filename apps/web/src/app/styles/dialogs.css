@@ -121,8 +121,17 @@
 .onboarding-footer-hint { grid-column: 1 / -1; line-height: 1.4; }
 .dialog .onboarding-footer-secondary, .dialog .onboarding-step-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .dialog .onboarding-step-actions { justify-content: flex-end; }
-.dialog .onboarding-footer-secondary .quiet-button { margin: 0; background: transparent; color: var(--muted); border-color: transparent; }
+.dialog .onboarding-footer-secondary .quiet-button { margin: 0; background: #fff; color: var(--muted); border-color: var(--border); }
 .dialog .onboarding-footer-secondary .quiet-button:enabled:hover { background: #eef0f3; color: var(--fg); }
+.folder-block { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.folder-block-path { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.folder-block-location { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.folder-block-copy { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-left: auto; }
+.folder-block .folder-block-copy button { min-height: 36px; padding: 6px 12px; font-size: 12px; }
+.folder-block-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.folder-block-details { font-size: 12px; }
+.folder-block-details > summary { cursor: pointer; color: var(--muted); }
+.folder-block-details > p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .dialog .tools-setup { display: grid; gap: 16px; border-top: 1px solid var(--border); padding-top: 20px; }
 .dialog .tools-setup > p { margin: 0; }
 .dialog .tools-setup .settings-section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }

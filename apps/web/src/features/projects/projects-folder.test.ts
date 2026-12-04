@@ -4,8 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectsFolderStatus, ProjectsFolderView } from '#contracts';
 import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
+import { ProjectFolderBlock } from './ProjectFolderBlock.js';
 import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
-import { attemptVscodeHref, codeCommand, projectsFolderStep, vscodeFileHref, vscodeHref } from './projects-folder.js';
+import { attemptVscodeHref, codeCommand, hostFolderPath, projectsFolderStep, vscodeFileHref, vscodeHref } from './projects-folder.js';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../../api/http.js', async (original) => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request }));
@@ -54,6 +55,8 @@ describe('initial setup step for the Pasta dos projetos', () => {
     expect(labels()).not.toContain('Verificar de novo');
     await act(async () => [...container.querySelectorAll('button')].find((item) => item.textContent === 'Confirmar pasta dos projetos')!.click());
     expect(onConfirm).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('C:\\dev\\projetos');
+    expect(container.textContent).not.toContain('compose');
     container = await render(createElement(ProjectsFolderPanel, { ...props, folder: notMounted }));
     expect(labels()).not.toContain('Confirmar pasta dos projetos');
     expect(labels()).toContain('Verificar de novo');
@@ -74,6 +77,48 @@ describe('host folder VS Code link', () => {
     expect(codeCommand('/home/ana/app')).toBe('code /home/ana/app');
     expect(codeCommand('C:\\dev\\meus projetos\\app')).toBe('code "C:\\dev\\meus projetos\\app"');
     expect(codeCommand('/home/ana/meus projetos/a$b')).toBe('code "/home/ana/meus projetos/a\\$b"');
+  });
+});
+
+describe('host path of a folder', () => {
+  it('appends the project name with the separator the host path already uses', () => {
+    expect(hostFolderPath('/home/ana/Dev/projetos', null)).toBe('/home/ana/Dev/projetos');
+    expect(hostFolderPath('/home/ana/Dev/projetos', 'app')).toBe('/home/ana/Dev/projetos/app');
+    expect(hostFolderPath('/home/ana/Dev/projetos/', 'app')).toBe('/home/ana/Dev/projetos/app');
+    expect(hostFolderPath('C:\\dev\\projetos', 'app')).toBe('C:\\dev\\projetos\\app');
+    expect(hostFolderPath(null, 'app')).toBeNull();
+  });
+});
+
+describe('folder block', () => {
+  it('leads with the computer path and a copy action, and keeps the container path in a collapsed detail', async () => {
+    const container = await render(createElement(ProjectFolderBlock, { hostPath: '/home/ana/Dev/projetos', containerPath: '/projetos', status: { label: 'Pronta', ok: true }, help: 'Seus projetos ficam aqui.' }));
+    const main = container.querySelector('.folder-block-path')!;
+    expect(main.textContent).toContain('/home/ana/Dev/projetos');
+    expect(main.querySelector('button')?.textContent).toBe('Copiar caminho');
+    expect(container.querySelector('.pill')?.textContent).toBe('Pronta');
+    expect(container.textContent).toContain('Seus projetos ficam aqui.');
+    const details = container.querySelector('details')!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain('/projetos');
+    expect(container.querySelector('.folder-block-path')?.textContent).not.toContain('/projetos/');
+  });
+  it('says the computer path is unavailable instead of promoting the container path', async () => {
+    const container = await render(createElement(ProjectFolderBlock, { hostPath: null, containerPath: '/projetos' }));
+    expect(container.querySelector('.folder-block-path')?.textContent).toContain('Caminho no computador indisponível');
+    expect(container.querySelector('.folder-block-path button')).toBeNull();
+    expect(container.querySelector('details')?.textContent).toContain('/projetos');
+  });
+});
+
+describe('initial setup uses the footer as the only confirmation', () => {
+  it('hides the in-body confirm button but keeps the recheck when blocked', async () => {
+    const props = { persistedRoot: null, onConfirm: vi.fn(), onRecheck: vi.fn(), saveError: null, showConfirm: false };
+    let container = await render(createElement(ProjectsFolderPanel, { ...props, folder: ready }));
+    const labels = () => [...container.querySelectorAll('button')].map((item) => item.textContent);
+    expect(labels()).toEqual(['Copiar caminho']);
+    container = await render(createElement(ProjectsFolderPanel, { ...props, folder: notMounted }));
+    expect(labels()).toEqual(['Verificar de novo']);
   });
 });
 

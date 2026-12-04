@@ -16,7 +16,7 @@ async (page) => {
   settings.profiles = [];
   settings.profile_counts = { all: 0, implementer: 0, reviewer: 0 };
   settings.onboarding = { suppressed: false, completed_at_ms: null, first_incomplete_step: 'profiles', prerequisites: [] };
-  settings.projects_folder = { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null };
+  settings.projects_folder = { container_path: '/projetos', host_path: '/home/aluno/Dev/projetos', state: 'ready', diagnostic: null };
   const catalog = {
     state: 'loaded', executor: 'maestri-omp', executor_version: 'regression-fixture', observed_at_ms: 1,
     models: [
@@ -55,10 +55,10 @@ async (page) => {
     const advanceRoot = dialog.getByRole('button', { name: 'Continuar para a pasta', exact: true });
     assert(await advanceRoot.isEnabled(), 'Persisted GitHub confirmation must allow advancing without verifying again');
     await advanceRoot.click();
-    await dialog.getByText('/projetos', { exact: false }).first().waitFor();
+    await dialog.getByText('/home/aluno/Dev/projetos', { exact: true }).waitFor();
     passed.push('Persisted GitHub confirmation allows advancing without another GitHub query');
 
-    await dialog.getByRole('button', { name: 'Continuar para os perfis', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Confirmar e continuar', exact: true }).click();
     await dialog.getByRole('button', { name: 'Criar perfil de Implementador', exact: true }).click();
     const name = dialog.locator('#profile-name');
     await name.fill('Implementador');
