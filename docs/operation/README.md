@@ -7,9 +7,7 @@ Instalação, uso e resolução de problemas da Fábrica em contêiner Linux x64
 ### Requisitos
 
 - **Maestri**, instalado e aberto: é nele que a Fábrica recruta os agentes e abre o painel.
-- **Docker** com Compose v2 (`docker compose`, não `docker-compose`):
-  - **Windows e macOS:** Docker Desktop (no Windows, backend WSL 2). Em Mac com Apple Silicon a imagem roda emulada; veja [macOS com imagem emulada](#macos-com-imagem-emulada).
-  - **Linux:** Docker Engine com Compose **2.24.4 ou mais novo** e o seu usuário no grupo `docker`. Com Docker Desktop for Linux, siga as instruções do Windows e do macOS.
+- **Docker Desktop**, em Windows, macOS ou Linux, com Compose v2 (`docker compose`, não `docker-compose`). No Windows, use o backend WSL 2. Em Mac com Apple Silicon a imagem roda emulada; veja [macOS com imagem emulada](#macos-com-imagem-emulada). O Docker Engine sem o Desktop não é suportado.
 - Uma conta do **GitHub** e uma assinatura do **Claude** ou do **ChatGPT** (ou uma chave de API).
 - Internet no primeiro uso: imagem, logins e atualização do OMP.
 
@@ -25,13 +23,6 @@ docker compose up -d
 ```
 
 No PowerShell 5, use `curl.exe` (lá `curl` é apelido de outro comando) ou baixe pela página da release.
-
-**Linux com Docker Engine:** baixe também o `compose.linux.yaml` e suba com os dois arquivos. Ele põe o contêiner na rede do computador, porque o Bridge do Maestri escuta só em `127.0.0.1`, e roda com o seu UID/GID, para que os arquivos de `./projetos` sejam seus:
-
-```bash
-curl -fLO https://github.com/vonderheidon/fabrica-de-software/releases/latest/download/compose.linux.yaml
-FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d
-```
 
 **Sem acesso ao GHCR:** baixe da mesma release o `fabrica-<tag>-linux-amd64.tar.gz` e rode `docker load -i fabrica-<tag>-linux-amd64.tar.gz` antes do `docker compose up -d`. A imagem carregada tem a mesma referência do GHCR, e o Compose não baixa nada.
 
@@ -49,7 +40,7 @@ Com o contêiner de pé, crie no canvas do Maestri um terminal e abra **Editar T
 | Diretório de Trabalho | `/projetos` |
 | Contêiner | `fabrica` (use o botão de atualizar se ele não aparecer na lista) |
 | Contexto do Docker | Vazio (contexto local atual) |
-| Usuário | `node`; no Linux com `compose.linux.yaml`, o seu UID (saída de `id -u`) |
+| Usuário | `node` |
 | Shell | `/bin/bash` |
 | Manter processos remotos vivos | Desligado: fechar o terminal deve desligar a Fábrica |
 | Maestro | **Ligado**: só um terminal maestro pode recrutar os agentes da Fábrica |
@@ -76,7 +67,7 @@ Em seguida, a configuração inicial confirma a pasta dos projetos (`/projetos`,
 ### 5. Usar, atualizar e desligar
 
 - **Projetos:** os checkouts ficam em `./projetos` (a tela mostra e copia o caminho). Os ambientes das issues ficam no volume, e só o commit final chega à pasta. O painel oferece **Abrir no VS Code** (extensão Dev Containers) e **Abrir terminal**.
-- **Atualizar:** o painel avisa quando há versão nova. Na pasta do `compose.yaml`, rode `docker compose pull` e `docker compose up -d` (no Linux com Docker Engine, com os mesmos `-f` e variáveis da instalação). Projetos, logins e histórico são preservados. Recriar o contêiner derruba o Terminal-âncora: reabra-o e digite `fabrica`. **Nunca use `docker compose down -v`**: o `-v` apaga o volume com logins e histórico.
+- **Atualizar:** o painel avisa quando há versão nova. Na pasta do `compose.yaml`, rode `docker compose pull` e `docker compose up -d`. Projetos, logins e histórico são preservados. Recriar o contêiner derruba o Terminal-âncora: reabra-o e digite `fabrica`. **Nunca use `docker compose down -v`**: o `-v` apaga o volume com logins e histórico.
 - **Desligar:** feche o Terminal-âncora. `docker compose stop` também para o contêiner.
 
 ## Ciclo do mantenedor
@@ -114,9 +105,9 @@ Reiniciar o controlador interrompe as tentativas em curso. Execuções reais com
 A distribuição é a imagem Linux x64; não há empacotamento por sistema operacional nem por ABI nativa. Ao **publicar uma release** no GitHub (a tag precisa começar pelo número do major, como `v1.2.3` ou `1.2.3`), o workflow `.github/workflows/release.yaml`:
 
 1. constrói a imagem (`Dockerfile`, estágio `runtime`). O build pega o gh e o OMP mais recentes no momento do build, sem versão fixa, e confere cada um pelo arquivo de checksums da própria release (`gh_<versão>_checksums.txt` e `SHA256SUMS.txt`); uma divergência derruba o build;
-2. gera `fabrica-<tag>-linux-amd64.tar.gz` (`docker save` comprimido) e, a partir de `compose.yaml` e `compose.linux.yaml`, os arquivos da release, que apontam para a imagem do GHCR em vez de construí-la;
+2. gera `fabrica-<tag>-linux-amd64.tar.gz` (`docker save` comprimido) e, a partir do `compose.yaml`, o arquivo da release, que aponta para a imagem do GHCR em vez de construí-la;
 3. publica `ghcr.io/<dono>/fabrica:<major>` com o `GITHUB_TOKEN` e a permissão `packages: write`. O rótulo `org.opencontainers.image.source` liga o pacote ao repositório;
-4. anexa à release o tarball, o `compose.yaml` e o `compose.linux.yaml`.
+4. anexa à release o tarball e o `compose.yaml`.
 
 A tag `<major>` avança a cada release do mesmo major. Uma quebra de compatibilidade exige um major novo e um `compose.yaml` novo. Antes de publicar, rode `typecheck`, `lint`, `test` e `build` no contêiner de desenvolvimento.
 
@@ -155,8 +146,6 @@ O login da IA usa as portas de callback `54545` (Claude) e `1455` (ChatGPT), pub
 2. Suba de novo: `docker compose up -d` (reabra o Terminal-âncora e digite `fabrica`).
 3. Ao conectar a IA, o retorno automático não estará disponível para aquele provedor. O painel avisa e mostra o campo **Colar endereço**: faça o login no provedor, copie o endereço completo em que o navegador/portal parou (`http://localhost:<porta>/callback?code=…`, mesmo que a página mostre erro de conexão) e cole no campo; depois clique em **Enviar endereço**. Respeite a janela de 5 minutos.
 
-No Linux com `compose.linux.yaml` não há linhas de porta para remover (o contêiner usa a rede do computador): se a porta está ocupada, o painel oferece o mesmo **Colar endereço**.
-
 ### Login com Google recusado no portal
 
 Quem entra no Claude ou no ChatGPT com a conta Google pode ver o Google recusar o login no portal do Maestri (navegador embutido). Use o navegador normal do computador:
@@ -182,8 +171,7 @@ A imagem da Fábrica é Linux **x64** (`platform: linux/amd64`). Em Mac com chip
 | --- | --- |
 | `fabrica` recusa: "esta não é a âncora do Bridge do Maestri" | Você está num shell comum. Abra no Maestri o terminal conectado ao contêiner `fabrica` (Terminal-âncora) e digite `fabrica` ali. |
 | O contêiner `fabrica` não aparece no Maestri | Confira `docker ps`, o ambiente Docker ligado no Maestri e que o contêiner se chama `fabrica`. |
-| Mensagem sobre `/projetos` não montada ou não gravável | Suba pelo `compose.yaml` (ele monta `./projetos`). No Linux use também o `compose.linux.yaml`, com `FABRICA_UID` e `FABRICA_GID`. |
-| `FABRICA_UID`/`FABRICA_GID` não definidos (Linux) | Rode com `FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d`. |
+| Mensagem sobre `/projetos` não montada ou não gravável | Suba pelo `compose.yaml` (ele monta `./projetos`). |
 | `GITHUB_TOKEN` ou `GH_TOKEN` definido | O login do GitHub não roda com essas variáveis no ambiente (diagnóstico `GITHUB_TOKEN_ENVIRONMENT`). Remova-as do ambiente do contêiner. |
 | OMP não atualiza (`OMP_UPDATE_FAILED` em Ferramentas) | Não impede o uso; a Fábrica segue com a versão atual. Veja a rede e reinicie com `fabrica`. |
 | Projeto com "Pasta do projeto indisponível" | A pasta sumiu de `./projetos`. Restaure-a; não há religação automática. |
@@ -227,8 +215,6 @@ O arquivo de conexão temporário do OMP fica em `<estado>/runtime/bootstrap/<pa
 A imagem (`Dockerfile`, estágio `runtime`, Linux x64) usa `tini` como init, roda como o usuário `node` (não root, home gravável) e traz `bash`, `curl`, `jq` e o comando `fabrica` no `PATH`. O processo principal é `sleep infinity` sob o `tini`; o controlador só sobe quando alguém digita `fabrica` no Terminal-âncora, e nunca é o PID 1.
 
 `docker compose up -d` usa o `compose.yaml`: `container_name: fabrica`, `init`, `restart: unless-stopped`, `extra_hosts` com `host-gateway`, a porta `127.0.0.1:${FACTORY_PORT:-4310}` com o mesmo número nos dois lados, `./projetos:/projetos`, o volume nomeado `fabrica-data` em `/data` e as variáveis `FACTORY_CONTAINER_NAME` (`fabrica`) e `FACTORY_PROJECTS_HOST_PATH` (caminho de `./projetos` no computador; padrão `${PWD}/projetos`, e `./projetos` quando o Compose não recebe `PWD`). O Docker Compose preenche `PWD` com a pasta onde o comando rodou, inclusive no PowerShell; num caminho do Windows o painel mostra e copia o caminho só com `\` (`C:\Users\…\projetos`). O contêiner escuta em `0.0.0.0` (`FACTORY_BIND_HOST` no compose; o padrão da imagem é `127.0.0.1`); o acesso fica restrito ao computador pela publicação da porta no loopback do host.
-
-**Linux (Docker Engine).** `docker compose -f compose.yaml -f compose.linux.yaml up -d` com `FABRICA_UID=$(id -u)` e `FABRICA_GID=$(id -g)` (obrigatórios; sem eles o compose recusa com a instrução). O `compose.linux.yaml` (Compose 2.24.4 ou mais novo, por causa de `!reset` e `!override`) coloca o contêiner em `network_mode: host` para alcançar o Bridge do Maestri, que escuta só em `127.0.0.1`: `ports` fica vazio (o painel escuta direto em `127.0.0.1:${FACTORY_PORT:-4310}` do computador, `FACTORY_BIND_HOST=127.0.0.1`), `extra_hosts` vira só `host.docker.internal:127.0.0.1` (sem `host-gateway`) e o `FACTORY_PORT` do `compose.yaml` continua valendo. Como o endereço de escuta é loopback, o relay do login da IA não liga e o callback (54545 e 1455) chega direto ao OMP pelo loopback do computador; se outro programa já usa a porta do painel, o controlador sai com a mensagem que cita `FACTORY_PORT`. O contêiner roda com `user: FABRICA_UID:FABRICA_GID`, então os arquivos criados em `/projetos` pertencem ao usuário do computador. Como esse UID pode não existir no `passwd` da imagem, `HOME=/data/home` (no volume) e o serviço `permissoes` (uma execução como root antes do controlador, sem rede) entrega `/data` e a pasta `./projetos` (que o Docker cria como root se não existir) ao UID/GID e cria o home. Não use esse arquivo no Docker Desktop, onde a rede do host não é o loopback do computador.
 
 **Pasta dos projetos.** Fica em `/projetos`, ao lado do `compose.yaml` no computador (`./projetos`), sem configuração; não há seletor de pasta nativo. A configuração inicial (`PUT /api/v1/settings` com `projects_root: "/projetos"`, único valor aceito, comparado de forma exata) verifica que `/projetos` é um ponto de montagem (`/proc/self/mountinfo`) e que o controlador consegue gravar nela; senão responde `PROJECTS_FOLDER_NOT_MOUNTED` ou `PROJECTS_FOLDER_NOT_WRITABLE` com o diagnóstico, e a etapa (e a conclusão da configuração inicial) ficam bloqueadas. `GET /api/v1/projects-folder` devolve o estado e só as subpastas diretas de `/projetos` que são checkouts Git (`.git` como pasta ou arquivo, sem symlinks), em ordem exata de nome; o cadastro aceita apenas um desses caminhos (`PROJECT_FOLDER_INVALID` caso contrário), e clone por URL e scaffold criam a pasta dentro de `/projetos`. O banco guarda sempre o caminho do contêiner; o caminho do host (`FACTORY_PROJECTS_HOST_PATH`) só é exibido e copiado. As comparações de caminho são POSIX exatas: sem dobra de maiúsculas, sem barra final, sem `.`/`..` e sem reconhecimento de letra de unidade (`C:\`). Um projeto cuja pasta sumiu aparece como "Pasta do projeto indisponível" (`PROJECT_FOLDER_UNAVAILABLE`) até a pasta voltar. "Abrir no VS Code" é um link `vscode://vscode-remote/attached-container+<hex>/<pasta>` (hex do JSON `{"containerName":"/fabrica"}`) que anexa o VS Code ao contêiner pela extensão Dev Containers; também abre o ambiente da issue, e "Abrir terminal" segue como antes. Os ambientes das issues ficam em `/data/projects/<projeto>/v1/managed/issues/<N>/workspace` (o nome armazenado `var/factory/` designa o diretório de estado, `FACTORY_STATE_DIR`).
 
