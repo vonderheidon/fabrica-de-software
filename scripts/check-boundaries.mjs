@@ -136,7 +136,7 @@ export function inspectWindowsResidue(filename, source) {
 }
 
 const portabilityRoots = ['apps', 'packages', 'scripts', 'resources', 'tests', 'config', '.github'];
-const portabilityFiles = ['Dockerfile', 'package.json', '.env.example', '.dockerignore', '.gitattributes', 'compose.yaml', 'compose.dev.yaml', 'compose.linux.yaml', 'compose.test.yaml'];
+const portabilityFiles = ['Dockerfile', 'package.json', '.env.example', '.dockerignore', '.gitattributes', 'compose.yaml', 'compose.dev.yaml', 'compose.test.yaml'];
 const portabilitySkipped = new Set(['node_modules', 'dist', '.cache']);
 const textFile = /\.(?:[cm]?[jt]sx?|json|ya?ml|sh|css|html|ps1|cs|cmd|bat)$|(?:^|\/)[^./]+$/i;
 

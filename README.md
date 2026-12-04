@@ -6,7 +6,7 @@ A Fábrica é distribuída como **um contêiner Linux x64** com o controlador, o
 
 ## Começar
 
-1. Instale o Maestri e o Docker (Docker Desktop no Windows e no macOS; Docker Engine ou Docker Desktop no Linux).
+1. Instale o Maestri e o Docker Desktop (Windows, macOS ou Linux). O Docker Engine sem o Desktop não é suportado.
 2. Numa pasta nova, baixe o `compose.yaml` da [última release](https://github.com/vonderheidon/fabrica-de-software/releases/latest) e suba a Fábrica:
 
    ```bash
@@ -14,7 +14,7 @@ A Fábrica é distribuída como **um contêiner Linux x64** com o controlador, o
    docker compose up -d
    ```
 
-   No Linux com Docker Engine, baixe também o `compose.linux.yaml` e suba com `FABRICA_UID=$(id -u) FABRICA_GID=$(id -g) docker compose -f compose.yaml -f compose.linux.yaml up -d`. Sem acesso ao GHCR, carregue antes o tarball da release com `docker load -i fabrica-<tag>-linux-amd64.tar.gz`.
+   Sem acesso ao GHCR, carregue antes o tarball da release com `docker load -i fabrica-<tag>-linux-amd64.tar.gz`.
 
 3. No Maestri, ligue o ambiente Docker e crie um terminal conectado ao contêiner `fabrica`: é o **Terminal-âncora**. Digite `fabrica` nele. O painel abre como portal no canvas.
 4. Na primeira vez, conecte a conta do GitHub e a conta de IA (Claude ou ChatGPT) no portal.

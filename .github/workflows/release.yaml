@@ -1,5 +1,5 @@
 # A cada release publicada: constrói a imagem da Fábrica (linux/amd64), publica em ghcr.io/<dono>/fabrica:<major>
-# e anexa à release o tarball de `docker save` com o compose.yaml e o compose.linux.yaml.
+# e anexa à release o tarball de `docker save` com o compose.yaml.
 name: release
 on:
   release:
@@ -32,13 +32,13 @@ jobs:
             --label "org.opencontainers.image.version=${TAG#v}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" .
       - name: Gerar o tarball e os compose da release
-        # Os compose da release usam a imagem do GHCR em vez de construir: o aluno só baixa os arquivos.
+        # O compose da release usa a imagem do GHCR em vez de construir: o aluno só baixa os arquivos.
         # `docker load` restaura a mesma referência, então o compose usa a imagem carregada sem baixar nada.
         run: |
           set -euo pipefail
           mkdir release
           docker save "$IMAGE" | gzip -9 > "release/fabrica-${TAG}-linux-amd64.tar.gz"
-          for file in compose.yaml compose.linux.yaml; do
+          for file in compose.yaml; do
             sed -e '/^    build:$/,/^      target: runtime$/d' -e "s#image: fabrica:local#image: ${IMAGE}#" "$file" > "release/$file"
             if grep -q 'build:\|fabrica:local' "release/$file"; then echo "release/$file ainda constrói a imagem" >&2; exit 1; fi
             grep -q "image: ${IMAGE}" "release/$file"
