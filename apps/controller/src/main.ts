@@ -64,7 +64,9 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => github.getCommitIdentity() });
     const workspaces = createWorkspaces({ github, dataDirectory: configuration.dataDirectory,
       projectStorage: storage, historyMigration: storage, commitIdentity,
-      ...(gitContext ? { context: gitContext } : {}), ...(hostContext.githubMutationAuthorization ? { pushAuthorization: hostContext.githubMutationAuthorization } : {}), ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}), containerName: configuration.containerName });
+      ...(gitContext ? { context: gitContext } : {}), ...(hostContext.githubMutationAuthorization ? { pushAuthorization: hostContext.githubMutationAuthorization } : {}), ...(hostContext.scaffoldAuthorization ? { scaffoldAuthorization: hostContext.scaffoldAuthorization } : {}), containerName: configuration.containerName,
+      // Project folders, managed workspaces and bootstrap residues: the only places where deletion may remove anything.
+      deletionRoots: [configuration.projectsDirectory, join(configuration.dataDirectory, 'projects'), join(configuration.dataDirectory, 'runtime', 'bootstrap')] });
     execution = (dependencies.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
       projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
       projectStorageAreaForAttempt: workspaces.resolveAttemptArea,

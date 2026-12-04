@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { posix } from 'node:path';
+import { createLinuxReferenceRemoval, linuxRemovalAvailable, statIdentity, type LinuxRemovalOptions } from './deletion-linux.js';
 import { blocksDeletion, type DeletionBlocker, type DeletionPreview, type DeletionTarget } from '#contracts';
 
 export interface DeletionPathClaim {
@@ -214,16 +215,21 @@ export function createDeletionInspector(platform: DeletionInspectionPlatform = n
       recovery: platform.safeReferenceRemoval && platform.removeReference ? null : 'Use uma composição do host com a primitiva segura validada.' }) };
 }
 
-/** Node supplies useful observations, but no handle-relative deletion guarantee. */
-export function nativeDeletionInspectionPlatform(): DeletionInspectionPlatform {
-  return { policyVersion: 'project-deletion-paths/v1-node-observation-only', safeReferenceRemoval: false,
+/** Node supplies useful observations. Removal exists only on Linux, only when the caller names the roots
+ * that may lose children, and only through handles verified against the inspected identities (deletion-linux.ts).
+ */
+export function nativeDeletionInspectionPlatform(removal?: LinuxRemovalOptions): DeletionInspectionPlatform {
+  const enabled = removal !== undefined && removal.removalRoots.length > 0 && linuxRemovalAvailable();
+  const removalPrimitive = enabled ? createLinuxReferenceRemoval(removal) : {};
+  return { policyVersion: enabled ? 'project-deletion-paths/v2-linux-handle-removal' : 'project-deletion-paths/v1-node-observation-only',
+    safeReferenceRemoval: enabled, ...removalPrimitive,
     async observe(path) {
       const ancestors: { path: string; identity: string; resolvedPath: string }[] = [];
       // Bigint identity avoids loss of precision on file IDs.
       const objectIdentity = async (p: string): Promise<string> => {
         const stat = await lstat(p, { bigint: true });
         if (stat.ino === 0n) throw new Error('DELETION_IDENTITY_UNAVAILABLE');
-        return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+        return statIdentity(stat);
       };
       const parts: string[] = []; let parent = posix.dirname(path);
       while (true) { parts.unshift(parent); const next = posix.dirname(parent); if (next === parent) break; parent = next; }
