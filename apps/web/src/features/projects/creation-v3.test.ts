@@ -115,7 +115,7 @@ it('restores reconciliation by its original operation and refreshes only by GET'
   expect(readUncertainOperations()[0]!.operationId).toBe(reconciliationId);
   request.mockResolvedValueOnce({ operation_id: reconciliationId, resource: { type: 'creation', id }, state: 'succeeded' });
   await act(async () => button(container, 'Consultar conferência').click());
-  await act(async () => button(container, 'Consultar criação novamente').click());
+  await act(async () => button(container, 'Tentar consultar de novo').click());
   expect(request.mock.calls.some(([path]) => path === `/api/v1/operations/${reconciliationId}`)).toBe(true);
   expect(request.mock.calls.every(([, init]) => !init?.method)).toBe(true);
   expect(container.textContent).toContain('Criação parcial');

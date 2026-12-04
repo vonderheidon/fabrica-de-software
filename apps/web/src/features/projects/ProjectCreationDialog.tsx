@@ -7,7 +7,9 @@ import { readUncertainOperations, recordUncertainOperation, resolveUncertainOper
 import { OperatorDiagnosticCard, OperatorState } from '../../app/OperatorSupport.js';
 import { operatorState } from '../../app/operator-language.js';
 import './ProjectCreationDialog.css';
-import { visibleCreationEffects } from './creation-effects.js';
+import { boardStages, visibleCreationEffects } from './creation-effects.js';
+import { ProjectFolderBlock } from './ProjectFolderBlock.js';
+import { hostFolderPath } from './projects-folder.js';
 
 type FormState = {
   name: string;
@@ -74,6 +76,7 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
   const [reconcileUncertain, setReconcileUncertain] = useState(false);
   const [reconcileAccepted, setReconcileAccepted] = useState(false);
   const [reconcileNotice, setReconcileNotice] = useState('');
+  const [hostRoot, setHostRoot] = useState<string | null>(null);
   const [destinationEdited, setDestinationEdited] = useState(false);
   const [remoteNameEdited, setRemoteNameEdited] = useState(false);
   const boardNameEditedRef = useRef(false);
@@ -106,6 +109,15 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
     });
     return () => controller.abort();
   }, [optionsReload]);
+
+  // The Pasta dos projetos as the student sees it on the computer; unknown (null) falls back to the container path.
+  useEffect(() => {
+    const controller = new AbortController();
+    requestJson<{ host_path: string | null }>('/api/v1/projects-folder', { signal: controller.signal })
+      .then((folder) => { if (!controller.signal.aborted) setHostRoot(folder.host_path); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const pendingOperations = readUncertainOperations().filter((item) => (!creationId && item.kind === 'scaffold-create') || (creationId && item.kind === 'scaffold-reconcile')).sort((left, right) => left.recordedAt - right.recordedAt);
@@ -372,14 +384,14 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
     onPlanEdit();
   }
 
-  if (creationId) return <CreationResult key={creationId} creationId={creationId} load={creation} onRefresh={() => setCreationReload((value) => value + 1)}
+  if (creationId) return <CreationResult key={creationId} creationId={creationId} load={creation} onRefresh={() => setCreationReload((value) => value + 1)} hostRoot={hostRoot}
     onOpenProject={onOpenProject} onNewPlan={currentView?.next_action === 'create_new_plan' && !uncertain && !reconcileUncertain && !reconciling && !reconcileAccepted ? prepareNewPlan : undefined} canReconcile={canReconcile} reconciling={reconciling || reconcileAccepted} reconcileUncertain={reconcileUncertain} reconcileNotice={reconcileNotice} onReconcile={() => void reconcile()} onConsultReconcile={() => void consultReconcile()} />;
 
   if (plan) return <section className="creation-flow" aria-labelledby="creation-plan-title">
     <div className="creation-section-heading"><span className="eyebrow">Antes de criar</span><h3 id="creation-plan-title">Plano de criação</h3><p>Confira o destino, os arquivos e as ações que serão executadas ao criar.</p></div>
     {planError && <div className="read-state" role="alert">{planError}</div>}
     <div className="creation-plan-grid">
-      <div><small>Destino</small><code>{plan.plan.destination}</code></div>
+      <div className="creation-grid-wide"><small>Destino</small><ProjectFolderBlock hostPath={hostFolderPath(hostRoot, plan.plan.input.destination_relative)} containerPath={plan.plan.destination} /></div>
       <div><small>Template</small><b>{options?.templates.find((item) => item.id === plan.plan.input.template_id)?.label}</b></div>
       <div><small>Branch-base</small><code>{plan.plan.input.base_branch}</code></div>
       <div><small>Conta observada</small><b>{plan.plan.account.login ?? 'Não confirmada'}</b></div>
@@ -409,7 +421,7 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
       {options && options.templates.length > 1 && <div className="form-field"><label htmlFor="creation-template">Template *</label><CustomSelect id="creation-template" value={form.templateId} required onChange={(event) => { const templateId = event.currentTarget.value; invalidatePlan((current) => ({ ...current, templateId })); }}><option value="">Selecione…</option>{options.templates.map((template) => <option key={template.id} value={template.id}>{template.label}</option>)}</CustomSelect></div>}
       <label className="form-field" htmlFor="creation-destination">Pasta do projeto *<input id="creation-destination" placeholder="nome-do-projeto" value={form.destinationRelative} required aria-describedby="creation-destination-preview" onChange={(event) => { const destinationRelative = event.currentTarget.value; setDestinationEdited(true); invalidatePlan((current) => ({ ...current, destinationRelative })); }} /></label>
       <label className="form-field" htmlFor="creation-branch">Branch-base *<input id="creation-branch" value={form.baseBranch} required onChange={(event) => { const baseBranch = event.currentTarget.value; invalidatePlan((current) => ({ ...current, baseBranch })); }} /></label>
-      {destinationPreview && <div className="creation-destination-preview field-full" id="creation-destination-preview"><span>O projeto será criado em</span><code>{destinationPreview}</code></div>}
+      {destinationPreview && <div className="creation-destination-preview field-full" id="creation-destination-preview"><span>O projeto será criado em</span><ProjectFolderBlock hostPath={hostFolderPath(hostRoot, form.destinationRelative.trim() || '(pasta do projeto)')} containerPath={destinationPreview} /></div>}
       <div className="creation-group-heading creation-repository-heading field-full"><h3>Repositório e quadro</h3><span>Criação completa obrigatória</span></div>
       <div className="notice field-full"><b>Repositório GitHub com push inicial</b><p>{modeDescriptions.remote_push}</p>{modeCapability && !modeCapability.available && <small className="error">{modeCapability.reason} {modeCapability.recovery}</small>}</div>
         <div className="form-field"><div className="form-field"><label htmlFor="creation-owner-account">Proprietário do repositório *</label><CustomSelect id="creation-owner-account" required value={form.ownerId === options?.account.id ? form.ownerId : ''} onChange={(event) => { const ownerId = event.currentTarget.value; ownerEditedRef.current = true; invalidatePlan((current) => ({ ...current, ownerId })); }}><option value="">Selecione…</option>{options?.account.id && options.account.login && <option value={options.account.id}>{options.account.login}</option>}</CustomSelect></div></div>
@@ -425,40 +437,55 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
   </form>;
 }
 
+/** What the operator should do next; the waiting and nothing-to-do cases have no label, since they add nothing. */
+const nextActionLabels: Partial<Record<CreationView['next_action'], string>> = {
+  reconcile: 'Reconciliar os efeitos incertos', create_new_plan: 'Revisar e autorizar um novo plano', review_effect: 'Revisar o efeito pendente',
+};
+
 function CreationStepState({ value }: { value: string }) {
   return <span className={`pill ${value === 'confirmed' ? '' : 'warn'}`}><OperatorState value={value} /></span>;
 }
 
-export function CreationResult({ creationId, load, onRefresh, onOpenProject, onNewPlan, canReconcile, reconciling, reconcileUncertain, reconcileNotice, onReconcile, onConsultReconcile }: {
+export function CreationResult({ creationId, load, hostRoot = null, onRefresh, onOpenProject, onNewPlan, canReconcile, reconciling, reconcileUncertain, reconcileNotice, onReconcile, onConsultReconcile }: {
   creationId: string;
+  /** The Pasta dos projetos on the computer, to show where the project folder is; null when unknown. */
+  hostRoot?: string | null;
   onNewPlan?: (() => void) | undefined;
   load: CreationLoad; onRefresh: () => void; onOpenProject: (projectId: string) => void; canReconcile: boolean; reconciling: boolean; reconcileUncertain: boolean; reconcileNotice: string; onReconcile: () => void; onConsultReconcile: () => void;
 }) {
+  const [refresh, setRefresh] = useState<{ pending: boolean; at: number | null }>({ pending: false, at: null });
+  // A manual query is answered by the next load; only a successful one counts as an update.
+  useEffect(() => {
+    setRefresh((prior) => prior.pending ? { pending: false, at: load.status === 'ready' && !load.error ? Date.now() : prior.at } : prior);
+  }, [load]);
   if (load.status === 'loading' || (load.status === 'ready' && load.view.creation.id !== creationId) || (load.status === 'error' && load.creationId !== creationId)) return <section className="creation-flow" aria-busy="true"><p role="status">Consultando a criação…</p></section>;
   if (load.status === 'error') return <section className="creation-flow"><div className="read-state" role="alert">{load.message}</div><p>A identidade da criação permanece na URL. Consulte novamente quando o controlador estiver acessível.</p><button type="button" onClick={onRefresh}>Tentar consulta</button></section>;
   const { creation, confirmed_effects: confirmedEffects, pending_effects: pendingEffects, prerequisites, diagnostics, board_name: boardName, board_url: boardUrl, next_action: nextAction } = load.view;
   const complete = creation.state === 'completed';
+  // Updates are automatic while the creation runs; the manual query is for when they failed or stopped (partial/failed).
+  const showRefresh = Boolean(load.error) || creation.state === 'partial' || creation.state === 'failed';
   const heading = complete ? 'Criação concluída' : creation.state === 'partial' ? 'Criação parcial' : creation.state === 'failed' ? 'Criação falhou' : 'Criação em andamento';
   const visibleEffects = visibleCreationEffects(load.view);
-  const stages = [...confirmedEffects, ...pendingEffects, ...visibleEffects, ...load.view.board_operations];
+  const board = boardStages(load.view);
+  const stages = [...confirmedEffects, ...pendingEffects, ...visibleEffects, ...board];
   const confirmed = stages.filter((stage) => stage.state === 'confirmed').length;
   const total = Math.max(creation.plan.effects.length, stages.length);
   const percent = total ? Math.floor(confirmed / total * 100) : 0;
   return <section className="creation-flow" aria-labelledby="creation-result-title">
     {load.error && <div role="alert">{load.error}<p>Resultado anterior. Atualize a leitura antes de uma nova ação.</p></div>}
     <div className={`creation-result-banner ${complete ? 'is-complete' : creation.state === 'partial' || creation.state === 'failed' ? 'is-problem' : ''}`}><span className="eyebrow">{creation.plan.input.name}</span><h3 id="creation-result-title">{heading}</h3><p>{complete ? 'O projeto foi criado e cadastrado. Abra sua configuração para conferir os pré-requisitos e preparar uma issue.' : creation.state === 'running' || creation.state === 'pending' ? 'Acompanhe as etapas abaixo. O progresso é atualizado automaticamente.' : 'O trabalho confirmado foi preservado. Confira a pendência para continuar.'}</p></div>
-    <div className="creation-progress" aria-label="Progresso da criação"><div><b>{confirmed} de {total} etapas confirmadas</b><span>{percent}%</span></div><progress max={Math.max(total, 1)} value={confirmed} aria-label="Etapas confirmadas" /><small>Progresso por etapas confirmadas</small></div>
-    <dl className="creation-result-grid"><div><dt>Pasta</dt><dd><code>{creation.plan.destination}</code></dd></div><div><dt>Modalidade</dt><dd>{modeLabels[creation.plan.input.creation_mode]}</dd></div><div><dt>Branch-base</dt><dd>{creation.plan.input.base_branch}</dd></div><div><dt>Conta</dt><dd>{creation.plan.account.login ?? 'Não confirmada'}</dd></div>
+    <div className="creation-progress" aria-label="Progresso da criação"><div><b>{confirmed} de {total} etapas confirmadas</b><span>{percent}%</span></div><progress max={Math.max(total, 1)} value={confirmed} aria-label="Etapas confirmadas" /></div>
+    <dl className="creation-result-grid"><div className="creation-grid-wide"><dt>Pasta</dt><dd><ProjectFolderBlock hostPath={hostFolderPath(hostRoot, creation.plan.input.destination_relative)} containerPath={creation.plan.destination} /></dd></div><div><dt>Modalidade</dt><dd>{modeLabels[creation.plan.input.creation_mode]}</dd></div><div><dt>Branch-base</dt><dd>{creation.plan.input.base_branch}</dd></div><div><dt>Conta</dt><dd>{creation.plan.account.login ?? 'Não confirmada'}</dd></div>
       <div><dt>Quadro Kanban</dt><dd>{boardName ?? 'Aguardando confirmação'}</dd>{boardUrl && <a href={boardUrl} target="_blank" rel="noreferrer">Abrir quadro</a>}</div>
-      <div><dt>Próxima ação</dt><dd>{{ wait: 'Aguardar conclusão', reconcile: 'Reconciliar os efeitos incertos', create_new_plan: 'Revisar e autorizar um novo plano', review_effect: 'Revisar o efeito pendente', none: 'Nenhuma ação pendente' }[nextAction]}</dd></div></dl>
+      {nextActionLabels[nextAction] && <div><dt>Próxima ação</dt><dd>{nextActionLabels[nextAction]}</dd></div>}</dl>
     <div className="creation-effect-list"><h4>Etapas locais</h4>{[...confirmedEffects, ...pendingEffects].map((item) => <div key={item.step} className="creation-effect-row"><b>{stepLabels[item.step]}</b><CreationStepState value={item.state} /></div>)}</div>
-    <div className="creation-effect-list"><h4>Efeitos remotos e pendências</h4>{visibleEffects.map((effect) => <div key={`${effect.kind}:${effect.operation_id}`}><div className="creation-effect-row"><b>{stepLabels[effect.kind] ?? 'Etapa da criação'}</b><CreationStepState value={effect.state} /></div>{effect.reason && <OperatorDiagnosticCard code={effect.reason} state={effect.state === 'confirmed' ? 'passed' : 'blocked'} />}</div>)}</div>
-    {load.view.board_operations.length > 0 && <div className="creation-effect-list"><h4>Quadro Kanban e vínculo</h4>{load.view.board_operations.map((effect) => <div key={effect.operation_id}><div className="creation-effect-row"><b>{stepLabels[effect.kind]}</b><CreationStepState value={effect.state} /></div>{effect.reason && <OperatorDiagnosticCard code={effect.reason} state="blocked" />}</div>)}</div>}
+    <div className="creation-effect-list"><h4>No GitHub</h4>{visibleEffects.map((effect) => <div key={`${effect.kind}:${effect.operation_id}`}><div className="creation-effect-row"><b>{stepLabels[effect.kind] ?? 'Etapa da criação'}</b><CreationStepState value={effect.state} /></div>{effect.reason && <OperatorDiagnosticCard code={effect.reason} state={effect.state === 'confirmed' ? 'passed' : 'blocked'} />}</div>)}</div>
+    {board.length > 0 && <div className="creation-effect-list"><h4>Quadro Kanban e vínculo</h4>{board.map((effect) => <div key={effect.kind}><div className="creation-effect-row"><b>{stepLabels[effect.kind]}</b><CreationStepState value={effect.state} /></div>{effect.reason && <OperatorDiagnosticCard code={effect.reason} state="blocked" />}</div>)}</div>}
     {(creation.diagnostic || diagnostics.length > 0) && <div className="read-state" role="alert"><b>A criação precisa de atenção</b>{[...new Set([creation.diagnostic, ...diagnostics].filter((code): code is string => Boolean(code)))].map(code => <div key={code}><code>{code}</code><OperatorDiagnosticCard code={code} state="blocked" /></div>)}</div>}
     {prerequisites.length > 0 && <div className="notice"><b>Antes de iniciar uma issue</b>{prerequisites.map((item) => <OperatorDiagnosticCard key={item.code} code={item.code} state="blocked" cause={item.message} recovery={item.recovery} projectId={creation.project_id} />)}</div>}
 
     {reconcileNotice && <div className="read-state" role="status">{reconcileNotice}</div>}
     {onNewPlan && !load.error && <div className="notice"><p>O histórico desta criação será preservado. Uma nova tentativa exige consultar um novo plano e confirmar novamente as ações.</p><button type="button" onClick={onNewPlan}>Revisar novo plano</button></div>}
-    <div className="form-actions dialog-actions"><button type="button" onClick={onRefresh}>Consultar criação novamente</button>{canReconcile && !reconcileUncertain && <button type="button" onClick={onReconcile} disabled={reconciling}>{reconciling ? 'Conferindo…' : 'Conferir efeitos preservados'}</button>}{reconcileUncertain && <button type="button" onClick={onConsultReconcile} disabled={reconciling}>{reconciling ? 'Consultando…' : 'Consultar conferência'}</button>}{creation.project_id && <button type="button" className="primary" onClick={() => onOpenProject(creation.project_id!)}>Abrir configuração do projeto</button>}</div>
+    <div className="form-actions dialog-actions">{showRefresh && <button type="button" onClick={() => { setRefresh((prior) => ({ ...prior, pending: true })); onRefresh(); }} disabled={refresh.pending}>{refresh.pending ? 'Consultando…' : 'Tentar consultar de novo'}</button>}{refresh.at !== null && <span className="muted" role="status">Atualizado às {new Date(refresh.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}{canReconcile && !reconcileUncertain && <button type="button" onClick={onReconcile} disabled={reconciling}>{reconciling ? 'Conferindo…' : 'Conferir efeitos preservados'}</button>}{reconcileUncertain && <button type="button" onClick={onConsultReconcile} disabled={reconciling}>{reconciling ? 'Consultando…' : 'Consultar conferência'}</button>}{creation.project_id && <button type="button" className="primary" onClick={() => onOpenProject(creation.project_id!)}>Abrir configuração do projeto</button>}</div>
   </section>;
 }

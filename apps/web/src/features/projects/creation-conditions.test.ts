@@ -74,12 +74,13 @@ it('preserves a previous creation on refresh failure and never carries it into a
   const container = await mount();
   await act(async () => roots.pop()!.unmount());
   const root = createRoot(container); roots.push(root);
-  metadata.mockResolvedValue({ data: view, etag: '"one"' });
+  const partial: HttpCreationView = { ...view, creation: { ...view.creation, state: 'partial' }, next_action: 'reconcile' };
+  metadata.mockResolvedValue({ data: partial, etag: '"one"' });
   const props = { creationId: id, onCreationId: vi.fn(), onPlanReview: vi.fn(), onPlanEdit: vi.fn(), onOpenProject: vi.fn() };
   await act(async () => root.render(createElement(ProjectCreationDialog, props)));
   metadata.mockRejectedValue(new Error('Offline'));
-  await act(async () => button(container, 'Consultar criação novamente').click());
-  expect(container.textContent).toContain('Criação concluída');
+  await act(async () => button(container, 'Tentar consultar de novo').click());
+  expect(container.textContent).toContain('Criação parcial');
   expect(container.textContent).toContain('Resultado anterior.');
   await act(async () => root.render(createElement(ProjectCreationDialog, { ...props, creationId: '00000000-0000-4000-8000-000000000063' })));
   expect(container.textContent).not.toContain('Criação concluída');

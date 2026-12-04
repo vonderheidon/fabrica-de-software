@@ -10,3 +10,20 @@ export function visibleCreationEffects(view: HttpCreationView) {
       .map((effect) => ({ ...effect, source: 'Projeção da criação' })),
   ];
 }
+
+const boardKinds = ['create_board', 'configure_status', 'link_repository', 'configure_view', 'verify_board'] as const;
+export type BoardStage = { kind: (typeof boardKinds)[number]; state: string; reason: string | null; operation_id: string | null };
+
+/**
+ * The Kanban board stages, planned from the start: the controller only records an operation once it begins the board,
+ * so a stage without one is shown as not started instead of being missing from the list (and from the count).
+ */
+export function boardStages(view: HttpCreationView): BoardStage[] {
+  const planned: readonly string[] = view.creation.plan.effects;
+  return boardKinds
+    .filter((kind) => planned.includes(kind) || view.board_operations.some((operation) => operation.kind === kind))
+    .map((kind) => {
+      const operation = view.board_operations.find((item) => item.kind === kind);
+      return { kind, state: operation?.state ?? 'not_started', reason: operation?.reason ?? null, operation_id: operation?.operation_id ?? null };
+    });
+}
