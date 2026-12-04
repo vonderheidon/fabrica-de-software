@@ -77,7 +77,3 @@ export function FieldHelp({ id, label, className = 'muted' }: { id: string; labe
 }
 
 /** Ajuda discreta: um ícone que mostra o texto ao passar o mouse ou focar, para campos sem decisão real. */
-export function FieldHelpIcon({ label }: { label: string }) {
-  const text = fieldGuidanceFor(label);
-  return <span className="field-help-icon" role="img" tabIndex={0} title={text} aria-label={`Ajuda: ${text}`}>?</span>;
-}

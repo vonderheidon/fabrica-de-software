@@ -31,7 +31,7 @@ import { TabPanels } from '../../app/TabPanels.js';
 import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
 import { MinutesField } from './MinutesField.js';
 import { useGitHubSetup } from './useGitHubSetup.js';
-import { FieldHelp, FieldHelpIcon, fieldGuidanceFor } from './FieldHelp.js';
+import { FieldHelp, fieldGuidanceFor } from './FieldHelp.js';
 import { OperatorDiagnosticCard } from '../../app/OperatorSupport.js';
 import { ProjectDeletionAction } from './ProjectDeletionAction.js';
 import { GlobalConditions, useGlobalDiagnostics } from './GlobalReadiness.js';
@@ -212,7 +212,7 @@ function SelectField({ label, value, onChange, options, disabled = false, help, 
   const id = `field-${label.toLocaleLowerCase('en').replace(/[^a-z0-9]+/g, '-')}`;
   const helpId = `${id}-help`;
   const description = brief !== undefined ? [help, brief].filter(Boolean).join(' ') : compactHelp ? help : [help, fieldGuidanceFor(label)].filter(Boolean).join(' ');
-  return <div className="form-field">{brief !== undefined ? <div className="field-label-row"><label htmlFor={id}>{label}</label><FieldHelpIcon label={label} /></div> : <label htmlFor={id}>{label}</label>}<CustomSelect id={id} value={value} disabled={disabled} searchable={searchable} aria-invalid={Boolean(error)} aria-describedby={[error ? `${id}-error` : null, helpId].filter(Boolean).join(' ')} onChange={(event) => onChange(event.currentTarget.value)}><option value="">Selecione…</option>{options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</CustomSelect>{error && <span id={`${id}-error`} className="error">{error}</span>}<small id={helpId} className="field-guidance">{description}</small></div>;
+  return <div className="form-field"><label htmlFor={id}>{label}</label><CustomSelect id={id} value={value} disabled={disabled} searchable={searchable} aria-invalid={Boolean(error)} aria-describedby={[error ? `${id}-error` : null, helpId].filter(Boolean).join(' ')} onChange={(event) => onChange(event.currentTarget.value)}><option value="">Selecione…</option>{options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</CustomSelect>{error && <span id={`${id}-error`} className="error">{error}</span>}<small id={helpId} className="field-guidance">{description}</small></div>;
 }
 
 function NumberField({ label, value, onChange, min, max, step = 1, unit, brief }: {
@@ -220,7 +220,7 @@ function NumberField({ label, value, onChange, min, max, step = 1, unit, brief }
 }) {
   const id = `field-${label.toLocaleLowerCase('en').replace(/[^a-z0-9]+/g, '-')}`;
   const helpId = `${id}-help`;
-  return <div className="form-field">{brief !== undefined ? <div className="field-label-row"><label htmlFor={id}>{label}</label><FieldHelpIcon label={label} /></div> : <label htmlFor={id}>{label}</label>}<span className="input-with-unit"><input id={id} type="number" min={min} max={max} step={step} value={value} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.value === '' ? 0 : Number(event.currentTarget.value))} />{unit && <small>{unit}</small>}</span>{brief !== undefined ? <small id={helpId} className="field-guidance muted">{brief}</small> : <FieldHelp id={helpId} label={label} />}</div>;
+  return <div className="form-field"><label htmlFor={id}>{label}</label><span className="input-with-unit"><input id={id} type="number" min={min} max={max} step={step} value={value} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.value === '' ? 0 : Number(event.currentTarget.value))} />{unit && <small>{unit}</small>}</span>{brief !== undefined ? <small id={helpId} className="field-guidance muted">{brief}</small> : <FieldHelp id={helpId} label={label} />}</div>;
 }
 
 type RegistrationDraft = { name: string; kind: 'local' | 'github'; location: string; baseBranch: string; commandId: string | null };
@@ -714,7 +714,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
             <Checkbox brief="Inicia sozinho as issues que chegam em Ready." label="Automação deste projeto habilitada" checked={draft.project.automation_enabled} onChange={(value) => updateProject((current) => ({ ...current, automation_enabled: value }))} />
             {draft.project.automation_enabled && !draft.global.automation_enabled && <p className="notice" role="status">Automação deste projeto habilitada. Fila global pausada. <a href="#principal/fila">Abrir fila global para habilitar novos inícios</a>.</p>}
             <Checkbox label="Usar posição do quadro" checked={draft.project.queue_order.use_board_position} onChange={(value) => updateProject((current) => ({ ...current, queue_order: { ...current.queue_order, use_board_position: value } }))} />
-            <div className="form-field field-full"><div className="field-label-row"><label htmlFor="project-guidance">Orientações do projeto</label><FieldHelpIcon label="Orientações do projeto" /></div><textarea id="project-guidance" value={draft.project.guidance} aria-describedby="project-guidance-help" onChange={(event) => { const guidance = event.currentTarget.value; updateProject((current) => ({ ...current, guidance })); }} /><small id="project-guidance-help" className="field-guidance muted">Contexto fixo repassado aos agentes deste projeto.</small></div>
+            <div className="form-field field-full"><label htmlFor="project-guidance">Orientações do projeto</label><textarea id="project-guidance" value={draft.project.guidance} aria-describedby="project-guidance-help" onChange={(event) => { const guidance = event.currentTarget.value; updateProject((current) => ({ ...current, guidance })); }} /><small id="project-guidance-help" className="field-guidance muted">Contexto fixo repassado aos agentes deste projeto.</small></div>
           </div>
           {(hasUnavailableProjectProfile || implementerProfiles.length === 0 || reviewerProfiles.length === 0) && <div className="notice field-full" role={hasUnavailableProjectProfile ? 'alert' : 'status'}>
             <p>{hasUnavailableProjectProfile
@@ -770,7 +770,7 @@ function ConfiguredLimitField({ label, value, onChange, onValidityChange }: { la
 function Checkbox({ label, checked, onChange, brief }: { label: string; checked: boolean; onChange: (value: boolean) => void; brief?: string }) {
   const id = `field-${label.toLocaleLowerCase('en').replace(/[^a-z0-9]+/g, '-')}`;
   const helpId = `${id}-help`;
-  return <div className="form-check-field"><label className="check form-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.checked)} />{label}</label>{brief !== undefined ? <><FieldHelpIcon label={label} /><small id={helpId} className="field-guidance muted">{brief}</small></> : <FieldHelp id={helpId} label={label} />}</div>;
+  return <div className="form-check-field"><label className="check form-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.checked)} />{label}</label>{brief !== undefined ? <small id={helpId} className="field-guidance muted">{brief}</small> : <FieldHelp id={helpId} label={label} />}</div>;
 }
 
 function ProjectMappingEditor({ configuration, options, optionsError, onChange, onLoadMore }: {

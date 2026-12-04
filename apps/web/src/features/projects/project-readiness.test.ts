@@ -198,13 +198,11 @@ it('shows the delivery branch options only for Commit and PR', async () => {
   expect(branchOptions()).toBe(true);
   expect(container.textContent).toContain('Branch nova');
 });
-it('keeps one short help line per field, with the rest in the help icon', async () => {
+it('keeps one short help line per field, without help icons', async () => {
   const container = await mount();
-  const icons = [...container.querySelectorAll('.field-help-icon')];
-  expect(icons.length).toBeGreaterThanOrEqual(6);
+  expect(container.querySelectorAll('.field-help-icon')).toHaveLength(0);
   const guidance = container.querySelector('#project-guidance-help')!;
   expect(guidance.textContent).toBe('Contexto fixo repassado aos agentes deste projeto.');
-  expect(icons.some(icon => icon.getAttribute('title')?.startsWith('Acrescenta contexto permanente'))).toBe(true);
 });
 it('keeps editing locked without manual verification controls', async () => {
   const container = await mount(true);

@@ -10,7 +10,6 @@ import { createSaveLifecycle } from './save-lifecycle.js';
 import { catalogModel, effortLabel, profileChangesForSave, profileCombinationValid, selectProfileModel, selectProfileProvider } from './profile-editor.js';
 import { isLastProfileOfType } from './profile-collection.js';
 import { profilePrompts } from './profile-prompts.js';
-import { FieldHelpIcon } from './FieldHelp.js';
 
 
 type CatalogState = { status: 'loading' | 'ready' | 'error'; data: ExecutionCatalog | null; message?: string };
@@ -371,7 +370,7 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
 
     <div className="profile-form-grid">
       <h3 className="dialog-section-title">Identificação e papel</h3>
-      <div className="form-field field-full"><div className="profile-label-row"><label htmlFor="profile-name">Nome</label><FieldHelpIcon label="Nome" /></div>
+      <div className="form-field field-full"><label htmlFor="profile-name">Nome</label>
         <input id="profile-name" value={draft.name} required maxLength={256} aria-describedby={duplicateName ? 'profile-name-error' : undefined} aria-invalid={duplicateName} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => ({ ...current, name: value })); }} />
         {duplicateName && <small id="profile-name-error" className="error">Já existe um perfil com este nome.</small>}
       </div>
@@ -388,21 +387,21 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
           <div className="form-field field-full profile-fixed-facts"><span className="profile-fixed-label">Executor</span><span className="pill">Maestri / OMP</span></div>
         </>}
       <h3 className="dialog-section-title">Modelo e execução</h3>
-      <div className="form-field"><div className="profile-label-row"><label htmlFor="profile-provider">Provedor</label><FieldHelpIcon label="Provedor" /></div>
+      <div className="form-field"><label htmlFor="profile-provider">Provedor</label>
         <CustomSelect id="profile-provider" value={draft.provider} required disabled={!canEditSelections} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => selectProfileProvider(current, loadedCatalog, value)); }}>
           <option value="">Selecione…</option>
           {draft.provider && !providerExists && <option value={draft.provider}>{draft.provider} · fora do catálogo atual</option>}
           {providers.map(([provider, name]) => <option value={provider} key={provider}>{name}</option>)}
         </CustomSelect>
       </div>
-      <div className="form-field"><div className="profile-label-row"><label htmlFor="profile-model">Modelo</label><FieldHelpIcon label="Modelo" /></div>
+      <div className="form-field"><label htmlFor="profile-model">Modelo</label>
         <CustomSelect id="profile-model" value={draft.model} required disabled={!canEditSelections || !draft.provider} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => selectProfileModel(current, loadedCatalog, value)); }}>
           <option value="">Selecione…</option>
           {draft.model && !modelExists && <option value={draft.model}>{draft.model} · fora do catálogo atual</option>}
           {models.map((model) => <option value={model.model} key={`${model.provider}:${model.model}`}>{model.model_name}</option>)}
         </CustomSelect>
       </div>
-      {showEffort && <div className="form-field"><div className="profile-label-row"><label htmlFor="profile-effort">Esforço</label><FieldHelpIcon label="Esforço" /></div>
+      {showEffort && <div className="form-field"><label htmlFor="profile-effort">Esforço</label>
         <CustomSelect id="profile-effort" searchable={false} value={draft.effort ?? ''} disabled={!canEditSelections || !currentModel} onChange={(event) => { const value = event.currentTarget.value || null; updateDraft((current) => ({ ...current, effort: value })); }}>
           {draft.effort === null && <option value="" disabled>{currentModel ? 'Selecione…' : 'Escolha o modelo primeiro'}</option>}
           {draft.effort && !effortExists && <option value={draft.effort}>{effortLabel(draft.effort)} · fora do catálogo atual</option>}

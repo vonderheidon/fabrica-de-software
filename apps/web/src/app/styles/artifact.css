@@ -526,8 +526,6 @@ td:first-child, th:first-child { padding-left: 0; }
 .profile-form-grid > .form-field { margin: 0; }
 .profile-label-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .profile-label-row > label { margin: 0; }
-.field-help-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1px solid var(--border); border-radius: 50%; color: var(--muted); font-size: 11px; line-height: 1; font-weight: 650; cursor: help; }
-.field-help-icon:hover, .field-help-icon:focus-visible { color: var(--fg); border-color: var(--fg); }
 .profile-fixed-facts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .profile-fixed-label { font-weight: 650; }
 .profile-dialog-footer { display: flex; justify-content: flex-end; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
