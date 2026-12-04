@@ -119,7 +119,6 @@ it('keeps missing associations through draft selection and a failed save, then u
   const notice = () => container.querySelector('[aria-label="Associações de perfis pendentes"]');
   expect(notice()?.textContent).toContain('Implementador e Revisor');
   expect(notice()?.querySelector('a')?.getAttribute('href')).toBe('#principal/perfis');
-  expect(container.querySelector('.project-summary')?.textContent).toContain('Implementador: não escolhido');
   for (const [label, choice] of [['Perfil implementador', 'Implementador teste'], ['Perfil revisor', 'Revisor teste']]) {
     const field = [...container.querySelectorAll('label')].find(item => item.textContent === label)!;
     await act(async () => container.querySelector<HTMLButtonElement>(`#${field.htmlFor}`)!.click());
@@ -129,7 +128,6 @@ it('keeps missing associations through draft selection and a failed save, then u
   metadata.mockRejectedValueOnce(new HttpError(400, 'CONFIGURATION_INVALID', 'Falha ao salvar.', 'request', [], null, null, null));
   await act(async () => button(container, 'Salvar configuração').click());
   expect(notice()?.textContent).toContain('Implementador e Revisor');
-  expect(container.querySelector('.project-summary')?.textContent).toContain('Implementador: Implementador teste');
   expect(container.textContent).toContain('Falha ao salvar');
   const saved = structuredClone(savedConfiguration);
   saved.configuration.implementer_profile_id = saved.profiles[0]!.id;

@@ -4,7 +4,7 @@ import { BranchSelector } from './BranchSelector.js';
 import { DeliveryBranchCards } from '../delivery/DeliveryBranchCards.js';
 import { WorkspaceCleanupField } from '../delivery/WorkspaceCleanupField.js';
 import { ProjectSummary } from './ProjectSummary.js';
-import { boardSummary, showsDeliveryBranchOptions } from './project-configuration-model.js';
+import { showsDeliveryBranchOptions } from './project-configuration-model.js';
 import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
 import { ProjectImportPanel } from './ProjectImportPanel.js';
 import { readProjectImportSession } from './project-import-model.js';
@@ -686,10 +686,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       <section className="configuration-section" aria-labelledby="configuration-summary-heading"><h3 id="configuration-summary-heading">Resumo</h3>
         <ProjectSummary
           folder={isConfigurationView(load.view) ? load.view.folder ?? null : null}
-          fallbackPath={isConfigurationView(load.view) ? load.view.storage.original_path ?? load.view.storage.managed_root : null}
-          board={boardSummary(draft.project.github_project, currentOptions?.projects.items ?? [])}
-          implementerName={implementerProfileAvailable ? profileName(implementerProfiles, draft.project.implementer_profile_id) : null}
-          reviewerName={reviewerProfileAvailable ? profileName(reviewerProfiles, draft.project.reviewer_profile_id) : null} />
+          fallbackPath={isConfigurationView(load.view) ? load.view.storage.original_path ?? load.view.storage.managed_root : null} />
       </section>
       <section className="configuration-section" aria-labelledby="configuration-delivery-heading"><h3 id="configuration-delivery-heading">Entrega</h3>
         <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Entrega"><div className="delivery-block">
@@ -761,11 +758,6 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
 }
 
 type LimitValue = { state: 'not_configured' } | { state: 'configured'; value: number; unit: string };
-function profileName(profiles: readonly EditableProfile[], id: string | null): string | null {
-  const profile = profiles.find((item) => item.id === id);
-  return profile ? profile.name || profile.id || 'Perfil sem nome' : null;
-}
-
 function ConfiguredLimitField({ label, value, onChange, onValidityChange }: { label: string; value: LimitValue; onChange: (value: LimitValue) => void; onValidityChange: (message: string | null) => void }) {
   const configured = value.state === 'configured';
   return <div className="limit-field"><Checkbox label={label} checked={configured} onChange={(checked) => { onValidityChange(null); onChange(checked ? { state: 'configured', value: 0, unit: 'ms' } : { state: 'not_configured' }); }} />{configured && <div className="row"><MinutesField id="question-ttl-minutes" label="Duração" value={value.value} allowZero maximumMilliseconds={Number.MAX_SAFE_INTEGER} onValidityChange={onValidityChange} onChange={(next) => onChange({ ...value, value: next, unit: 'ms' })} /></div>}</div>;

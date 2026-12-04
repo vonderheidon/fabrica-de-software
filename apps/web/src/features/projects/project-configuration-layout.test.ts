@@ -20,7 +20,7 @@ afterEach(async () => {
 
 const folder = { container_path: '/projetos/meu', host_path: '/home/ana/projetos/meu', available: true, vscode_url: 'vscode://x' };
 function summary(props: Partial<Parameters<typeof ProjectSummary>[0]> = {}) {
-  return createElement(ProjectSummary, { folder, fallbackPath: null, board: { state: 'none' }, implementerName: null, reviewerName: null, ...props });
+  return createElement(ProjectSummary, { folder, fallbackPath: null, ...props });
 }
 it('shows the computer path once, with one copy button and no VS Code action', async () => {
   await act(async () => root.render(summary()));
@@ -32,17 +32,10 @@ it('shows the computer path once, with one copy button and no VS Code action', a
   expect(container.querySelector('a')).toBeNull();
   expect(container.textContent).not.toContain('Armazenamento do projeto');
 });
-it('names the board and the profiles, without a board link', async () => {
-  await act(async () => root.render(summary({ board: { state: 'linked', title: 'Quadro', owner: 'acme' }, implementerName: 'Impl', reviewerName: null })));
-  expect(container.textContent).toContain('Quadro');
-  expect(container.textContent).not.toContain('Abrir quadro');
-  expect(container.querySelector('a')).toBeNull();
-  expect(container.textContent).toContain('Implementador: Impl');
-  expect(container.textContent).toContain('Revisor: não escolhido');
-});
-it('says when no board is linked', async () => {
+it('shows only the folder, without board or profiles', async () => {
   await act(async () => root.render(summary()));
-  expect(container.textContent).toContain('Nenhum quadro vinculado');
+  expect(container.textContent).not.toContain('Quadro do GitHub');
+  expect(container.textContent).not.toContain('Perfis');
 });
 it('falls back to the stored path when the project has no folder under /projetos', async () => {
   await act(async () => root.render(summary({ folder: null, fallbackPath: 'C:\\Projetos\\Antigo' })));
