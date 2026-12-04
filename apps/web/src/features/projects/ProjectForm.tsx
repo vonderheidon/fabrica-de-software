@@ -25,7 +25,9 @@ import { readUncertainOperations } from '../../api/uncertain-operations.js';
 import { getControllerInstanceId } from '../../api/http.js';
 import { profilesForRole } from './profile-collection.js';
 import { GitHubSetupPanel } from './GitHubSetupPanel.js';
-import { ToolsConfigurationPanel } from '../onboarding/ToolsSetupPanel.js';
+import { ToolsSetupPanel } from '../onboarding/ToolsSetupPanel.js';
+import { AiLoginPanel } from '../onboarding/AiLoginPanel.js';
+import { TabPanels } from '../../app/TabPanels.js';
 import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
 import { MinutesField } from './MinutesField.js';
 import { useGitHubSetup } from './useGitHubSetup.js';
@@ -297,6 +299,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
   const githubSettingsPending = githubSetup.accountOperation.status === 'saving' || githubSetup.accountOperation.status === 'uncertain';
   const [projectsRootSaveError, setProjectsRootSaveError] = useState<{ message: string; requestId: string | null } | null>(null);
   const [timeFieldErrors, setTimeFieldErrors] = useState<Record<string, string>>({});
+  const [toolsProblem, setToolsProblem] = useState(false);
   const timeFieldErrorsRef = useRef<Record<string, string>>({});
   const accountId = load.status === 'ready' && load.identity === identity ? load.view.settings.account_id : null;
   const draftScope = configurationDraftIdentity(accountId, identity);
@@ -608,6 +611,8 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
   if (load.status === 'loading' || load.identity !== identity) return <section className="card read-state" role="status"><p>Consultando configuração persistida…</p></section>;
   if (load.status === 'error') return <section className="card read-state" role="alert"><h2>Configuração indisponível</h2><p>{load.message}</p><button type="button" onClick={retryConfiguration}>Tentar novamente</button></section>;
   if (!draft) return <section className="card read-state" role="status"><p>Preparando edição…</p></section>;
+  const globalUnchanged = same(draft.global, draft.baselineGlobal);
+  const executionDirty = !same(draft.global.automation_enabled, draft.baselineGlobal.automation_enabled) || !same(draft.global.time_defaults, draft.baselineGlobal.time_defaults);
   const implementerProfiles = profilesForRole(draft.profiles, 'implementer');
   const reviewerProfiles = profilesForRole(draft.profiles, 'reviewer');
   const savedProject = isConfigurationView(load.view) ? load.view.configuration : null;
@@ -623,43 +628,48 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
   ));
 
   return <div className={`configuration-editor${projectId ? '' : ' global-settings-editor'}`}>
-    {!projectId && <section className="settings-overview" aria-labelledby="settings-overview-title"><div className="settings-overview-heading"><div><span className="eyebrow">Configuração salva</span><h2 id="settings-overview-title">Operação desta instalação</h2></div><a href="#principal/registros">Ver registros</a></div><dl className="settings-overview-facts">
-      <div><dt>Automação global</dt><dd>{load.view.settings.automation_enabled ? 'Habilitada' : 'Pausada'}</dd></div>
-      <div><dt>Perfis de execução</dt><dd>{load.view.profile_counts.implementer} Implementador · {load.view.profile_counts.reviewer} Revisor</dd></div>
-      <div><dt>Pasta de projetos</dt><dd>{load.view.settings.projects_root ? 'Definida' : 'Não definida'}</dd></div>
-    </dl><p>Resumo dos valores salvos. As verificações de cada seção confirmam as condições de uso.</p></section>}
     {refreshError && <div className="notice" role="alert"><b>Atualização da configuração não confirmada</b><p>{refreshError.message} Os valores e rascunhos permanecem visíveis como leitura anterior.</p><div className="row"><button type="button" onClick={retryConfiguration}>Tentar atualizar novamente</button><button type="button" onClick={clearRefreshError}>Dispensar aviso</button></div></div>}
     {conflictView && <section className="notice conflict-current" aria-live="polite"><b>Dados atuais consultados em separado</b><p>Seu rascunho continua aberto. Os valores abaixo vêm da configuração atual:</p><dl className="conflict-values">{conflictCurrentValues(draft, conflictView).map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl><button type="button" onClick={() => setConflictView(null)}>Fechar comparação</button></section>}
-    {!projectId && notificationSettings}
-    {!projectId && <ToolsConfigurationPanel disabled={saveState.status === 'saving' || Boolean(uncertainId)} />}
-    {globalSettingsView && globalSettingsEtag && <GitHubSetupPanel
-      summaryLine
-      settings={globalSettingsView}
-      settingsEtag={globalSettingsEtag}
-      setup={githubSetup}
-      disabled={saveState.status === 'saving' || githubSettingsPending}
-      conditions={<GlobalConditions diagnostic={globalDiagnostic} section="github" />}
-    />}
-    {!projectId && <section className="card form-section settings-operation"><div className="panel-title"><span className="eyebrow">Ambiente local</span><h2>Pasta e perfis</h2><p>Local dos projetos e papéis disponíveis para novas execuções.</p></div><div className="form-grid">
-      <ProjectsFolderPanel
-        folder={load.view.projects_folder}
-        persistedRoot={settings?.projects_root ?? null}
-        onConfirm={() => void save(true)}
-        onRecheck={retryConfiguration}
-        saveError={projectsRootSaveError}
-        disabled={saveState.status === 'saving' || githubSettingsPending}
-      />
-      <div className="field-full"><GlobalConditions diagnostic={globalDiagnostic} section="folder" /></div>
-      <div className="field-full settings-profiles"><div className="settings-section-heading"><h3>Perfis de execução</h3><a href="#principal/perfis">Gerenciar Perfis</a></div><dl className="settings-profile-counts"><div><dt>Implementador</dt><dd>{load.view.profile_counts.implementer}</dd></div><div><dt>Revisor</dt><dd>{load.view.profile_counts.reviewer}</dd></div></dl><GlobalConditions diagnostic={globalDiagnostic} section="profiles" /></div>
-      <div className="field-full"><GlobalConditions diagnostic={globalDiagnostic} section="configuration" /></div>
-    </div></section>}
-    {!projectId && <section className="card form-section settings-execution"><div className="panel-title"><span className="eyebrow">Execução</span><h2>Automação e acompanhamento</h2><p>Padrões compartilhados pelas próximas execuções.</p></div>
-      <Checkbox label="Automação global habilitada" checked={draft.global.automation_enabled} onChange={(value) => updateGlobal('automation_enabled', value)} />
-      <details className="settings-disclosure" open={Object.keys(timeFieldErrors).length > 0}><summary>Tempos e prazo das perguntas</summary><div className="form-grid">
-      <MinutesField id="polling-interval-minutes" label="Intervalo de consulta" value={draft.global.time_defaults.polling_interval_ms} onChange={(value) => updateGlobal('time_defaults', { ...draft.global.time_defaults, polling_interval_ms: value })} onValidityChange={(message) => updateTimeFieldValidity('polling_interval_ms', message)} />
-      <MinutesField id="passage-active-time-minutes" label="Tempo ativo por passagem" value={draft.global.time_defaults.passage_active_time_ms} onChange={(value) => updateGlobal('time_defaults', { ...draft.global.time_defaults, passage_active_time_ms: value })} onValidityChange={(message) => updateTimeFieldValidity('passage_active_time_ms', message)} />
-      <ConfiguredLimitField label="Definir prazo para perguntas" value={draft.global.time_defaults.question_ttl} onValidityChange={(message) => updateTimeFieldValidity('question_ttl', message)} onChange={(value) => updateGlobal('time_defaults', { ...draft.global.time_defaults, question_ttl: value })} />
-    </div></details></section>}
+    {!projectId && <TabPanels label="Seções da configuração global" tabs={[
+      { id: 'contas', label: 'Contas', content: <>
+        {globalSettingsView && globalSettingsEtag && <GitHubSetupPanel
+          summaryLine
+          settings={globalSettingsView}
+          settingsEtag={globalSettingsEtag}
+          setup={githubSetup}
+          disabled={saveState.status === 'saving' || githubSettingsPending}
+          conditions={<GlobalConditions diagnostic={globalDiagnostic} section="github" />}
+        />}
+        <AiLoginPanel summaryLine disabled={saveState.status === 'saving' || Boolean(uncertainId)} />
+      </> },
+      { id: 'execucao', label: 'Execução', note: Object.keys(timeFieldErrors).length > 0 ? 'campo com erro' : executionDirty ? 'alterações não salvas' : null, content: <section className="card form-section settings-execution">
+        <Checkbox label="Automação global habilitada" checked={draft.global.automation_enabled} onChange={(value) => updateGlobal('automation_enabled', value)} />
+        <div className="settings-profiles"><div className="settings-section-heading"><h3>Perfis de execução</h3><a href="#principal/perfis">Gerenciar Perfis</a></div><p className="settings-profile-counts">{load.view.profile_counts.implementer} Implementador · {load.view.profile_counts.reviewer} Revisor</p><GlobalConditions diagnostic={globalDiagnostic} section="profiles" /></div>
+        <div className="settings-times"><h3>Tempos e prazo das perguntas</h3><div className="form-grid">
+          <MinutesField id="polling-interval-minutes" label="Intervalo de consulta" value={draft.global.time_defaults.polling_interval_ms} onChange={(value) => updateGlobal('time_defaults', { ...draft.global.time_defaults, polling_interval_ms: value })} onValidityChange={(message) => updateTimeFieldValidity('polling_interval_ms', message)} />
+          <MinutesField id="passage-active-time-minutes" label="Tempo ativo por passagem" value={draft.global.time_defaults.passage_active_time_ms} onChange={(value) => updateGlobal('time_defaults', { ...draft.global.time_defaults, passage_active_time_ms: value })} onValidityChange={(message) => updateTimeFieldValidity('passage_active_time_ms', message)} />
+          <ConfiguredLimitField label="Definir prazo para perguntas" value={draft.global.time_defaults.question_ttl} onValidityChange={(message) => updateTimeFieldValidity('question_ttl', message)} onChange={(value) => updateGlobal('time_defaults', { ...draft.global.time_defaults, question_ttl: value })} />
+        </div></div>
+        <GlobalConditions diagnostic={globalDiagnostic} section="configuration" />
+      </section> },
+      { id: 'projetos', label: 'Projetos', content: <section className="card form-section settings-operation">
+        <ProjectsFolderPanel
+          compact
+          folder={load.view.projects_folder}
+          persistedRoot={settings?.projects_root ?? null}
+          onConfirm={() => void save(true)}
+          onRecheck={retryConfiguration}
+          saveError={projectsRootSaveError}
+          disabled={saveState.status === 'saving' || githubSettingsPending}
+        />
+        <GlobalConditions diagnostic={globalDiagnostic} section="folder" />
+      </section> },
+      { id: 'notificacoes', label: 'Notificações', hidden: !notificationSettings, content: notificationSettings },
+      { id: 'sobre', label: 'Sobre esta instalação', note: toolsProblem ? 'ferramenta indisponível' : null, content: <>
+        <ToolsSetupPanel quiet disabled={saveState.status === 'saving' || Boolean(uncertainId)} onProblemChange={setToolsProblem} />
+        <p><a href="#principal/registros">Ver registros</a></p>
+      </> },
+    ]} />}
 
 
     {conflictView && conflictETagRef.current && <button type="button" onClick={() => {
@@ -731,7 +741,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     </section>}
 
     {!(projectId && configurationTab === 'danger') && <section className="card form-actions-card dialog-actions"><div className="save-feedback" aria-live="polite">
-      {!projectId && (saveState.status === 'idle' || saveState.status === 'saved') && <span className="muted">{same(draft.global, draft.baselineGlobal) ? 'Nenhuma alteração pendente.' : 'Há alterações não salvas.'}</span>}
+      {!projectId && (saveState.status === 'idle' || saveState.status === 'saved') && <span className="muted">{globalUnchanged ? 'Nenhuma alteração pendente.' : 'Há alterações não salvas.'}</span>}
       {saveState.status === 'saving' && <span role="status">Salvando alterações…</span>}
       {saveState.status === 'saved' && <span className="pill">{saveState.message}</span>}
       {saveState.status === 'error' && (saveState.code && (saveState.recovery || ['PROJECT_NOT_READY', 'PROJECT_QUEUE_BLOCKED', 'REMOTE_UNCONFIRMED', 'PROJECT_REQUIRED', 'CODE_NOT_PUBLISHED'].includes(saveState.code))
@@ -740,7 +750,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       {saveState.status === 'conflict' && <span className="conflict-message" role="alert">Conflito: {saveState.message}</span>}
       {saveState.status === 'conflict' && !conflictView && <button type="button" onClick={() => void retryConflictRead()}>Consultar dados atuais</button>}
       {githubSettingsPending && <span role="status">Consulte ou recupere a operação GitHub original antes de salvar outras alterações.</span>}
-      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0} onClick={() => void save()}>Salvar configuração</button></section>}
+      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0 || !projectId && globalUnchanged} onClick={() => void save()}>Salvar configuração</button></section>}
 
 
   </div>;
