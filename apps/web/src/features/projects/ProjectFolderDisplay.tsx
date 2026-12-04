@@ -28,17 +28,3 @@ export function OpenInVsCodeLink({ url, hostPath }: { url: string | null | undef
     {hostPath && <span className="muted vscode-fallback">Se nada abrir, copie e rode <code className="mono">{codeCommand(hostPath)}</code> <CopyPathButton path={codeCommand(hostPath)} label="Copiar comando" done="Comando copiado." /></span>}
   </>;
 }
-
-/** Read-only location of one project folder: container path, host path with copy, and the VS Code link. */
-export function ProjectFolderDisplay({ folder }: { folder: { container_path: string; host_path: string | null; available: boolean; vscode_url: string } }) {
-  return <div className="form-field field-full project-folder-display">
-    <span className="eyebrow">Pasta do projeto</span>
-    <p><span className="muted">No contêiner</span> <code className="mono">{folder.container_path}</code></p>
-    {folder.host_path && <p><span className="muted">No computador</span> <code className="mono">{folder.host_path}</code></p>}
-    {!folder.available && <p className="notice compact-notice" role="status">Pasta do projeto indisponível. Restaure a pasta dentro de ./projetos.</p>}
-    <div className="row">
-      {folder.available && <OpenInVsCodeLink url={folder.vscode_url} hostPath={folder.host_path} />}
-      {folder.host_path && <CopyPathButton path={folder.host_path} />}
-    </div>
-  </div>;
-}

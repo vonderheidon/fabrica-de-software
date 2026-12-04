@@ -82,6 +82,7 @@ async (sourcePage, options = {}) => {
     log(`Request deletion: ${fixture.relative}`);
     await page.goto(`${origin}/#principal/projetos?projectId=${fixture.projectId}&dialog=project-configuration`);
     if (await page.getByText('Projeto excluído.', { exact: true }).count()) await page.getByRole('button', { name: 'Dispensar aviso', exact: true }).click();
+    await page.getByRole('tab', { name: 'Zona de perigo', exact: true }).click();
     await page.getByRole('button', { name: 'Excluir definitivamente', exact: true }).click();
     const confirm = page.locator('dialog[open]').getByRole('button', { name: 'Excluir definitivamente', exact: true });
     await confirm.click({ trial: true, timeout: 60_000 });

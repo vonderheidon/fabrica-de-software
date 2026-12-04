@@ -3,11 +3,12 @@ import { CustomSelect } from '../../app/CustomSelect.js';
 import { BranchSelector } from './BranchSelector.js';
 import { DeliveryBranchCards } from '../delivery/DeliveryBranchCards.js';
 import { WorkspaceCleanupField } from '../delivery/WorkspaceCleanupField.js';
-import { ProjectFolderDisplay } from './ProjectFolderDisplay.js';
+import { ProjectSummary } from './ProjectSummary.js';
+import { ConfigurationTabs } from './ConfigurationTabs.js';
+import { boardSummary, configurationTabs, showsDeliveryBranchOptions, type ConfigurationTabId } from './project-configuration-model.js';
 import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
 import { ProjectImportPanel } from './ProjectImportPanel.js';
 import { readProjectImportSession } from './project-import-model.js';
-import { ProjectConfigurationDialog } from './ProjectConfigurationDialog.js';
 import { knownProjectDeletion, useProjectDeletionRestriction } from './ProjectDeletionPendingNotice.js';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type {
@@ -28,7 +29,7 @@ import { ToolsConfigurationPanel } from '../onboarding/ToolsSetupPanel.js';
 import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
 import { MinutesField } from './MinutesField.js';
 import { useGitHubSetup } from './useGitHubSetup.js';
-import { FieldHelp, fieldGuidanceFor } from './FieldHelp.js';
+import { FieldHelp, FieldHelpIcon, fieldGuidanceFor } from './FieldHelp.js';
 import { OperatorDiagnosticCard } from '../../app/OperatorSupport.js';
 import { ProjectDeletionAction } from './ProjectDeletionAction.js';
 import { GlobalConditions, useGlobalDiagnostics } from './GlobalReadiness.js';
@@ -202,21 +203,22 @@ function TextField({ label, value, onChange, type = 'text', help, error, compact
   return <div className="form-field"><label htmlFor={id}>{label}</label><input id={id} value={value} type={type} required={required} onChange={(event) => onChange(event.currentTarget.value)} aria-invalid={Boolean(error)} aria-describedby={[error ? `${id}-error` : null, helpId].filter(Boolean).join(' ')} />{error && <span id={`${id}-error`} className="error">{error}</span>}<small id={helpId} className="field-guidance">{description}</small></div>;
 }
 
-function SelectField({ label, value, onChange, options, disabled = false, help, error, compactHelp = false, searchable = true }: {
-  label: string; value: string; onChange: (value: string) => void; options: readonly { value: string; label: string }[]; disabled?: boolean; help?: string; compactHelp?: boolean; error?: string | null; searchable?: boolean;
+/** `brief` swaps the long guidance for one short line; the full text moves to the help icon next to the label. */
+function SelectField({ label, value, onChange, options, disabled = false, help, error, compactHelp = false, searchable = true, brief }: {
+  label: string; value: string; onChange: (value: string) => void; options: readonly { value: string; label: string }[]; disabled?: boolean; help?: string; compactHelp?: boolean; error?: string | null; searchable?: boolean; brief?: string;
 }) {
   const id = `field-${label.toLocaleLowerCase('en').replace(/[^a-z0-9]+/g, '-')}`;
   const helpId = `${id}-help`;
-  const description = compactHelp ? help : [help, fieldGuidanceFor(label)].filter(Boolean).join(' ');
-  return <div className="form-field"><label htmlFor={id}>{label}</label><CustomSelect id={id} value={value} disabled={disabled} searchable={searchable} aria-invalid={Boolean(error)} aria-describedby={[error ? `${id}-error` : null, helpId].filter(Boolean).join(' ')} onChange={(event) => onChange(event.currentTarget.value)}><option value="">Selecione…</option>{options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</CustomSelect>{error && <span id={`${id}-error`} className="error">{error}</span>}<small id={helpId} className="field-guidance">{description}</small></div>;
+  const description = brief !== undefined ? [help, brief].filter(Boolean).join(' ') : compactHelp ? help : [help, fieldGuidanceFor(label)].filter(Boolean).join(' ');
+  return <div className="form-field">{brief !== undefined ? <div className="field-label-row"><label htmlFor={id}>{label}</label><FieldHelpIcon label={label} /></div> : <label htmlFor={id}>{label}</label>}<CustomSelect id={id} value={value} disabled={disabled} searchable={searchable} aria-invalid={Boolean(error)} aria-describedby={[error ? `${id}-error` : null, helpId].filter(Boolean).join(' ')} onChange={(event) => onChange(event.currentTarget.value)}><option value="">Selecione…</option>{options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</CustomSelect>{error && <span id={`${id}-error`} className="error">{error}</span>}<small id={helpId} className="field-guidance">{description}</small></div>;
 }
 
-function NumberField({ label, value, onChange, min, max, step = 1, unit }: {
-  label: string; value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number; unit?: string;
+function NumberField({ label, value, onChange, min, max, step = 1, unit, brief }: {
+  label: string; value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number; unit?: string; brief?: string;
 }) {
   const id = `field-${label.toLocaleLowerCase('en').replace(/[^a-z0-9]+/g, '-')}`;
   const helpId = `${id}-help`;
-  return <div className="form-field"><label htmlFor={id}>{label}</label><span className="input-with-unit"><input id={id} type="number" min={min} max={max} step={step} value={value} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.value === '' ? 0 : Number(event.currentTarget.value))} />{unit && <small>{unit}</small>}</span><FieldHelp id={helpId} label={label} /></div>;
+  return <div className="form-field">{brief !== undefined ? <div className="field-label-row"><label htmlFor={id}>{label}</label><FieldHelpIcon label={label} /></div> : <label htmlFor={id}>{label}</label>}<span className="input-with-unit"><input id={id} type="number" min={min} max={max} step={step} value={value} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.value === '' ? 0 : Number(event.currentTarget.value))} />{unit && <small>{unit}</small>}</span>{brief !== undefined ? <small id={helpId} className="field-guidance muted">{brief}</small> : <FieldHelp id={helpId} label={label} />}</div>;
 }
 
 type RegistrationDraft = { name: string; kind: 'local' | 'github'; location: string; baseBranch: string; commandId: string | null };
@@ -300,6 +302,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
   const draftScope = configurationDraftIdentity(accountId, identity);
   const [draft, setDraft] = useState<EditorDraft | null>(null);
   const [projectName, setProjectName] = useState('Configuração do projeto');
+  const [configurationTab, setConfigurationTab] = useState<ConfigurationTabId>('summary');
   const draftRef = useRef<EditorDraft | null>(null);
   const [options, setOptions] = useState<{ key: string; data: ConfigurationOptions } | null>(null);
   const [optionsError, setOptionsError] = useState<{ key: string; message: string } | null>(null);
@@ -670,54 +673,64 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     {recoveryMessage && <p role="status">{recoveryMessage}</p>}
     {uncertainId && <section className="notice"><b>Gravação ainda não confirmada</b><p>O rascunho permanece somente nesta sessão. Consulte a operação original; o comando não será repetido automaticamente.</p><button type="button" onClick={() => void recoverSave()}>Consultar resultado</button>{canResend && <button type="button" onClick={() => void recoverSave(true)}>Reapresentar a mesma operação</button>}</section>}
     {projectId && configurationLock && <div className="notice" role="status"><b>Configuração disponível somente para consulta</b><p>Este projeto tem uma tentativa ou publicação em andamento. Aguarde a conclusão ou cancele a tentativa e aguarde a confirmação da parada para alterar as configurações.</p><a className="button-link" href={`#principal/tentativas?projectId=${encodeURIComponent(projectId)}&attemptId=${encodeURIComponent(configurationLock.attempt_id)}&dialog=detail`}>Ver tentativa</a></div>}
-    {projectId && draft.project && <section className="card form-section"><div className="panel-title project-configuration-heading"><h2>{projectName}</h2><p className="muted">Origem, perfis e quadro usados nas próximas preparações.</p></div>
-      {isConfigurationView(load.view) && <ProjectConfigurationDialog key={projectId} storage={load.view.storage} />}
-      <fieldset disabled={Boolean(configurationLock)} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} aria-label="Configuração do projeto">
-      <p className="project-configuration-hint">A issue deve pertencer ao quadro selecionado, inclusive no início manual.</p>
-      <div className="form-grid">
-        {isConfigurationView(load.view) && load.view.folder
-          ? <ProjectFolderDisplay folder={load.view.folder} />
-          : <p className="notice compact-notice field-full" role="status">Este projeto ainda não tem uma pasta em /projetos.</p>}
-        <div className="field-full delivery-block" role="group" aria-labelledby="project-delivery-heading">
-          <h3 id="project-delivery-heading">Entrega</h3>
+    {projectId && draft.project && <section className="card form-section"><div className="panel-title project-configuration-heading"><h2>{projectName}</h2></div>
+      <ConfigurationTabs label="Seções da configuração do projeto" tabs={configurationTabs.map(tab => tab.id === 'danger' ? { ...tab, tone: 'danger' as const } : tab)} active={configurationTab} onChange={setConfigurationTab} panels={{
+        summary: <ProjectSummary
+          folder={isConfigurationView(load.view) ? load.view.folder ?? null : null}
+          fallbackPath={isConfigurationView(load.view) ? load.view.storage.original_path ?? load.view.storage.managed_root : null}
+          board={boardSummary(draft.project.github_project, currentOptions?.projects.items ?? [])}
+          implementerName={implementerProfileAvailable ? profileName(implementerProfiles, draft.project.implementer_profile_id) : null}
+          reviewerName={reviewerProfileAvailable ? profileName(reviewerProfiles, draft.project.reviewer_profile_id) : null}
+          onOpenTab={setConfigurationTab} />,
+        delivery: <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Entrega"><div className="delivery-block">
           <div className="form-grid">
-            <SelectField searchable={false} label="Modo de entrega padrão" value={draft.project.default_delivery_mode} onChange={(value) => updateProject((current) => ({ ...current, default_delivery_mode: value as ProjectConfiguration['default_delivery_mode'] }))} options={[{ value: 'icr', label: deliveryModeLabel.icr }, { value: 'commit', label: deliveryModeLabel.commit }, { value: 'pr', label: deliveryModeLabel.pr }]} />
+            <SelectField searchable={false} brief="ICR só revisa; Commit grava na pasta; PR também abre a pull request." label="Modo de entrega padrão" value={draft.project.default_delivery_mode} onChange={(value) => updateProject((current) => ({ ...current, default_delivery_mode: value as ProjectConfiguration['default_delivery_mode'] }))} options={[{ value: 'icr', label: deliveryModeLabel.icr }, { value: 'commit', label: deliveryModeLabel.commit }, { value: 'pr', label: deliveryModeLabel.pr }]} />
             <BranchSelector source={draft.project.source} value={draft.project.base_branch} onChange={(value) => updateProject((current) => ({ ...current, base_branch: value }))} />
           </div>
-          <DeliveryBranchCards label="Branch de entrega padrão (Commit)" value={draft.project.delivery_branch?.kind ?? 'new'} baseBranch={draft.project.base_branch}
-            onChange={kind => updateProject(current => ({ ...current, delivery_branch: { kind } }))} />
-          <p className="muted">No PR a fábrica sempre cria uma branch nova; no ICR nada é gravado na Pasta do projeto. O nome da branch nova é sugerido a cada issue e pode ser trocado no Preparar.</p>
-          <WorkspaceCleanupField checked={draft.project.cleanup_workspace ?? false} onChange={value => updateProject(current => ({ ...current, cleanup_workspace: value }))} />
-        </div>
-        <ProjectConditions diagnostic={projectDiagnostic} section="origin" projectId={projectId} />
-        <SelectField label="Perfil implementador" value={implementerProfileAvailable ? draft.project.implementer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, implementer_profile_id: value || null }))} options={implementerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />
-        <SelectField label="Perfil revisor" value={reviewerProfileAvailable ? draft.project.reviewer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, reviewer_profile_id: value || null }))} options={reviewerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />
-        <ProjectConditions diagnostic={projectDiagnostic} section="profiles" projectId={projectId} missingProfileRoles={missingProfileRoles} />
-        <NumberField label="Limite de correções" value={draft.project.correction_limit} min={0} max={5} onChange={(value) => updateProject((current) => ({ ...current, correction_limit: Math.max(0, Math.min(5, value)) }))} />
-        <Checkbox label="Automação deste projeto habilitada" checked={draft.project.automation_enabled} onChange={(value) => updateProject((current) => ({ ...current, automation_enabled: value }))} />
-        {draft.project.automation_enabled && !draft.global.automation_enabled && <p className="notice" role="status">Automação deste projeto habilitada. Fila global pausada. <a href="#principal/fila">Abrir fila global para habilitar novos inícios</a>.</p>}
-        <Checkbox label="Usar posição do quadro" checked={draft.project.queue_order.use_board_position} onChange={(value) => updateProject((current) => ({ ...current, queue_order: { ...current.queue_order, use_board_position: value } }))} />
-        <div className="form-field field-full"><label htmlFor="project-guidance">Orientações do projeto</label><textarea id="project-guidance" value={draft.project.guidance} aria-describedby="project-guidance-help" onChange={(event) => { const guidance = event.currentTarget.value; updateProject((current) => ({ ...current, guidance })); }} /><FieldHelp id="project-guidance-help" label="Orientações do projeto" /></div>
-      </div>
-      {(hasUnavailableProjectProfile || implementerProfiles.length === 0 || reviewerProfiles.length === 0) && <div className="notice field-full" role={hasUnavailableProjectProfile ? 'alert' : 'status'}>
-        <p>{hasUnavailableProjectProfile
-          ? 'Um perfil salvo não está mais disponível para o papel deste projeto. Escolha um perfil vivo do papel correspondente ou limpe a seleção antes de salvar.'
-          : `Perfis disponíveis: ${implementerProfiles.length === 0 ? 'nenhum Implementador' : ''}${implementerProfiles.length === 0 && reviewerProfiles.length === 0 ? ' e ' : ''}${reviewerProfiles.length === 0 ? 'nenhum Revisor' : ''}.`}</p>
-        <a className="button-link" href="#principal/perfis">Abrir Perfis Globais</a>
-      </div>}
-      <ProjectMappingEditor configuration={draft.project} options={currentOptions} optionsError={currentOptionsError} onChange={updateProject} onLoadMore={() => void loadMoreOptions()} />
-      <ProjectConditions diagnostic={projectDiagnostic} section="mapping" projectId={projectId} />
-      {draft.project.source.kind === 'local' && !draft.project.source.repository_id && <div className="notice"><b>Origem local sem remoto confirmado</b><p>O projeto pode ser consultado e configurado. Confirme o repositório GitHub antes de iniciar uma issue. Só o histórico commitado entra em uma execução; alterações não commitadas ficam de fora.</p></div>}
-      </fieldset>
+          {showsDeliveryBranchOptions(draft.project.default_delivery_mode) && <>
+            <DeliveryBranchCards label="Branch de entrega padrão (Commit)" value={draft.project.delivery_branch?.kind ?? 'new'} baseBranch={draft.project.base_branch}
+              onChange={kind => updateProject(current => ({ ...current, delivery_branch: { kind } }))} />
+            <p className="muted">{draft.project.default_delivery_mode === 'pr' ? 'No PR a fábrica sempre cria uma branch nova; esta escolha vale para o Commit.' : 'O nome da branch nova é sugerido a cada issue e pode ser trocado no Preparar.'}</p>
+          </>}
+          <WorkspaceCleanupField compact icr={draft.project.default_delivery_mode === 'icr'} checked={draft.project.cleanup_workspace ?? false} onChange={value => updateProject(current => ({ ...current, cleanup_workspace: value }))} />
+          <ProjectConditions diagnostic={projectDiagnostic} section="origin" projectId={projectId} />
+        </div></fieldset>,
+        profiles: <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Perfis e automação">
+          <div className="form-grid">
+            <SelectField brief="Quem implementa a issue." label="Perfil implementador" value={implementerProfileAvailable ? draft.project.implementer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, implementer_profile_id: value || null }))} options={implementerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />
+            <SelectField brief="Quem revisa de forma independente." label="Perfil revisor" value={reviewerProfileAvailable ? draft.project.reviewer_profile_id ?? '' : ''} onChange={(value) => updateProject((current) => ({ ...current, reviewer_profile_id: value || null }))} options={reviewerProfiles.map((profile) => ({ value: profile.id ?? '', label: profile.name || profile.id || 'Perfil sem nome' }))} />
+            <ProjectConditions diagnostic={projectDiagnostic} section="profiles" projectId={projectId} missingProfileRoles={missingProfileRoles} />
+            <NumberField brief="De 0 a 5 rodadas de correção." label="Limite de correções" value={draft.project.correction_limit} min={0} max={5} onChange={(value) => updateProject((current) => ({ ...current, correction_limit: Math.max(0, Math.min(5, value)) }))} />
+            <Checkbox brief="Inicia sozinho as issues que chegam em Ready." label="Automação deste projeto habilitada" checked={draft.project.automation_enabled} onChange={(value) => updateProject((current) => ({ ...current, automation_enabled: value }))} />
+            {draft.project.automation_enabled && !draft.global.automation_enabled && <p className="notice" role="status">Automação deste projeto habilitada. Fila global pausada. <a href="#principal/fila">Abrir fila global para habilitar novos inícios</a>.</p>}
+            <Checkbox label="Usar posição do quadro" checked={draft.project.queue_order.use_board_position} onChange={(value) => updateProject((current) => ({ ...current, queue_order: { ...current.queue_order, use_board_position: value } }))} />
+            <div className="form-field field-full"><div className="field-label-row"><label htmlFor="project-guidance">Orientações do projeto</label><FieldHelpIcon label="Orientações do projeto" /></div><textarea id="project-guidance" value={draft.project.guidance} aria-describedby="project-guidance-help" onChange={(event) => { const guidance = event.currentTarget.value; updateProject((current) => ({ ...current, guidance })); }} /><small id="project-guidance-help" className="field-guidance muted">Contexto fixo repassado aos agentes deste projeto.</small></div>
+          </div>
+          {(hasUnavailableProjectProfile || implementerProfiles.length === 0 || reviewerProfiles.length === 0) && <div className="notice field-full" role={hasUnavailableProjectProfile ? 'alert' : 'status'}>
+            <p>{hasUnavailableProjectProfile
+              ? 'Um perfil salvo não está mais disponível para o papel deste projeto. Escolha um perfil vivo do papel correspondente ou limpe a seleção antes de salvar.'
+              : `Perfis disponíveis: ${implementerProfiles.length === 0 ? 'nenhum Implementador' : ''}${implementerProfiles.length === 0 && reviewerProfiles.length === 0 ? ' e ' : ''}${reviewerProfiles.length === 0 ? 'nenhum Revisor' : ''}.`}</p>
+            <a className="button-link" href="#principal/perfis">Abrir Perfis Globais</a>
+          </div>}
+        </fieldset>,
+        advanced: <fieldset className="configuration-fieldset" disabled={Boolean(configurationLock)} aria-label="Avançado">
+          <p className="muted">O quadro do GitHub e o mapeamento de Status já vêm prontos nos projetos criados pela fábrica; só mude se trocar de quadro.</p>
+          <ProjectMappingEditor configuration={draft.project} options={currentOptions} optionsError={currentOptionsError} onChange={updateProject} onLoadMore={() => void loadMoreOptions()} />
+          <ProjectConditions diagnostic={projectDiagnostic} section="mapping" projectId={projectId} />
+          {draft.project.source.kind === 'local' && !draft.project.source.repository_id && <div className="notice"><b>Origem local sem remoto confirmado</b><p>O projeto pode ser consultado e configurado. Confirme o repositório GitHub antes de iniciar uma issue. Só o histórico commitado entra em uma execução; alterações não commitadas ficam de fora.</p></div>}
+        </fieldset>,
+        danger: isConfigurationView(load.view)
+          ? <div className="project-danger-zone"><div><h3>Excluir o projeto</h3><p>Remova o cadastro e os dados locais após conferir o que será perdido. Os recursos do GitHub serão preservados.</p></div><ProjectDeletionAction key={`${projectId}:${accountId ?? ''}`} projectId={projectId} projectRevision={load.view.configuration.revision}
+            installationId={load.view.settings.installation_id} accountId={accountId} hasUnsavedChanges={draft.dirty.length > 0}
+            pollingIntervalMs={load.view.settings.time_defaults.polling_interval_ms} managedRootPath={load.view.storage.managed_root} onProjectNameChange={setProjectName} /></div>
+          : null,
+      }} />
       <ProjectConditions diagnostic={projectDiagnostic} section="global" projectId={projectId} />
       <ProjectConditions diagnostic={projectDiagnostic} section="configuration" projectId={projectId} />
       <ProjectConditions diagnostic={projectDiagnostic} section="issue" projectId={projectId} />
     </section>}
-    {projectId && isConfigurationView(load.view) && <section className="card project-danger-zone"><div><h3>Exclusão do projeto</h3><p>Remova o cadastro e os dados locais após conferir o que será perdido. Os recursos do GitHub serão preservados.</p></div><ProjectDeletionAction key={`${projectId}:${accountId ?? ''}`} projectId={projectId} projectRevision={load.view.configuration.revision}
-      installationId={load.view.settings.installation_id} accountId={accountId} hasUnsavedChanges={draft.dirty.length > 0}
-      pollingIntervalMs={load.view.settings.time_defaults.polling_interval_ms} managedRootPath={load.view.storage.managed_root} onProjectNameChange={setProjectName} /></section>}
 
-    <section className="card form-actions-card dialog-actions"><div className="save-feedback" aria-live="polite">
+    {!(projectId && configurationTab === 'danger') && <section className="card form-actions-card dialog-actions"><div className="save-feedback" aria-live="polite">
       {!projectId && (saveState.status === 'idle' || saveState.status === 'saved') && <span className="muted">{same(draft.global, draft.baselineGlobal) ? 'Nenhuma alteração pendente.' : 'Há alterações não salvas.'}</span>}
       {saveState.status === 'saving' && <span role="status">Salvando alterações…</span>}
       {saveState.status === 'saved' && <span className="pill">{saveState.message}</span>}
@@ -727,22 +740,27 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       {saveState.status === 'conflict' && <span className="conflict-message" role="alert">Conflito: {saveState.message}</span>}
       {saveState.status === 'conflict' && !conflictView && <button type="button" onClick={() => void retryConflictRead()}>Consultar dados atuais</button>}
       {githubSettingsPending && <span role="status">Consulte ou recupere a operação GitHub original antes de salvar outras alterações.</span>}
-      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0} onClick={() => void save()}>Salvar configuração</button></section>
+      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0} onClick={() => void save()}>Salvar configuração</button></section>}
 
 
   </div>;
 }
 
 type LimitValue = { state: 'not_configured' } | { state: 'configured'; value: number; unit: string };
+function profileName(profiles: readonly EditableProfile[], id: string | null): string | null {
+  const profile = profiles.find((item) => item.id === id);
+  return profile ? profile.name || profile.id || 'Perfil sem nome' : null;
+}
+
 function ConfiguredLimitField({ label, value, onChange, onValidityChange }: { label: string; value: LimitValue; onChange: (value: LimitValue) => void; onValidityChange: (message: string | null) => void }) {
   const configured = value.state === 'configured';
   return <div className="limit-field"><Checkbox label={label} checked={configured} onChange={(checked) => { onValidityChange(null); onChange(checked ? { state: 'configured', value: 0, unit: 'ms' } : { state: 'not_configured' }); }} />{configured && <div className="row"><MinutesField id="question-ttl-minutes" label="Duração" value={value.value} allowZero maximumMilliseconds={Number.MAX_SAFE_INTEGER} onValidityChange={onValidityChange} onChange={(next) => onChange({ ...value, value: next, unit: 'ms' })} /></div>}</div>;
 }
 
-function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+function Checkbox({ label, checked, onChange, brief }: { label: string; checked: boolean; onChange: (value: boolean) => void; brief?: string }) {
   const id = `field-${label.toLocaleLowerCase('en').replace(/[^a-z0-9]+/g, '-')}`;
   const helpId = `${id}-help`;
-  return <div className="form-check-field"><label className="check form-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.checked)} />{label}</label><FieldHelp id={helpId} label={label} /></div>;
+  return <div className="form-check-field"><label className="check form-check" htmlFor={id}><input id={id} type="checkbox" checked={checked} aria-describedby={helpId} onChange={(event) => onChange(event.currentTarget.checked)} />{label}</label>{brief !== undefined ? <><FieldHelpIcon label={label} /><small id={helpId} className="field-guidance muted">{brief}</small></> : <FieldHelp id={helpId} label={label} />}</div>;
 }
 
 function ProjectMappingEditor({ configuration, options, optionsError, onChange, onLoadMore }: {
@@ -778,9 +796,8 @@ function ProjectMappingEditor({ configuration, options, optionsError, onChange, 
     updateMapping({ id: mapping.id, owner_id: mapping.owner_id, status_field_id: mapping.status_field_id, status_option_ids });
   }
   return <fieldset className="mapping-editor"><legend>Mapeamento GitHub Project e Status</legend>
-    <p className="muted">Escolha o quadro pelo nome e mapeie os cinco valores do Status.</p>
     <div className="form-grid">
-      <SelectField label="GitHub Project" value={chosenProject} onChange={(id) => {
+      <SelectField brief="Quadro de onde vêm as issues. A issue deve pertencer a ele, inclusive no início manual." label="GitHub Project" value={chosenProject} onChange={(id) => {
         if (!id) { updateMapping(null); return; }
         const project = options?.projects.items.find((item) => item.id === id);
         updateMapping({ id, owner_id: project?.owner.id ?? '', status_field_id: '', status_option_ids: { backlog: '', ready: '', in_progress: '', in_review: '', delivered: '' } });
