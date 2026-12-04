@@ -223,4 +223,3 @@
 .project-summary dt { color: var(--muted); font-size: 12px; font-weight: 650; }
 .project-summary dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; overflow-wrap: anywhere; }
 .project-summary-folder dd { display: block; }
-.project-summary-folder .folder-block .row { gap: 10px; }

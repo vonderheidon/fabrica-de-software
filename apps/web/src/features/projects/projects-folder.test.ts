@@ -6,7 +6,7 @@ import type { ProjectsFolderStatus, ProjectsFolderView } from '#contracts';
 import { ProjectsFolderChooser } from './ProjectsFolderChooser.js';
 import { ProjectFolderBlock } from './ProjectFolderBlock.js';
 import { ProjectsFolderPanel } from './ProjectsFolderPanel.js';
-import { attemptVscodeHref, codeCommand, hostFolderPath, projectsFolderStep, vscodeFileHref, vscodeHref } from './projects-folder.js';
+import { hostFolderPath, projectsFolderStep } from './projects-folder.js';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../../api/http.js', async (original) => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request }));
@@ -22,22 +22,6 @@ async function render(element: Parameters<ReturnType<typeof createRoot>['render'
   await act(async () => root.render(element));
   return container;
 }
-
-describe('VS Code link', () => {
-  it('only accepts vscode:// URLs', () => {
-    expect(vscodeHref('vscode://vscode-remote/attached-container+ab/projetos/app')).toBe('vscode://vscode-remote/attached-container+ab/projetos/app');
-    expect(vscodeHref('javascript:alert(1)')).toBeNull();
-    expect(vscodeHref('https://example.com')).toBeNull();
-    expect(vscodeHref(null)).toBeNull();
-  });
-  it('is enabled in an attempt only when the folder can be opened and the URL is usable', () => {
-    const url = 'vscode://vscode-remote/attached-container+ab/projetos/app';
-    expect(attemptVscodeHref(url, { available: true })).toBe(url);
-    expect(attemptVscodeHref(url, { available: false })).toBeNull();
-    expect(attemptVscodeHref(null, { available: true })).toBeNull();
-    expect(attemptVscodeHref('http://x', { available: true })).toBeNull();
-  });
-});
 
 describe('initial setup step for the Pasta dos projetos', () => {
   it('blocks while the folder is not ready and confirms only a ready, saved /projetos', () => {
@@ -62,21 +46,6 @@ describe('initial setup step for the Pasta dos projetos', () => {
     expect(labels()).toContain('Verificar de novo');
     expect(container.textContent).toContain('Pasta dos projetos não montada');
     expect(container.textContent).toContain('Monte ./projetos.');
-  });
-});
-
-describe('host folder VS Code link', () => {
-  it('builds vscode://file links from the host path of each system', () => {
-    expect(vscodeFileHref('C:\\dev\\projetos\\app')).toBe('vscode://file/C:/dev/projetos/app');
-    expect(vscodeFileHref('/Users/ana/projetos/app')).toBe('vscode://file/Users/ana/projetos/app');
-    expect(vscodeFileHref('/home/ana/meus projetos/app')).toBe('vscode://file/home/ana/meus%20projetos/app');
-    expect(vscodeFileHref(null)).toBeNull();
-    expect(vscodeFileHref('')).toBeNull();
-  });
-  it('builds the code command, quoting only when needed', () => {
-    expect(codeCommand('/home/ana/app')).toBe('code /home/ana/app');
-    expect(codeCommand('C:\\dev\\meus projetos\\app')).toBe('code "C:\\dev\\meus projetos\\app"');
-    expect(codeCommand('/home/ana/meus projetos/a$b')).toBe('code "/home/ana/meus projetos/a\\$b"');
   });
 });
 
@@ -129,15 +98,16 @@ describe('registration list', () => {
     const container = await render(createElement(ProjectsFolderChooser, { value: '', onSelect: vi.fn(), disabled: false, error: null }));
     expect(container.textContent).toContain('Nenhum checkout Git encontrado em /projetos. Clone ou crie um projeto dentro de ./projetos.');
   });
-  it('lists checkouts, selects the container path and links to VS Code', async () => {
+  it('lists checkouts and selects the container path, with copy and no VS Code link', async () => {
     request.mockResolvedValue(view({ projects: [{ name: 'app', container_path: '/projetos/app', host_path: 'C:\\dev\\projetos\\app', vscode_url: 'vscode://vscode-remote/attached-container+ab/projetos/app' }] }));
     const onSelect = vi.fn();
     const container = await render(createElement(ProjectsFolderChooser, { value: '', onSelect, disabled: false, error: null }));
     expect(request).toHaveBeenCalledWith('/api/v1/projects-folder');
     await act(async () => container.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     expect(onSelect).toHaveBeenCalledWith('/projetos/app');
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('vscode://file/C:/dev/projetos/app');
-    expect(container.textContent).toContain('code C:\\dev\\projetos\\app');
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.textContent).not.toContain('VS Code');
+    expect(container.textContent).toContain('Copiar caminho');
   });
   it('shows the diagnostic when the folder is not ready', async () => {
     request.mockResolvedValue(view({ ...notMounted }));

@@ -1,4 +1,4 @@
-import { CopyPathButton, OpenInVsCodeLink } from './ProjectFolderDisplay.js';
+import { CopyPathButton } from './ProjectFolderDisplay.js';
 import { useProjectsFolder } from './useProjectsFolder.js';
 
 /** Registration list: the Git checkouts found directly inside the Pasta dos projetos. */
@@ -15,7 +15,6 @@ export function ProjectsFolderChooser({ value, onSelect, disabled, error }: { va
       {load.view.projects.length > 0 && <ul className="projects-folder-list" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {load.view.projects.map((entry) => <li key={entry.container_path} className="row">
           <label className="form-check"><input type="radio" name="registration-folder" value={entry.container_path} checked={value === entry.container_path} disabled={disabled} onChange={() => onSelect(entry.container_path)} /><span><b>{entry.name}</b> <code className="mono">{entry.container_path}</code></span></label>
-          <OpenInVsCodeLink url={entry.vscode_url} hostPath={entry.host_path} />
           {entry.host_path && <CopyPathButton path={entry.host_path} />}
         </li>)}
       </ul>}

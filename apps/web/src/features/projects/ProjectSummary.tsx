@@ -1,6 +1,6 @@
 import type { ProjectFolder } from '#contracts';
 import type { BoardSummary } from './project-configuration-model.js';
-import { CopyPathButton, OpenInVsCodeLink } from './ProjectFolderDisplay.js';
+import { CopyPathButton } from './ProjectFolderDisplay.js';
 import { ProjectFolderBlock } from './ProjectFolderBlock.js';
 
 /** Resumo: where the project lives (the one place the path appears), the linked board and the chosen profiles. */
@@ -18,9 +18,7 @@ export function ProjectSummary({ folder, fallbackPath, board, implementerName, r
       <dd>
         {folder
           ? <ProjectFolderBlock hostPath={folder.host_path} containerPath={folder.container_path}
-            {...(folder.available ? {} : { status: { label: 'Indisponível', ok: false }, help: 'Restaure a pasta dentro de ./projetos.' })}>
-            {folder.available && <div className="row"><OpenInVsCodeLink url={folder.vscode_url} hostPath={folder.host_path} /></div>}
-          </ProjectFolderBlock>
+            {...(folder.available ? {} : { status: { label: 'Indisponível', ok: false }, help: 'Restaure a pasta dentro de ./projetos.' })} />
           : fallbackPath
             ? <div className="folder-block"><div className="folder-block-path"><code className="mono folder-block-location">{fallbackPath}</code><div className="folder-block-copy"><CopyPathButton path={fallbackPath} /></div></div>
               <p className="folder-block-help">Este projeto ainda não tem uma pasta em /projetos.</p></div>
@@ -32,8 +30,7 @@ export function ProjectSummary({ folder, fallbackPath, board, implementerName, r
       <dd>
         {board.state === 'none'
           ? <>Nenhum quadro vinculado.</>
-          : <>{board.title ? <>{board.title}{board.owner ? <span className="muted"> · {board.owner}</span> : null}</> : 'Quadro vinculado'}
-            {board.url && <> <a href={board.url} target="_blank" rel="noreferrer">Abrir quadro</a></>}</>}
+          : <>{board.title ? <>{board.title}{board.owner ? <span className="muted"> · {board.owner}</span> : null}</> : 'Quadro vinculado'}</>}
       </dd>
     </div>
     <div className="project-summary-item">

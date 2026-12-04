@@ -22,18 +22,21 @@ const folder = { container_path: '/projetos/meu', host_path: '/home/ana/projetos
 function summary(props: Partial<Parameters<typeof ProjectSummary>[0]> = {}) {
   return createElement(ProjectSummary, { folder, fallbackPath: null, board: { state: 'none' }, implementerName: null, reviewerName: null, ...props });
 }
-it('shows the computer path once, with one copy button and the VS Code action', async () => {
+it('shows the computer path once, with one copy button and no VS Code action', async () => {
   await act(async () => root.render(summary()));
-  expect(container.textContent!.split('/home/ana/projetos/meu').length - 1).toBe(2); // path + the `code` command
+  expect(container.textContent!.split('/home/ana/projetos/meu').length - 1).toBe(1);
   expect([...container.querySelectorAll('code')].filter(code => code.textContent === '/home/ana/projetos/meu')).toHaveLength(1);
   expect([...container.querySelectorAll('button')].filter(button => button.textContent === 'Copiar caminho')).toHaveLength(1);
-  expect(container.textContent).toContain('Abrir no VS Code');
+  expect(container.textContent).not.toContain('VS Code');
+  expect(container.textContent).not.toContain('Copiar comando');
+  expect(container.querySelector('a')).toBeNull();
   expect(container.textContent).not.toContain('Armazenamento do projeto');
 });
-it('links the board and names the profiles', async () => {
-  await act(async () => root.render(summary({ board: { state: 'linked', title: 'Quadro', owner: 'acme', url: 'https://github.com/orgs/acme/projects/3' }, implementerName: 'Impl', reviewerName: null })));
-  const link = [...container.querySelectorAll('a')].find(item => item.textContent === 'Abrir quadro');
-  expect(link?.getAttribute('href')).toBe('https://github.com/orgs/acme/projects/3');
+it('names the board and the profiles, without a board link', async () => {
+  await act(async () => root.render(summary({ board: { state: 'linked', title: 'Quadro', owner: 'acme' }, implementerName: 'Impl', reviewerName: null })));
+  expect(container.textContent).toContain('Quadro');
+  expect(container.textContent).not.toContain('Abrir quadro');
+  expect(container.querySelector('a')).toBeNull();
   expect(container.textContent).toContain('Implementador: Impl');
   expect(container.textContent).toContain('Revisor: não escolhido');
 });

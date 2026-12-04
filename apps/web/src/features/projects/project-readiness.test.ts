@@ -100,7 +100,7 @@ it('omits manual check controls and preserves project edits, DOM and focused ref
     expect.stringContaining('Comando do check'), expect.stringContaining('Timeout do check'),
   ]));
 });
-it('shows the fixed Pasta do projeto with host path, copy and the VS Code link instead of a folder picker', async () => {
+it('shows the fixed Pasta do projeto with host path and copy, without VS Code, instead of a folder picker', async () => {
   const container = await mount();
   expect(container.textContent).not.toContain('Tipo da origem');
   expect(container.textContent).not.toContain('Localização da origem');
@@ -109,11 +109,10 @@ it('shows the fixed Pasta do projeto with host path, copy and the VS Code link i
   const folder = container.querySelector('.project-summary-folder')!;
   expect(folder.textContent).toContain('/projetos/app');
   expect(folder.textContent).toContain('C:\\Users\\dev\\projetos\\app');
-  expect(folder.querySelector('a')?.getAttribute('href')).toBe('vscode://file/C:/Users/dev/projetos/app');
-  expect(folder.textContent).toContain('Se nada abrir, copie e rode');
-  expect(folder.textContent).toContain('code C:\\Users\\dev\\projetos\\app');
+  expect(container.textContent).not.toContain('VS Code');
+  expect(container.textContent).not.toContain('Copiar comando');
+  expect(folder.querySelector('a')).toBeNull();
   expect(button(container as HTMLElement, 'Copiar caminho')).toBeTruthy();
-  expect(button(container as HTMLElement, 'Copiar comando')).toBeTruthy();
 });
 it('keeps missing associations through draft selection and a failed save, then updates only after a receipt', async () => {
   const container = await mount(false, false, undefined, true);
@@ -174,7 +173,7 @@ it('stacks the configuration sections on one page, with the folder path once and
   const headings = [...container.querySelectorAll('.configuration-section > h3')].map(item => item.textContent);
   expect(headings).toEqual(['Resumo', 'Entrega', 'Perfis e automação', 'Quadro e mapeamento de Status']);
   expect(container.textContent).not.toContain('Armazenamento do projeto');
-  expect(container.textContent!.split('C:\\Users\\dev\\projetos\\app').length - 1).toBe(2); // path + the `code` command
+  expect(container.textContent!.split('C:\\Users\\dev\\projetos\\app').length - 1).toBe(1);
   expect([...container.querySelectorAll('button')].filter(item => item.textContent === 'Copiar caminho')).toHaveLength(1);
   expect(container.textContent).toContain('Modo de entrega padrão');
   expect(container.textContent).toContain('Mapeamento GitHub Project e Status');
