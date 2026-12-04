@@ -11,7 +11,7 @@ import type { AiLoginView } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
-import { containerInterfaceAddress, createAiLogin } from '../../apps/controller/src/modules/execution/index.js';
+import { containerInterfaceAddress, createAiLogin, createCallbackRelayStarter } from '../../apps/controller/src/modules/execution/index.js';
 
 // Explicit opt-in (`npm run test:http`): the relay is a real TCP forwarder, so these cases bind ephemeral ports on the
 // first non-loopback interface (the container's eth0 in the image) and talk to it over real sockets.
@@ -35,23 +35,38 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** What OMP's callback server is: an HTTP server on the container loopback answering its launch page. */
-async function startOmpCallbackServer(port: number): Promise<void> {
-  const server = createHttpServer((_request, response) => { response.end('omp-launch'); });
+const panelUrl = 'http://localhost:4310/';
+
+/**
+ * What OMP's callback server is: an HTTP server on the container loopback answering its launch page and, on the provider's
+ * callback, a success page that closes its own window (which is what unloads the portal). `requests` records what reached it.
+ */
+async function startOmpCallbackServer(port: number) {
+  const requests: string[] = [];
+  const server = createHttpServer((request, response) => {
+    requests.push(request.url ?? '');
+    response.end(/\/callback(\?|$)/.test(request.url ?? '') ? '<script>window.close()</script>omp-success' : 'omp-launch');
+  });
   await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
-  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const stop = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
+  cleanups.push(stop);
+  return { requests, stop };
 }
 
 const reply = (port: number, path = '/launch') =>
   fetch(`http://${interfaceAddress}:${port}${path}`, { signal: AbortSignal.timeout(2000) }).then(response => response.text(), () => 'no answer');
+/** The raw answer, without following redirects. */
+const answer = (port: number, path: string) =>
+  fetch(`http://${interfaceAddress}:${port}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(2000) })
+    .then(async response => ({ status: response.status, location: response.headers.get('location'), type: response.headers.get('content-type'), body: await response.text() }), () => null);
 
-async function setup(ports: { claude: number; chatgpt: number }, windowMs?: number) {
+async function setup(ports: { claude: number; chatgpt: number }, windowMs?: number, graceMs?: number) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-ai-relay-'));
   const storage = openStorage({ dataDirectory: directory });
   const processes: ReturnType<typeof fakeOmp>[] = [];
   const portalCalls: string[] = [];
   const portal = { navigate: async (address: string) => { portalCalls.push(`navigate ${address}`); }, backToPanel: async () => { portalCalls.push('back'); } };
-  const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, ports, portal, ...(windowMs ? { windowMs } : {}),
+  const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, panelUrl, ports, portal, ...(windowMs ? { windowMs } : {}), ...(graceMs ? { startRelay: createCallbackRelayStarter(graceMs) } : {}),
     spawnProcess: () => { const omp = fakeOmp(); processes.push(omp); return omp.child; } });
   const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -65,9 +80,9 @@ async function setup(ports: { claude: number; chatgpt: number }, windowMs?: numb
   };
 }
 
-it.skipIf(!hasInterface)('brings the portal back to the panel once OMP answers the provider\'s callback, and not for its launch page', async () => {
+it.skipIf(!hasInterface)('answers the provider\'s callback with a page that redirects to the panel, and not with the provider\'s own page', async () => {
   const ports = { claude: await freePort(), chatgpt: await freePort() };
-  await startOmpCallbackServer(ports.claude);
+  const omp = await startOmpCallbackServer(ports.claude);
   const api = await setup(ports);
   await api.start('claude');
   // OMP already listens: the readiness probe lets the portal go to the launch page at once.
@@ -75,9 +90,55 @@ it.skipIf(!hasInterface)('brings the portal back to the panel once OMP answers t
   expect(await reply(ports.claude)).toBe('omp-launch');
   expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`]);
 
-  expect(await reply(ports.claude, '/callback?code=a&state=b')).toBe('omp-launch');
-  await vi.waitFor(() => expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`, 'back']));
+  const callback = await answer(ports.claude, '/callback?code=a&state=b');
+  // OMP got the request (it validates `state` and takes the code), but its page, which closes the window, did not cross.
+  expect(omp.requests).toEqual(['/launch', '/callback?code=a&state=b']);
+  expect(callback).toMatchObject({ status: 200, type: expect.stringContaining('text/html') });
+  expect(callback!.body).not.toContain('omp-success');
+  expect(callback!.body).not.toContain('window.close');
+  expect(callback!.body).toContain(`<meta http-equiv="refresh" content="0; url=${panelUrl}">`);
+  expect(callback!.body).toContain(`location.replace(${JSON.stringify(panelUrl)})`);
+  // The portal is not moved by the controller: the page does it.
+  expect(api.portalCalls).toEqual([`navigate http://localhost:${ports.claude}/launch`]);
   expect(await api.status()).toMatchObject({ state: 'running', portal_opened: false });
+});
+
+it.skipIf(!hasInterface)('keeps redirecting repeated requests to the panel for a few seconds after the login ends, then stops answering', async () => {
+  const ports = { claude: await freePort(), chatgpt: await freePort() };
+  const omp = await startOmpCallbackServer(ports.claude);
+  const api = await setup(ports, undefined, 400);
+  await api.start('claude');
+  expect(await answer(ports.claude, '/callback?code=a&state=b')).toMatchObject({ status: 200 });
+
+  // OMP is gone (it ends right after the exchange) and the login is over: the portal that retries still lands on the panel.
+  await omp.stop();
+  api.processes[0]!.exit(0);
+  await vi.waitFor(async () => expect(await api.status()).toMatchObject({ state: 'succeeded', relay_active: false }));
+  for (const path of ['/callback?code=a&state=b', '/callback?code=a&state=b', '/favicon.ico']) {
+    expect(await answer(ports.claude, path)).toMatchObject({ status: 302, location: panelUrl });
+  }
+  await vi.waitFor(async () => expect(await answer(ports.claude, '/callback')).toBeNull(), { timeout: 3000 });
+});
+
+it.skipIf(!hasInterface)('releases the port at once when no callback was answered, and a new login can listen on it right after one that lingers', async () => {
+  const port = await freePort();
+  const start = createCallbackRelayStarter(5000);
+  const first = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
+  expect(first).not.toBeNull();
+  await first!.close();
+  expect(await answer(port, '/launch')).toBeNull();
+
+  const omp = await startOmpCallbackServer(port);
+  const lingering = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
+  expect(await answer(port, '/callback?code=a&state=b')).toMatchObject({ status: 200 });
+  await lingering!.close();
+  expect(await answer(port, '/callback')).toMatchObject({ status: 302 });
+  // A second login on the same port does not wait for the grace period of the first.
+  const second = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
+  expect(second).not.toBeNull();
+  expect(await answer(port, '/launch')).toMatchObject({ status: 200, body: 'omp-launch' });
+  expect(omp.requests).toContain('/launch');
+  await second!.close();
 });
 
 it.skipIf(!hasInterface)('answers on the callback port only while the login runs, and only on the chosen provider\'s port', async () => {

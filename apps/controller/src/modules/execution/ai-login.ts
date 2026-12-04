@@ -26,6 +26,8 @@ export interface AiLoginOptions {
    * port arrives. A loopback address (container on the host network) turns the relay off: the callback reaches OMP directly.
    */
   relayAddress: string;
+  /** Address of the panel: where the relay's own answer to the provider's callback sends the portal. */
+  panelUrl: string;
   /** How long a login lasts, and so how long the relay stays up. OMP itself gives up after the same 5 minutes. */
   windowMs?: number;
   /** Test seam: callback port per provider. OMP's own ports are fixed by the providers' registered redirect URIs. */
@@ -41,8 +43,14 @@ export interface AiLoginOptions {
 }
 
 export interface AiLoginRelay { close(): Promise<void> }
-/** Starts the relay on `address:port`; `onCallback` runs once OMP answers the provider's redirect to the callback path. */
-export type AiLoginRelayStarter = (address: string, port: number, onCallback: () => void) => Promise<AiLoginRelay | null>;
+export interface AiLoginRelayHooks {
+  /** Where the relay's own answer to the callback, and any repetition of it, sends the portal. */
+  panelUrl: string;
+  /** Runs once OMP answered the provider's redirect to the callback path and the relay answered the portal in its place. */
+  onCallback: () => void;
+}
+/** Starts the relay on `address:port`. */
+export type AiLoginRelayStarter = (address: string, port: number, hooks: AiLoginRelayHooks) => Promise<AiLoginRelay | null>;
 
 export interface AiLogin {
   /** Runs `omp login <provider>` and, unless the listen address is loopback, the callback relay of that provider's port. */
@@ -86,34 +94,98 @@ const callbackRequest = /^GET \/(?:[^\s?/]+\/)*callback[?\s]/;
  */
 const callbackReceived = /Finishing sign-in/;
 
+/** Relays that already answered a callback and stay up, only redirecting, for a few seconds: by `address:port`, to shut them down. */
+const lingeringRelays = new Map<string, () => Promise<void>>();
+
+const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function httpResponse(status: string, headers: Record<string, string>, body: string): string {
+  const lines = { ...headers, 'Content-Length': String(Buffer.byteLength(body)), 'Cache-Control': 'no-store', Connection: 'close' };
+  return `HTTP/1.1 ${status}\r\n${Object.entries(lines).map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n${body}`;
+}
+
 /**
- * Plain TCP forwarder to OMP's callback server on the container loopback. It reads only the request line, to tell the provider's
- * callback apart from the launch page; OMP validates `state` and the code.
+ * The relay's own answer to the provider's callback. OMP's success page closes its own window, which unloads the portal and
+ * leaves it stuck on the callback address; this page takes the portal to the panel instead.
  */
-const startCallbackRelay: AiLoginRelayStarter = (address, port, onCallback) => {
-  const sockets = new Set<Socket>();
-  const server = createServer(client => {
-    const upstream = connect({ host: '127.0.0.1', port });
-    sockets.add(client); sockets.add(upstream);
-    const drop = () => { client.destroy(); upstream.destroy(); sockets.delete(client); sockets.delete(upstream); };
-    client.on('error', drop); upstream.on('error', drop); client.on('close', drop); upstream.on('close', drop);
-    // A kept-alive connection (the launch page's) can carry the callback later: every request line is checked. A GET
-    // request line fits the first chunk of its request.
-    let callback = false;
-    client.on('data', (chunk: Buffer) => { if (callbackRequest.test(chunk.toString('latin1', 0, Math.min(chunk.length, 512)))) callback = true; });
-    // OMP already holds the code when it answers: the portal can leave its page.
-    upstream.on('data', () => { if (callback) { callback = false; onCallback(); } });
-    client.pipe(upstream); upstream.pipe(client);
-  });
-  return new Promise(resolve => {
-    // A busy port is not a login failure: the pasted address still concludes it.
-    server.once('error', () => resolve(null));
-    server.listen({ host: address, port }, () => {
-      server.on('error', () => undefined);
-      resolve({ close: () => new Promise<void>(done => { for (const socket of sockets) socket.destroy(); server.close(() => done()); }) });
+function callbackPage(panelUrl: string): string {
+  const address = escapeHtml(panelUrl);
+  const body = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${address}">`
+    + `<title>Voltando ao painel</title></head><body><p>Login recebido. Voltando ao painel da Fábrica... <a href="${address}">Abrir o painel</a></p>`
+    + `<script>location.replace(${JSON.stringify(panelUrl).replace(/</g, '\\u003c')})</script></body></html>`;
+  return httpResponse('200 OK', { 'Content-Type': 'text/html; charset=utf-8' }, body);
+}
+
+/** What any request gets once the callback was answered: a repetition (the portal retrying) lands on the panel. */
+const panelRedirect = (panelUrl: string): string => httpResponse('302 Found', { Location: panelUrl }, '');
+
+/**
+ * Forwarder to OMP's callback server on the container loopback. It reads only the request lines, to tell the provider's callback
+ * apart from the launch page; OMP validates `state` and the code. The callback is forwarded, but OMP's answer is not: the relay
+ * answers the portal itself with a page that redirects to the panel and, for `graceMs` after the relay is closed, keeps redirecting
+ * repetitions instead of leaving them to a closed port (which the published port turns into an empty reply).
+ */
+export function createCallbackRelayStarter(graceMs = 5_000): AiLoginRelayStarter {
+  return async (address, port, { panelUrl, onCallback }) => {
+    let target: string;
+    try { target = new URL(panelUrl).href; } catch { return null; }
+    const key = `${address}:${port}`;
+    // A login started right after another one that is still redirecting takes the port over.
+    await lingeringRelays.get(key)?.();
+    const redirect = panelRedirect(target);
+    const page = callbackPage(target);
+    const sockets = new Set<Socket>();
+    let answered = false;
+    const server = createServer(client => {
+      sockets.add(client);
+      client.on('error', () => client.destroy());
+      client.on('close', () => sockets.delete(client));
+      if (answered) { client.once('data', () => client.end(redirect)); return; }
+      const upstream = connect({ host: '127.0.0.1', port });
+      sockets.add(upstream);
+      const drop = () => { client.destroy(); upstream.destroy(); sockets.delete(upstream); };
+      upstream.on('error', drop); upstream.on('close', drop); client.on('close', drop);
+      // A kept-alive connection (the launch page's) can carry the callback later: every request line is checked. A GET
+      // request line fits the first chunk of its request.
+      let callback = false;
+      client.on('data', (chunk: Buffer) => {
+        if (answered) { upstream.destroy(); client.end(redirect); return; }
+        if (callbackRequest.test(chunk.toString('latin1', 0, Math.min(chunk.length, 512)))) callback = true;
+        upstream.write(chunk);
+      });
+      upstream.on('data', (chunk: Buffer) => {
+        if (!callback) { client.write(chunk); return; }
+        // OMP already holds the code when it answers: its own page is dropped and the portal goes to the panel.
+        callback = false; answered = true;
+        upstream.destroy();
+        client.end(page);
+        onCallback();
+      });
     });
-  });
-};
+    const shutdown = (): Promise<void> => {
+      if (lingeringRelays.get(key) === shutdown) lingeringRelays.delete(key);
+      for (const socket of sockets) socket.destroy();
+      return new Promise<void>(done => server.close(() => done()));
+    };
+    return new Promise(resolve => {
+      // A busy port is not a login failure: the pasted address still concludes it.
+      server.once('error', () => resolve(null));
+      server.listen({ host: address, port }, () => {
+        server.on('error', () => undefined);
+        resolve({
+          close: () => {
+            if (!answered) return shutdown();
+            lingeringRelays.set(key, shutdown);
+            setTimeout(() => { void shutdown(); }, graceMs).unref();
+            return Promise.resolve();
+          },
+        });
+      });
+    });
+  };
+}
+
+const startCallbackRelay = createCallbackRelayStarter();
 
 /** Polls OMP's callback server on the container loopback until it accepts a connection, for at most `timeoutMs`. */
 function waitForCallbackPort(port: number, timeoutMs = 10_000, intervalMs = 200): Promise<boolean> {
@@ -209,7 +281,9 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     let seen = '';
     child.stdout.on('data', (chunk: Buffer) => {
       seen = (seen + chunk.toString('utf8')).slice(-256);
-      if (callbackReceived.test(seen)) { seen = ''; if (current === run) void returnToPanel(); }
+      // With a relay the callback is answered by the relay's own page, which takes the portal to the panel: a `navigate` here
+      // would only race it.
+      if (callbackReceived.test(seen)) { seen = ''; if (current === run && !run.relay) void returnToPanel(); }
     });
     child.stderr.resume();
     child.stdin.on('error', () => undefined);
@@ -218,9 +292,9 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     timer = setTimeout(() => run.abandon('expired'), windowMs);
 
     if (relayEnabled) {
-      // The provider's success page closes its own window a few seconds after loading, which takes a portal with it:
-      // the portal returns to the panel as soon as the callback is answered, not when OMP ends.
-      const relay = await startRelay(options.relayAddress, callbackPort, () => { if (current === run) void returnToPanel(); });
+      // The provider's success page closes its own window a few seconds after loading, which takes a portal with it: the
+      // relay answers the callback with a page that redirects to the panel instead, so the portal needs no command from here.
+      const relay = await startRelay(options.relayAddress, callbackPort, { panelUrl: options.panelUrl, onCallback: () => { if (current === run) portalOpened = false; } });
       if (relay) { if (finished) await relay.close(); else run.relay = relay; }
     }
     return view();

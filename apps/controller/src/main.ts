@@ -118,7 +118,7 @@ export async function startController(hostContext: ControllerHostContext = {}, d
     // `omp login` writes the provider credentials to the OMP directory of the volume. The callback relay listens on the container
     // interface only on the bridge network; on the host network (loopback) the callback reaches OMP directly and there is no relay.
     if (hostContext.execution) aiLogin = createAiLogin({ executable: hostContext.execution.ompExecutable, cwd: configuration.dataDirectory,
-      connection: createFileAiConnection(join(configuration.dataDirectory, 'ai-connection.json')), environment: hostContext.execution.inheritedEnvironment, relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host,
+      connection: createFileAiConnection(join(configuration.dataDirectory, 'ai-connection.json')), environment: hostContext.execution.inheritedEnvironment, relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host, panelUrl: `${configuration.browserOrigin}/`,
       ...(panelPortal ? { portal: panelPortal } : {}), logFailure: code => console.error(JSON.stringify({ level: 'error', code, scope: 'ai-login' })) });
     // The panel tells when a newer release exists. A failed lookup only reaches the log (code), never the student.
     let updates: Updates | undefined;
