@@ -1,22 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { OnboardingStep, ProfileType } from '#contracts';
+import type { ProfileType } from '#contracts';
 import type { OnboardingController } from './useOnboarding.js';
-import { GitHubSetupPanel } from '../projects/GitHubSetupPanel.js';
-import { AiLoginPanel } from './AiLoginPanel.js';
 import { ProfileForm } from '../projects/ProfileForm.js';
 import { ProjectsFolderPanel } from '../projects/ProjectsFolderPanel.js';
 import { projectsFolderStep } from '../projects/projects-folder.js';
-import { useGitHubSetup } from '../projects/useGitHubSetup.js';
-import { ToolsSetupPanel } from './ToolsSetupPanel.js';
-
-
-type SetupStep = OnboardingStep | 'tools';
-const steps: readonly { id: SetupStep; title: string; description: string }[] = [
-  { id: 'tools', title: 'Ferramentas', description: 'Confira as ferramentas disponíveis nesta instalação.' },
-  { id: 'github', title: 'Conectar GitHub', description: 'Confirme a conta ativa e vincule a identidade que a fábrica usará.' },
-  { id: 'projects_root', title: 'Pasta dos projetos', description: 'É aqui, no seu computador, que ficam os projetos desta instalação.' },
-  { id: 'profiles', title: 'Configurar os perfis', description: 'Crie ou confirme os perfis de Implementador e Revisor.' },
-];
+import { ToolsUnavailableNotice, useToolObservation } from './ToolsSetupPanel.js';
+import { initialSetupStep, setupSteps as steps, unavailableTools, type SetupStep } from './setup-steps.js';
 
 type Props = {
   onboarding: OnboardingController;
@@ -38,15 +27,9 @@ export function InitialSetupDialog({
   const settings = snapshot?.settings ?? null;
   const view = settings?.onboarding ?? null;
   const hasSettings = settings !== null;
-  const setup = useGitHubSetup({
-    enabled: settings !== null,
-    settings,
-    etag: snapshot?.etag ?? null,
-    onSettingsSaved: () => { void onboarding.refresh(); },
-  });
-  const [activeStep, setActiveStep] = useState<SetupStep>('tools');
-  const [toolsReviewed, setToolsReviewed] = useState(false);
-  const [githubSelectionTouched, setGithubSelectionTouched] = useState(false);
+  const tools = useToolObservation();
+  const missingTools = unavailableTools(tools.observation);
+  const [activeStep, setActiveStep] = useState<SetupStep>('profiles');
   const [stepInitialized, setStepInitialized] = useState(false);
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const [profileType, setProfileType] = useState<ProfileType>('implementer');
@@ -62,20 +45,21 @@ export function InitialSetupDialog({
   const exitContinueRef = useRef<HTMLButtonElement | null>(null);
   const suppressionHandledRef = useRef<string | null>(null);
   const onDraftStateChangeRef = useRef(onDraftStateChange);
-  const setupRef = useRef(setup);
   onDraftStateChangeRef.current = onDraftStateChange;
-  setupRef.current = setup;
 
   const firstIncomplete = view?.first_incomplete_step ?? null;
-  const serverStepIndex = firstIncomplete === null ? steps.length : steps.findIndex((step) => step.id === firstIncomplete);
+  // GitHub is not a wizard step: a missing link only blocks the conclusion (shown as a notice below).
+  const githubMissing = firstIncomplete === 'github';
+  const persistedRoot = settings?.settings.projects_root ?? null;
+  const rootStep = settings ? projectsFolderStep(settings.projects_folder, persistedRoot) : null;
+  const firstOpenStep = initialSetupStep(firstIncomplete, Boolean(rootStep?.confirmed));
+  const serverStepIndex = firstIncomplete === null ? steps.length : steps.findIndex((step) => step.id === firstOpenStep);
   const completed = view?.completed_at_ms !== null && view?.completed_at_ms !== undefined;
   const profileCounts = settings?.profile_counts ?? { all: 0, implementer: 0, reviewer: 0 };
   const missingProfileType: ProfileType | null = profileCounts.implementer === 0 ? 'implementer' : profileCounts.reviewer === 0 ? 'reviewer' : null;
-  const hasUnsavedGitHub = Boolean(githubSelectionTouched && settings && setup.selectedAccount && setup.selectedAccount.id !== settings.settings.account_id);
-  const persistedRoot = settings?.settings.projects_root ?? null;
-  const hasUnsaved = !completed && (hasUnsavedGitHub || profileDirty);
-  const saving = onboarding.busy || profileSaving || setup.accountOperation.status === 'saving';
-  const blockedByUncertain = onboarding.operation.status === 'uncertain' || setup.accountOperation.status === 'uncertain';
+  const hasUnsaved = !completed && profileDirty;
+  const saving = onboarding.busy || profileSaving;
+  const blockedByUncertain = onboarding.operation.status === 'uncertain';
   const commandBlocked = saving || blockedByUncertain;
 
   useEffect(() => {
@@ -84,9 +68,9 @@ export function InitialSetupDialog({
 
   useEffect(() => {
     if (!hasSettings || stepInitialized) return;
-    setActiveStep('tools');
+    setActiveStep(firstOpenStep);
     setStepInitialized(true);
-  }, [firstIncomplete, hasSettings, stepInitialized]);
+  }, [firstOpenStep, hasSettings, stepInitialized]);
 
   useEffect(() => {
     if (stepInitialized) requestAnimationFrame(() => document.getElementById('onboarding-step-title')?.focus());
@@ -111,8 +95,6 @@ export function InitialSetupDialog({
   useEffect(() => {
     if (resetKey === lastResetKeyRef.current) return;
     lastResetKeyRef.current = resetKey;
-    setupRef.current.resetSelection();
-    setGithubSelectionTouched(false);
     profileDirtyRef.current = false;
     setProfileDirty(false);
     setProfileSaving(false);
@@ -122,13 +104,11 @@ export function InitialSetupDialog({
   }, [resetKey]);
 
   function isStepComplete(step: SetupStep): boolean {
-    if (step === 'tools') return toolsReviewed;
     const index = steps.findIndex((item) => item.id === step);
     return completed || serverStepIndex > index;
   }
 
   function canVisitStep(step: SetupStep): boolean {
-    if (step === 'tools') return true;
     return completed || steps.findIndex((item) => item.id === step) <= serverStepIndex;
   }
 
@@ -139,7 +119,6 @@ export function InitialSetupDialog({
       setPendingStep(step);
       return;
     }
-    if (activeStep === 'tools') setToolsReviewed(true);
     setActiveStep(step);
     setProfileFormOpen(false);
   }
@@ -153,15 +132,10 @@ export function InitialSetupDialog({
     const destination = pendingStep;
     resetDrafts();
     setPendingStep(null);
-    if (destination) {
-      if (activeStep === 'tools') setToolsReviewed(true);
-      setActiveStep(destination);
-    }
+    if (destination) setActiveStep(destination);
   }
 
   function resetDrafts(): void {
-    setup.resetSelection();
-    setGithubSelectionTouched(false);
     profileDirtyRef.current = false;
     setProfileDirty(false);
     setProfileFormOpen(false);
@@ -195,12 +169,10 @@ export function InitialSetupDialog({
     void onboarding.saveProjectsRoot(settings.projects_folder.container_path);
   }
 
-  const canAdvanceGitHub = isStepComplete('github') && !blockedByUncertain;
-  const rootStep = settings ? projectsFolderStep(settings.projects_folder, persistedRoot) : null;
   const canAdvanceRoot = Boolean(rootStep && !rootStep.blocked && rootStep.confirmed && firstIncomplete !== 'projects_root' && !blockedByUncertain);
   const canConfirmRoot = Boolean(rootStep && !rootStep.blocked && !blockedByUncertain && (!rootStep.confirmed || canAdvanceRoot));
   const completionReceiptPending = onboarding.operation.status === 'confirmed' && onboarding.operation.kind === 'complete' && !completed;
-  const canComplete = Boolean(settings && firstIncomplete === null && profileCounts.implementer > 0 && profileCounts.reviewer > 0 && !completed && !completionReceiptPending && !blockedByUncertain);
+  const canComplete = Boolean(settings && firstIncomplete === null && profileCounts.implementer > 0 && profileCounts.reviewer > 0 && !completed && !completionReceiptPending && !blockedByUncertain && missingTools.length === 0);
   const latestProfileReceipt = profileReceipt && (profileReceipt.role === 'implementer' ? profileCounts.implementer > 0 : profileCounts.reviewer > 0);
   const profileReceiptPending = profileReceipt !== null && !latestProfileReceipt;
   // The step title is already the heading of the step and its stepper card, so the dialog title does not repeat it.
@@ -266,15 +238,8 @@ export function InitialSetupDialog({
     <div className="onboarding-scroll-body">
     <section className="onboarding-step-content" aria-labelledby={profileFormShown ? undefined : 'onboarding-step-title'} aria-label={profileFormShown ? accessibleTitle : undefined}>
       {!profileFormShown && <div className="onboarding-step-heading"><span className="eyebrow">Etapa {steps.findIndex((step) => step.id === activeStep) + 1} de {steps.length}</span><h3 id="onboarding-step-title" tabIndex={-1}>{currentStep.title}</h3><p>{currentStep.description}</p></div>}
-      <div className="onboarding-tools-step" hidden={activeStep !== 'tools'}>
-        <ToolsSetupPanel compactHeading disabled={profileSaving || setup.accountOperation.status === 'saving' || setup.accountOperation.status === 'uncertain'} />
-      </div>
-      {activeStep === 'github' && <>
-        <GitHubSetupPanel compactHeading settings={settings} settingsEtag={snapshot.etag} setup={{ ...setup, setSelectedLogin: login => { setGithubSelectionTouched(true); setup.setSelectedLogin(login); } }} disabled={commandBlocked} />
-        <AiLoginPanel disabled={commandBlocked} />
-        {!canAdvanceGitHub && setup.verification.status !== 'ready' && <p className="muted" role="status">Verifique o status para consultar a conta ativa. A etapa não avança com uma identidade apenas digitada.</p>}
-        {!canAdvanceGitHub && setup.verification.status === 'ready' && <p className="notice compact-notice" role="status">Vincule a conta elegível que está ativa no GitHub CLI antes de avançar.</p>}
-      </>}
+      {githubMissing && <div className="notice onboarding-error" role="alert"><b>GitHub não vinculado</b><p>Nenhuma conta GitHub está vinculada à fábrica. Vincule uma conta em Configuração antes de concluir a configuração inicial.</p></div>}
+      <ToolsUnavailableNotice observation={tools.observation} />
       {activeStep === 'projects_root' && <>
         <ProjectsFolderPanel
           folder={settings.projects_folder}
@@ -329,7 +294,6 @@ export function InitialSetupDialog({
 
     {operationMessage && <div className={onboarding.operation.status === 'failed' ? 'notice onboarding-error' : 'notice onboarding-status'} role={onboarding.operation.status === 'failed' ? 'alert' : 'status'}><p>{operationMessage}</p></div>}
     {completionReceiptPending && <button type="button" onClick={() => void onboarding.refresh()} disabled={onboarding.load.refreshing}>Atualizar confirmação</button>}
-    {activeStep !== 'github' && setup.accountOperation.status === 'uncertain' && <div className="notice onboarding-uncertain" role="alert"><b>Vínculo do GitHub sem confirmação</b><p>{setup.accountOperation.message}</p><button type="button" onClick={() => void setup.recoverAccountOperation()}>Consultar operação original</button>{setup.accountOperation.recoveryError && <p>{setup.accountOperation.recoveryError}</p>}</div>}
     {onboarding.operation.status === 'uncertain' && <UncertainOperationFeedback operation={onboarding.operation} onRecover={onboarding.recover} />}
     {onboarding.load.error && settings && <div className="notice onboarding-read-error" role="alert"><p>A consulta mais recente falhou; os dados exibidos continuam sendo da última leitura confirmada. {onboarding.load.error.message}</p><button type="button" onClick={() => void onboarding.refresh()} disabled={onboarding.load.refreshing}>Tentar atualizar</button></div>}
 
@@ -342,11 +306,7 @@ export function InitialSetupDialog({
         <button type="button" className="quiet-button" onClick={suppress} disabled={operationBusy || hasUnsaved}>Não exibir novamente</button>
       </div>
       <div className="onboarding-step-actions">
-        {activeStep === 'github' && <button type="button" onClick={() => requestStep('tools')} disabled={operationBusy}>Voltar</button>}
-        {activeStep === 'tools' && <button type="button" className="primary" onClick={() => requestStep('github')} disabled={operationBusy || blockedByUncertain}>Continuar para o GitHub</button>}
-        {activeStep === 'projects_root' && <button type="button" onClick={() => requestStep('github')} disabled={!canVisitStep('github') || operationBusy}>Voltar</button>}
         {activeStep === 'profiles' && <button type="button" onClick={() => requestStep('projects_root')} disabled={!canVisitStep('projects_root') || operationBusy}>Voltar</button>}
-        {activeStep === 'github' && <button type="button" className="primary" onClick={() => requestStep('projects_root')} disabled={!canAdvanceGitHub || operationBusy}>Continuar para a pasta</button>}
         {activeStep === 'projects_root' && <button type="button" className="primary" onClick={confirmRootAndContinue} disabled={!canConfirmRoot || operationBusy}>Confirmar e continuar</button>}
         {activeStep === 'profiles' && isFinalSetupState && <button type="button" className="primary" onClick={() => void onboarding.complete()} disabled={!canComplete || operationBusy}>Concluir configuração</button>}
       </div>

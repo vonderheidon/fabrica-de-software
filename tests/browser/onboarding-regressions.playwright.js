@@ -51,12 +51,16 @@ async (page) => {
     await page.goto(`${origin}/#principal/dashboard?dialog=initial-setup`);
     await page.reload();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('button', { name: 'Conectar GitHub Confirmada', exact: true }).click();
-    const advanceRoot = dialog.getByRole('button', { name: 'Continuar para a pasta', exact: true });
-    assert(await advanceRoot.isEnabled(), 'Persisted GitHub confirmation must allow advancing without verifying again');
-    await advanceRoot.click();
+    // The wizard has no tools or GitHub step and opens on the first unconfirmed one (profiles in this fixture).
+    await dialog.getByRole('button', { name: 'Criar perfil de Implementador', exact: true }).waitFor();
+    assert(await dialog.getByRole('button', { name: /Ferramentas|Conectar GitHub/ }).count() === 0, 'The wizard must not offer the removed tools and GitHub steps');
+    assert(await dialog.getByRole('button', { name: /Conectar (Claude|ChatGPT)/ }).count() === 0, 'The wizard must not offer AI sign-in again');
+    assert(await dialog.getByText('Etapa 2 de 2', { exact: true }).isVisible(), 'The wizard must have two steps and open on the second one here');
+    passed.push('Wizard has only folder and profiles steps and opens on the first unconfirmed one');
+
+    await dialog.getByRole('button', { name: 'Pasta dos projetos Confirmada', exact: true }).click();
     await dialog.getByText('/home/aluno/Dev/projetos', { exact: true }).waitFor();
-    passed.push('Persisted GitHub confirmation allows advancing without another GitHub query');
+    passed.push('Persisted folder confirmation can be revisited without another query');
 
     await dialog.getByRole('button', { name: 'Confirmar e continuar', exact: true }).click();
     await dialog.getByRole('button', { name: 'Criar perfil de Implementador', exact: true }).click();

@@ -3,13 +3,14 @@ import { ToolOptions } from '#contracts';
 import { Value } from '@sinclair/typebox/value';
 import { requestJson } from '../../api/http.js';
 import { AiLoginPanel } from './AiLoginPanel.js';
+import { toolLabels as labels, unavailableTools } from './setup-steps.js';
 
 const tools = ['git', 'gh', 'omp', 'maestri'] as const;
-const labels: Record<typeof tools[number], string> = { git: 'Git', gh: 'GitHub CLI (gh)', omp: 'OMP', maestri: 'Maestri' };
 const connectionLabels: Record<ToolOptions['maestri_connection']['state'], string> = { connected: 'Conectado', unavailable: 'Sem conexão', not_checked: 'Não verificada' };
 type Props = { compactHeading?: boolean; disabled?: boolean };
 
-export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Props) {
+/** Reads the tools observed in this installation; a failed read leaves the observation empty and sets `error`. */
+export function useToolObservation() {
   const [observation, setObservation] = useState<ToolOptions | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +40,11 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
     return () => { generation.current += 1; controller.current?.abort(); };
   }, [refresh]);
 
+  return { observation, loading, error, refresh };
+}
+
+export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Props) {
+  const { observation, loading, error, refresh } = useToolObservation();
   const connection = observation?.maestri_connection;
   return <section className="card form-section tools-setup" aria-label="Ferramentas desta instalação">
     <div className={compactHeading ? 'tools-detection-action' : 'settings-section-heading'}>{!compactHeading && <div><span className="eyebrow">Instalação</span><h3>Ferramentas desta instalação</h3></div>}<button type="button" onClick={() => void refresh()} disabled={loading || disabled}>Atualizar</button></div>
@@ -59,4 +65,11 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
 
 export function ToolsConfigurationPanel({ disabled = false }: { disabled?: boolean }) {
   return <><ToolsSetupPanel disabled={disabled} /><AiLoginPanel disabled={disabled} summaryLine /></>;
+}
+
+/** In the setup wizard tools are not a step: only a missing tool is shown, as a blocking warning. */
+export function ToolsUnavailableNotice({ observation }: { observation: ToolOptions | null }) {
+  const missing = unavailableTools(observation);
+  if (missing.length === 0) return null;
+  return <div className="notice onboarding-error" role="alert"><b>Ferramenta indisponível</b><p>Não foi possível encontrar: {missing.join(', ')}. Resolva isso em Configuração antes de concluir a configuração inicial.</p></div>;
 }

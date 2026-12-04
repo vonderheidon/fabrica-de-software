@@ -6,7 +6,7 @@ O script usa a configuração consultada como base para respostas controladas no
 
 | Caso | Ação | Resultado exigido |
 | --- | --- | --- |
-| REG-01 | Com GitHub já confirmado, voltar à primeira etapa e clicar em Continuar para a pasta sem verificar GitHub novamente | Etapa da pasta abre sem uma nova consulta ao GitHub |
+| REG-01 | Abrir o assistente com a pasta já confirmada e perfis pendentes | Só há as etapas Pasta dos projetos e Perfis (sem Ferramentas nem GitHub), abre em Perfis e a pasta confirmada pode ser revisitada sem nova consulta |
 | REG-04 | Com pasta confirmada, clicar em Confirmar e continuar | Formulário de Implementador abre |
 | REG-05 | Digitar Nome em várias alterações; selecionar Provider, Modelo e Esforço; digitar Orientações em várias alterações | Formulário permanece visível, valores são preservados e não há exceção JavaScript |
 | REG-06 | Trocar para provider incompatível e escolher modelo sem esforço | Modelo incompatível é limpo, esforço fica vazio e Nome/Orientações são preservados |

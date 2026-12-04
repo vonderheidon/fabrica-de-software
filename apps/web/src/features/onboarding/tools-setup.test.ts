@@ -3,7 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolOptions } from '#contracts';
-import { ToolsSetupPanel } from './ToolsSetupPanel.js';
+import { ToolsSetupPanel, ToolsUnavailableNotice } from './ToolsSetupPanel.js';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../../api/http.js', async original => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request }));
@@ -88,4 +88,14 @@ it('shows an error for an invalid payload and keeps no stale observation', async
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Não foi possível ler as ferramentas');
   expect(container.querySelector('.tool-summary [class="tool-path"]')).toBeNull();
   expect(container.textContent).not.toContain('Disponível');
+});
+
+it('wizard notice names the unavailable tools and renders nothing when all are available', async () => {
+  container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  await act(async () => root.render(createElement(ToolsUnavailableNotice, { observation: options })));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('OMP');
+  expect(container.querySelector('[role="alert"]')?.textContent).not.toContain('Git,');
+  const allAvailable = { ...options, tools: { ...options.tools, omp: { state: 'observed', version: '1.0.0', diagnostic: null } } } as ToolOptions;
+  await act(async () => root.render(createElement(ToolsUnavailableNotice, { observation: allAvailable })));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
 });
