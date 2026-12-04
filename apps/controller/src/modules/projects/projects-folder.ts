@@ -3,7 +3,6 @@ import { constants } from 'node:fs';
 import { access, lstat, open, readdir, readFile, unlink } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { ProjectFolder, ProjectsFolderEntry, ProjectsFolderStatus, ProjectsFolderView } from '#contracts';
-import { vscodeAttachUrl } from '../workspaces/index.js';
 
 const controlCharacters = /[\x00-\x1f\x7f]/;
 const compose = './projetos:/projetos';
@@ -22,8 +21,6 @@ export interface ProjectsFolderOptions {
   path: string;
   /** Where the compose mounts the folder on the computer; only displayed and copied, never used to read or write. */
   hostPath?: string | null;
-  /** `container_name` of the compose service, for the Dev Containers attach link. */
-  containerName: string;
   /** Test seam: whether `path` is a mount point. Defaults to a lookup in `/proc/self/mountinfo`. */
   isMounted?: (path: string) => Promise<boolean>;
 }
@@ -56,7 +53,6 @@ export interface ProjectsFolder {
   isDirectChild(location: string): boolean;
   /** Where a container path lives on the computer, for display and copy only. Null outside the folder or without a host path. */
   hostLocation(location: string): string | null;
-  vscodeUrl(location: string): string;
   /** The registered folder still exists in the Pasta dos projetos. */
   describe(location: string): Promise<ProjectFolder>;
   /** True only for a direct child that is a real directory (no symlink) holding a Git checkout. */
@@ -65,7 +61,7 @@ export interface ProjectsFolder {
   view(): Promise<ProjectsFolderView>;
 }
 
-export function createProjectsFolder({ path, hostPath = null, containerName, isMounted }: ProjectsFolderOptions): ProjectsFolder {
+export function createProjectsFolder({ path, hostPath = null, isMounted }: ProjectsFolderOptions): ProjectsFolder {
   const mounted = isMounted ?? (async (candidate: string) => (await mountedPaths()).includes(candidate));
   const hostSeparator = hostPath !== null && hostPath.includes('\\') ? '\\' : '/';
   function isDirectChild(location: string): boolean {
@@ -93,12 +89,11 @@ export function createProjectsFolder({ path, hostPath = null, containerName, isM
     }
     return { ...base, state: 'ready', diagnostic: null };
   }
-  const vscodeUrl = (location: string) => vscodeAttachUrl(containerName, location);
   return {
-    path, hostPath, status, isDirectChild, hostLocation, vscodeUrl,
+    path, hostPath, status, isDirectChild, hostLocation,
     async describe(location: string): Promise<ProjectFolder> {
       const available = isDirectChild(location) && await isDirectory(location);
-      return { container_path: location, host_path: hostLocation(location), available, vscode_url: vscodeUrl(location) };
+      return { container_path: location, host_path: hostLocation(location), available };
     },
     async isProjectCheckout(location: string): Promise<boolean> {
       return isDirectChild(location) && await isDirectory(location) && await isCheckout(location);
@@ -110,7 +105,7 @@ export function createProjectsFolder({ path, hostPath = null, containerName, isM
       const found = await Promise.all(names.map(async (name): Promise<ProjectsFolderEntry | null> => {
         const location = posix.join(path, name);
         return isDirectChild(location) && await isCheckout(location)
-          ? { name, container_path: location, host_path: hostLocation(location), vscode_url: vscodeUrl(location) } : null;
+          ? { name, container_path: location, host_path: hostLocation(location) } : null;
       }));
       const projects = found.filter((entry): entry is ProjectsFolderEntry => entry !== null)
         .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).slice(0, 1000);

@@ -18,7 +18,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const folder = { container_path: '/projetos/meu', host_path: '/home/ana/projetos/meu', available: true, vscode_url: 'vscode://x' };
+const folder = { container_path: '/projetos/meu', host_path: '/home/ana/projetos/meu', available: true };
 function summary(props: Partial<Parameters<typeof ProjectSummary>[0]> = {}) {
   return createElement(ProjectSummary, { folder, fallbackPath: null, ...props });
 }

@@ -59,10 +59,6 @@ describe('listing of the Pasta dos projetos', () => {
     expect(view).toMatchObject({ container_path: f.projectsRoot, host_path: hostPath, state: 'ready', diagnostic: null });
     expect(view.projects.map(entry => entry.name)).toEqual(['alpha', 'beta']);
     expect(view.projects[0]).toMatchObject({ container_path: join(f.projectsRoot, 'alpha'), host_path: `${hostPath}\\alpha` });
-    const attach = /^vscode:\/\/vscode-remote\/attached-container\+([0-9a-f]+)(\/.*)$/.exec(view.projects[0]!.vscode_url);
-    expect(attach).not.toBeNull();
-    expect(JSON.parse(Buffer.from(attach![1]!, 'hex').toString('utf8'))).toEqual({ containerName: '/fabrica' });
-    expect(decodeURIComponent(attach![2]!)).toBe(join(f.projectsRoot, 'alpha'));
   });
   it('keeps names that differ only by case apart and never folds them', async () => {
     const f = fixture(); const headers = await session(f);
@@ -86,9 +82,9 @@ describe('Pasta dos projetos not mounted or not writable', () => {
     expect(f.storage.getSettings().projects_root).toBeNull();
   });
   it('does not count a plain directory as a mount, as the real mount lookup sees it', async () => {
-    const f = fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test', containerName: 'fabrica' }) }); const headers = await session(f);
+    const f = fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test' }) }); const headers = await session(f);
     expect((await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>()).toMatchObject({ state: 'not_mounted', projects: [] });
-    const plain = fixture({ folder: createProjectsFolder({ path: join(tmpdir()), containerName: 'fabrica' }) });
+    const plain = fixture({ folder: createProjectsFolder({ path: join(tmpdir()) }) });
     expect((await plain.app.inject({ url: '/api/v1/projects-folder', headers: await session(plain) })).json<ProjectsFolderView>().state).toBe('not_mounted');
   });
   it.skipIf(process.getuid?.() === 0)('reports a mounted folder the factory cannot write to', async () => {

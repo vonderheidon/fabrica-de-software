@@ -65,7 +65,7 @@ function setupDependencies(directory: string, accountId: string, login: string, 
 }
 
 function controllerConfiguration(dataDirectory: string): ControllerConfiguration {
-  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, containerName: 'fabrica', logLevel: 'silent' };
+  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'silent' };
 }
 
 async function bootstrap(app: ReturnType<typeof createApp>) {

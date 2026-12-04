@@ -99,7 +99,7 @@ describe('registration list', () => {
     expect(container.textContent).toContain('Nenhum checkout Git encontrado em /projetos. Clone ou crie um projeto dentro de ./projetos.');
   });
   it('lists checkouts and selects the container path, with copy and no VS Code link', async () => {
-    request.mockResolvedValue(view({ projects: [{ name: 'app', container_path: '/projetos/app', host_path: 'C:\\dev\\projetos\\app', vscode_url: 'vscode://vscode-remote/attached-container+ab/projetos/app' }] }));
+    request.mockResolvedValue(view({ projects: [{ name: 'app', container_path: '/projetos/app', host_path: 'C:\\dev\\projetos\\app' }] }));
     const onSelect = vi.fn();
     const container = await render(createElement(ProjectsFolderChooser, { value: '', onSelect, disabled: false, error: null }));
     expect(request).toHaveBeenCalledWith('/api/v1/projects-folder');

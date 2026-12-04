@@ -33,7 +33,7 @@ async function mount(locked = false, mapped = false, savedDraft?: DraftValue, wi
     projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null },
   };
   const configuration: ConfigurationView = { ...settings, deletion: null, prerequisites: [],
-    folder: { container_path: '/projetos/app', host_path: 'C:\\Users\\dev\\projetos\\app', available: true, vscode_url: 'vscode://vscode-remote/attached-container+abc/projetos/app' },
+    folder: { container_path: '/projetos/app', host_path: 'C:\\Users\\dev\\projetos\\app', available: true },
     storage: { managed_root: null, original_path: 'C:\\source', locations: [], transition_plan: null,
       active_transition_operation_id: null, state: 'current', cause: null, recovery: null },
     configuration_lock: locked ? { attempt_id: 'active-attempt' } : null,

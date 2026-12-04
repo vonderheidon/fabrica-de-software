@@ -24,6 +24,5 @@ export const RemovalPlan = Type.Object({ resource_id: OperationId, location_disp
 export type RemovalPlan = Static<typeof RemovalPlan>;
 export const RemoveResource = Type.Object({ plan_hash: Type.String({ pattern: '^[a-f0-9]{64}$' }), confirmed: Type.Literal(true) }, closed);
 export type RemoveResource = Static<typeof RemoveResource>;
-export const FolderSurface = Type.Object({ resource_id: OperationId, location_display: text, open_capability: RecoveryCapability,
-  vscode_url: Type.Union([Type.String({ minLength: 1, maxLength: 8192 }), Type.Null()]), event_cursor: Type.String() }, closed);
+export const FolderSurface = Type.Object({ resource_id: OperationId, location_display: text, open_capability: RecoveryCapability, event_cursor: Type.String() }, closed);
 export const PassageInteraction = Type.Object({ session_reference: text, open_capability: RecoveryCapability, event_cursor: Type.String() }, closed);

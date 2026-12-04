@@ -20,9 +20,8 @@ services:
       # ao loopback do computador é a publicação da porta abaixo (127.0.0.1 no lado do host).
       FACTORY_BIND_HOST: "0.0.0.0"
       FACTORY_PORT: "${FACTORY_PORT:-4310}"
-      # Nome do contêiner (link do VS Code anexado) e caminho de ./projetos no computador (só exibir e copiar).
+      # Caminho de ./projetos no computador (só exibir e copiar).
       # Em shells sem PWD exportado defina FACTORY_PROJECTS_HOST_PATH com o caminho completo.
-      FACTORY_CONTAINER_NAME: fabrica
       FACTORY_PROJECTS_HOST_PATH: "${FACTORY_PROJECTS_HOST_PATH:-${PWD:-.}/projetos}"
     # 54545 (Claude) e 1455 (ChatGPT) são as portas de callback do login da IA: o controlador só as atende enquanto um login do painel
     # está em andamento. Se outro programa do computador já usa uma delas, remova a linha correspondente: o login segue com "colar endereço".

@@ -32,7 +32,7 @@ async function environmentFixture() {
   const observation = { exists: true, contentSafe: true, stamp: 'filesystem-identity', reason: null, fileCount: 5, bytes: 123 };
   const inspectEnvironment = vi.fn(async () => ({ ...observation }));
   const removeEnvironment = vi.fn(async (_id, _deliveries, _stamp, gate: () => void) => { gate(); });
-  const folderCapability = vi.fn(async (): Promise<{ available: boolean; reason: string | null; vscodeUrl?: string }> => ({ available: true, reason: null, vscodeUrl: 'vscode://vscode-remote/attached-container+7b7d/data/environment' }));
+  const folderCapability = vi.fn(async (): Promise<{ available: boolean; reason: string | null }> => ({ available: true, reason: null }));
   Object.assign(f.workspaces, { inspectEnvironment, removeEnvironment, folderCapability });
   const resource = f.storage.getResources(f.id).entries.find(r => r.kind === 'implementation')!;
   return { ...f, resource, observation, inspectEnvironment, removeEnvironment, folderCapability };
@@ -201,10 +201,9 @@ describe('removal and native opening', () => {
   });
   it('links only the registered environment folder to VS Code and follows its availability', async () => {
     const f = await environmentFixture();
-    expect(await f.pipeline.getFolder(f.id, f.resource.id)).toMatchObject({ openCapability: { available: true, reason: null },
-      vscodeUrl: 'vscode://vscode-remote/attached-container+7b7d/data/environment' });
+    expect(await f.pipeline.getFolder(f.id, f.resource.id)).toMatchObject({ openCapability: { available: true, reason: null } });
     f.folderCapability.mockResolvedValue({ available: false, reason: 'RESOURCE_MISSING' });
-    expect(await f.pipeline.getFolder(f.id, f.resource.id)).toMatchObject({ openCapability: { available: false, reason: 'RESOURCE_MISSING' }, vscodeUrl: null });
+    expect(await f.pipeline.getFolder(f.id, f.resource.id)).toMatchObject({ openCapability: { available: false, reason: 'RESOURCE_MISSING' } });
     await expect(f.pipeline.getFolder(f.id, randomUUID())).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
   });
   it('opens the same current native passage or reports unsupported context without recruiting', async () => {

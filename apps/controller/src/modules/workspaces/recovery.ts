@@ -7,8 +7,8 @@ import type { GitReader } from './git.js';
 import { CaptureError, captureLimits, gitPath, managedRoot, metadataBytes, noBorrowedObjects, nul, plainDirectory, verifyRetained } from './capture.js';
 import { retainedRepositoryOwner, retainedRepositoryPath, requireAttemptRootResolver, requireAttemptWorkspacePathResolver, type AttemptRootResolver, type AttemptWorkspacePathResolver } from './project-storage.js';
 
-/** Whether the environment folder exists; `vscodeUrl` opens it in VS Code attached to the container. */
-export interface FolderCapability { available: boolean; reason: string | null; vscodeUrl?: string }
+/** Whether the environment folder exists. */
+export interface FolderCapability { available: boolean; reason: string | null }
 export interface EnvironmentObservation { exists: boolean; stamp: string; contentSafe: boolean; reason: string | null; fileCount: number; bytes: number }
 interface Entry { path: string; directory: boolean; identity: string }
 const identity = (s: Awaited<ReturnType<typeof lstat>>) => [s.dev, s.ino, s.mode, s.size, s.mtimeMs, s.ctimeMs].join(':');
@@ -16,7 +16,7 @@ const missing = (e: unknown) => e instanceof Error && 'code' in e && e.code === 
 
 /** Only implementation resource IDs reach this adapter. No caller-supplied filesystem path. */
 export function createEnvironmentRecovery(dataDirectory?: string, git?: GitReader,
-  vscodeUrl?: (folder: string) => string, canonicalize: (p: string) => Promise<string> = realpath,
+  canonicalize: (p: string) => Promise<string> = realpath,
   resolveAttemptRoot?: AttemptRootResolver, resolveAttemptWorkspace?: AttemptWorkspacePathResolver) {
   async function target(attemptId: string): Promise<string> {
     if (!Value.Check(OperationId, attemptId) || !dataDirectory) throw new CaptureError('RESOURCE_PATH_INVALID');
@@ -94,10 +94,9 @@ export function createEnvironmentRecovery(dataDirectory?: string, git?: GitReade
   return {
     inspectEnvironment,
     async folderCapability(attemptId: string): Promise<FolderCapability> {
-      let path: string;
-      try { path = await target(attemptId); }
+      try { await target(attemptId); }
       catch (error) { if (missing(error)) return { available: false, reason: 'RESOURCE_MISSING' }; throw error; }
-      return { available: true, reason: null, ...(vscodeUrl ? { vscodeUrl: vscodeUrl(path) } : {}) };
+      return { available: true, reason: null };
     },
     async removeEnvironment(attemptId: string, deliveries: Delivery[], expectedStamp: string, gate: () => void) {
       gate(); const observed = await inspectEnvironment(attemptId, deliveries); gate();

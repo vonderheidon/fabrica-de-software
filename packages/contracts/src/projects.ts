@@ -98,7 +98,7 @@ export const ProjectsFolderStatus = Type.Object({
 }, closed);
 export type ProjectsFolderStatus = Static<typeof ProjectsFolderStatus>;
 export const ProjectsFolderEntry = Type.Object({
-  name: text(255), container_path: text(4096), host_path: nullable(4096), vscode_url: text(8192),
+  name: text(255), container_path: text(4096), host_path: nullable(4096),
 }, closed);
 export type ProjectsFolderEntry = Static<typeof ProjectsFolderEntry>;
 /** Direct subfolders of the Pasta dos projetos that are Git checkouts: the candidates of the registration. */
@@ -106,7 +106,7 @@ export const ProjectsFolderView = Type.Object({ ...ProjectsFolderStatus.properti
 export type ProjectsFolderView = Static<typeof ProjectsFolderView>;
 /** Observed by the controller when the project is read: where it lives and whether its folder still exists. */
 export const ProjectFolder = Type.Object({
-  container_path: text(32768), host_path: nullable(32768), available: Type.Boolean(), vscode_url: text(8192),
+  container_path: text(32768), host_path: nullable(32768), available: Type.Boolean(),
 }, closed);
 export type ProjectFolder = Static<typeof ProjectFolder>;
 export const GlobalConfiguration = Type.Object({

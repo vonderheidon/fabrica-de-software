@@ -155,7 +155,7 @@ export function createRecovery(deps: PipelineDependencies, enqueue: (task: () =>
     async getFolder(attemptId: string, resourceId: string) {
       const { snapshot, capability } = await folder(attemptId, resourceId);
       return { resourceId, locationDisplay: snapshot.resource.reference, openCapability: { available: capability.available, reason: capability.reason },
-        vscodeUrl: capability.available ? capability.vscodeUrl ?? null : null, eventCursor: snapshot.eventCursor };
+        eventCursor: snapshot.eventCursor };
     },
   };
 }
