@@ -274,7 +274,7 @@ export function createAttempt(db: Database.Database, input: CreateAttempt): { cr
     const suspension = capture.tools.some(t => t.state === 'unavailable') ? 'TOOL_VERSION_UNAVAILABLE' : null;
     const seq = Number(eventCursor(db)) + 1;
     // Global sequence, including other account histories.
-    const next = db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0)+1 AS seq FROM events').get()?.seq ?? seq;
+    const next = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()?.seq ?? seq;
     const receipt = { revision: 1, event_cursor: String(next) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'attempt.start','attempt',?,?,?,?)`).run(input.command.operationId, settings.installation_id, settings.account_id, id,

@@ -172,7 +172,7 @@ export function recordEffectIntent(db: Database.Database, input: EffectIntent): 
       }
       return readEffect(db, prior.operation_id);
     }
-    const id = randomUUID(); const next = db.prepare<[],{ seq: number }>('SELECT coalesce(max(seq),0)+1 AS seq FROM events').get()!.seq;
+    const id = randomUUID(); const next = db.prepare<[],{ seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
     const receipt = { revision: 1, event_cursor: String(next) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'effect.execute','effect',?,?,'{}',?)`).run(id, s.installation_id, s.account_id, id, digest(input), serializeOperationReceipt(receipt));

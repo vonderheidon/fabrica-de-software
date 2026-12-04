@@ -115,7 +115,7 @@ export function acceptPublication(db: Database.Database, c: PublicationCommand):
     }
     if (db.prepare("SELECT operation_id FROM publication_requests WHERE attempt_id=? AND state IN ('accepted','running')").get(a.id)) throw new OperationError(409, 'PUBLICATION_BUSY', 'Another publication command is still active.');
     const revision = a.revision + 1;
-    const next = db.prepare<[],{ seq: number }>('SELECT coalesce(max(seq),0)+1 AS seq FROM events').get()!.seq;
+    const next = db.prepare<[],{ seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
     const receipt = { revision, event_cursor: String(next) };
     db.prepare('UPDATE attempts SET revision=?,updated_at_ms=? WHERE id=? AND revision=?').run(revision, Date.now(), a.id, a.revision);
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)

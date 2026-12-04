@@ -137,7 +137,7 @@ export function acceptDiagnostic(db: Database.Database, command: DiagnosticComma
     const { checks, ...context } = command.body; const c = diagnosticContext(db, context);
     if (db.prepare(`SELECT 1 FROM diagnostic_runs WHERE installation_id=? AND account_id IS ? AND scope=? AND context_id=? AND state='accepted'`)
       .get(c.settings.installation_id, c.settings.account_id, context.scope, context.scope === 'host' ? 'local' : context.id)) throw new OperationError(409, 'DIAGNOSTIC_ACTIVE', 'A check is already pending in this context.');
-    const seq = db.prepare<[], { n: number }>('SELECT coalesce(max(seq),0)+1 AS n FROM events').get()!.n;
+    const seq = db.prepare<[], { n: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS n`).get()!.n;
     const receipt = { revision: 1, event_cursor: String(seq) }; const now = Date.now();
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'diagnostics.check','diagnostic',?,?,'{}',?)`).run(command.operationId, c.settings.installation_id, c.settings.account_id, command.operationId, commandHash(command), serializeOperationReceipt(receipt));

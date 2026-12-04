@@ -148,7 +148,7 @@ function record(db: Database.Database, command: ConfigurationCommand, resourceId
       : command.kind === 'settings.account.switch' ? 'settings.account.switched'
         : command.kind === 'settings.onboarding.update' ? 'settings.onboarding.updated'
           : command.kind === 'settings.update' ? 'settings.updated' : 'project.configuration.updated';
-  const seq = (db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0) AS seq FROM events').get()?.seq ?? 0) + 1;
+  const seq = (db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0)) AS seq`).get()?.seq ?? 0) + 1;
   const receipt = { revision, event_cursor: String(seq) };
   db.prepare('INSERT INTO operation_requests(operation_id, installation_id, account_id, operation_kind, resource_type, resource_id, request_hash, expected_revision_json, receipt_json, result_account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(command.operationId, s.installation_id, accountBinding ? accountBinding.sourceAccountId : s.account_id, command.kind, resourceType, resourceId,

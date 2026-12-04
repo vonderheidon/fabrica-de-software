@@ -303,7 +303,7 @@ export function saveTimeDefaults(db: Database.Database, input: SaveTimeDefaults)
       ).run(JSON.stringify(storeTimeDefaults(input.timeDefaults)), now, settings.revision);
       if (updated.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'The configuration revision has changed.');
       // Reserve the event sequence inside the write transaction. Rollback exposes neither index nor event.
-      const last = db.prepare<[], { seq: number }>('SELECT coalesce(max(seq), 0) AS seq FROM events').get();
+      const last = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0)) AS seq`).get();
       const seq = (last?.seq ?? 0) + 1;
       const receipt = { revision, event_cursor: String(seq) };
       db.prepare('INSERT INTO operation_requests(operation_id, installation_id, account_id, operation_kind, resource_type, resource_id, request_hash, expected_revision_json, receipt_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
