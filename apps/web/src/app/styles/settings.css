@@ -75,3 +75,18 @@
   .global-settings-editor .github-setup-panel .panel-title { align-items: flex-start; flex-wrap: wrap; }
   .global-settings-editor .form-actions-card { flex-wrap: wrap; }
 }
+/* Painéis de conta (GitHub e IA): espaço entre botões, avisos e blocos. */
+.github-login { display: grid; gap: 12px; justify-items: start; margin: 0; }
+.github-login > :is(div, p) { justify-self: stretch; margin: 0; }
+.github-setup-panel + .ai-login { margin-top: 20px; }
+.ai-login > :is(.save-success, button) { margin-top: 12px; }
+.ai-login-providers { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 18px; }
+.ai-login-api-key { margin-top: 18px; }
+.ai-login-api-key > summary { cursor: pointer; font-size: 12px; font-weight: 600; padding: 4px 0; }
+.ai-login-api-key[open] > summary { margin-bottom: 12px; }
+.ai-login-api-key > form { display: grid; gap: 8px; justify-items: start; }
+.ai-login-api-key > form input[type='password'] { width: 100%; }
+.ai-login-api-key > .save-success { margin-top: 12px; }
+.ai-login-api-key .ai-login-providers { border: 0; padding: 0; min-width: 0; margin: 0 0 4px; gap: 16px; }
+.ai-login-api-key .ai-login-providers > legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 600; }
+.ai-login-api-key .ai-login-providers > label { display: inline-flex; align-items: center; gap: 6px; }
