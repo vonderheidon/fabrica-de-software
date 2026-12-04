@@ -40,7 +40,9 @@ const guidance: Readonly<Record<string, string>> = {
   'provider': 'Escolhe o provider disponível no catálogo OMP. Necessário para criar um perfil; selecione pelo nome exibido na lista, por exemplo uma opção do catálogo atual. Alterar o provider atualiza as opções de modelo e pode limpar escolhas incompatíveis.',
   'conta elegivel': 'Conta ativa e validada no GitHub CLI. O vínculo só muda ao confirmar a ação ao lado.',
   'modelo': 'Escolhe o modelo dentro do provider selecionado. Necessário para criar um perfil; selecione o nome de modelo mostrado no catálogo OMP. Alterar o modelo atualiza os esforços disponíveis e pode limpar uma escolha incompatível.',
-  'esforco': 'Escolhe o nível de esforço oferecido pelo modelo. Necessário quando o catálogo lista níveis; selecione um dos valores apresentados. Use “Não se aplica” somente quando o modelo não oferece esforço. Alterar essa opção afeta novas passagens.',
+  'esforco': 'Nível de raciocínio oferecido pelo modelo. Já vem com o padrão do modelo; só aparece quando o modelo tem níveis. Alterar essa opção afeta novas passagens.',
+  'provedor': 'Provedor disponível no catálogo OMP. Alterá-lo atualiza as opções de modelo e pode limpar escolhas incompatíveis.',
+  'tipo': 'Papel do agente. O tipo permanece fixo após a criação.',
   'github project': 'Associa o projeto a um quadro GitHub para consultar issues e acompanhar Status. Necessário para iniciar em todos os modos, inclusive manualmente, com a issue vinculada ao quadro. Escolha pelo título e proprietário, por exemplo “Roadmap · equipe”. Trocar o quadro exige mapear Status novamente.',
   'campo status': 'Campo usado para acompanhar as etapas. Trocá-lo limpa os cinco valores mapeados abaixo.',
   'status ready': 'Valor que identifica as issues prontas para entrar na fila, como “Ready”.',
@@ -72,4 +74,10 @@ export function fieldGuidanceFor(label: string): string {
 
 export function FieldHelp({ id, label, className = 'muted' }: { id: string; label: string; className?: string }) {
   return <small id={id} className={`field-guidance ${className}`}>{fieldGuidanceFor(label)}</small>;
+}
+
+/** Ajuda discreta: um ícone que mostra o texto ao passar o mouse ou focar, para campos sem decisão real. */
+export function FieldHelpIcon({ label }: { label: string }) {
+  const text = fieldGuidanceFor(label);
+  return <span className="field-help-icon" role="img" tabIndex={0} title={text} aria-label={`Ajuda: ${text}`}>?</span>;
 }

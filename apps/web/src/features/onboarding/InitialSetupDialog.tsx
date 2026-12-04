@@ -247,6 +247,7 @@ export function InitialSetupDialog({
   const isFinalSetupState = firstIncomplete === null && canComplete;
   const operationMessage = operationFeedback(onboarding.operation);
   const operationBusy = saving;
+  const profileFormShown = activeStep === 'profiles' && profileFormOpen && Boolean(missingProfileType);
 
   return <div className="initial-setup">
     <div className={`onboarding-content${showExitPrompt ? ' onboarding-content-blocked' : ''}`} aria-hidden={showExitPrompt}>
@@ -263,8 +264,8 @@ export function InitialSetupDialog({
       })}
     </ol>
     <div className="onboarding-scroll-body">
-    <section className="onboarding-step-content" aria-labelledby="onboarding-step-title">
-      <div className="onboarding-step-heading"><span className="eyebrow">Etapa {steps.findIndex((step) => step.id === activeStep) + 1} de {steps.length}</span><h3 id="onboarding-step-title" tabIndex={-1}>{currentStep.title}</h3><p>{currentStep.description}</p></div>
+    <section className="onboarding-step-content" aria-labelledby={profileFormShown ? undefined : 'onboarding-step-title'} aria-label={profileFormShown ? accessibleTitle : undefined}>
+      {!profileFormShown && <div className="onboarding-step-heading"><span className="eyebrow">Etapa {steps.findIndex((step) => step.id === activeStep) + 1} de {steps.length}</span><h3 id="onboarding-step-title" tabIndex={-1}>{currentStep.title}</h3><p>{currentStep.description}</p></div>}
       <div className="onboarding-tools-step" hidden={activeStep !== 'tools'}>
         <ToolsSetupPanel compactHeading disabled={profileSaving || setup.accountOperation.status === 'saving' || setup.accountOperation.status === 'uncertain'} />
       </div>
@@ -286,7 +287,7 @@ export function InitialSetupDialog({
         />
       </>}
       {activeStep === 'profiles' && <>
-        <div className="onboarding-profile-progress">
+        {!profileFormShown && <div className="onboarding-profile-progress">
           {(['implementer', 'reviewer'] as const).map((role) => {
             const count = profileCounts[role];
             const existing = settings.profiles.find((profile) => profile.profile_type === role);
@@ -297,7 +298,7 @@ export function InitialSetupDialog({
               <span className={`pill ${count > 0 ? '' : 'warn'}`}>{count > 0 ? 'Confirmado' : 'Pendente'}</span>
             </article>;
           })}
-        </div>
+        </div>}
         {profileReceipt && <div className="save-success" role="status"><p>Perfil de {profileReceipt.role === 'implementer' ? 'Implementador' : 'Revisor'} salvo com sucesso.{!latestProfileReceipt && ' Consultando os perfis atualizados…'}</p>{profileReceiptPending && <button type="button" onClick={() => void onboarding.refresh()}>Atualizar perfis</button>}</div>}
         {profileFormOpen && missingProfileType && <ProfileForm
           key={`${profileFormKey}:${profileType}`}
@@ -314,7 +315,6 @@ export function InitialSetupDialog({
           }}
           onSavingChange={setProfileSaving}
           onDirtyChange={(dirty) => { profileDirtyRef.current = dirty; setProfileDirty(dirty); }}
-          catalogRetryLabel="Tentar novamente"
           onSaved={(eventCursor) => profileSaved(eventCursor)}
         />}
         {!profileFormOpen && missingProfileType && <div className="onboarding-profile-create">
