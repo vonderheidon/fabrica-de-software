@@ -26,6 +26,7 @@ async function fixture(enabled = true, sourceKind: 'local' | 'github' = 'local')
   if (enabled) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: settings.etag, body: { changes: { automation_enabled: enabled } }, changes: { automation_enabled: enabled } });
   function automation(projectId: string, value: boolean) {
     const current = f.storage.getConfiguration(projectId);
+    if (current.view.configuration.automation_enabled === value) return; // new projects already start with automation on
     const { id: _id, project_id: _project, revision: _revision, created_at_ms: _created, ...configuration } = current.view.configuration;
     f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId,
       body: { project_changes: { automation_enabled: value } }, configuration: { ...configuration, automation_enabled: value }, globalChanges: {} });
@@ -295,7 +296,7 @@ describe('authorized queue changes', () => {
       await f.pipeline.tick(); await f.pipeline.drain();
       const attempts = f.db.prepare<[], { id: string }>("SELECT id FROM attempts WHERE source='automatic' ORDER BY created_at_ms,id").all();
       expect(attempts).toHaveLength(2);
-      expect(choices).toMatchObject({ issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', previous_attempt_id: previous!.id, overrides: {} });
+      expect(choices).toMatchObject({ issue_id: f.issue.id, delivery_mode: 'commit', guidance: '', previous_attempt_id: previous!.id, overrides: {} });
       expect(f.storage.getAttemptCapture(attempts[1]!.id).workspace.predecessor_attempt_id).toBe(previous!.id);
       expect(f.db.prepare('SELECT count(*) AS n FROM queue_consumptions').get()).toEqual({ n: 2 });
     } finally { await f.pipeline.close(); clock.mockRestore(); }
@@ -629,7 +630,7 @@ describe('authorized queue changes', () => {
   });
 
   it('changes several projects atomically, previews disabled candidates, and rolls back every project on event failure', async () => {
-    const { f, queue, automation } = await fixture(); const other = f.register(); automation(f.projectId, false);
+    const { f, queue, automation } = await fixture(); const other = f.register(); automation(f.projectId, false); automation(other, false);
     const ids = [f.projectId, other].sort(); const query = { projectIds: ids.join(',') };
     const before = await queue.observe(query); expect(before.observation.eligibleTotal).toBe(2);
     const body = command(before.observation, true); const context = { operationId: randomUUID(), expectedRevision: before.etag };
@@ -706,9 +707,7 @@ describe('durable scheduler', () => {
 
   it.each([['detached', 'PROJECT_FOLDER_DETACHED_HEAD'], ['other repository', 'PROJECT_FOLDER_INVALID']] as const)('keeps a Commit project out of dispatch with a visible reason when the Pasta do projeto is %s', async (_state, code) => {
     const { f } = await fixture(true);
-    const c = f.storage.getConfiguration(f.projectId); const { id: _id, project_id: _project, revision: _revision, created_at_ms: _created, ...configuration } = c.view.configuration;
-    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: c.etag, projectId: f.projectId,
-      body: { project_changes: { default_delivery_mode: 'commit' } }, configuration: { ...configuration, default_delivery_mode: 'commit' }, globalChanges: {} });
+    expect(f.storage.getConfiguration(f.projectId).view.configuration.default_delivery_mode).toBe('commit'); // the born default
     f.workspaces.inspectProjectFolder.mockImplementation(async location => ({ location, repository: 'test-org/repo', diagnostic: null, observed_at_ms: 1,
       ...(code === 'PROJECT_FOLDER_DETACHED_HEAD' ? { clone: 'same_repository' as const, checkout: { kind: 'detached' as const } } : { clone: 'other_repository' as const, checkout: { kind: 'branch' as const, name: 'main' } }) }));
     const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
@@ -764,10 +763,11 @@ describe('durable scheduler', () => {
   });
 
   it('starts an eligible project despite disabled incomplete registrations', async () => {
-    const { f, queue } = await fixture();
-    f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined,
+    const { f, queue, automation } = await fixture();
+    const incomplete = f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined,
       body: { name: 'Incomplete test', source: { kind: 'local', location: f.directory }, base_branch: 'main' },
       source: { kind: 'local', location: f.directory }, originNotes: [] });
+    automation(incomplete.resource.id, false);
     const observed = await queue.observe({});
     expect(observed.observation.complete).toBe(true);
     expect(observed.items).toHaveLength(1);

@@ -313,8 +313,10 @@ describe('durable project deletion acceptance and shared authorization barrier',
         body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
       const current = f.storage.getConfiguration(f.projectId);
       const { id: _id, project_id: _project, revision: _revision, created_at_ms: _time, ...configuration } = current.view.configuration;
-      f.storage.saveConfiguration({ projectId: f.projectId, operationId: randomUUID(), expectedRevision: current.etag,
-        body: { project_changes: { automation_enabled: true } }, configuration: { ...configuration, automation_enabled: true }, globalChanges: {} });
+      if (!current.view.configuration.automation_enabled) { // new projects are already born with automation on
+        f.storage.saveConfiguration({ projectId: f.projectId, operationId: randomUUID(), expectedRevision: current.etag,
+          body: { project_changes: { automation_enabled: true } }, configuration: { ...configuration, automation_enabled: true }, globalChanges: {} });
+      }
       vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([{ id: 'ITEM_test', archived: false, kind: 'issue',
         contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true }]));
       const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });

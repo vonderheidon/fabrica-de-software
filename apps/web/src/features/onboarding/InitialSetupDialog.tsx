@@ -301,6 +301,7 @@ export function InitialSetupDialog({
     </div>
     <div className="onboarding-footer dialog-actions">
       {hasUnsaved && <small className="muted onboarding-footer-hint">Salve ou descarte as alterações antes de ocultar este assistente.</small>}
+      {activeStep === 'profiles' && isFinalSetupState && !hasUnsaved && <small className="muted onboarding-footer-hint">Ao concluir, a automação global fica ligada: projetos com automação habilitada passam a iniciar sozinhos as issues em Ready. Dá para pausá-la na fila.</small>}
       <div className="onboarding-footer-secondary">
         <button type="button" onClick={onRequestClose} disabled={saving}>Fechar por enquanto</button>
         <button type="button" className="quiet-button" onClick={suppress} disabled={operationBusy || hasUnsaved}>Não exibir novamente</button>

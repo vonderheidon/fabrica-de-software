@@ -379,12 +379,15 @@ describe('explicit GitHub account binding', () => {
     expect(reviewer.json<SettingsSaved>().profile_counts).toMatchObject({ all: 2, implementer: 1, reviewer: 1 });
 
     const beforeCompletion = await readSettings();
+    expect(beforeCompletion.view.settings.automation_enabled).toBe(false);
     const completionOperationId = randomUUID();
     const completionBody: SettingsUpdate = { changes: {}, onboarding_changes: { complete: true } };
     const completed = await saveSettings(completionBody, completionOperationId, beforeCompletion.etag);
     expect(completed.statusCode, completed.body).toBe(200);
     const completion = completed.json<SettingsSaved>();
     expect(completion.onboarding).toMatchObject({ first_incomplete_step: null, prerequisites: [], completed_at_ms: expect.any(Number) });
+    expect(completion.settings.automation_enabled).toBe(true);
+    expect((await readSettings()).view.settings.automation_enabled).toBe(true);
     const completionEtag = String(completed.headers.etag);
     const completedAt = completion.onboarding.completed_at_ms;
 
@@ -419,6 +422,6 @@ describe('explicit GitHub account binding', () => {
 
     expect(afterCompletionRestart.listProjects({}).items).toHaveLength(0);
     expect(afterCompletionRestart.listAttempts({}).items).toHaveLength(0);
-    expect(afterCompletionRestart.getSettings()).toMatchObject({ account_id: 'ACCOUNT_setup', automation_enabled: false, projects_root: projectsRoot });
+    expect(afterCompletionRestart.getSettings()).toMatchObject({ account_id: 'ACCOUNT_setup', automation_enabled: true, projects_root: projectsRoot });
   });
 });

@@ -85,7 +85,7 @@ describe('exclusive project deletion closure and transactional finalization', ()
     const operation = register();
     const projectId = operation.resource.id;
     expect([f.selected.projectId, f.other.projectId]).not.toContain(projectId);
-    expect(f.storage.getConfiguration(projectId).view.configuration).toMatchObject({ automation_enabled: false,
+    expect(f.storage.getConfiguration(projectId).view.configuration).toMatchObject({ automation_enabled: true,
       implementer_profile_id: null, reviewer_profile_id: null, github_project: null });
     const inventory = f.storage.getProjectDeletionInventory(projectId);
     for (const table of deletionTables.filter(table => !['projects', 'project_revisions', 'operation_requests', 'events'].includes(table))) {
@@ -98,7 +98,7 @@ describe('exclusive project deletion closure and transactional finalization', ()
     f.storage.close();
     const reopened = openStorage({ dataDirectory: f.path });
     cleanup.push(() => reopened.close());
-    expect(reopened.getConfiguration(projectId).view.configuration.automation_enabled).toBe(false);
+    expect(reopened.getConfiguration(projectId).view.configuration.automation_enabled).toBe(true);
     expect(reopened.getProjectDeletion(f.command.operationId)).toEqual({ operation_id: f.command.operationId, state: 'succeeded' });
     expect(foreignRows()).toEqual(preserved);
     expect(f.db.pragma('foreign_key_check')).toEqual([]);

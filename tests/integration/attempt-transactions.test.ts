@@ -69,7 +69,7 @@ describe('atomic attempt acceptance', () => {
     f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: settings.etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
     const project = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = project.view.configuration;
-    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: project.etag, projectId: f.projectId,
+    if (!configuration.automation_enabled) f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: project.etag, projectId: f.projectId,
       body: { project_changes: { automation_enabled: true } }, configuration: { ...configuration, automation_enabled: true }, globalChanges: {} });
     const item: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true };
     vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([item]));
@@ -111,7 +111,7 @@ describe('atomic attempt acceptance', () => {
       body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
     const project = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = project.view.configuration;
-    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: project.etag, projectId: f.projectId,
+    if (!configuration.automation_enabled) f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: project.etag, projectId: f.projectId,
       body: { project_changes: { automation_enabled: true } }, configuration: { ...configuration, automation_enabled: true }, globalChanges: {} });
 
     const first = await f.prepare();
@@ -152,7 +152,7 @@ describe('atomic attempt acceptance', () => {
       body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
     const project = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = project.view.configuration;
-    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: project.etag, projectId: f.projectId,
+    if (!configuration.automation_enabled) f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: project.etag, projectId: f.projectId,
       body: { project_changes: { automation_enabled: true } }, configuration: { ...configuration, automation_enabled: true }, globalChanges: {} });
     vi.mocked(f.github.listProjectItems).mockResolvedValue({ state: 'rate_limited', data: null,
       diagnostics: [{ code: 'RATE_LIMITED', message: 'GitHub query rate limit reached.', recovery: 'Retry after the supplied reset time.' }],

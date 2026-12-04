@@ -20,6 +20,13 @@ import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
 
 
+// New projects are born with automation on; tests that need it off say so explicitly.
+function disableAutomation(storage: ReturnType<typeof openStorage>, projectId: string): void {
+  const current = storage.getConfiguration(projectId);
+  const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = current.view.configuration;
+  storage.saveConfiguration({ operationId: randomUUID(), projectId, expectedRevision: current.etag,
+    body: { project_changes: { automation_enabled: false } }, configuration: { ...configuration, automation_enabled: false }, globalChanges: {} });
+}
 async function queueFixture() {
   const f = fixture(); const headers = await session(f);
   const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
@@ -274,10 +281,10 @@ describe('complete Ready observations without dispatch', () => {
     f.contexts[1]!.assignees = [];
     await expect(f.queue.observe({ cursor: first.observation.page.next_cursor! })).rejects.toMatchObject({ code: 'QUEUE_CHANGED' });
     const changed = await f.queue.observe({});
-    f.configure({ default_delivery_mode: 'commit' });
+    f.configure({ default_delivery_mode: 'icr' });
     const modeChanged = await f.queue.observe({});
     expect(modeChanged.observation.summaryHash).not.toBe(changed.observation.summaryHash);
-    expect(modeChanged.observation.modesByProject).toEqual([{ projectId: f.projectId, mode: 'commit' }]);
+    expect(modeChanged.observation.modesByProject).toEqual([{ projectId: f.projectId, mode: 'icr' }]);
     vi.mocked(f.github.getIdentity).mockResolvedValue(complete({ id: 'OTHER', login: 'other' }));
     const other = await f.queue.observe({});
     expect(other.observation.valid).toBe(false);
@@ -497,7 +504,7 @@ describe('project registration and lightweight catalog', () => {
     expect(body.project.id).not.toBe(f.directory); expect(body.project.current_revision_id).toBeTruthy();
     expect(body.prerequisites.map((p) => p.code)).toEqual(expect.arrayContaining(['REMOTE_UNCONFIRMED', 'PROJECT_REQUIRED', 'PROFILES_REQUIRED', 'LOCAL_CHANGES_EXCLUDED', 'EXECUTION_REVALIDATION_REQUIRED']));
     const configuration = f.storage.getConfiguration(body.project.id).view.configuration;
-    expect(configuration).toMatchObject({ correction_limit: 2, default_delivery_mode: 'icr', github_project: null, automation_enabled: false });
+    expect(configuration).toMatchObject({ correction_limit: 2, default_delivery_mode: 'commit', github_project: null, automation_enabled: true, cleanup_workspace: true });
     expect(configuration).not.toHaveProperty('checks');
     expect(f.db.prepare('SELECT count(*) AS n FROM project_revisions WHERE project_id = ?').get(body.project.id)).toEqual({ n: 1 });
     expect(f.storage.getOperation(body.operation_id)).toMatchObject({ state: 'succeeded', resource: { id: body.project.id } });
@@ -557,6 +564,7 @@ describe('project registration and lightweight catalog', () => {
       f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: beforeMapping.etag, projectId: project.id,
         body: { project_changes: { github_project: mapping } }, configuration: { ...configuration, github_project: mapping }, globalChanges: {} });
     }
+    disableAutomation(f.storage, project.id); // new projects are born with automation on; this test enables it
     const current = f.storage.getConfiguration(project.id);
     const eventCount = f.storage.getEvents({}).items.length;
     const etag = f.storage.getConfiguration(project.id).etag;
@@ -586,7 +594,7 @@ describe('project registration and lightweight catalog', () => {
       expect.objectContaining({ code: 'CODE_NOT_PUBLISHED', message: expect.stringContaining('branch-base'), recovery: expect.stringContaining('Publique') }),
     ]));
     expect(response.json<ProjectDetail>().prerequisites.map(item => item.code)).not.toContain('REMOTE_UNCONFIRMED');
-    expect(f.storage.getConfiguration(response.json<ProjectDetail>().project.id).view.configuration.automation_enabled).toBe(false);
+    expect(f.storage.getConfiguration(response.json<ProjectDetail>().project.id).view.configuration.automation_enabled).toBe(true);
   });
   it('recovers lost registration responses before inspecting again, including after reopen', async () => {
     const f = fixture(); const headers = await session(f); const key = randomUUID();
@@ -1041,6 +1049,7 @@ describe('global and aggregate configuration', () => {
 
   it('excludes disabled incomplete projects globally but reports their prerequisites in a scoped observation', async () => {
     const f = fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
+    disableAutomation(f.storage, projectId);
     const response = await f.app.inject({ method: 'GET', url: '/api/v1/queue?limit=25', headers });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ complete: true, valid: false, eligible_total: 0, page: { items: [], has_more: false } });
@@ -1052,6 +1061,7 @@ describe('global and aggregate configuration', () => {
 
   it('pauses new queue starts through the durable settings receipt while preserving incomplete candidates', async () => {
     const f = fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
+    disableAutomation(f.storage, projectId);
     f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)').run('ACCOUNT_test', 'test-user', Date.now(), Date.now(), Date.now());
     f.db.prepare('UPDATE factory_settings SET automation_enabled=1,account_id=?,designated_host=?,revision=revision+1').run('ACCOUNT_test', hostname());
     const before = await f.app.inject({ method: 'GET', url: '/api/v1/queue', headers });
@@ -1366,7 +1376,7 @@ describe('onboarding facts and durable completion', () => {
     expect(f.execution.getCatalog).toHaveBeenCalledTimes(catalogCalls);
     expect(f.githubSetup.getAuthenticationAccounts).toHaveBeenCalled();
     expect(f.github.getIdentity).toHaveBeenCalled();
-    expect(f.storage.getSettings().automation_enabled).toBe(false);
+    expect(f.storage.getSettings().automation_enabled).toBe(true);
     expect((f.db.prepare('SELECT count(*) AS count FROM projects').get() as { count: number }).count).toBe(before.projects);
     expect((f.db.prepare('SELECT count(*) AS count FROM project_creations').get() as { count: number }).count).toBe(before.projectCreations);
     expect((f.db.prepare('SELECT count(*) AS count FROM attempts').get() as { count: number }).count).toBe(before.attempts);
@@ -1452,7 +1462,7 @@ describe('onboarding facts and durable completion', () => {
     const profiles = f.storage.getGlobalConfiguration().view.profiles;
     const profileDeletion = await putSettings(f, headers, { changes: {}, profile_changes: profiles.map(({ id }) => ({ action: 'delete' as const, id })) });
     expect(profileDeletion.statusCode).toBe(200);
-    const rootChanges = { projects_root: null };
+    const rootChanges = { projects_root: null, automation_enabled: false };
     f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: rootChanges }, changes: rootChanges });
     const current = await f.app.inject({ url: '/api/v1/settings', headers });
     expect(current.json<SettingsView>().onboarding).toEqual({ suppressed: false, completed_at_ms: completionTime, first_incomplete_step: null, prerequisites: [] });

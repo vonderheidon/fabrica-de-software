@@ -34,7 +34,7 @@ it('keeps the workspace when the Preparar turns the project default off for this
 });
 
 it('cleans up when only the Preparar turns it on, sealing the choice in the attempt capture', async () => {
-  const f = await publicationFixture(true, 'commit', true, { preparationCleanup: true }); fixtures.push(f);
+  const f = await publicationFixture(true, 'commit', true, { cleanupWorkspace: false, preparationCleanup: true }); fixtures.push(f);
   expect(f.storage.getConfiguration(f.projectId).view.configuration.cleanup_workspace).toBe(false);
   expect(f.storage.getAttemptCapture(f.attemptId).configuration.cleanup_workspace).toBe(true);
   await deliver(f);
