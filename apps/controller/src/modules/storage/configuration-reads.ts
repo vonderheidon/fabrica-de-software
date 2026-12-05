@@ -112,7 +112,12 @@ export function prerequisites(config: Pick<ProjectConfiguration, 'source' | 'imp
   const noteSet = new Set(notes);
   if (config.source.kind === 'github') add('PROJECT_FOLDER_MISSING', 'Pasta do projeto ausente', 'Escolha a pasta do clone deste repositório na configuração do projeto.');
   if (!config.source.repository_id || noteSet.has('REMOTE_MISSING') || noteSet.has('REMOTE_UNCONFIRMED')) {
-    add('REMOTE_UNCONFIRMED', 'A origem GitHub do projeto ainda não foi confirmada.', 'Configure um remoto GitHub acessível para esta pasta e confirme a identidade do repositório.');
+    // A local folder whose remote GitHub could not confirm keeps only the URL: name it, since the usual cause is a deleted or renamed repository.
+    const unconfirmed = !config.source.repository_id && config.source.repository_url
+      ? /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(config.source.repository_url)?.[1] : undefined;
+    if (unconfirmed) add('REMOTE_UNCONFIRMED', `O repositório ${unconfirmed} não foi encontrado no GitHub, ou a conta conectada não tem acesso a ele.`,
+      'Recrie o repositório no GitHub ou aponte a pasta para outro (git remote set-url origin <endereço>) e salve a configuração do projeto de novo.');
+    else add('REMOTE_UNCONFIRMED', 'A origem GitHub do projeto ainda não foi confirmada.', 'Configure um remoto GitHub acessível para esta pasta e confirme a identidade do repositório.');
   }
   if (['BRANCH_NOT_FOUND', 'BASE_UNCONFIRMED', ...(config.source.kind === 'github' ? ['REMOTE_MISMATCH'] : [])].some(code => noteSet.has(code))) {
     add('CODE_NOT_PUBLISHED', 'O commit da branch-base ainda não está confirmado no remoto GitHub.', 'Publique o commit da branch-base no repositório configurado e confira novamente a origem.');

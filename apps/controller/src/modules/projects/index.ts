@@ -129,7 +129,9 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       fail(400, 'BASE_BRANCH_INVALID', 'Choose an existing local base branch.');
     }
     const remote = observation.remote;
-    return { source: { ...observation.source, ...(remote?.confirmed && remote.repository ? { repository_id: remote.repository.id, repository_url: remote.repository.url } : {}) },
+    const repository: { repository_id?: string; repository_url?: string } = remote?.confirmed && remote.repository
+      ? { repository_id: remote.repository.id, repository_url: remote.repository.url } : remote?.url ? { repository_url: remote.url } : {};
+    return { source: { ...observation.source, ...repository },
       notes: observation.diagnostics.map((d) => d.code).filter((code) => code !== 'PROJECT_REQUIRED') };
   }
   async function validateMapping(configuration: ProjectConfiguration): Promise<void> {
