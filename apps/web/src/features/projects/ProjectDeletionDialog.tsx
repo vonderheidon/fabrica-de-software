@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { CloseIcon } from '../../app/CloseIcon.js';
 import { isDefiniteDeletionRejection, type DeletionOriginContext, type ProjectDeletionPreview, type ProjectDeletionStatus } from '../../api/project-deletion.js';
 import { wrapDialogTabFocus } from '../../app/dialog-focus.js';
+import { hostLocation } from './host-location.js';
+import { useProjectsFolder } from './useProjectsFolder.js';
 import { confirmProjectDeletion, recoverUncertainOperation, useProjectDeletionPreview, useProjectDeletionStatus, resumeProjectDeletion } from './useProjectDeletion.js';
 
 export const deletionWarning = 'Os dados e as pastas locais deste projeto serão apagados permanentemente, sem backup. O GitHub será preservado.';
@@ -19,14 +21,16 @@ export function ProjectDeletionTargetList({ targets }: { targets: ProjectDeletio
   return <ul className="project-deletion-targets">{targets.map((target) => <li key={target.targetKey}><b>{labels[target.targetKind]}</b><span>{target.path}</span><small>{states[target.state]}</small></li>)}</ul>;
 }
 
-export function ProjectDeletionOverview({ targets }: {
+export function ProjectDeletionOverview({ targets, projectsFolder = null }: {
   targets: ProjectDeletionPreview['targets']; managedRootPath: string | null;
+  /** The Pasta dos projetos, to show the project folder where it lives on the computer. */
+  projectsFolder?: { container_path: string; host_path: string | null } | null;
 }) {
   const originalTargets = targets.filter((target) => target.targetKind === 'original_directory');
   const otherTargets = targets.filter((target) => target.targetKind !== 'original_directory');
   return <section className="project-deletion-overview" aria-label="Destinos autorizados para exclusão">
     {originalTargets.length > 0 && <div className="project-deletion-location">
-      <b>Pasta do projeto</b><span>{originalTargets.map((target) => target.path).join('\n')}</span>
+      <b>Pasta do projeto</b><span>{originalTargets.map((target) => hostLocation(target.path, projectsFolder)).join('\n')}</span>
     </div>}
     {otherTargets.length > 0 && <details className="project-deletion-more-targets">
       <summary>Ver detalhes das pastas internas</summary>
@@ -59,6 +63,7 @@ export function ProjectDeletionDialog({ originContext, currentRevision, installa
   const [submittedTargets, setSubmittedTargets] = useState<ProjectDeletionPreview['targets'] | null>(null);
   const [phase, setPhase] = useState<'preview' | 'submitting' | 'uncertain' | 'stale_preview' | 'accepted'>(initialOperationId ? 'accepted' : 'preview');
   const preview = useProjectDeletionPreview(operationId ? null : context);
+  const { load: projectsFolder } = useProjectsFolder();
   const [retrying, setRetrying] = useState(false);
   const [message, setMessage] = useState('');
   const [querying, setQuerying] = useState(false);
@@ -139,7 +144,7 @@ export function ProjectDeletionDialog({ originContext, currentRevision, installa
     <h2 id="project-deletion-title" ref={titleRef} tabIndex={-1}>{operationId ? `Exclusão de “${context.projectName}”` : `Excluir definitivamente “${context.projectName}”?`}</h2>
     {stale && !operationId && <p role="alert">A configuração salva mudou. Volte à configuração e abra uma nova conferência.</p>}
     <div role="status" aria-live="polite" aria-atomic="true">{phase === 'submitting' ? 'Enviando pedido de exclusão…' : phase === 'uncertain' ? 'Estado da exclusão não confirmado.' : phase === 'accepted' ? status ? deletionProgress(status) : observation.loading ? 'Consultando o andamento da exclusão…' : 'Aguardando a confirmação do andamento.' : preview.loading ? 'Conferindo a configuração salva…' : ''}</div>
-    {showOverview && <ProjectDeletionOverview targets={targets} managedRootPath={managedRootPath} />}
+    {showOverview && <ProjectDeletionOverview targets={targets} managedRootPath={managedRootPath} projectsFolder={projectsFolder.status === 'ready' ? projectsFolder.view : null} />}
     {phase !== 'accepted' && <>
       <ProjectDeletionWarnings sourceKind={preview.preview?.sourceKind ?? 'local'} hasUnsavedChanges={hasUnsavedChanges} />
     </>}

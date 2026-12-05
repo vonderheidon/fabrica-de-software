@@ -9,6 +9,7 @@ vi.mock('react', async (original) => {
   const react = await original<typeof import('react')>();
   return { ...react, useState: (initial: unknown) => react.useState(initial === 'preview' ? mocks.phase : initial) };
 });
+vi.mock('./useProjectsFolder.js', () => ({ useProjectsFolder: () => ({ load: { status: 'ready', view: { container_path: '/projetos', host_path: '/home/ana/projetos' } }, reload: vi.fn() }) }));
 vi.mock('./useProjectDeletion.js', () => ({
   useProjectDeletionPreview: () => ({ preview: mocks.preview, etag: 'saved', loading: mocks.loading, error: null, refetch: vi.fn() }),
   useProjectDeletionStatus: () => ({ status: mocks.status, error: null }),
