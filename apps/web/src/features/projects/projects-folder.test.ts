@@ -111,6 +111,12 @@ describe('registration list', () => {
     expect(container.textContent).toContain('C:\\dev\\projetos\\app');
     expect(container.textContent).not.toContain('/projetos/app');
   });
+  it('shows a folder already registered as taken, without letting it be chosen', async () => {
+    request.mockResolvedValue(view({ projects: [{ name: 'app', container_path: '/projetos/app', host_path: 'C:\\dev\\projetos\\app', registered_as: 'Meu app' }] }));
+    const container = await render(createElement(ProjectsFolderChooser, { value: '', onSelect: vi.fn(), disabled: false, error: null }));
+    expect(container.textContent).toContain('já cadastrada como Meu app');
+    expect(container.querySelector<HTMLInputElement>('input[type="radio"]')!.disabled).toBe(true);
+  });
   it('shows the diagnostic when the folder is not ready', async () => {
     request.mockResolvedValue(view({ ...notMounted }));
     const container = await render(createElement(ProjectsFolderChooser, { value: '', onSelect: vi.fn(), disabled: false, error: null }));

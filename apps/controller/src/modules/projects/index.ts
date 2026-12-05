@@ -342,7 +342,20 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     },
     getProject: projectDetail,
     getSettings: settingsView,
-    getProjectsFolder: () => projectsFolder.view(),
+    async getProjectsFolder() {
+      const view = await projectsFolder.view();
+      const registered = new Map<string, string>();
+      let cursor: string | undefined;
+      do {
+        const page = storage.listProjects({ limit: '100', ...(cursor ? { cursor } : {}) });
+        for (const item of page.items) if (item.source.kind === 'local') registered.set(item.source.location, item.name);
+        cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+      } while (cursor);
+      return { ...view, projects: view.projects.map(entry => {
+        const name = registered.get(entry.container_path);
+        return name === undefined ? entry : { ...entry, registered_as: name };
+      }) };
+    },
     async validateProjectsRoot(): Promise<void> {
       const current = storage.getGlobalConfiguration().view.settings.projects_root;
       if (current === null) fail(409, 'PROJECTS_ROOT_REQUIRED', 'A pasta dos projetos não está configurada.');

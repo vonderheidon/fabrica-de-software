@@ -15,7 +15,7 @@ export function ProjectsFolderChooser({ value, onSelect, disabled, error }: { va
       {load.view.state === 'ready' && load.view.projects.length === 0 && <p className="notice compact-notice" role="status">Nenhum checkout Git encontrado em {folderLabel}. Clone ou crie um projeto dentro dela.</p>}
       {load.view.projects.length > 0 && <ul className="projects-folder-list" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {load.view.projects.map((entry) => <li key={entry.container_path} className="row">
-          <label className="form-check"><input type="radio" name="registration-folder" value={entry.container_path} checked={value === entry.container_path} disabled={disabled} onChange={() => onSelect(entry.container_path)} /><span><b>{entry.name}</b> <code className="mono">{entry.host_path ?? entry.container_path}</code></span></label>
+          <label className="form-check"><input type="radio" name="registration-folder" value={entry.container_path} checked={value === entry.container_path} disabled={disabled || entry.registered_as !== undefined} onChange={() => onSelect(entry.container_path)} /><span><b>{entry.name}</b> <code className="mono">{entry.host_path ?? entry.container_path}</code>{entry.registered_as !== undefined && <small className="muted"> · já cadastrada como {entry.registered_as}</small>}</span></label>
           {entry.host_path && <CopyPathButton path={entry.host_path} />}
         </li>)}
       </ul>}

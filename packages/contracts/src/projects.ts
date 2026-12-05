@@ -99,6 +99,8 @@ export const ProjectsFolderStatus = Type.Object({
 export type ProjectsFolderStatus = Static<typeof ProjectsFolderStatus>;
 export const ProjectsFolderEntry = Type.Object({
   name: text(255), container_path: text(4096), host_path: nullable(4096),
+  /** Name of the project this folder is already the origin of; absent when it is free to register. */
+  registered_as: Type.Optional(text(256)),
 }, closed);
 export type ProjectsFolderEntry = Static<typeof ProjectsFolderEntry>;
 /** Direct subfolders of the Pasta dos projetos that are Git checkouts: the candidates of the registration. */

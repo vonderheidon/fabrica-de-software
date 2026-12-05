@@ -60,6 +60,13 @@ describe('listing of the Pasta dos projetos', () => {
     expect(view.projects.map(entry => entry.name)).toEqual(['alpha', 'beta']);
     expect(view.projects[0]).toMatchObject({ container_path: join(f.projectsRoot, 'alpha'), host_path: `${hostPath}\\alpha` });
   });
+  it('marks the folders already registered as a project, by name', async () => {
+    const f = fixture(); const headers = await session(f);
+    expect((await register(f, headers, join(f.projectsRoot, 'alpha'))).statusCode).toBe(201);
+    const view = (await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>();
+    expect(view.projects.find(entry => entry.name === 'alpha')?.registered_as).toBe('Projeto');
+    expect(view.projects.find(entry => entry.name === 'beta')?.registered_as).toBeUndefined();
+  });
   it('keeps names that differ only by case apart and never folds them', async () => {
     const f = fixture(); const headers = await session(f);
     mkdirSync(join(f.projectsRoot, 'ALPHA', '.git'), { recursive: true });
