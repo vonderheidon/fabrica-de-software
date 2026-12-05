@@ -96,7 +96,7 @@ describe('registration list', () => {
   it('shows the empty state when /projetos has no Git checkout', async () => {
     request.mockResolvedValue(view({}));
     const container = await render(createElement(ProjectsFolderChooser, { value: '', onSelect: vi.fn(), disabled: false, error: null }));
-    expect(container.textContent).toContain('Nenhum checkout Git encontrado em /projetos. Clone ou crie um projeto dentro de ./projetos.');
+    expect(container.textContent).toContain('Nenhum checkout Git encontrado em C:\\dev\\projetos. Clone ou crie um projeto dentro dela.');
   });
   it('lists checkouts and selects the container path, with copy and no VS Code link', async () => {
     request.mockResolvedValue(view({ projects: [{ name: 'app', container_path: '/projetos/app', host_path: 'C:\\dev\\projetos\\app' }] }));
@@ -108,6 +108,8 @@ describe('registration list', () => {
     expect(container.querySelector('a')).toBeNull();
     expect(container.textContent).not.toContain('VS Code');
     expect(container.textContent).toContain('Copiar caminho');
+    expect(container.textContent).toContain('C:\\dev\\projetos\\app');
+    expect(container.textContent).not.toContain('/projetos/app');
   });
   it('shows the diagnostic when the folder is not ready', async () => {
     request.mockResolvedValue(view({ ...notMounted }));
