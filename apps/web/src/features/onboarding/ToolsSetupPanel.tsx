@@ -2,14 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToolOptions } from '#contracts';
 import { Value } from '@sinclair/typebox/value';
 import { requestJson } from '../../api/http.js';
-import { AiLoginPanel } from './AiLoginPanel.js';
+import { toolLabels as labels, unavailableTools } from './setup-steps.js';
 
 const tools = ['git', 'gh', 'omp', 'maestri'] as const;
-const labels: Record<typeof tools[number], string> = { git: 'Git', gh: 'GitHub CLI (gh)', omp: 'OMP', maestri: 'Maestri' };
 const connectionLabels: Record<ToolOptions['maestri_connection']['state'], string> = { connected: 'Conectado', unavailable: 'Sem conexão', not_checked: 'Não verificada' };
-type Props = { compactHeading?: boolean; disabled?: boolean };
+type Props = {
+  compactHeading?: boolean;
+  disabled?: boolean;
+  /** "Sobre esta instalação": uma linha por ferramenta, e só um aviso quando algo está indisponível. */
+  quiet?: boolean;
+  /** Avisa quando há (ou deixa de haver) ferramenta ou conexão indisponível. */
+  onProblemChange?: (problem: boolean) => void;
+};
 
-export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Props) {
+/** Reads the tools observed in this installation; a failed read leaves the observation empty and sets `error`. */
+export function useToolObservation() {
   const [observation, setObservation] = useState<ToolOptions | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +46,29 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
     return () => { generation.current += 1; controller.current?.abort(); };
   }, [refresh]);
 
+  return { observation, loading, error, refresh };
+}
+
+export function ToolsSetupPanel({ compactHeading = false, disabled = false, quiet = false, onProblemChange }: Props) {
+  const { observation, loading, error, refresh } = useToolObservation();
   const connection = observation?.maestri_connection;
+  const unavailable = observation ? tools.filter(tool => observation.tools[tool].state !== 'observed') : [];
+  const connectionDown = connection?.state === 'unavailable';
+  const problem = unavailable.length > 0 || connectionDown;
+  useEffect(() => { if (observation) onProblemChange?.(problem); }, [observation, problem, onProblemChange]);
+  if (quiet) return <section className="card form-section tools-setup tools-quiet" aria-label="Ferramentas desta instalação">
+    <div className="settings-section-heading"><h3>Ferramentas desta instalação</h3><button type="button" onClick={() => void refresh()} disabled={loading || disabled}>Atualizar</button></div>
+    {loading && !observation && <p role="status">Lendo as ferramentas instaladas…</p>}
+    {error && <p role="alert" className="error">{error}</p>}
+    {observation && problem && <div className="notice" role="alert"><b>Ferramenta indisponível</b>
+      {unavailable.map(tool => <p key={tool}>{labels[tool]}{observation.tools[tool].diagnostic ? ` (${observation.tools[tool].diagnostic})` : ''}</p>)}
+      {connectionDown && <p>Conexão com o Maestri{connection?.diagnostic ? ` (${connection.diagnostic})` : ''}</p>}
+    </div>}
+    {observation && <ul className="tool-lines">
+      {tools.map(tool => { const item = observation.tools[tool]; return <li key={tool} className="tool-line" data-state={item.state}>{labels[tool]}{item.state !== 'observed' ? ' não disponível' : item.version ? ` ${item.version}` : ''}</li>; })}
+      {connection && <li className="tool-line" data-state={connection.state}>Conexão com o Maestri: {connectionLabels[connection.state]}</li>}
+    </ul>}
+  </section>;
   return <section className="card form-section tools-setup" aria-label="Ferramentas desta instalação">
     <div className={compactHeading ? 'tools-detection-action' : 'settings-section-heading'}>{!compactHeading && <div><span className="eyebrow">Instalação</span><h3>Ferramentas desta instalação</h3></div>}<button type="button" onClick={() => void refresh()} disabled={loading || disabled}>Atualizar</button></div>
     {!compactHeading && <p>As ferramentas ficam em locais fixos do ambiente. Esta tela apenas mostra o que foi observado.</p>}
@@ -57,6 +86,9 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false }: Pr
   </section>;
 }
 
-export function ToolsConfigurationPanel({ disabled = false }: { disabled?: boolean }) {
-  return <><ToolsSetupPanel disabled={disabled} /><AiLoginPanel disabled={disabled} /></>;
+/** In the setup wizard tools are not a step: only a missing tool is shown, as a blocking warning. */
+export function ToolsUnavailableNotice({ observation }: { observation: ToolOptions | null }) {
+  const missing = unavailableTools(observation);
+  if (missing.length === 0) return null;
+  return <div className="notice onboarding-error" role="alert"><b>Ferramenta indisponível</b><p>Não foi possível encontrar: {missing.join(', ')}. Resolva isso em Configuração antes de concluir a configuração inicial.</p></div>;
 }

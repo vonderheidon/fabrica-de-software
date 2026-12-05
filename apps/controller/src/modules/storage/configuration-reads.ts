@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import {
   CatalogQuery, ConfigurationView, OperationId, ProjectDetail, ProjectPage, ProjectRevision, SettingsView, StoredExecutionProfile,
-  type DeletionSummary, type FactorySettings, type Prerequisite, type ProjectConfiguration, type ProjectSummary, type ProjectStorageView,
+  containerProjectsDirectory, type DeletionSummary, type FactorySettings, type Prerequisite, type ProjectConfiguration, type ProjectSummary, type ProjectStorageView,
 } from '#contracts';
 import { readSettings } from './settings.js';
 import { OperationError } from './operations.js';
@@ -77,7 +77,7 @@ export function readSettingsView(db: Database.Database): SettingsView {
       message: 'Falta um perfil Revisor ativo.', recovery: 'Crie um perfil Revisor em Configuração > Perfis.' });
   }
   // The folder is observed on the filesystem by the projects module, which replaces this placeholder.
-  const projectsFolder = { container_path: '/projetos', host_path: null, state: 'not_mounted', diagnostic: null } as const;
+  const projectsFolder = { container_path: containerProjectsDirectory, host_path: null, state: 'not_mounted', diagnostic: null } as const;
   const view = {
     settings,
     profiles,
@@ -112,7 +112,11 @@ export function prerequisites(config: Pick<ProjectConfiguration, 'source' | 'imp
   const noteSet = new Set(notes);
   if (config.source.kind === 'github') add('PROJECT_FOLDER_MISSING', 'Pasta do projeto ausente', 'Escolha a pasta do clone deste repositório na configuração do projeto.');
   if (!config.source.repository_id || noteSet.has('REMOTE_MISSING') || noteSet.has('REMOTE_UNCONFIRMED')) {
-    add('REMOTE_UNCONFIRMED', 'A origem GitHub do projeto ainda não foi confirmada.', 'Configure um remoto GitHub acessível para esta pasta e confirme a identidade do repositório.');
+    // The origin inspection notes the remote GitHub could not confirm as REMOTE_REPOSITORY:<owner>/<name>; the usual cause is a deleted or renamed repository.
+    const unconfirmed = notes.find(note => note.startsWith('REMOTE_REPOSITORY:'))?.slice('REMOTE_REPOSITORY:'.length);
+    if (unconfirmed) add('REMOTE_UNCONFIRMED', `O repositório ${unconfirmed} não foi encontrado no GitHub, ou a conta conectada não tem acesso a ele.`,
+      'Recrie o repositório no GitHub ou aponte a pasta para outro (git remote set-url origin <endereço>) e salve a configuração do projeto de novo.');
+    else add('REMOTE_UNCONFIRMED', 'A origem GitHub do projeto ainda não foi confirmada.', 'Configure um remoto GitHub acessível para esta pasta e confirme a identidade do repositório.');
   }
   if (['BRANCH_NOT_FOUND', 'BASE_UNCONFIRMED', ...(config.source.kind === 'github' ? ['REMOTE_MISMATCH'] : [])].some(code => noteSet.has(code))) {
     add('CODE_NOT_PUBLISHED', 'O commit da branch-base ainda não está confirmado no remoto GitHub.', 'Publique o commit da branch-base no repositório configurado e confira novamente a origem.');
@@ -135,9 +139,13 @@ function readDeletionSummary(db: Database.Database, projectId: string): Deletion
   if (!deletionOperation(db, projectId)) return null;
   return db.prepare<[string], DeletionSummary>('SELECT operation_id,state,reason,recovery FROM project_deletions WHERE project_id=?').get(projectId) ?? null;
 }
+/** An origin note: a diagnostic code, or the repository an unconfirmed remote points to (REMOTE_REPOSITORY:<owner>/<name>, GitHub name rules). */
+export function isOriginNote(note: unknown): note is string {
+  return typeof note === 'string' && (/^[A-Z_]{1,128}$/.test(note) || /^REMOTE_REPOSITORY:[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(note));
+}
 function summary(row: ProjectRow, settings: FactorySettings, pending: DeletionSummary | null): ProjectSummary {
   const originNotes: unknown = JSON.parse(row.origin_notes_json);
-  if (!Array.isArray(originNotes) || originNotes.length > 50 || !originNotes.every((n): n is string => typeof n === 'string' && /^[A-Z_]{1,128}$/.test(n))) throw new StorageError('PROJECT_DATA_INVALID');
+  if (!Array.isArray(originNotes) || originNotes.length > 50 || !originNotes.every(isOriginNote)) throw new StorageError('PROJECT_DATA_INVALID');
   const globalPrerequisites: Prerequisite[] = [];
   if (pending) globalPrerequisites.push({ code: 'PROJECT_DELETION_PENDING', message: 'Este projeto tem uma exclusão pendente.', recovery: deletionRecovery });
   if (!settings.account_id) globalPrerequisites.push({ code: 'ACCOUNT_UNOBSERVED', message: 'No GitHub account has been selected from an observation.', recovery: 'Observe the authorized controller account before execution.' });

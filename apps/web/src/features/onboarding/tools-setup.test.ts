@@ -3,7 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolOptions } from '#contracts';
-import { ToolsSetupPanel } from './ToolsSetupPanel.js';
+import { ToolsSetupPanel, ToolsUnavailableNotice } from './ToolsSetupPanel.js';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../../api/http.js', async original => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request }));
@@ -13,9 +13,9 @@ let payload: unknown;
 let root: Root;
 let container: HTMLDivElement;
 
-async function mount() {
+async function mount(props: Parameters<typeof ToolsSetupPanel>[0] = {}) {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
-  await act(async () => root.render(createElement(ToolsSetupPanel, {})));
+  await act(async () => root.render(createElement(ToolsSetupPanel, props)));
 }
 function tool(name: string) {
   const item = [...container.querySelectorAll('.tool-summary')].find(entry => entry.querySelector('b')?.textContent?.startsWith(name));
@@ -88,4 +88,40 @@ it('shows an error for an invalid payload and keeps no stale observation', async
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Não foi possível ler as ferramentas');
   expect(container.querySelector('.tool-summary [class="tool-path"]')).toBeNull();
   expect(container.textContent).not.toContain('Disponível');
+});
+
+it('wizard notice names the unavailable tools and renders nothing when all are available', async () => {
+  container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  await act(async () => root.render(createElement(ToolsUnavailableNotice, { observation: options })));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('OMP');
+  expect(container.querySelector('[role="alert"]')?.textContent).not.toContain('Git,');
+  const allAvailable = { ...options, tools: { ...options.tools, omp: { state: 'observed', version: '1.0.0', diagnostic: null } } } as ToolOptions;
+  await act(async () => root.render(createElement(ToolsUnavailableNotice, { observation: allAvailable })));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('quiet mode lists versions on one line each and raises no alert while everything is available', async () => {
+  options.tools.omp = { state: 'observed', version: '3.0.0', diagnostic: null };
+  options.maestri_connection = { state: 'connected', diagnostic: null };
+  payload = options;
+  const problems: boolean[] = [];
+  await mount({ quiet: true, onProblemChange: value => problems.push(value) });
+  const lines = [...container.querySelectorAll('.tool-line')].map(item => item.textContent);
+  expect(lines).toEqual(['Git 2.45.1', 'GitHub CLI (gh) 2.50.0', 'OMP 3.0.0', 'Maestri 1.2.3', 'Conexão com o Maestri: Conectado']);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector('.tool-summary')).toBeNull();
+  expect(container.textContent).not.toContain('As ferramentas ficam em locais fixos');
+  expect(problems.at(-1)).toBe(false);
+});
+
+it('quiet mode alerts only about what is unavailable and reports the problem', async () => {
+  const problems: boolean[] = [];
+  await mount({ quiet: true, onProblemChange: value => problems.push(value) });
+  const alert = container.querySelector('[role="alert"]')?.textContent ?? '';
+  expect(alert).toContain('OMP');
+  expect(alert).toContain('TOOL_NOT_FOUND');
+  expect(alert).toContain('Maestri');
+  expect(alert).toContain('MAESTRI_CONTEXT_UNAVAILABLE');
+  expect(alert).not.toContain('Git');
+  expect(problems.at(-1)).toBe(true);
 });

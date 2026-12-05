@@ -13,9 +13,24 @@ export function profileCombinationValid(catalog: ExecutionCatalog | null, profil
     : profile.effort !== null && model.efforts.includes(profile.effort);
 }
 
+const effortLabels: Readonly<Record<string, string>> = {
+  low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo',
+};
+
+/** Rótulo em português de um nível do catálogo; níveis desconhecidos aparecem como vieram. O valor salvo continua o técnico. */
+export function effortLabel(effort: string): string {
+  return effortLabels[effort] ?? effort;
+}
+
+/** O catálogo OMP não informa o nível padrão do modelo: usa Médio quando existe, senão o primeiro nível listado. */
+export function defaultEffort(model: NonNullable<ReturnType<typeof catalogModel>>): string | null {
+  if (model.efforts.length === 0) return null;
+  return model.efforts.includes('medium') ? 'medium' : model.efforts[0] ?? null;
+}
+
 function compatibleEffort(model: NonNullable<ReturnType<typeof catalogModel>>, effort: string | null): string | null {
   if (model.efforts.length === 0) return null;
-  return effort !== null && model.efforts.includes(effort) ? effort : null;
+  return effort !== null && model.efforts.includes(effort) ? effort : defaultEffort(model);
 }
 
 export function selectProfileProvider(profile: ExecutionProfile, catalog: ExecutionCatalog | null, provider: string): ExecutionProfile {

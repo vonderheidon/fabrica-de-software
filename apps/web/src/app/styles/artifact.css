@@ -524,6 +524,10 @@ td:first-child, th:first-child { padding-left: 0; }
 .profile-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; }
 .profile-form-grid > .field-full { grid-column: 1 / -1; }
 .profile-form-grid > .form-field { margin: 0; }
+.profile-label-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.profile-label-row > label { margin: 0; }
+.profile-fixed-facts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.profile-fixed-label { font-weight: 650; }
 .profile-dialog-footer { display: flex; justify-content: flex-end; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
 .profile-dialog-footer button { min-height: 44px; }
 .profile-save-error button { margin: 4px 8px 0 0; }

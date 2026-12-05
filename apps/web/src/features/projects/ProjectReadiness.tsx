@@ -37,12 +37,9 @@ export function ProjectConditions({ diagnostic, section, projectId, missingProfi
   const items = select(diagnostic.view?.diagnostics ?? []).filter(item => !(missingProfileRoles && item.code === 'PROFILES_REQUIRED'));
   if (section === 'information') return <div className="muted" role="note">{items.length > 0 && <p>{previousRead ? 'Leitura anterior: ' : ''}Conta, origem, issue e executor serão revalidados na preparação e no início.</p>}</div>;
   return <div className="field-full">
-    {section === 'profiles' && missingProfileRoles && missingProfileRoles.length > 0 && <article className="diagnostic-record" role="status" aria-label="Associações de perfis pendentes">
-      <div className="line"><b>Associe os perfis do projeto</b><span className="pill warn">Pendente</span></div>
-      <p>Associação ainda não salva: {missingProfileRoles.join(' e ')}.</p>
-      <p className="muted">{missingProfileRoles.length === 2 ? 'Selecione nos campos Perfil implementador e Perfil revisor acima' : `Selecione no campo Perfil ${missingProfileRoles[0]!.toLocaleLowerCase('pt-BR')} acima`} e salve a configuração.</p>
-      <a className="button-link" href="#principal/perfis">Criar ou gerenciar perfis</a>
-    </article>}
+    {section === 'profiles' && missingProfileRoles && missingProfileRoles.length > 0 && <p className="notice compact-notice" role="status" aria-label="Associações de perfis pendentes">
+      Falta escolher e salvar: {missingProfileRoles.join(' e ')}. <a href="#principal/perfis">Criar ou gerenciar perfis</a>
+    </p>}
     <CurrentDiagnosticNotices items={items} previous={previousRead} projectId={projectId} inProjectConfiguration /><DiagnosticHistory reports={reports} />
     {section === 'global' && items.length > 0 && <a href="#principal/configuracao">Corrigir na Configuração</a>}
   </div>;

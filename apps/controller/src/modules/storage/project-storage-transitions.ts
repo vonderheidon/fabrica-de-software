@@ -121,7 +121,7 @@ export function acceptStorageTransition(db: Database.Database, input: AcceptStor
     const generation = (db.prepare<[string], { generation: number | null }>(
       'SELECT max(generation) AS generation FROM project_storage_transitions WHERE project_id=?').get(input.projectId)?.generation ?? 0) + 1;
     const now = Date.now();
-    const seq = db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0)+1 AS seq FROM events').get()!.seq;
+    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
     const receipt = { revision: 1, event_cursor: String(seq) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'project.storage.transition','project',?,?,?,?)`).run(input.operationId, settings.installation_id, settings.account_id,

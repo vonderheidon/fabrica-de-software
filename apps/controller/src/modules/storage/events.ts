@@ -31,13 +31,14 @@ export function readEvents(db: Database.Database, query: EventQuery, through?: s
         LEFT JOIN project_creations c ON e.entity_type='creation' AND c.id=e.entity_id
         LEFT JOIN projects p ON p.id=coalesce(e.project_id,a.project_id,c.project_id)
         WHERE o.installation_id = ? AND o.account_id IS ?`;
-      const current = db.prepare<[string, string | null], { seq: number }>(`SELECT coalesce(max(e.seq), 0) AS seq${scope}`).get(settings.installation_id, settings.account_id)?.seq ?? 0;
-      if (cursor > current || (cursor > 0 && !db.prepare(`SELECT e.seq${scope} AND e.seq = ?`).get(settings.installation_id, settings.account_id, cursor))) {
-        throw new OperationError(409, 'EVENT_RESYNC_REQUIRED', 'Reload the current snapshot before reconnecting.');
-      }
+      const latest = db.prepare<[string, string | null], { seq: number }>(`SELECT coalesce(max(e.seq), 0) AS seq${scope}`).get(settings.installation_id, settings.account_id)?.seq ?? 0;
+      // A project deletion removes its events, so a cursor may point at a seq that no longer exists. Any seq the
+      // database has handed out is still a valid position; only one it never assigned asks for a resync.
+      const assigned = db.prepare<[], { seq: number }>("SELECT seq FROM sqlite_sequence WHERE name='events'").get()?.seq ?? 0;
+      if (cursor > assigned) throw new OperationError(409, 'EVENT_RESYNC_REQUIRED', 'Reload the current snapshot before reconnecting.');
+      const current = Math.max(latest, cursor);
       const ceiling = through === undefined ? current : Number(through);
-      if (!Number.isSafeInteger(ceiling) || ceiling < cursor || ceiling > current ||
-        (ceiling > 0 && !db.prepare(`SELECT e.seq${scope} AND e.seq=?`).get(settings.installation_id, settings.account_id, ceiling))) {
+      if (!Number.isSafeInteger(ceiling) || ceiling < cursor || ceiling > assigned) {
         throw new OperationError(409, 'EVENT_RESYNC_REQUIRED', 'The event snapshot is no longer available.');
       }
       const limit = Number(query.limit ?? '25');

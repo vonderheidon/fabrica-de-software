@@ -20,7 +20,6 @@ import { PublicationDialog } from './PublicationDialog.js';
 import { formatMinuteValue } from '../projects/time-minutes.js';
 import { OperatorState, UnknownState } from '../../app/OperatorSupport.js';
 import { operatorCodeLabel, operatorErrorMessage, operatorFactLabel, operatorState, operatorVisibleFactValue } from '../../app/operator-language.js';
-import { attemptVscodeHref } from '../projects/projects-folder.js';
 
 const sections: readonly DetailSection[] = ['rounds', 'passages', 'criteria', 'reviews', 'findings', 'questions', 'effects', 'resources'];
 const labels: Record<DetailSection, string> = {
@@ -311,8 +310,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
               {!interaction && <span className="muted">Capacidade do terminal indisponível; atualize para consultar o motivo.</span>}
             </div>}
             {resource.kind === 'implementation' && <div className="attempt-recovery-actions">
-              {folder && <><button type="button" aria-label="Copiar local da pasta" onClick={() => void actions.copyReference(`folder:${resource.id}`, folder.location_display)}>Copiar local</button>{actions.copied === `folder:${resource.id}` && <span className="success" role="status">Local copiado.</span>}
-                {attemptVscodeHref(folder.vscode_url, folder.open_capability) ? <a className="button-link" href={attemptVscodeHref(folder.vscode_url, folder.open_capability) ?? undefined}>Abrir no VS Code</a> : <span className="muted" role="status">Abrir no VS Code indisponível{folder.open_capability.reason ? `: ${operatorCodeLabel(folder.open_capability.reason)}` : '.'}</span>}</>}
+              {folder && <><button type="button" aria-label="Copiar local da pasta" onClick={() => void actions.copyReference(`folder:${resource.id}`, folder.location_display)}>Copiar local</button>{actions.copied === `folder:${resource.id}` && <span className="success" role="status">Local copiado.</span>}</>}
               {plan && <div className="attempt-removal-plan" id={`removal-plan-${resource.id}`}>
                 <h4>Plano de remoção</h4>
                 <div className="attempt-evidence-columns"><div><b>Será perdido</b><ul>{plan.value.losses.map((item) => <li key={item}>{item}</li>)}</ul></div><div><b>Será preservado</b><ul>{plan.value.preserved_references.map((item) => <li key={item}>{item}</li>)}</ul></div></div>

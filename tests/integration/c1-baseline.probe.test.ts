@@ -117,7 +117,7 @@ async function runSample(sampleNumber: number, mode: MeasurementMode): Promise<S
     created_at_ms: _createdAtMs,
     ...configuration
   } = current.view.configuration;
-  fixture.storage.saveConfiguration({
+  if (!configuration.automation_enabled) fixture.storage.saveConfiguration({ // new projects are born with automation on
     operationId: randomUUID(),
     expectedRevision: current.etag,
     projectId: fixture.projectId,

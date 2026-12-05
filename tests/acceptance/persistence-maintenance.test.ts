@@ -256,7 +256,7 @@ it('measures final HTTP projections at 0/16/64 MiB and retains producer/reviewer
       if (args.includes('ls-files')) return { exitCode: 0, stdout: [...new Set([...captured.base.keys(), ...captured.untracked])].map(p => p + '\0').join('') };
       return captured.run(cwd, args, options);
     };
-    const recovery = createEnvironmentRecovery(f.directory, run, undefined, async p => p, async () => f.directory, async () => captured.implementation);
+    const recovery = createEnvironmentRecovery(f.directory, run, async p => p, async () => f.directory, async () => captured.implementation);
     const workspaces = { ...f.workspaces, ...recovery };
     recoveryPipeline = createPipeline({ ...f.dependencies, storage: restarted, workspaces });
     const resource = restarted.getResources(f.attemptId).entries.find(r => r.kind === 'implementation')!;

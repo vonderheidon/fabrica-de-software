@@ -107,9 +107,9 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => defaultGitHub.getCommitIdentity() });
   const github = projectDependencies?.github ?? defaultGitHub;
   const workspaces = projectDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub,
-    dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity, containerName: configuration.containerName });
+    dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity });
   const projectsFolder = projectDependencies?.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory,
-    hostPath: configuration.projectsHostPath, containerName: configuration.containerName });
+    hostPath: configuration.projectsHostPath });
   const projects = createProjects({ storage, github, githubSetup: projectDependencies?.githubSetup ?? defaultGitHub, workspaces, projectsFolder,
     ...(projectDependencies?.execution ? { execution: projectDependencies.execution } : {}),
     ...(projectDependencies?.toolObserver ? { toolObserver: projectDependencies.toolObserver } : {}) });
@@ -136,7 +136,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   storage.interruptAttempts();
   const execution = providedPipeline ? null : createExecution({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
     validatePassageScope: async (binding): Promise<void> => { await pipeline.validatePassageScope(binding); } });
-  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity, containerName: configuration.containerName });
+  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity });
   storage.interruptCreations();
   const scaffold = createScaffold({ storage, github: scaffoldDependencies?.github ?? defaultGitHub, workspaces: scaffoldDependencies?.workspaces ?? attemptWorkspaces, projectsFolder,
     logFailure: code => app.log.error({ code }, 'Scaffold creation stopped') });

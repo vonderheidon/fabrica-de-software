@@ -7,7 +7,7 @@ import { getControllerInstanceId, HttpError, requestJsonWithMetadata } from '../
 import { useConfiguration } from './useConfiguration.js';
 import { configurationCommand } from './configuration-requests.js';
 import { createSaveLifecycle } from './save-lifecycle.js';
-import { catalogModel, profileChangesForSave, profileCombinationValid, selectProfileModel, selectProfileProvider } from './profile-editor.js';
+import { catalogModel, effortLabel, profileChangesForSave, profileCombinationValid, selectProfileModel, selectProfileProvider } from './profile-editor.js';
 import { isLastProfileOfType } from './profile-collection.js';
 import { profilePrompts } from './profile-prompts.js';
 
@@ -46,7 +46,7 @@ function sameName(left: string, right: string): boolean {
   return left.trim().toLocaleLowerCase('pt-BR') === right.trim().toLocaleLowerCase('pt-BR');
 }
 
-export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onSaved, initialProfileType = 'implementer', onDirtyChange, catalogRetryLabel, lockInitialProfileType = false }: {
+export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onSaved, initialProfileType = 'implementer', onDirtyChange, lockInitialProfileType = false }: {
   projectId: string | null;
   profileId: string | null;
   onClose: () => void;
@@ -54,7 +54,6 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
   onSaved: (eventCursor: string | null, previousEtag: string | null) => void;
   initialProfileType?: ProfileType;
   onDirtyChange?: (dirty: boolean) => void;
-  catalogRetryLabel?: string;
   lockInitialProfileType?: boolean;
 }) {
   const identity = projectId ?? 'global-settings';
@@ -156,6 +155,8 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
 
   const loadedCatalog = catalog.status === 'ready' && catalog.data?.state === 'loaded' ? catalog.data : null;
   const displayedCatalog = catalog.data?.state === 'loaded' ? catalog.data : null;
+  const catalogFailed = catalog.status === 'error' || (catalog.status === 'ready' && catalog.data?.state === 'unavailable');
+  const typeLocked = Boolean(profileId) || lockInitialProfileType;
   const canEditSelections = catalog.status === 'ready' && Boolean(loadedCatalog);
   const changes = draft ? profileChangesForSave(profileId, baseline, draft, loadedCatalog) : [];
   const profiles = load.status === 'ready' && load.identity === identity ? load.view.profiles : [];
@@ -341,6 +342,7 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
   const providers = useMemo(() => displayedCatalog ? [...new Map(displayedCatalog.models.map((model) => [model.provider, model.provider_name])).entries()].sort(([left], [right]) => left.localeCompare(right, 'pt-BR')) : [], [displayedCatalog]);
   const models = useMemo(() => displayedCatalog ? [...new Map(displayedCatalog.models.filter((model) => model.provider === draft?.provider).map((model) => [model.model, model])).values()] : [], [displayedCatalog, draft?.provider]);
   const effortOptions = useMemo(() => currentModel ? [...new Set(currentModel.efforts)] : [], [currentModel]);
+  const showEffort = !(currentModel && currentModel.efforts.length === 0 && draft?.effort === null);
   const actionBlockedByConflict = saveState.status === 'conflict';
   const guidanceLength = Array.from(draft?.guidance ?? '').length;
   const guidanceExcessive = guidanceLength > 8192;
@@ -351,65 +353,61 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
   if (!draft) return <div className="profile-form-state" role="status"><p>{profileLoadError || 'Consultando o perfil e sua configuração atual…'}</p>{profileLoadError && <button type="button" onClick={retryConfiguration}>Consultar novamente</button>}</div>;
 
   return <form className="profile-form" onSubmit={(event) => void save(event)}>
-    <div className="profile-catalog-row">
+    {(catalog.status === 'loading' || catalogFailed) && <div className="profile-catalog-row">
       <div>
-        <p className="profile-catalog-heading">Opções de modelo</p>
         {catalog.status === 'loading' && <p className="muted" role="status">Consultando catálogo…</p>}
         {catalog.status === 'error' && <p className="error" role="alert">{catalog.message}</p>}
         {catalog.status === 'error' && baseline && <p className="muted">As escolhas salvas continuam visíveis; você pode salvar alterações apenas de Nome e Orientações.</p>}
         {catalog.status === 'ready' && catalog.data?.state === 'unavailable' && <p className="notice compact-notice" role="status">O catálogo está indisponível. As escolhas salvas permanecem visíveis; você ainda pode alterar nome e orientações.</p>}
-        {catalog.status === 'ready' && catalog.data?.state === 'loaded' && <p className="muted" role="status">Modelos disponíveis atualizados.</p>}
       </div>
-      <button type="button" onClick={() => void refreshCatalog()} aria-label={catalogRetryLabel ?? 'Consultar catálogo novamente'}>{catalogRetryLabel ?? (catalog.status === 'error' || catalog.data?.state === 'unavailable' ? 'Tentar novamente' : 'Consultar catálogo novamente')}</button>
-    </div>
+      {catalogFailed && <button type="button" onClick={() => void refreshCatalog()}>Tentar novamente</button>}
+    </div>}
 
     {currentChoiceMissing && <div className="notice compact-notice" role="status"><b>Escolha fora do catálogo atual</b><p>O valor salvo continua no rascunho. Atualize Provider, Modelo e Esforço para uma combinação válida antes de salvar essas escolhas.</p></div>}
     {invalidDraftSelection && profileId && hasSelectionChanges && <div className="notice compact-notice" role="status"><b>Combinação não disponível</b><p>As escolhas alteradas não serão salvas. Você pode salvar somente Nome e Orientações, preservando a combinação já gravada.</p></div>}
-    {invalidDraftSelection && !profileId && <p className="error" role="status">Selecione uma combinação válida do catálogo para criar o perfil.</p>}
+    {invalidDraftSelection && !profileId && Boolean(draft.provider && draft.model) && <p className="error" role="status">Selecione uma combinação válida do catálogo para criar o perfil.</p>}
     {changesLastRoleProfile && baseline && <div className="notice compact-notice" role="status"><b>Este é o último perfil vivo de {baseline.profile_type === 'implementer' ? 'Implementador' : 'Revisor'}</b><p>Ao mudar o tipo, esse papel ficará sem perfil e novos inícios poderão ser bloqueados. A alteração continua disponível para salvar; confira os projetos que usam este perfil.</p></div>}
 
     <div className="profile-form-grid">
       <h3 className="dialog-section-title">Identificação e papel</h3>
       <div className="form-field field-full"><label htmlFor="profile-name">Nome</label>
-        <input id="profile-name" value={draft.name} required maxLength={256} aria-describedby={duplicateName ? 'profile-name-error profile-name-help' : 'profile-name-help'} aria-invalid={duplicateName} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => ({ ...current, name: value })); }} />
+        <input id="profile-name" value={draft.name} required maxLength={256} aria-describedby={duplicateName ? 'profile-name-error' : undefined} aria-invalid={duplicateName} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => ({ ...current, name: value })); }} />
         {duplicateName && <small id="profile-name-error" className="error">Já existe um perfil com este nome.</small>}
-        <small id="profile-name-help" className="field-guidance">Nome usado para escolher este perfil nos projetos.</small>
       </div>
-      <div className="form-field field-full"><label htmlFor="profile-type">Tipo</label>
-        <CustomSelect id="profile-type" value={draft.profile_type} disabled={Boolean(profileId) || lockInitialProfileType} aria-describedby="profile-type-help" onChange={(event) => { const value = event.currentTarget.value as ProfileType; updateDraft((current) => ({ ...current, profile_type: value, guidance: current.guidance === profilePrompts[current.profile_type] ? profilePrompts[value] : current.guidance })); }}>
-          <option value="implementer">Implementador</option><option value="reviewer">Revisor</option>
-        </CustomSelect>
-        <small id="profile-type-help" className="field-guidance">Escolha o papel do agente. O tipo permanece fixo após a criação.</small>
-      </div>
-      <div className="form-field field-full"><label htmlFor="profile-executor">Executor</label>
-        <CustomSelect id="profile-executor" value={draft.executor} disabled aria-describedby="profile-executor-help"><option value="maestri-omp">Maestri / OMP</option></CustomSelect>
-        <small id="profile-executor-help" className="field-guidance">As execuções deste perfil usam Maestri / OMP.</small>
-      </div>
+      {typeLocked
+        ? <div className="form-field field-full profile-fixed-facts"><span className="profile-fixed-label">Tipo e executor</span>
+          <span><span className="pill">{draft.profile_type === 'implementer' ? 'Implementador' : 'Revisor'}</span> <span className="pill">Maestri / OMP</span></span></div>
+        : <>
+          <div className="form-field field-full"><label htmlFor="profile-type">Tipo</label>
+            <CustomSelect id="profile-type" value={draft.profile_type} aria-describedby="profile-type-help" onChange={(event) => { const value = event.currentTarget.value as ProfileType; updateDraft((current) => ({ ...current, profile_type: value, guidance: current.guidance === profilePrompts[current.profile_type] ? profilePrompts[value] : current.guidance })); }}>
+              <option value="implementer">Implementador</option><option value="reviewer">Revisor</option>
+            </CustomSelect>
+            <small id="profile-type-help" className="field-guidance">Escolha o papel do agente. O tipo permanece fixo após a criação.</small>
+          </div>
+          <div className="form-field field-full profile-fixed-facts"><span className="profile-fixed-label">Executor</span><span className="pill">Maestri / OMP</span></div>
+        </>}
       <h3 className="dialog-section-title">Modelo e execução</h3>
       <div className="form-field"><label htmlFor="profile-provider">Provedor</label>
-        <CustomSelect id="profile-provider" value={draft.provider} required disabled={!canEditSelections} aria-describedby="profile-provider-help" onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => selectProfileProvider(current, loadedCatalog, value)); }}>
+        <CustomSelect id="profile-provider" value={draft.provider} required disabled={!canEditSelections} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => selectProfileProvider(current, loadedCatalog, value)); }}>
           <option value="">Selecione…</option>
           {draft.provider && !providerExists && <option value={draft.provider}>{draft.provider} · fora do catálogo atual</option>}
           {providers.map(([provider, name]) => <option value={provider} key={provider}>{name}</option>)}
         </CustomSelect>
-        <small id="profile-provider-help" className="field-guidance">Selecione o provedor para consultar seus modelos disponíveis.</small>
       </div>
       <div className="form-field"><label htmlFor="profile-model">Modelo</label>
-        <CustomSelect id="profile-model" value={draft.model} required disabled={!canEditSelections || !draft.provider} aria-describedby="profile-model-help" onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => selectProfileModel(current, loadedCatalog, value)); }}>
+        <CustomSelect id="profile-model" value={draft.model} required disabled={!canEditSelections || !draft.provider} onChange={(event) => { const value = event.currentTarget.value; updateDraft((current) => selectProfileModel(current, loadedCatalog, value)); }}>
           <option value="">Selecione…</option>
           {draft.model && !modelExists && <option value={draft.model}>{draft.model} · fora do catálogo atual</option>}
           {models.map((model) => <option value={model.model} key={`${model.provider}:${model.model}`}>{model.model_name}</option>)}
         </CustomSelect>
-        <small id="profile-model-help" className="field-guidance">Modelo do provedor selecionado. A troca pode redefinir o esforço.</small>
       </div>
-      <div className="form-field"><label htmlFor="profile-effort">Esforço</label>
-        <CustomSelect id="profile-effort" searchable={false} value={draft.effort ?? ''} disabled={!canEditSelections || !currentModel} aria-describedby="profile-effort-help" onChange={(event) => { const value = event.currentTarget.value || null; updateDraft((current) => ({ ...current, effort: value })); }}>
-          <option value="" disabled={Boolean(currentModel && currentModel.efforts.length > 0)}>Não se aplica</option>
-          {draft.effort && !effortExists && <option value={draft.effort}>{draft.effort} · fora do catálogo atual</option>}
-          {effortOptions.map((effort) => <option value={effort} key={effort}>{effort}</option>)}
+      {showEffort && <div className="form-field"><label htmlFor="profile-effort">Esforço</label>
+        <CustomSelect id="profile-effort" searchable={false} value={draft.effort ?? ''} disabled={!canEditSelections || !currentModel} onChange={(event) => { const value = event.currentTarget.value || null; updateDraft((current) => ({ ...current, effort: value })); }}>
+          {draft.effort === null && <option value="" disabled>{currentModel ? 'Selecione…' : 'Escolha o modelo primeiro'}</option>}
+          {draft.effort && !effortExists && <option value={draft.effort}>{effortLabel(draft.effort)} · fora do catálogo atual</option>}
+          {effortOptions.map((effort) => <option value={effort} key={effort}>{effortLabel(effort)}</option>)}
         </CustomSelect>
-        <small id="profile-effort-help" className="field-guidance">Nível de raciocínio oferecido pelo modelo. Use “Não se aplica” quando não houver opções.</small>
-      </div>
+      </div>}
       <h3 className="dialog-section-title">Orientações</h3>
       <div className="form-field field-full">
         <div className="profile-guidance-heading"><label htmlFor="profile-guidance">Instruções comportamentais</label>{!editingGuidance && <button type="button" aria-controls="profile-guidance" disabled={saveState.status === 'saving' || Boolean(uncertainId)} onClick={() => { setEditingGuidance(true); requestAnimationFrame(() => document.getElementById('profile-guidance')?.focus()); }}>Editar</button>}</div>

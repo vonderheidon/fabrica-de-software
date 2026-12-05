@@ -71,7 +71,7 @@ export function toHttpRemoveResource(value: Static<typeof RemoveResource>): Stat
 }
 
 export function toHttpFolderSurface(value: Static<typeof FolderSurface>): Static<typeof HttpFolderSurface> {
-  return { resource_id: value.resourceId, location_display: value.locationDisplay, open_capability: value.openCapability, vscode_url: value.vscodeUrl, event_cursor: value.eventCursor };
+  return { resource_id: value.resourceId, location_display: value.locationDisplay, open_capability: value.openCapability, event_cursor: value.eventCursor };
 }
 
 export function toHttpPassageInteraction(value: Static<typeof PassageInteraction>): Static<typeof HttpPassageInteraction> {

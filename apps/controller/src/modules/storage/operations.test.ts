@@ -72,4 +72,18 @@ describe('operations and local ownership', () => {
     resources.push(next);
     expect(() => acquireControllerLock(directory)).toThrow();
   });
+  it('keeps reading from a cursor whose events were removed with a deleted project, without asking for a resync', () => {
+    const { directory, storage } = fixture();
+    save(storage); save(storage); save(storage);
+    const db = new Database(join(directory, 'factory.sqlite'));
+    try {
+      for (const { name } of db.prepare<[], { name: string }>("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='events' AND sql LIKE '%DELETE ON%'").all()) db.exec(`DROP TRIGGER ${name}`);
+      db.exec('DELETE FROM events WHERE seq >= 2');
+    } finally { db.close(); }
+    expect(storage.getEvents({ cursor: '2' })).toMatchObject({ items: [], event_cursor: '2' });
+    expect(storage.getEvents({ cursor: '3' })).toMatchObject({ items: [], event_cursor: '3' });
+    save(storage);
+    expect(storage.getEvents({ cursor: '3' }).items.map(item => item.seq)).toEqual(['4']);
+    expect(() => storage.getEvents({ cursor: '99' })).toThrowError(expect.objectContaining({ code: 'EVENT_RESYNC_REQUIRED' }));
+  });
 });

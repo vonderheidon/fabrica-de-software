@@ -75,7 +75,7 @@ export function saveQueueChange(db: Database.Database, command: QueueChange): St
         .run(nextId, Date.now(), id, revision);
       if (changed.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Queue project changed.');
     }
-    const seq = db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0)+1 AS seq FROM events').get()!.seq;
+    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
     const receipt = { revision: readSettings(db).revision, event_cursor: String(seq) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'queue.update','queue','local',?,?,?)`).run(command.operationId, settings.installation_id, settings.account_id,

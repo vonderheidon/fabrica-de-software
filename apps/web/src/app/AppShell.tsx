@@ -438,7 +438,7 @@ export function AppShell() {
           ? <FirstUseLoading error={firstUse.error} onRetry={() => void firstUse.refresh()} />
           : firstUseView.step !== null
             ? <FirstUseGate view={firstUseView} firstUse={firstUse} onboarding={onboarding} />
-            : <PrincipalScreen route={route} notificationSettings={<LocalNotificationSettings notifications={notifications} />} onOpenDialog={openDialog} onOpenInitialSetup={(trigger) => openDialog('initial-setup', trigger)} onboarding={onboarding} onOpenProfileDialog={(profileId, projectId, trigger) => openDialog('profile', trigger, { ...(projectId ? { projectId } : {}), ...(profileId ? { profileId } : {}) })} onActionError={reportActionError} />}</div>
+            : <PrincipalScreen route={route} notificationSettings={notifications.permission === 'granted' || notifications.permission === 'default' ? <LocalNotificationSettings notifications={notifications} /> : undefined} onOpenDialog={openDialog} onOpenInitialSetup={(trigger) => openDialog('initial-setup', trigger)} onboarding={onboarding} onOpenProfileDialog={(profileId, projectId, trigger) => openDialog('profile', trigger, { ...(projectId ? { projectId } : {}), ...(profileId ? { profileId } : {}) })} onActionError={reportActionError} />}</div>
       </main>
     </div>
     {dialog && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}>

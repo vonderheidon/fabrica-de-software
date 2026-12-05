@@ -212,7 +212,7 @@ describe('local scaffold planning and durable creation (controlled Git and canon
     expect(view.confirmedEffects.map(e => e.step)).toEqual(['directory','files','git','baseline','registration']); expect(view.pendingEffects).toEqual([]);
     const project = f.storage.getConfiguration(view.creation.projectId!).view;
     expect(project.configuration).toMatchObject({ base_branch: 'feature/baseline', source: { kind: 'local', location: body.plan.destination, repository_id: 'R_created' },
-      github_project: { id: 'PVT_board', status_option_ids: { backlog: 'OPTION_0', ready: 'OPTION_1', in_progress: 'OPTION_2', in_review: 'OPTION_3', delivered: 'OPTION_4' } }, automation_enabled: false });
+      github_project: { id: 'PVT_board', status_option_ids: { backlog: 'OPTION_0', ready: 'OPTION_1', in_progress: 'OPTION_2', in_review: 'OPTION_3', delivered: 'OPTION_4' } }, automation_enabled: true, default_delivery_mode: 'commit', cleanup_workspace: true });
     expect(project.prerequisites.map(p => p.code)).not.toEqual(expect.arrayContaining(['REMOTE_UNCONFIRMED','PROJECT_REQUIRED']));
     expect(f.storage.getOperation(operationId)?.state).toBe('succeeded');
     expect(readFileSync(join(body.plan.destination,'AGENTS.md'),'utf8')).toContain('docs/agents/domain.md');

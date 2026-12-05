@@ -11,7 +11,6 @@ import { CaptureError } from './capture.js';
 import { createDeliveryDiff } from './diff.js';
 import { createAttemptMaterializer } from './materialize.js';
 import { createEnvironmentRecovery } from './recovery.js';
-import { vscodeAttachUrl } from './vscode.js';
 import type { CommitIdentityResolver } from './commit-identity.js';
 import { createRetainedVerifier } from './retention.js';
 import { createLocalScaffolder } from './scaffold.js';
@@ -28,7 +27,6 @@ export type { DeletionInspection, DeletionInspectionInput, DeletionInspectionPla
 export type { LocalCommitResult } from './publication.js';
 export { ScaffoldWorkspaceError, validateScaffoldBranch } from './scaffold.js';
 export type { EnvironmentObservation, FolderCapability } from './recovery.js';
-export { vscodeAttachUrl } from './vscode.js';
 export { CaptureError, captureLimits, type CaptureInput, type CapturedContent } from './capture.js';
 export { ProjectStorageError, projectStorageRootRelative, requireAttemptAreaResolver, requireAttemptRootResolver } from './project-storage.js';
 export { IssueProgressError, renderIssueProgress, writeIssueProgressFile } from './issue-progress.js';
@@ -45,7 +43,7 @@ export { gitSafety } from './git.js';
 export { ProjectFolderError, projectFolderBlocker } from './project-folder.js';
 export type { FolderReservation } from './project-folder.js';
 export type { DeliveryTaskInput, DeliveryTargetInspection, TargetCommitResult } from './delivery-target.js';
-export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; containerName?: string; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; commitIdentity?: CommitIdentityResolver; historyMigration?: RetainedHistoryMigrationStore }
+export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; /** Directories whose children project deletion may remove (Linux only); without them deletion stays observation-only. */ deletionRoots?: readonly string[]; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; commitIdentity?: CommitIdentityResolver; historyMigration?: RetainedHistoryMigrationStore }
 export function createWorkspaces(options: WorkspaceOptions) {
   const git: GitReader | undefined = options.context ? createGitReader(options.context) : undefined;
   const listBranches = createBranchLister(options.github,git);
@@ -56,7 +54,7 @@ export function createWorkspaces(options: WorkspaceOptions) {
   const migrateLegacyIssueHistory = createRetainedHistoryMigrator(options.dataDirectory, git, options.historyMigration, resolveAttemptRoot);
   const deliveryTargetWorkspace = createDeliveryTargetWorkspace(options.github,options.dataDirectory,git,undefined,resolveAttemptRoot,options.commitIdentity);
   const sharedAttempt = createAttemptMaterializer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace);
-  return { ...createProjectFolderWorkspace(options.github,git), ...createDeletionInspector(nativeDeletionInspectionPlatform()), ...createInspector(options.github, git), ...createLocalScaffolder(git, undefined, options.commitIdentity), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, options.containerName === undefined ? undefined : (folder: string) => vscodeAttachUrl(options.containerName!, folder), undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
+  return { ...createProjectFolderWorkspace(options.github,git), ...createDeletionInspector(nativeDeletionInspectionPlatform(options.deletionRoots ? { removalRoots: options.deletionRoots } : undefined)), ...createInspector(options.github, git), ...createLocalScaffolder(git, undefined, options.commitIdentity), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
     ...(options.historyMigration ? { migrateLegacyIssueHistory } : {}), prepareAttempt: createWorkspacePreparer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace),
     captureDelivery: createCapturer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), getDeliveryDiff: createDeliveryDiff(options.dataDirectory, git, undefined, resolveAttemptRoot),
     listBranches,

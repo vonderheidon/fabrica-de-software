@@ -1,11 +1,23 @@
 import type Database from 'better-sqlite3';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
-import { OperationId, passageBootstrapDirectoryReference } from '#contracts';
+import { OperationId, containerLayoutDirectories, passageBootstrapDirectoryReference } from '#contracts';
 import { digest, readProject } from './configuration-reads.js';
 import { projectDeletionInventory } from './project-deletion-inventory.js';
 import { readSettings } from './settings.js';
 import { OperationError } from './operations.js';
+
+/** Source and development layout: `<installation>/var/factory`. Any other state directory (such as `/data`) has no
+ * installation above it that can be named from the path alone. */
+const installationRoots = (dataDirectory: string): string[] => {
+  const state = resolve(dataDirectory);
+  const variable = dirname(state);
+  return basename(state) === 'factory' && basename(variable) === 'var' && dirname(variable) !== variable ? [dirname(variable)] : [];
+};
+const installationDirectories = (dataDirectory: string): string[] => {
+  const [root] = installationRoots(dataDirectory);
+  return root ? [dirname(resolve(dataDirectory)), root] : [];
+};
 
 /** One read snapshot. No filesystem access or persistence of the inspection. */
 export function readProjectDeletionPaths(db: Database.Database, projectId: string, dataDirectory: string,
@@ -141,14 +153,17 @@ export function readProjectDeletionPaths(db: Database.Database, projectId: strin
     resolve(dataDirectory, 'factory.sqlite'), resolve(dataDirectory, 'controller-lock.sqlite')];
   const settings = readSettings(db);
   const schema = db.prepare<[], { version: number; checksum: string }>('SELECT version,checksum FROM schema_migrations ORDER BY version').all();
-  // Data and install containers cannot themselves be removed.
-  const containers = [resolve(dataDirectory), resolve(dataDirectory, '..'), resolve(dataDirectory, '../..'),
+  // Shared containers cannot themselves be removed, but may hold an exclusive leaf. The container image fixes
+  // its layout (Dockerfile): state in /data, installation in /app, projects in /projetos. These are protected by
+  // name, never through generic ancestors: `resolve('/data', '../..')` is `/`, which contains every path.
+  const containers = [...new Set([resolve(dataDirectory), ...installationDirectories(dataDirectory), ...containerLayoutDirectories,
     resolve(dataDirectory, 'projects'), bootstrapRoot,
-    ...(settings.projects_root ? [settings.projects_root] : [])];
+    ...(settings.projects_root ? [settings.projects_root] : [])])];
   const inventoryVersion = digest({ version: 2, schema, project, keys: inventory.keys, storageLocations, otherStorageLocations,
     resources, passages, otherPassages, attempts, otherOrigins, otherDeliveryTargets, deliveryTargets, creations, imports,
     installation: settings.installation_id, account: settings.account_id, containers });
-  const originalProtectedPaths = [resolve(dataDirectory), resolve(dataDirectory, '../..')];
+  // A project folder may not be, contain or live inside the state directory or the installation.
+  const originalProtectedPaths = [...new Set([resolve(dataDirectory), ...installationRoots(dataDirectory)])];
   return { projectId, projectName: project.name, projectRevision: project.revision, sourceKind: project.source.kind,
     inventoryVersion, targets, protectedPaths, originalProtectedPaths, containers, blockers };
 }

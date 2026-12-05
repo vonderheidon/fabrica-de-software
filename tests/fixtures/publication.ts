@@ -58,9 +58,11 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
   if (options.correctionLimit !== undefined || options.deliveryBranch !== undefined || options.cleanupWorkspace !== undefined) {
     const current = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _project, revision: _revision, created_at_ms: _time, ...configuration } = current.view.configuration;
-    const changes = { ...(options.correctionLimit === undefined ? {} : { correction_limit:options.correctionLimit }),...(options.deliveryBranch === undefined ? {} : { delivery_branch:options.deliveryBranch }),
+    const requested: Record<string, unknown> = { ...(options.correctionLimit === undefined ? {} : { correction_limit:options.correctionLimit }),...(options.deliveryBranch === undefined ? {} : { delivery_branch:options.deliveryBranch }),
       ...(options.cleanupWorkspace === undefined ? {} : { cleanup_workspace:options.cleanupWorkspace }) };
-    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId: f.projectId,
+    // New projects are born with some of these on; only what really differs is a change.
+    const changes = Object.fromEntries(Object.entries(requested).filter(([key, value]) => JSON.stringify((configuration as Record<string, unknown>)[key]) !== JSON.stringify(value)));
+    if (Object.keys(changes).length > 0) f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId: f.projectId,
       body: { project_changes: changes }, configuration: { ...configuration,...changes }, globalChanges: {} });
   }
   const verifyRetainedDelivery = vi.fn(async () => {});

@@ -103,7 +103,7 @@ export function savePreparationInTransaction(db: Database.Database, input: SaveP
       const result = db.prepare('UPDATE preparations SET revision = ?, updated_at_ms = ? WHERE id = ? AND revision = ?').run(revision, now, id, previous.view.revision);
       if (result.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Preparation changed.');
     }
-    const seq = (db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0) AS seq FROM events').get()?.seq ?? 0) + 1;
+    const seq = (db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0)) AS seq`).get()?.seq ?? 0) + 1;
     const receipt = { revision, event_cursor: String(seq) };
     db.prepare('INSERT INTO operation_requests(operation_id, installation_id, account_id, operation_kind, resource_type, resource_id, request_hash, expected_revision_json, receipt_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(command.operationId, settings.installation_id, settings.account_id, command.kind, 'preparation', id, commandHash(command), JSON.stringify({ etag: command.expectedRevision ?? null }), serializeOperationReceipt(receipt));

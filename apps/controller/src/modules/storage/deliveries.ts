@@ -118,7 +118,7 @@ export function retryCapture(db: Database.Database, c: RetryCaptureCommand): { o
     if (!c.expectedRevision) throw new OperationError(428, 'PRECONDITION_REQUIRED', 'If-Match is required.');
     if (c.expectedRevision !== `"${a.id}:${a.revision}"`) throw retryDenied();
     eligible(db, d);
-    const settings = readSettings(db); const seq = db.prepare<[], { n: number }>('SELECT coalesce(max(seq),0)+1 AS n FROM events').get()!.n;
+    const settings = readSettings(db); const seq = db.prepare<[], { n: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS n`).get()!.n;
     const receipt = { revision: d.revision + 1, event_cursor: String(seq) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'capture.retry','delivery',?,?,?,?)`).run(c.operationId, settings.installation_id, settings.account_id, d.id, retryHash(c), JSON.stringify({ etag: c.expectedRevision }), serializeOperationReceipt(receipt));

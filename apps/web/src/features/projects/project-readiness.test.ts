@@ -33,7 +33,7 @@ async function mount(locked = false, mapped = false, savedDraft?: DraftValue, wi
     projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null },
   };
   const configuration: ConfigurationView = { ...settings, deletion: null, prerequisites: [],
-    folder: { container_path: '/projetos/app', host_path: 'C:\\Users\\dev\\projetos\\app', available: true, vscode_url: 'vscode://vscode-remote/attached-container+abc/projetos/app' },
+    folder: { container_path: '/projetos/app', host_path: 'C:\\Users\\dev\\projetos\\app', available: true },
     storage: { managed_root: null, original_path: 'C:\\source', locations: [], transition_plan: null,
       active_transition_operation_id: null, state: 'current', cause: null, recovery: null },
     configuration_lock: locked ? { attempt_id: 'active-attempt' } : null,
@@ -70,12 +70,12 @@ afterEach(async () => { if (root) await act(async () => root!.unmount()); root =
 function button(container: HTMLElement, text: string) { const node = [...container.querySelectorAll('button')].find((item) => item.textContent === text); if (!node) throw new Error(`Missing ${text}`); return node; }
 it('locates project conditions and keeps one configuration action without verification on navigation', async () => {
   const container = await mount();
-  expect(container.textContent).toContain('Selecione nos campos Perfil implementador e Perfil revisor acima');
+  expect(container.querySelector('[aria-label="Associações de perfis pendentes"]')?.textContent).toContain('Falta escolher e salvar: Implementador e Revisor');
   expect(container.textContent).not.toContain('Abra a configuração do projeto e selecione');
   expect(container.textContent).not.toContain('Configurar este projeto');
   expect(container.textContent).not.toContain('Abra a configuração do projeto');
   expect(container.textContent).toContain('Perfis disponíveis: nenhum Implementador e nenhum Revisor');
-  expect(container.querySelector('[aria-label="Configuração do projeto"]')?.textContent).toContain('Confirme o repositório GitHub');
+  expect(container.querySelector('[aria-label="Entrega"]')?.textContent).toContain('Confirme o repositório GitHub');
   expect(container.textContent).not.toContain('Bloqueado · Revise os pré-requisitos');
   expect(container.textContent).not.toContain('Verificar condições do projeto');
   expect(container.textContent).not.toContain('Verifica o projeto salvo');
@@ -100,16 +100,18 @@ it('omits manual check controls and preserves project edits, DOM and focused ref
     expect.stringContaining('Comando do check'), expect.stringContaining('Timeout do check'),
   ]));
 });
-it('shows the fixed Pasta do projeto with host path, copy and the VS Code link instead of a folder picker', async () => {
+it('shows the fixed Pasta do projeto with host path and copy, without VS Code, instead of a folder picker', async () => {
   const container = await mount();
   expect(container.textContent).not.toContain('Tipo da origem');
   expect(container.textContent).not.toContain('Localização da origem');
   expect(container.textContent).not.toContain('Trocar pasta');
   expect(container.textContent).not.toContain('Selecionar pasta');
-  const folder = container.querySelector('.project-folder-display')!;
+  const folder = container.querySelector('.project-summary-folder')!;
   expect(folder.textContent).toContain('/projetos/app');
   expect(folder.textContent).toContain('C:\\Users\\dev\\projetos\\app');
-  expect(folder.querySelector('a')?.getAttribute('href')).toBe('vscode://vscode-remote/attached-container+abc/projetos/app');
+  expect(container.textContent).not.toContain('VS Code');
+  expect(container.textContent).not.toContain('Copiar comando');
+  expect(folder.querySelector('a')).toBeNull();
   expect(button(container as HTMLElement, 'Copiar caminho')).toBeTruthy();
 });
 it('keeps missing associations through draft selection and a failed save, then updates only after a receipt', async () => {
@@ -131,8 +133,8 @@ it('keeps missing associations through draft selection and a failed save, then u
   saved.configuration.implementer_profile_id = saved.profiles[0]!.id;
   metadata.mockResolvedValueOnce({ data: { ...saved, operation_id: crypto.randomUUID(), receipt: { revision: 2, event_cursor: '2' } }, etag: '"saved"' });
   await act(async () => button(container, 'Salvar configuração').click());
-  expect(notice()?.textContent).toContain('Associação ainda não salva: Revisor.');
-  expect(notice()?.textContent).not.toContain('Associação ainda não salva: Implementador');
+  expect(notice()?.textContent).toContain('Falta escolher e salvar: Revisor.');
+  expect(notice()?.textContent).not.toContain('Implementador');
   saved.configuration.reviewer_profile_id = saved.profiles[1]!.id;
   const checkbox = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')][0]!;
   await act(async () => checkbox.click());
@@ -163,9 +165,43 @@ it('restores current project edits and ignores unsupported draft paths', async (
   expect(payload.project_changes.queue_order).toEqual({ use_board_position: false });
   expect(JSON.stringify(payload)).not.toMatch(/priority_field_id|priority_direction/);
 });
+it('stacks the configuration sections on one page, with the folder path once and the deletion apart from Save', async () => {
+  const container = await mount();
+  expect(container.querySelector('[role="tab"], [role="tablist"], [role="tabpanel"]')).toBeNull();
+  const headings = [...container.querySelectorAll('.configuration-section > h3')].map(item => item.textContent);
+  expect(headings).toEqual(['Resumo', 'Entrega', 'Perfis e automação', 'Quadro e mapeamento de Status']);
+  expect(container.textContent).not.toContain('Armazenamento do projeto');
+  expect(container.textContent!.split('C:\\Users\\dev\\projetos\\app').length - 1).toBe(1);
+  expect([...container.querySelectorAll('button')].filter(item => item.textContent === 'Copiar caminho')).toHaveLength(1);
+  expect(container.textContent).toContain('Modo de entrega padrão');
+  expect(container.textContent).toContain('Mapeamento GitHub Project e Status');
+  const danger = container.querySelector('.project-danger-zone')!;
+  expect(danger.textContent).toContain('Excluir definitivamente');
+  expect(danger.textContent).not.toContain('Salvar configuração');
+  const last = container.querySelectorAll('.configuration-section');
+  expect(last[last.length - 1]!.compareDocumentPosition(danger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(danger.compareDocumentPosition(button(container, 'Salvar configuração')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+it('shows the delivery branch options only for Commit and PR', async () => {
+  const container = await mount();
+  const branchOptions = () => container.textContent!.includes('Branch de entrega padrão (Commit)');
+  expect(branchOptions()).toBe(false);
+  expect(container.textContent).not.toContain('No PR a fábrica sempre cria');
+  const field = [...container.querySelectorAll('label')].find(item => item.textContent === 'Modo de entrega padrão')!;
+  await act(async () => container.querySelector<HTMLButtonElement>(`#${field.htmlFor}`)!.click());
+  await act(async () => button(container, 'ICR + commit').click());
+  expect(branchOptions()).toBe(true);
+  expect(container.textContent).toContain('Branch nova');
+});
+it('keeps one short help line per field, without help icons', async () => {
+  const container = await mount();
+  expect(container.querySelectorAll('.field-help-icon')).toHaveLength(0);
+  const guidance = container.querySelector('#project-guidance-help')!;
+  expect(guidance.textContent).toBe('Contexto fixo repassado aos agentes deste projeto.');
+});
 it('keeps editing locked without manual verification controls', async () => {
   const container = await mount(true);
-  expect(container.querySelector<HTMLFieldSetElement>('[aria-label="Configuração do projeto"]')!.disabled).toBe(true);
+  expect([...container.querySelectorAll<HTMLFieldSetElement>('fieldset.configuration-fieldset')].map(item => item.disabled)).toEqual([true, true, true]);
   expect(container.textContent).not.toContain('Verificar condições do projeto');
   expect(button(container, 'Salvar configuração').disabled).toBe(true);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AiLoginProvider, AiLoginView } from '#contracts';
+import type { AiApiKeyView, AiLoginProvider, AiLoginView } from '#contracts';
 import { HttpError, requestJson } from '../../api/http.js';
 
 export type AiLoginController = {
@@ -9,10 +9,14 @@ export type AiLoginController = {
   /** Set when the portal could not be taken to the provider: the student finishes with the address of the browser. */
   manualStep: string | null;
   error: string | null;
-  /** Runs `omp login`; the portal goes to the provider unless `portal` is false (the API key is typed here, not in the provider's page). */
-  start: (provider: AiLoginProvider, options?: { portal?: boolean }) => Promise<void>;
-  /** Sends one line to `omp login`: the address of the browser, the authorization code or an API key. */
+  /** Runs `omp login`; the portal goes to the provider. */
+  start: (provider: AiLoginProvider) => Promise<void>;
+  /** Sends one line to `omp login`: the address of the browser or the authorization code. */
   paste: (text: string) => Promise<boolean>;
+  /** The AI connected by API key in this session (what the last successful save returned), or `null`. */
+  apiKeySaved: AiApiKeyView | null;
+  /** Stores the key through OMP's own credential path: no login process, no portal, no time window. Returns whether it was saved. */
+  saveApiKey: (provider: AiLoginProvider, key: string) => Promise<boolean>;
   /** OMP was still starting when the portal was to leave: the panel offers to take it to the provider again. */
   portalRetry: boolean;
   openPortal: () => Promise<void>;
@@ -30,6 +34,7 @@ export function useAiLogin(): AiLoginController {
   const [manualStep, setManualStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [portalRetry, setPortalRetry] = useState(false);
+  const [apiKeySaved, setApiKeySaved] = useState<AiApiKeyView | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -60,12 +65,12 @@ export function useAiLogin(): AiLoginController {
     }
   }, []);
 
-  const start = useCallback(async (provider: AiLoginProvider, options: { portal?: boolean } = {}) => {
+  const start = useCallback(async (provider: AiLoginProvider) => {
     setBusy(true); setError(null); setManualStep(null); setPortalRetry(false);
     try {
       const view = await requestJson<AiLoginView>('/api/v1/ai-login', { method: 'POST', body: JSON.stringify({ provider }) });
       setLogin(view);
-      if (view.state !== 'running' || options.portal === false) return;
+      if (view.state !== 'running') return;
       await takePortal(view.launch_url);
     } catch (failure) {
       setError(failure instanceof HttpError ? failure.message : 'Não foi possível iniciar o login da IA.');
@@ -90,5 +95,18 @@ export function useAiLogin(): AiLoginController {
     } finally { setBusy(false); }
   }, []);
 
-  return { login, busy, manualStep, error, start, paste, portalRetry: portalRetry && running, openPortal };
+  const saveApiKey = useCallback(async (provider: AiLoginProvider, key: string) => {
+    setBusy(true); setError(null); setApiKeySaved(null);
+    try {
+      setApiKeySaved(await requestJson<AiApiKeyView>('/api/v1/ai-login/api-key', { method: 'POST', body: JSON.stringify({ provider, key }) }));
+      // The saved key changes the connected account the panel shows; the controller is the one that knows it.
+      requestJson<AiLoginView>('/api/v1/ai-login').then(setLogin, () => undefined);
+      return true;
+    } catch (failure) {
+      setError(failure instanceof HttpError ? `${failure.message} ${failure.recovery ?? ''}`.trim() : 'Não foi possível salvar a chave de API.');
+      return false;
+    } finally { setBusy(false); }
+  }, []);
+
+  return { login, busy, manualStep, error, apiKeySaved, saveApiKey, start, paste, portalRetry: portalRetry && running, openPortal };
 }

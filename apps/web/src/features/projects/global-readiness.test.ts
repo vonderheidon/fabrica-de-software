@@ -76,7 +76,7 @@ it.each([['PROJECTS_ROOT_REQUIRED', 'Confirme a pasta dos projetos'], ['PROJECTS
   expect(container.textContent?.match(/Nenhum perfil de execução cadastrado/g)).toHaveLength(1);
 });
 function button(container: HTMLElement, label: string) {
-  const found = [...container.querySelectorAll('button')].find((node) => node.textContent === label);
+  const found = [...container.querySelectorAll('button')].find((node) => node.textContent === label || node.getAttribute('aria-label') === label);
   if (!found) throw new Error(`Missing button: ${label}`);
   return found;
 }
@@ -95,7 +95,7 @@ it('locates independent conditions, consolidates missing profiles and never post
   expect(container.querySelector('#diagnostic-scope')).toBeNull();
   expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
   expect(metadata.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
-  expect([...container.querySelectorAll('button')].filter((node) => node.textContent === 'Verificar status')).toHaveLength(1);
+  expect([...container.querySelectorAll('button')].filter((node) => node.getAttribute('aria-label') === 'Verificar status')).toHaveLength(1);
 });
 it.each([400, 412])('preserves draft and save failure %s through GitHub status refresh', async (status) => {
   const container = await mount();
@@ -115,4 +115,22 @@ it.each([400, 412])('preserves draft and save failure %s through GitHub status r
   expect(container.textContent).toContain(failure);
   expect(metadata.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
   if (status === 412) expect(container.textContent).toContain('Dados atuais consultados em separado');
+});
+it('shows the linked GitHub login once, in one line with Trocar conta and a refresh icon, and opens the binding controls on request', async () => {
+  const data: GitHubSetupOptions = {
+    executable: { state: 'observed', path: '/usr/local/bin/gh', version: '2.0', diagnostics: [] },
+    linked_account: { id: 'linked', login: 'linked-login' }, observed_account: { id: 'linked', login: 'linked-login' },
+    accounts: [], diagnostics: [], retry_at_ms: null,
+  };
+  const container = await mount({ ...view(), diagnostics: [] }, data, 'linked');
+  const line = container.querySelector('.github-setup-panel .account-status-line');
+  expect(line?.textContent?.replace(/\s+/g, ' ')).toContain('GitHub: @linked-login ✓');
+  expect(container.textContent?.match(/@linked-login/g)).toHaveLength(1);
+  expect(container.textContent).not.toContain('Vinculada à fábrica');
+  expect(button(container, 'Verificar status').textContent).not.toContain('Verificar');
+  const toggle = button(container, 'Trocar conta');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(toggle.textContent).toBe('Fechar');
 });

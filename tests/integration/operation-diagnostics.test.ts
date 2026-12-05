@@ -268,7 +268,7 @@ describe('operational snapshots and contextual diagnostic observations', () => {
   it('projects only recorded eligible candidates in observed order and preserves current results', async () => {
     const f = await attemptFixture(); cleanup.push(() => f.close());
     const previous = f.storage.getConfiguration(f.projectId); const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _createdAtMs, ...config } = previous.view.configuration;
-    f.storage.saveConfiguration({ operationId: randomUUID(), projectId: f.projectId, expectedRevision: previous.etag, body: { project_changes: { automation_enabled: true } },
+    if (!config.automation_enabled) f.storage.saveConfiguration({ operationId: randomUUID(), projectId: f.projectId, expectedRevision: previous.etag, body: { project_changes: { automation_enabled: true } },
       configuration: { ...config, automation_enabled: true }, globalChanges: {} });
     f.storage.recordQueueObservations(['I_z', 'I_a', 'I_blocked'].map((issueId, i) => ({ accountId: 'ACCOUNT_test', projectId: f.projectId, issueId, ready: true, eligible: i < 2, existingAttemptId: null })));
     const summary = f.storage.getOperationSummary({ projectId: f.projectId });

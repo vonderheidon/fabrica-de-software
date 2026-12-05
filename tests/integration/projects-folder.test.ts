@@ -59,10 +59,25 @@ describe('listing of the Pasta dos projetos', () => {
     expect(view).toMatchObject({ container_path: f.projectsRoot, host_path: hostPath, state: 'ready', diagnostic: null });
     expect(view.projects.map(entry => entry.name)).toEqual(['alpha', 'beta']);
     expect(view.projects[0]).toMatchObject({ container_path: join(f.projectsRoot, 'alpha'), host_path: `${hostPath}\\alpha` });
-    const attach = /^vscode:\/\/vscode-remote\/attached-container\+([0-9a-f]+)(\/.*)$/.exec(view.projects[0]!.vscode_url);
-    expect(attach).not.toBeNull();
-    expect(JSON.parse(Buffer.from(attach![1]!, 'hex').toString('utf8'))).toEqual({ containerName: '/fabrica' });
-    expect(decodeURIComponent(attach![2]!)).toBe(join(f.projectsRoot, 'alpha'));
+  });
+  it('marks the folders already registered as a project, by name', async () => {
+    const f = fixture(); const headers = await session(f);
+    expect((await register(f, headers, join(f.projectsRoot, 'alpha'))).statusCode).toBe(201);
+    const view = (await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>();
+    expect(view.projects.find(entry => entry.name === 'alpha')?.registered_as).toBe('Projeto');
+    expect(view.projects.find(entry => entry.name === 'beta')?.registered_as).toBeUndefined();
+  });
+  it('registers a folder whose GitHub remote cannot be found and names that repository in the prerequisite', async () => {
+    const f = fixture(); const headers = await session(f);
+    f.inspectOrigin.mockImplementationOnce(async (input: { source: { location: string } }) => ({
+      state: 'identified', source: { kind: 'local', location: input.source.location }, local: { root: input.source.location, headSha: 'a'.repeat(40), dirty: false },
+      base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
+      remote: { name: 'origin', url: 'https://github.com/acme/sumiu', confirmed: false, repository: null, branch: null },
+      diagnostics: [{ code: 'REMOTE_UNCONFIRMED', message: 'x', recovery: 'y' }], githubDiagnostics: [], retryAtMs: null, executionReady: false }));
+    const response = await register(f, headers, join(f.projectsRoot, 'alpha'));
+    expect(response.statusCode, response.body).toBe(201);
+    const remote = response.json<ProjectDetail>().prerequisites.find(item => item.code === 'REMOTE_UNCONFIRMED');
+    expect(remote?.message).toBe('O repositório acme/sumiu não foi encontrado no GitHub, ou a conta conectada não tem acesso a ele.');
   });
   it('keeps names that differ only by case apart and never folds them', async () => {
     const f = fixture(); const headers = await session(f);
@@ -86,9 +101,10 @@ describe('Pasta dos projetos not mounted or not writable', () => {
     expect(f.storage.getSettings().projects_root).toBeNull();
   });
   it('does not count a plain directory as a mount, as the real mount lookup sees it', async () => {
-    const f = fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test', containerName: 'fabrica' }) }); const headers = await session(f);
+    const f = fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test' }) }); const headers = await session(f);
     expect((await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>()).toMatchObject({ state: 'not_mounted', projects: [] });
-    const plain = fixture({ folder: createProjectsFolder({ path: join(tmpdir()), containerName: 'fabrica' }) });
+    const plainPath = mkdtempSync(join(tmpdir(), 'factory-plain-folder-')); directories.push(plainPath);
+    const plain = fixture({ folder: createProjectsFolder({ path: plainPath }) });
     expect((await plain.app.inject({ url: '/api/v1/projects-folder', headers: await session(plain) })).json<ProjectsFolderView>().state).toBe('not_mounted');
   });
   it.skipIf(process.getuid?.() === 0)('reports a mounted folder the factory cannot write to', async () => {

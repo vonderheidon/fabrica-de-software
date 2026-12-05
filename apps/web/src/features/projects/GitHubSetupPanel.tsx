@@ -1,13 +1,16 @@
 import { CustomSelect } from '../../app/CustomSelect.js';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AccountStatusLine } from '../../app/AccountStatusLine.js';
 import type { GitHubSetupOptions, SettingsView } from '#contracts';
 import type { GitHubSettingsOperation, GitHubSetupController } from './useGitHubSetup.js';
 import { FieldHelp } from './FieldHelp.js';
 import { OperatorDiagnosticCard } from '../../app/OperatorSupport.js';
 import { loginFailureMessage, useGitHubLogin, type GitHubLoginController } from './useGitHubLogin.js';
 
-export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = false, conditions, compactHeading = false }: {
+export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = false, conditions, compactHeading = false, summaryLine = false }: {
   compactHeading?: boolean;
+  /** Mostra só a linha "GitHub: @conta ✓" com "Trocar conta"; os controles completos abrem por essa ação (ou já abertos sem conta vinculada). */
+  summaryLine?: boolean;
   conditions?: ReactNode;
   settings: SettingsView;
   settingsEtag: string;
@@ -36,24 +39,31 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = fal
     if (setup.verification.status !== 'ready' || !setup.observationCurrent) return;
     if (soleEligible !== null && setup.bindingAction === 'bind' && setup.selectedLogin === soleEligible) void setup.bindSelectedAccount();
   }, [setup, soleEligible]);
+  const [expanded, setExpanded] = useState(false);
+  const noAccount = settings.settings.account_id === null;
+  const open = !summaryLine || expanded || noAccount;
   const accountActionLabel = setup.bindingAction === 'bind' || settings.settings.account_id === null ? 'Vincular conta' : 'Trocar conta';
 
   return <section className={`card form-section github-setup-panel${compactHeading ? ' github-setup-compact' : ''}`} aria-labelledby={compactHeading ? 'onboarding-step-title' : 'github-setup-title'}>
-    <div className={compactHeading ? 'github-verification-action' : 'panel-title line'}>
-      {!compactHeading && <div><h2 id="github-setup-title">Conta GitHub</h2></div>}
-      <button type="button" onClick={() => void setup.verify()} disabled={disabled || setup.verification.status === 'checking'} aria-busy={setup.verification.status === 'checking'}>
-        {setup.verification.status === 'checking' ? 'Verificando…' : 'Verificar status'}
-      </button>
-    </div>
+    {summaryLine
+      ? <AccountStatusLine label="GitHub" value={linkedLogin} ok={Boolean(linkedAccount)} switchLabel="Trocar conta" expanded={open} controlsId="github-account-controls"
+        {...(noAccount ? {} : { onToggle: () => setExpanded(value => !value) })} disabled={disabled}
+        onRefresh={() => void setup.verify()} refreshing={setup.verification.status === 'checking'} />
+      : <div className={compactHeading ? 'github-verification-action' : 'panel-title line'}>
+        {!compactHeading && <div><h2 id="github-setup-title">Conta GitHub</h2></div>}
+        <button type="button" onClick={() => void setup.verify()} disabled={disabled || setup.verification.status === 'checking'} aria-busy={setup.verification.status === 'checking'}>
+          {setup.verification.status === 'checking' ? 'Verificando…' : 'Verificar status'}
+        </button>
+      </div>}
 
     {verificationError && <div className="notice" role="alert"><b>Status do GitHub não confirmado</b><p>{verificationError.message}</p><p>A falha desta consulta não altera nem apaga o resultado de uma gravação.</p></div>}
     {verificationStale && <div className="notice" role="status"><b>Observação anterior à configuração atual</b><p>Atualize a configuração e verifique o status novamente antes de vincular ou trocar a conta.</p></div>}
 
-    <div className="github-account-summary github-factory-account" aria-live="polite">
+    {!summaryLine && <div className="github-account-summary github-factory-account" aria-live="polite">
       <div><span className="eyebrow">Vinculada à fábrica</span><strong>{linkedLogin}</strong></div>
-    </div>
+    </div>}
     {conditions}
-    <GitHubLoginAction login={githubLogin} disabled={disabled} />
+    {open && <div id="github-account-controls" className="account-status-body"><GitHubLoginAction login={githubLogin} disabled={disabled} /></div>}
     {accountMismatch && <div className="notice" role="alert">
       <b>Conta ativa diferente da vinculada</b>
       <p>A fábrica está vinculada a <strong>@{options?.linked_account?.login}</strong>, enquanto o GitHub CLI observa <strong>@{options?.observed_account?.login}</strong>. Verificar status atualiza somente a observação; a troca é uma ação separada.</p>
@@ -63,7 +73,7 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = fal
     {options && <>
       {options.retry_at_ms !== null && <p className="notice" role="status">A próxima consulta GitHub está prevista para {new Date(options.retry_at_ms).toLocaleString('pt-BR')}.</p>}
 
-      {setup.eligibleAccounts.length > 0 && <div className="form-grid github-binding-controls">
+      {open && setup.eligibleAccounts.length > 0 && <div className="form-grid github-binding-controls">
         <div className="form-field"><label htmlFor="github-eligible-login">Conta elegível</label>
           <CustomSelect id="github-eligible-login" value={setup.selectedLogin} aria-describedby="github-eligible-login-help" onChange={(event) => setup.setSelectedLogin(event.currentTarget.value)} disabled={!setup.observationCurrent || operationBusy || bindingPending}>
             <option value="">Selecione pelo login</option>
@@ -78,11 +88,11 @@ export function GitHubSetupPanel({ settings, settingsEtag, setup, disabled = fal
           </button>
         </div>
       </div>}
-      {setup.eligibleAccounts.length === 0 && verificationReady && (options.retry_at_ms !== null
+      {open && setup.eligibleAccounts.length === 0 && verificationReady && (options.retry_at_ms !== null
         ? <p className="empty">A conta não pôde ser confirmada agora: o GitHub limitou as consultas temporariamente. Tente de novo após o horário previsto.</p>
         : <p className="empty">Nenhuma conta ativa, válida e confirmada está disponível para vínculo.</p>)}
 
-      <GitHubDiagnostics options={options} />
+      {open && <GitHubDiagnostics options={options} />}
     </>}
 
     <GitHubOperationFeedback operation={setup.accountOperation} onConsult={() => void setup.recoverAccountOperation()} />

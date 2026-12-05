@@ -39,6 +39,10 @@ it('enables automation for a registered GitHub source through the real origin re
     resolveBranch: vi.fn(async () => complete(f.observation.remote!.branch!)),
   });
   Object.assign(f.workspaces, origin);
+  const born = f.storage.getConfiguration(f.projectId);
+  const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = born.view.configuration;
+  f.storage.saveConfiguration({ operationId: randomUUID(), projectId: f.projectId, expectedRevision: born.etag,
+    body: { project_changes: { automation_enabled: false } }, configuration: { ...configuration, automation_enabled: false }, globalChanges: {} });
   const current = f.storage.getConfiguration(f.projectId);
   expect(current.view.configuration.source.repository_id).toBe(f.issue.repository.id);
   const response = await f.app.inject({ method: 'PUT', url: `/api/v1/projects/${f.projectId}/configuration`,

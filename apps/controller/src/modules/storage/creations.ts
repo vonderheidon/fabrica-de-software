@@ -165,7 +165,7 @@ export function acceptCreationReconciliation(db: Database.Database,c: ReconcileC
     if (c.expectedRevision === undefined) throw new OperationError(428,'PRECONDITION_REQUIRED','If-Match is required.');
     if (c.expectedRevision !== `"creation:${creation.id}:${creation.revision}"`) throw new OperationError(412,'REVISION_CONFLICT','The creation changed. Reload it before reconciling.');
     if (['pending','running'].includes(creation.state)) throw new OperationError(409,'CREATION_BUSY','Wait for creation to stop before reconciling.');
-    const revision = creation.revision; const seq = db.prepare<[],{ n: number }>('SELECT coalesce(max(seq),0)+1 AS n FROM events').get()!.n;
+    const revision = creation.revision; const seq = db.prepare<[],{ n: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS n`).get()!.n;
     db.prepare("INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json) VALUES (?,?,?,'scaffold.reconcile','creation',?,?,?,?)")
       .run(c.operationId,s.installation_id,s.account_id,c.creationId,hash,JSON.stringify({ etag: c.expectedRevision }),serializeOperationReceipt({ revision,event_cursor: String(seq) }));
     db.prepare("INSERT INTO creation_reconciliations(operation_id,creation_id,state) VALUES (?,?,'accepted')").run(c.operationId,c.creationId);

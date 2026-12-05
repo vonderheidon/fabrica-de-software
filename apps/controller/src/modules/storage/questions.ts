@@ -60,7 +60,7 @@ export function recordAnswer(db: Database.Database, c: AnswerCommand): StoredOpe
     }
     if (!c.body.action && c.body.scopeChoice === 'adopt_new') throw new OperationError(409, 'NEW_ATTEMPT_REQUIRED', 'Update the GitHub issue and prepare a new attempt to adopt new criteria.');
     if (!c.body.action && q.scope_json && c.body.scopeChoice !== 'keep_captured') throw new OperationError(409, 'SCOPE_DECISION_REQUIRED', 'Explicitly keep the captured scope or prepare a new attempt.');
-    const seq = db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0)+1 AS seq FROM events').get()!.seq;
+    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
     const receipt = { revision: q.revision + 1, event_cursor: String(seq) }; const now = Date.now();
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'question.answer','question',?,?,?,?)`).run(c.operationId, s.installation_id, s.account_id, q.id, commandHash(c), JSON.stringify({ etag: c.expectedRevision }), serializeOperationReceipt(receipt));

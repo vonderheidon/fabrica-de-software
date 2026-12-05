@@ -164,7 +164,7 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
       expect(f.storage.getOperation(boardOperation.operation_id)?.state).toBe('succeeded');
     }
     const config = f.storage.getConfiguration(view.creation.projectId!).view.configuration;
-    expect(config).toMatchObject({ base_branch: 'release/base',automation_enabled: false,github_project: { id: 'PVT_board', owner_id: 'OWNER_test', status_field_id: 'FIELD_status',
+    expect(config).toMatchObject({ base_branch: 'release/base',automation_enabled: true,default_delivery_mode: 'commit',cleanup_workspace: true,github_project: { id: 'PVT_board', owner_id: 'OWNER_test', status_field_id: 'FIELD_status',
       status_option_ids: { backlog: 'OPTION_0', ready: 'OPTION_1', in_progress: 'OPTION_2', in_review: 'OPTION_3', delivered: 'OPTION_4' } }, source: { repository_id: 'R_created',repository_url: 'https://github.com/test-org/different-name' } });
     expect(view.board_operations.map(item => item.kind)).toEqual(['create_board','configure_status','link_repository','configure_view','verify_board']);
     const before = [...f.sends]; expect((await f.scaffold.create(body,operationId)).operation_id).toBe(operationId); await f.scaffold.drain(); expect(f.sends).toEqual(before);

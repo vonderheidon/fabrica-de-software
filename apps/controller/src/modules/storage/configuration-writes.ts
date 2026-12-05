@@ -11,7 +11,7 @@ import {
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { StorageError } from './errors.js';
 import { readSettings } from './settings.js';
-import { configurationETag, digest, guarded, readConfiguration, readSettingsView } from './configuration-reads.js';
+import { configurationETag, digest, guarded, isOriginNote, readConfiguration, readSettingsView } from './configuration-reads.js';
 import { assertProjectProfileRoles } from './profile-integrity.js';
 import { assertProjectAvailable, assertDeletionPathsAvailable } from './project-deletion-barrier.js';
 import { assertProjectConfigurationEditable } from './project-configuration-lock.js';
@@ -148,7 +148,7 @@ function record(db: Database.Database, command: ConfigurationCommand, resourceId
       : command.kind === 'settings.account.switch' ? 'settings.account.switched'
         : command.kind === 'settings.onboarding.update' ? 'settings.onboarding.updated'
           : command.kind === 'settings.update' ? 'settings.updated' : 'project.configuration.updated';
-  const seq = (db.prepare<[], { seq: number }>('SELECT coalesce(max(seq),0) AS seq FROM events').get()?.seq ?? 0) + 1;
+  const seq = (db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0)) AS seq`).get()?.seq ?? 0) + 1;
   const receipt = { revision, event_cursor: String(seq) };
   db.prepare('INSERT INTO operation_requests(operation_id, installation_id, account_id, operation_kind, resource_type, resource_id, request_hash, expected_revision_json, receipt_json, result_account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(command.operationId, s.installation_id, accountBinding ? accountBinding.sourceAccountId : s.account_id, command.kind, resourceType, resourceId,
@@ -309,9 +309,12 @@ function writeOnboarding(db: Database.Database, view: SettingsView, changes: Onb
   const completedAt = current.onboarding_completed_at_ms ?? (completing ? Math.max(Date.now(), view.settings.updated_at_ms) : null);
   if (suppressed === current.onboarding_suppressed && completedAt === current.onboarding_completed_at_ms) return false;
   const now = Math.max(Date.now(), view.settings.updated_at_ms, completedAt ?? 0);
-  const result = db.prepare(`UPDATE factory_settings SET onboarding_suppressed = ?, onboarding_completed_at_ms = ?,
+  // Completing the first setup turns global automation on, so a new project's own automation works without an extra step.
+  // Only the first completion does it: a later pause by the operator is never overridden.
+  const automationEnabled = completing ? 1 : Number(view.settings.automation_enabled);
+  const result = db.prepare(`UPDATE factory_settings SET onboarding_suppressed = ?, onboarding_completed_at_ms = ?, automation_enabled = ?,
     revision = revision + 1, updated_at_ms = ? WHERE id = 'local' AND revision = ?`)
-    .run(suppressed, completedAt, now, view.settings.revision);
+    .run(suppressed, completedAt, automationEnabled, now, view.settings.revision);
   if (result.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Settings changed.');
   return true;
 }
@@ -319,7 +322,7 @@ function writeOnboarding(db: Database.Database, view: SettingsView, changes: Onb
 export function insertRevision(db: Database.Database, projectId: string, revisionId: string, revision: number, c: ProjectConfiguration, notes: readonly string[]): void {
   assertProjectAvailable(db, projectId);
   if (c.source.kind === 'local') assertDeletionPathsAvailable(db, [c.source.location]);
-  if (!Value.Check(ProjectConfiguration, c) || notes.length > 50 || !notes.every((n) => /^[A-Z_]{1,128}$/.test(n))) throw new OperationError(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
+  if (!Value.Check(ProjectConfiguration, c) || notes.length > 50 || !notes.every(isOriginNote)) throw new OperationError(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
   if (c.github_project && 'backlog' in c.github_project.status_option_ids && new Set(Object.values(c.github_project.status_option_ids)).size !== 5) {
     throw new OperationError(400, 'STATUS_MAPPING_INVALID', 'A V3 Status mapping requires five distinct option IDs.');
   }
@@ -355,8 +358,8 @@ export function registerProject(db: Database.Database, input: RegisterProject): 
     const s = readSettings(db); const id = randomUUID(); const revisionId = randomUUID(); const now = Date.now();
     db.prepare('INSERT INTO projects(id, account_id, name, current_revision_id, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, 1, ?, ?)').run(id, s.account_id, input.body.name, revisionId, now, now);
     insertRevision(db, id, revisionId, 1, { source: input.source, base_branch: input.body.base_branch, github_project: input.githubProject ?? null,
-      implementer_profile_id: null, reviewer_profile_id: null, correction_limit: 2, default_delivery_mode: 'icr', automation_enabled: false,
-      queue_order: { use_board_position: true }, guidance: '' }, input.originNotes);
+      implementer_profile_id: null, reviewer_profile_id: null, correction_limit: 2, default_delivery_mode: 'commit', automation_enabled: true,
+      cleanup_workspace: true, queue_order: { use_board_position: true }, guidance: '' }, input.originNotes);
     return record(db, command, id, 1);
   }).immediate());
 }

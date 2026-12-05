@@ -76,7 +76,7 @@ const resolveFixtureRoot = (attemptId, allocate) => projectStorage.resolveAttemp
 /** @param {string} attemptId */
 const resolveFixtureWorkspace = attemptId => projectStorage.resolveAttemptWorkspace(attemptId);
 const workspaces = { ...createWorkspaces({ github, dataDirectory: directory, projectStorage: storage }),
-  ...createEnvironmentRecovery(directory, git, undefined, canonicalize, resolveFixtureRoot, resolveFixtureWorkspace),
+  ...createEnvironmentRecovery(directory, git, canonicalize, resolveFixtureRoot, resolveFixtureWorkspace),
   getDeliveryDiff: createDeliveryDiff(directory, git, canonicalize, resolveFixtureRoot) };
 const preparations = createPreparations({ storage, github, workspaces });
 const execution = createExecution({ dataDirectory: directory, persistence: storage.executionPersistence() });

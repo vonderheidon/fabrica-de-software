@@ -122,6 +122,6 @@ export function createExecution(options: ExecutionOptions): Execution {
 export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionProfileValue as ExecutionProfile, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference };
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
-export { createAiLogin, AiLoginError, containerInterfaceAddress, type AiLogin, type AiLoginOptions, type AiLoginErrorCode, type AiLoginRelay, type AiLoginRelayStarter } from './ai-login.js';
-export { createFileAiConnection, createMemoryAiConnection, type AiConnection } from './ai-connection.js';
+export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, type AiLogin, type AiLoginOptions, type AiLoginErrorCode, type AiLoginRelay, type AiLoginRelayHooks, type AiLoginRelayStarter } from './ai-login.js';
+export { createFileAiConnection, createMemoryAiConnection, type AiConnection, type AiConnectionRecord } from './ai-connection.js';
 export { createPanelPortal, panelPortalName, PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';

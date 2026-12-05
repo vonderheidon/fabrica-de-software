@@ -14,6 +14,8 @@
 .creation-plan-grid small, .creation-plan-grid b, .creation-plan-grid code { display: block; overflow-wrap: anywhere; }
 .creation-plan-grid small, .creation-result-grid dt { margin-bottom: 7px; color: var(--muted); font-size: 11px; }
 .creation-plan-grid code, .creation-result-grid code { font-size: 11px; }
+.creation-grid-wide { grid-column: 1 / -1; }
+.creation-grid-wide .folder-block, .creation-destination-preview .folder-block { padding: 0; border: 0; background: transparent; }
 .creation-result-banner { padding: 18px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .creation-result-banner.is-complete { border-color: #a9c7ae; background: #f3f8f3; }
 .creation-result-banner.is-problem { border-color: #e7c39d; background: #fff9f2; }

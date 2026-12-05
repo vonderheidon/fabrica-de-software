@@ -23,9 +23,8 @@ async function fixture() {
     if (args.includes('ls-files')) return { exitCode: 0, stdout: [...new Set([...f.base.keys(), ...f.untracked])].map(x => x + '\0').join('') };
     return f.run(cwd, args, options);
   };
-  const vscodeUrl = vi.fn((folder: string) => `vscode://test${folder}`);
-  const recovery = createEnvironmentRecovery(root, run, vscodeUrl, async p => p, async () => root, async () => f.implementation);
-  return { ...f, root, retained, run, vscodeUrl, recovery };
+  const recovery = createEnvironmentRecovery(root, run, async p => p, async () => root, async () => f.implementation);
+  return { ...f, root, retained, run, recovery };
 }
 describe('bounded environment recovery with real fixture files and controlled Git', () => {
   it('deletes exactly the confirmed implementation and preserves retained metadata, evidence and neighboring environments', async () => {
@@ -63,15 +62,14 @@ describe('bounded environment recovery with real fixture files and controlled Gi
   });
   it('links only the fixed registered path to VS Code and reports a missing folder', async () => {
     const f = await fixture();
-    expect(await f.recovery.folderCapability(f.input.attemptId)).toEqual({ available: true, reason: null, vscodeUrl: `vscode://test${f.implementation}` });
-    expect(f.vscodeUrl).toHaveBeenCalledExactlyOnceWith(f.implementation);
-    const without = createEnvironmentRecovery(f.root, f.run, undefined, async p => p, async () => f.root, async () => f.implementation);
+    expect(await f.recovery.folderCapability(f.input.attemptId)).toEqual({ available: true, reason: null });
+    const without = createEnvironmentRecovery(f.root, f.run, async p => p, async () => f.root, async () => f.implementation);
     expect(await without.folderCapability(f.input.attemptId)).toEqual({ available: true, reason: null });
   });
   it('rejects controlled canonical redirection without touching a neighboring manual directory', async () => {
     const f = await fixture(); const outside = resolve(f.root, 'manual'); await mkdir(outside); await writeFile(resolve(outside, 'keep.txt'), 'keep');
     const redirected = resolve(f.implementation, 'redirect'); await mkdir(redirected);
-    const recovery = createEnvironmentRecovery(f.root, f.run, undefined, async p => p === redirected ? outside : p, async () => f.root, async () => f.implementation);
+    const recovery = createEnvironmentRecovery(f.root, f.run, async p => p === redirected ? outside : p, async () => f.root, async () => f.implementation);
     await expect(recovery.inspectEnvironment(f.input.attemptId, [f.retained])).rejects.toMatchObject({ code: 'MANAGED_PATH_INVALID' });
     expect(await readFile(resolve(outside, 'keep.txt'), 'utf8')).toBe('keep');
   });

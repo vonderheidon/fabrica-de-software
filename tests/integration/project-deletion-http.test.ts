@@ -107,7 +107,7 @@ describe('project deletion HTTP boundary', () => {
     const registered = response.json<{ project: { id: string }; configuration?: unknown }>();
     const projectId = registered.project.id;
     expect([f.projectId, otherId]).not.toContain(projectId);
-    expect(f.storage.getConfiguration(projectId).view.configuration.automation_enabled).toBe(false);
+    expect(f.storage.getConfiguration(projectId).view.configuration.automation_enabled).toBe(true);
     const currentOther = f.storage.getConfiguration(otherId);
     expect(currentOther.etag).toBe(other.etag);
     expect(currentOther.view.configuration).toEqual(other.view.configuration);
@@ -117,7 +117,7 @@ describe('project deletion HTTP boundary', () => {
       headers: accepted.commandHeaders, payload: accepted.body });
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toEqual({ operation_id: accepted.id, state: 'succeeded' });
-    expect(f.storage.getConfiguration(projectId).view.configuration.automation_enabled).toBe(false);
+    expect(f.storage.getConfiguration(projectId).view.configuration.automation_enabled).toBe(true);
     expect(f.execution.startPassage).not.toHaveBeenCalled();
     expect(f.execution.cancelAttempt).not.toHaveBeenCalled();
   });

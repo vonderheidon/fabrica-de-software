@@ -129,8 +129,11 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       fail(400, 'BASE_BRANCH_INVALID', 'Choose an existing local base branch.');
     }
     const remote = observation.remote;
-    return { source: { ...observation.source, ...(remote?.confirmed && remote.repository ? { repository_id: remote.repository.id, repository_url: remote.repository.url } : {}) },
-      notes: observation.diagnostics.map((d) => d.code).filter((code) => code !== 'PROJECT_REQUIRED') };
+    const confirmed = Boolean(remote?.confirmed && remote.repository);
+    // An unconfirmed remote is kept only as a note (the source stores id and URL together): it lets the prerequisite name the missing repository.
+    const unconfirmed = !confirmed && remote?.url ? /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})$/.exec(remote.url)?.[1] : undefined;
+    return { source: { ...observation.source, ...(confirmed && remote?.repository ? { repository_id: remote.repository.id, repository_url: remote.repository.url } : {}) },
+      notes: [...observation.diagnostics.map((d) => d.code).filter((code) => code !== 'PROJECT_REQUIRED'), ...(unconfirmed ? [`REMOTE_REPOSITORY:${unconfirmed}`] : [])] };
   }
   async function validateMapping(configuration: ProjectConfiguration): Promise<void> {
     const mapping = configuration.github_project;
@@ -340,7 +343,20 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     },
     getProject: projectDetail,
     getSettings: settingsView,
-    getProjectsFolder: () => projectsFolder.view(),
+    async getProjectsFolder() {
+      const view = await projectsFolder.view();
+      const registered = new Map<string, string>();
+      let cursor: string | undefined;
+      do {
+        const page = storage.listProjects({ limit: '100', ...(cursor ? { cursor } : {}) });
+        for (const item of page.items) if (item.source.kind === 'local') registered.set(item.source.location, item.name);
+        cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+      } while (cursor);
+      return { ...view, projects: view.projects.map(entry => {
+        const name = registered.get(entry.container_path);
+        return name === undefined ? entry : { ...entry, registered_as: name };
+      }) };
+    },
     async validateProjectsRoot(): Promise<void> {
       const current = storage.getGlobalConfiguration().view.settings.projects_root;
       if (current === null) fail(409, 'PROJECTS_ROOT_REQUIRED', 'A pasta dos projetos não está configurada.');
