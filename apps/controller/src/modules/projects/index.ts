@@ -129,10 +129,11 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       fail(400, 'BASE_BRANCH_INVALID', 'Choose an existing local base branch.');
     }
     const remote = observation.remote;
-    const repository: { repository_id?: string; repository_url?: string } = remote?.confirmed && remote.repository
-      ? { repository_id: remote.repository.id, repository_url: remote.repository.url } : remote?.url ? { repository_url: remote.url } : {};
-    return { source: { ...observation.source, ...repository },
-      notes: observation.diagnostics.map((d) => d.code).filter((code) => code !== 'PROJECT_REQUIRED') };
+    const confirmed = Boolean(remote?.confirmed && remote.repository);
+    // An unconfirmed remote is kept only as a note (the source stores id and URL together): it lets the prerequisite name the missing repository.
+    const unconfirmed = !confirmed && remote?.url ? /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})$/.exec(remote.url)?.[1] : undefined;
+    return { source: { ...observation.source, ...(confirmed && remote?.repository ? { repository_id: remote.repository.id, repository_url: remote.repository.url } : {}) },
+      notes: [...observation.diagnostics.map((d) => d.code).filter((code) => code !== 'PROJECT_REQUIRED'), ...(unconfirmed ? [`REMOTE_REPOSITORY:${unconfirmed}`] : [])] };
   }
   async function validateMapping(configuration: ProjectConfiguration): Promise<void> {
     const mapping = configuration.github_project;

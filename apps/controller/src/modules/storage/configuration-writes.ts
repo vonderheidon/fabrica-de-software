@@ -11,7 +11,7 @@ import {
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { StorageError } from './errors.js';
 import { readSettings } from './settings.js';
-import { configurationETag, digest, guarded, readConfiguration, readSettingsView } from './configuration-reads.js';
+import { configurationETag, digest, guarded, isOriginNote, readConfiguration, readSettingsView } from './configuration-reads.js';
 import { assertProjectProfileRoles } from './profile-integrity.js';
 import { assertProjectAvailable, assertDeletionPathsAvailable } from './project-deletion-barrier.js';
 import { assertProjectConfigurationEditable } from './project-configuration-lock.js';
@@ -322,7 +322,7 @@ function writeOnboarding(db: Database.Database, view: SettingsView, changes: Onb
 export function insertRevision(db: Database.Database, projectId: string, revisionId: string, revision: number, c: ProjectConfiguration, notes: readonly string[]): void {
   assertProjectAvailable(db, projectId);
   if (c.source.kind === 'local') assertDeletionPathsAvailable(db, [c.source.location]);
-  if (!Value.Check(ProjectConfiguration, c) || notes.length > 50 || !notes.every((n) => /^[A-Z_]{1,128}$/.test(n))) throw new OperationError(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
+  if (!Value.Check(ProjectConfiguration, c) || notes.length > 50 || !notes.every(isOriginNote)) throw new OperationError(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
   if (c.github_project && 'backlog' in c.github_project.status_option_ids && new Set(Object.values(c.github_project.status_option_ids)).size !== 5) {
     throw new OperationError(400, 'STATUS_MAPPING_INVALID', 'A V3 Status mapping requires five distinct option IDs.');
   }

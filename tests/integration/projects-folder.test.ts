@@ -67,6 +67,18 @@ describe('listing of the Pasta dos projetos', () => {
     expect(view.projects.find(entry => entry.name === 'alpha')?.registered_as).toBe('Projeto');
     expect(view.projects.find(entry => entry.name === 'beta')?.registered_as).toBeUndefined();
   });
+  it('registers a folder whose GitHub remote cannot be found and names that repository in the prerequisite', async () => {
+    const f = fixture(); const headers = await session(f);
+    f.inspectOrigin.mockImplementationOnce(async (input: { source: { location: string } }) => ({
+      state: 'identified', source: { kind: 'local', location: input.source.location }, local: { root: input.source.location, headSha: 'a'.repeat(40), dirty: false },
+      base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
+      remote: { name: 'origin', url: 'https://github.com/acme/sumiu', confirmed: false, repository: null, branch: null },
+      diagnostics: [{ code: 'REMOTE_UNCONFIRMED', message: 'x', recovery: 'y' }], githubDiagnostics: [], retryAtMs: null, executionReady: false }));
+    const response = await register(f, headers, join(f.projectsRoot, 'alpha'));
+    expect(response.statusCode, response.body).toBe(201);
+    const remote = response.json<ProjectDetail>().prerequisites.find(item => item.code === 'REMOTE_UNCONFIRMED');
+    expect(remote?.message).toBe('O repositório acme/sumiu não foi encontrado no GitHub, ou a conta conectada não tem acesso a ele.');
+  });
   it('keeps names that differ only by case apart and never folds them', async () => {
     const f = fixture(); const headers = await session(f);
     mkdirSync(join(f.projectsRoot, 'ALPHA', '.git'), { recursive: true });
