@@ -340,6 +340,18 @@ it('reports a clear error when omp refuses the key, never echoes it and keeps th
   expect(f.processes[0]!.kill).not.toHaveBeenCalled();
 });
 
+it('refuses a key in the wrong format for the provider before touching omp, with a clear error', async () => {
+  const f = setup();
+  const api = await f.open();
+  for (const [provider, key] of [['claude', 'abc'], ['claude', 'sk-proj-openaikey'], ['chatgpt', 'abc'], ['chatgpt', 'sk-ant-api03-key']] as const) {
+    const response = await api.saveKey(provider, key);
+    expect(response.statusCode, key).toBe(400);
+    expect(response.json(), key).toMatchObject({ code: 'AI_API_KEY_FORMAT' });
+    expect(response.body).not.toContain(key);
+  }
+  expect(f.spawnProcess).not.toHaveBeenCalled();
+});
+
 it('rejects a key that is not a single clean line, and unknown providers', async () => {
   const f = setup();
   const api = await f.open();

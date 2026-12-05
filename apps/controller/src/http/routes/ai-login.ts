@@ -9,6 +9,7 @@ const failures: Record<AiLoginErrorCode, { status: 400 | 409 | 503; message: str
   AI_LOGIN_NOT_RUNNING: { status: 409, message: 'Não há login da IA em andamento.', recovery: 'Inicie o login pelo painel e tente de novo.' },
   AI_LOGIN_INPUT_INVALID: { status: 400, message: 'O texto colado não é uma linha válida.', recovery: 'Cole o endereço da barra do navegador, o código ou a chave em uma única linha.' },
   AI_LOGIN_UNAVAILABLE: { status: 503, message: 'O login da IA não pôde ser iniciado.', recovery: 'Confira o OMP da imagem e tente de novo.' },
+  AI_API_KEY_FORMAT: { status: 400, message: 'Esta não parece uma chave de API do provedor escolhido.', recovery: 'Chaves do Claude começam com sk-ant- e as do ChatGPT com sk-. Confira o provedor marcado e copie a chave de novo. A conta já conectada não foi alterada.' },
   AI_API_KEY_REJECTED: { status: 400, message: 'O OMP recusou a chave de API.', recovery: 'Confira a chave, copie de novo do painel do provedor e tente salvar outra vez. A conta já conectada não foi alterada.' },
   AI_LOGIN_NOT_READY: { status: 503, message: 'O login da IA ainda está iniciando.', recovery: 'Aguarde alguns segundos e use "Abrir o login no portal".' },
 };

@@ -5,7 +5,7 @@ import { isAbsolute } from 'node:path';
 import type { AiApiKeyView, AiLoginProvider, AiLoginView } from '#contracts';
 import { createMemoryAiConnection, type AiConnection } from './ai-connection.js';
 
-export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE' | 'AI_LOGIN_NOT_READY' | 'AI_API_KEY_REJECTED';
+export type AiLoginErrorCode = 'AI_LOGIN_NOT_RUNNING' | 'AI_LOGIN_INPUT_INVALID' | 'AI_LOGIN_UNAVAILABLE' | 'AI_LOGIN_NOT_READY' | 'AI_API_KEY_REJECTED' | 'AI_API_KEY_FORMAT';
 export class AiLoginError extends Error {
   constructor(readonly code: AiLoginErrorCode) { super(code); this.name = 'AiLoginError'; }
 }
@@ -89,6 +89,10 @@ export function apiKeyImportPayload(provider: AiLoginProvider, key: string): str
 }
 
 const apiKeyImportTimeoutMs = 15_000;
+
+/** OMP stores any string as a key, so the format is checked here: Anthropic keys start with `sk-ant-`, OpenAI keys with `sk-`. */
+const apiKeyFormats: Record<AiLoginProvider, RegExp> = { claude: /^sk-ant-\S{3,}$/, chatgpt: /^sk-(?!ant-)\S{3,}$/ };
+export function apiKeyMatchesProvider(provider: AiLoginProvider, key: string): boolean { return apiKeyFormats[provider].test(key); }
 
 const defaultSpawner: AiLoginSpawner = (executable, args, options) =>
   spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -316,6 +320,7 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
   /** Runs `omp auth import -` with the key on stdin. Resolves on exit code 0; the process output is never read nor surfaced. */
   async function saveApiKey(requested: AiLoginProvider, key: string): Promise<AiApiKeyView> {
     if (closed || !isAbsolute(options.executable)) throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
+    if (!apiKeyMatchesProvider(requested, key)) throw new AiLoginError('AI_API_KEY_FORMAT');
     const env = Object.fromEntries(Object.entries(options.environment ?? process.env).filter(([name]) => !name.startsWith('MAESTRI_')));
     let child: ChildProcessWithoutNullStreams;
     try { child = spawnProcess(options.executable, ['auth', 'import', '-'], { cwd: options.cwd, env: { ...env, NO_COLOR: '1' } }); }
