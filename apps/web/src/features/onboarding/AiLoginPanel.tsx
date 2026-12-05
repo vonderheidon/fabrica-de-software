@@ -57,7 +57,6 @@ function AiLoginCard({ controller, disabled, nested = false }: { controller: AiL
     {running && <p className="notice" role="status">Aguardando o login{view.provider ? ` do ${names[view.provider]}` : ''}. A janela dura 5 minutos.</p>}
     {controller.portalRetry && <button type="button" onClick={() => void controller.openPortal()} disabled={blocked}>Abrir o login no portal</button>}
     {controller.manualStep && <p className="notice" role="status">{controller.manualStep}</p>}
-    {view.state === 'succeeded' && <p className="save-success" role="status">Conta de IA conectada{view.provider ? ` (${names[view.provider]})` : ''}.</p>}
     {view.state === 'expired' && <div className="notice" role="alert"><b>Login da IA expirou</b><p>A janela de 5 minutos terminou antes de o login ser concluído. Use "Tentar de novo".</p></div>}
     {view.state === 'failed' && <div className="notice" role="alert"><b>Login da IA não concluído</b>
       <p>{view.error_code === 'AI_LOGIN_UNAVAILABLE' ? 'O OMP não pôde ser iniciado.' : 'O login terminou com erro ou foi recusado.'} Use "Tentar de novo".</p></div>}
@@ -83,7 +82,6 @@ function AiLoginCard({ controller, disabled, nested = false }: { controller: AiL
         <input id="ai-login-api-key" type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={event => setApiKey(event.currentTarget.value)} disabled={blocked} />
         <button type="submit" disabled={blocked || apiKey.trim() === ''}>Salvar chave</button>
       </form>
-      {controller.apiKeySaved && <p className="save-success" role="status">IA conectada por chave de API ({names[controller.apiKeySaved.provider]}).</p>}
     </details>
     {controller.error && <p className="notice" role="alert">{controller.error}</p>}
   </Wrapper>;
