@@ -103,7 +103,8 @@ describe('Pasta dos projetos not mounted or not writable', () => {
   it('does not count a plain directory as a mount, as the real mount lookup sees it', async () => {
     const f = fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test' }) }); const headers = await session(f);
     expect((await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>()).toMatchObject({ state: 'not_mounted', projects: [] });
-    const plain = fixture({ folder: createProjectsFolder({ path: join(tmpdir()) }) });
+    const plainPath = mkdtempSync(join(tmpdir(), 'factory-plain-folder-')); directories.push(plainPath);
+    const plain = fixture({ folder: createProjectsFolder({ path: plainPath }) });
     expect((await plain.app.inject({ url: '/api/v1/projects-folder', headers: await session(plain) })).json<ProjectsFolderView>().state).toBe('not_mounted');
   });
   it.skipIf(process.getuid?.() === 0)('reports a mounted folder the factory cannot write to', async () => {
