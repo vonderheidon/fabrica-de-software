@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import {
   CatalogQuery, ConfigurationView, OperationId, ProjectDetail, ProjectPage, ProjectRevision, SettingsView, StoredExecutionProfile,
-  type DeletionSummary, type FactorySettings, type Prerequisite, type ProjectConfiguration, type ProjectSummary, type ProjectStorageView,
+  containerProjectsDirectory, type DeletionSummary, type FactorySettings, type Prerequisite, type ProjectConfiguration, type ProjectSummary, type ProjectStorageView,
 } from '#contracts';
 import { readSettings } from './settings.js';
 import { OperationError } from './operations.js';
@@ -77,7 +77,7 @@ export function readSettingsView(db: Database.Database): SettingsView {
       message: 'Falta um perfil Revisor ativo.', recovery: 'Crie um perfil Revisor em Configuração > Perfis.' });
   }
   // The folder is observed on the filesystem by the projects module, which replaces this placeholder.
-  const projectsFolder = { container_path: '/projetos', host_path: null, state: 'not_mounted', diagnostic: null } as const;
+  const projectsFolder = { container_path: containerProjectsDirectory, host_path: null, state: 'not_mounted', diagnostic: null } as const;
   const view = {
     settings,
     profiles,

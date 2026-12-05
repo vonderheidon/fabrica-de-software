@@ -35,7 +35,6 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-const panelUrl = 'http://localhost:4310/';
 
 /**
  * What OMP's callback server is: an HTTP server on the container loopback answering its launch page and, on the provider's
@@ -66,7 +65,7 @@ async function setup(ports: { claude: number; chatgpt: number }, windowMs?: numb
   const processes: ReturnType<typeof fakeOmp>[] = [];
   const portalCalls: string[] = [];
   const portal = { navigate: async (address: string) => { portalCalls.push(`navigate ${address}`); }, backToPanel: async () => { portalCalls.push('back'); } };
-  const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, panelUrl, ports, portal, ...(windowMs ? { windowMs } : {}), ...(graceMs ? { startRelay: createCallbackRelayStarter(graceMs) } : {}),
+  const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, ports, portal, ...(windowMs ? { windowMs } : {}), ...(graceMs ? { startRelay: createCallbackRelayStarter(graceMs) } : {}),
     spawnProcess: () => { const omp = fakeOmp(); processes.push(omp); return omp.child; } });
   const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -124,18 +123,18 @@ it.skipIf(!hasInterface)('keeps redirecting repeated requests to the panel for a
 it.skipIf(!hasInterface)('releases the port at once when no callback was answered, and a new login can listen on it right after one that lingers', async () => {
   const port = await freePort();
   const start = createCallbackRelayStarter(5000);
-  const first = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
+  const first = await start(interfaceAddress, port, { onCallback: () => undefined });
   expect(first).not.toBeNull();
   await first!.close();
   expect(await answer(port, '/launch')).toBeNull();
 
   const omp = await startOmpCallbackServer(port);
-  const lingering = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
+  const lingering = await start(interfaceAddress, port, { onCallback: () => undefined });
   expect(await answer(port, '/callback?code=a&state=b')).toMatchObject({ status: 200 });
   await lingering!.close();
   expect(await answer(port, '/callback')).toMatchObject({ status: 200 });
   // A second login on the same port does not wait for the grace period of the first.
-  const second = await start(interfaceAddress, port, { panelUrl, onCallback: () => undefined });
+  const second = await start(interfaceAddress, port, { onCallback: () => undefined });
   expect(second).not.toBeNull();
   expect(await answer(port, '/launch')).toMatchObject({ status: 200, body: 'omp-launch' });
   expect(omp.requests).toContain('/launch');

@@ -30,7 +30,7 @@ function boot(directory: string, options: { ai?: boolean } = {}) {
   const storage: Storage = openStorage({ dataDirectory: directory });
   const processes: ReturnType<typeof fakeOmp>[] = [];
   const login: AiLogin | undefined = options.ai === false ? undefined : createAiLogin({
-    executable, cwd: directory, environment: {}, relayAddress: '127.0.0.1', panelUrl: 'http://localhost:4310/', connection: createFileAiConnection(join(directory, 'ai-connection.json')),
+    executable, cwd: directory, environment: {}, relayAddress: '127.0.0.1', connection: createFileAiConnection(join(directory, 'ai-connection.json')),
     spawnProcess: () => { const omp = fakeOmp(); processes.push(omp); return omp.child; },
   });
   const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);

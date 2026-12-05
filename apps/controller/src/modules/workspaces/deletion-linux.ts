@@ -2,6 +2,7 @@ import { constants, existsSync } from 'node:fs';
 import { lstat, open, readdir, rmdir, unlink, type FileHandle } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { DeletionPathObservation } from './deletion.js';
+import { containerLayoutDirectories } from '#contracts';
 
 /** Dev + inode + birth time of an object. Bigint keeps file IDs exact. */
 export const statIdentity = (stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }): string =>
@@ -13,9 +14,10 @@ export interface LinuxRemovalOptions {
 }
 
 /** The image layout (Dockerfile) that no removal may ever reach, whatever the roots say. */
-const neverRemovable = ['/', '/data', '/app', '/projetos'] as const;
-const refused = (): Error => Object.assign(new Error('DELETION_TARGET_REFUSED'), { code: 'DELETION_TARGET_REFUSED' });
-const changed = (): Error => Object.assign(new Error('IDENTITY_CHANGED'), { code: 'IDENTITY_CHANGED' });
+const neverRemovable = ['/', ...containerLayoutDirectories] as const;
+const codedError = (code: 'DELETION_TARGET_REFUSED' | 'IDENTITY_CHANGED'): Error => Object.assign(new Error(code), { code });
+const refused = (): Error => codedError('DELETION_TARGET_REFUSED');
+const changed = (): Error => codedError('IDENTITY_CHANGED');
 const errorCode = (error: unknown): unknown => error instanceof Error && 'code' in error ? error.code : null;
 const isAbsent = (error: unknown): boolean => errorCode(error) === 'ENOENT';
 /** A directory handle never follows a link in its last component. */

@@ -1,14 +1,12 @@
 import type Database from 'better-sqlite3';
 import { basename, dirname, resolve } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
-import { OperationId, passageBootstrapDirectoryReference } from '#contracts';
+import { OperationId, containerLayoutDirectories, passageBootstrapDirectoryReference } from '#contracts';
 import { digest, readProject } from './configuration-reads.js';
 import { projectDeletionInventory } from './project-deletion-inventory.js';
 import { readSettings } from './settings.js';
 import { OperationError } from './operations.js';
 
-/** Directories of the container image (Dockerfile) that are never a deletion target, whatever the settings say. */
-const containerLayoutDirectories = ['/data', '/app', '/projetos'] as const;
 /** Source and development layout: `<installation>/var/factory`. Any other state directory (such as `/data`) has no
  * installation above it that can be named from the path alone. */
 const installationRoots = (dataDirectory: string): string[] => {

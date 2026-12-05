@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { access, lstat, open, readdir, readFile, unlink } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { ProjectFolder, ProjectsFolderEntry, ProjectsFolderStatus, ProjectsFolderView } from '#contracts';
+import { hostLocationOf } from '#contracts';
 
 const controlCharacters = /[\x00-\x1f\x7f]/;
 const compose = './projetos:/projetos';
@@ -63,18 +64,12 @@ export interface ProjectsFolder {
 
 export function createProjectsFolder({ path, hostPath = null, isMounted }: ProjectsFolderOptions): ProjectsFolder {
   const mounted = isMounted ?? (async (candidate: string) => (await mountedPaths()).includes(candidate));
-  const hostSeparator = hostPath !== null && hostPath.includes('\\') ? '\\' : '/';
   function isDirectChild(location: string): boolean {
     if (controlCharacters.test(location) || location.endsWith('/') || posix.normalize(location) !== location || posix.dirname(location) !== path) return false;
     const name = posix.basename(location);
     return name !== '' && name !== '.' && name !== '..';
   }
-  function hostLocation(location: string): string | null {
-    if (hostPath === null || (location !== path && !location.startsWith(`${path}/`))) return null;
-    const rest = location.slice(path.length).split('/').filter(Boolean);
-    const base = hostPath.replace(/[\\/]+$/, '');
-    return [hostSeparator === '\\' ? base.replaceAll('/', '\\') : base, ...rest].join(hostSeparator);
-  }
+  const hostLocation = (location: string): string | null => hostLocationOf(location, path, hostPath);
   async function status(): Promise<ProjectsFolderStatus> {
     const base = { container_path: path, host_path: hostPath };
     if (!await isDirectory(path) || !await mounted(path).catch(() => false)) {

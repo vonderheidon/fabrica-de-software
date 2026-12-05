@@ -30,14 +30,13 @@ function fakeOmp() {
 function fakeRelays(startable = true) {
   const relays: { address: string; port: number; listening: boolean }[] = [];
   const callbacks: (() => void)[] = [];
-  const panelUrls: string[] = [];
   const startRelay: AiLoginRelayStarter = async (address, port, hooks) => {
     if (!startable) return null;
     const relay = { address, port, listening: true };
-    relays.push(relay); callbacks.push(hooks.onCallback); panelUrls.push(hooks.panelUrl);
+    relays.push(relay); callbacks.push(hooks.onCallback);
     return { close: async () => { relay.listening = false; } };
   };
-  return { relays, callbacks, panelUrls, startRelay };
+  return { relays, callbacks, startRelay };
 }
 
 function setup(options: { relayAddress?: string; windowMs?: number; portalFails?: boolean; relayStartable?: boolean; environment?: NodeJS.ProcessEnv; callbackReady?: (port: number) => Promise<boolean> } = {}) {
@@ -50,9 +49,9 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
     navigate: async (address: string) => { if (options.portalFails) throw new PortalError('PORTAL_REJECTED'); portalCalls.push(`navigate ${address}`); },
     backToPanel: async () => { portalCalls.push('back'); },
   };
-  const { relays, callbacks, panelUrls, startRelay } = fakeRelays(options.relayStartable ?? true);
+  const { relays, callbacks, startRelay } = fakeRelays(options.relayStartable ?? true);
   const login = createAiLogin({ executable, cwd: directory, environment: options.environment ?? {}, portal, spawnProcess, startRelay,
-    callbackReady: options.callbackReady ?? (async () => true), panelUrl: 'http://localhost:4310/',
+    callbackReady: options.callbackReady ?? (async () => true),
     relayAddress: options.relayAddress ?? '127.0.0.1', ...(options.windowMs ? { windowMs: options.windowMs } : {}) });
   const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -67,7 +66,7 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
       saveKey: (provider: string, key: string) => app.inject({ method: 'POST', url: '/api/v1/ai-login/api-key', headers, payload: { provider, key } }),
     };
   };
-  return { app, open, processes, spawnProcess, portalCalls, relays, callbacks, panelUrls, directory };
+  return { app, open, processes, spawnProcess, portalCalls, relays, callbacks, directory };
 }
 
 it('runs omp login for the chosen provider on that provider\'s port and starts no relay on a loopback address', async () => {
@@ -168,7 +167,6 @@ it('takes the portal back to the panel with a portal command as soon as the rela
   const f = setup({ relayAddress: '172.18.0.2' });
   const api = await f.open();
   await api.start('claude');
-  expect(f.panelUrls).toEqual(['http://localhost:4310/']);
   await api.portal();
   f.callbacks[0]!();
   await vi.waitFor(() => expect(f.portalCalls).toEqual(['navigate http://localhost:54545/launch', 'back']));

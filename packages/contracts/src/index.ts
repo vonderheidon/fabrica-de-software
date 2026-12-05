@@ -23,6 +23,7 @@ export * from './scaffold.js';
 export * from './operation.js';
 export * from './portal.js';
 export * from './project-deletions.js';
+export * from './container-layout.js';
 
 export * from './http-execution/index.js';
 export * from './http-observation/index.js';

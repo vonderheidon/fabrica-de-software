@@ -26,8 +26,6 @@ export interface AiLoginOptions {
    * port arrives. A loopback address (container on the host network) turns the relay off: the callback reaches OMP directly.
    */
   relayAddress: string;
-  /** Address of the panel: where the relay's own answer to the provider's callback sends the portal. */
-  panelUrl: string;
   /** How long a login lasts, and so how long the relay stays up. OMP itself gives up after the same 5 minutes. */
   windowMs?: number;
   /** Test seam: callback port per provider. OMP's own ports are fixed by the providers' registered redirect URIs. */
@@ -44,8 +42,6 @@ export interface AiLoginOptions {
 
 export interface AiLoginRelay { close(): Promise<void> }
 export interface AiLoginRelayHooks {
-  /** Where the relay's own answer to the callback, and any repetition of it, sends the portal. */
-  panelUrl: string;
   /** Runs once OMP answered the provider's redirect to the callback path and the relay answered the portal in its place. */
   onCallback: () => void;
 }
@@ -76,8 +72,15 @@ const providers: Record<AiLoginProvider, { id: string; port: number }> = {
   chatgpt: { id: 'openai-codex', port: 1455 },
 };
 
-/** OMP provider id an API key is stored under: the API providers, not the subscription ones (`openai-codex` is the ChatGPT login). */
-const apiKeyProviders: Record<AiLoginProvider, string> = { claude: 'anthropic', chatgpt: 'openai' };
+/**
+ * Per login provider: the OMP provider id an API key is stored under (the API providers, not the subscription ones: `openai-codex`
+ * is the ChatGPT login), and the key format. OMP stores any string as a key, so the format is checked here: Anthropic keys start
+ * with `sk-ant-`, OpenAI keys with `sk-`.
+ */
+const apiKeyProviders: Record<AiLoginProvider, { omp: string; format: RegExp }> = {
+  claude: { omp: 'anthropic', format: /^sk-ant-\S{3,}$/ },
+  chatgpt: { omp: 'openai', format: /^sk-(?!ant-)\S{3,}$/ },
+};
 
 /**
  * The JSON `omp auth import -` reads (the format of `omp auth export`, version 1): one credential of type `api_key` per provider.
@@ -85,14 +88,12 @@ const apiKeyProviders: Record<AiLoginProvider, string> = { claude: 'anthropic', 
  * the one place that knows OMP's credential file format.
  */
 export function apiKeyImportPayload(provider: AiLoginProvider, key: string): string {
-  return JSON.stringify({ version: 1, credentials: [{ provider: apiKeyProviders[provider], credential: { type: 'api_key', key } }] });
+  return JSON.stringify({ version: 1, credentials: [{ provider: apiKeyProviders[provider].omp, credential: { type: 'api_key', key } }] });
 }
 
 const apiKeyImportTimeoutMs = 15_000;
 
-/** OMP stores any string as a key, so the format is checked here: Anthropic keys start with `sk-ant-`, OpenAI keys with `sk-`. */
-const apiKeyFormats: Record<AiLoginProvider, RegExp> = { claude: /^sk-ant-\S{3,}$/, chatgpt: /^sk-(?!ant-)\S{3,}$/ };
-export function apiKeyMatchesProvider(provider: AiLoginProvider, key: string): boolean { return apiKeyFormats[provider].test(key); }
+export function apiKeyMatchesProvider(provider: AiLoginProvider, key: string): boolean { return apiKeyProviders[provider].format.test(key); }
 
 const defaultSpawner: AiLoginSpawner = (executable, args, options) =>
   spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -117,7 +118,7 @@ const callbackRequest = /^GET \/(?:[^\s?/]+\/)*callback[?\s]/;
  */
 const callbackReceived = /Finishing sign-in/;
 
-/** Relays that already answered a callback and stay up, only redirecting, for a few seconds: by `address:port`, to shut them down. */
+/** Relays that already answered a callback and stay up, only answering repetitions, for a few seconds: by `address:port`, to shut them down. */
 const lingeringRelays = new Map<string, () => Promise<void>>();
 
 function httpResponse(status: string, headers: Record<string, string>, body: string): string {
@@ -140,24 +141,22 @@ function callbackPage(): string {
 /**
  * Forwarder to OMP's callback server on the container loopback. It reads only the request lines, to tell the provider's callback
  * apart from the launch page; OMP validates `state` and the code. The callback is forwarded, but OMP's answer is not: the relay
- * answers the portal itself with a page that redirects to the panel and, for `graceMs` after the relay is closed, keeps redirecting
- * repetitions instead of leaving them to a closed port (which the published port turns into an empty reply).
+ * answers the portal itself with a page that never redirects (see `callbackPage`) and, for `graceMs` after the relay is closed, keeps
+ * answering repetitions instead of leaving them to a closed port (which the published port turns into an empty reply).
  */
 export function createCallbackRelayStarter(graceMs = 5_000): AiLoginRelayStarter {
-  return async (address, port, { panelUrl, onCallback }) => {
-    try { new URL(panelUrl); } catch { return null; }
+  return async (address, port, { onCallback }) => {
     const key = `${address}:${port}`;
-    // A login started right after another one that is still redirecting takes the port over.
+    // A login started right after another one that is still answering takes the port over.
     await lingeringRelays.get(key)?.();
     const page = callbackPage();
-    const redirect = page;
     const sockets = new Set<Socket>();
     let answered = false;
     const server = createServer(client => {
       sockets.add(client);
       client.on('error', () => client.destroy());
       client.on('close', () => sockets.delete(client));
-      if (answered) { client.once('data', () => client.end(redirect)); return; }
+      if (answered) { client.once('data', () => client.end(page)); return; }
       const upstream = connect({ host: '127.0.0.1', port });
       sockets.add(upstream);
       const drop = () => { client.destroy(); upstream.destroy(); sockets.delete(upstream); };
@@ -166,7 +165,7 @@ export function createCallbackRelayStarter(graceMs = 5_000): AiLoginRelayStarter
       // request line fits the first chunk of its request.
       let callback = false;
       client.on('data', (chunk: Buffer) => {
-        if (answered) { upstream.destroy(); client.end(redirect); return; }
+        if (answered) { upstream.destroy(); client.end(page); return; }
         if (callbackRequest.test(chunk.toString('latin1', 0, Math.min(chunk.length, 512)))) callback = true;
         upstream.write(chunk);
       });
@@ -310,8 +309,8 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
 
     if (relayEnabled) {
       // The provider's success page closes its own window a few seconds after loading, which takes a portal with it: the
-      // relay answers the callback with a page that redirects to the panel instead, so the portal needs no command from here.
-      const relay = await startRelay(options.relayAddress, callbackPort, { panelUrl: options.panelUrl, onCallback: () => { if (current === run) void returnToPanel(); } });
+      // relay answers the callback with its own page instead, and `onCallback` takes the portal back to the panel.
+      const relay = await startRelay(options.relayAddress, callbackPort, { onCallback: () => { if (current === run) void returnToPanel(); } });
       if (relay) { if (finished) await relay.close(); else run.relay = relay; }
     }
     return view();
@@ -325,17 +324,17 @@ export function createAiLogin(options: AiLoginOptions): AiLogin {
     let child: ChildProcessWithoutNullStreams;
     try { child = spawnProcess(options.executable, ['auth', 'import', '-'], { cwd: options.cwd, env: { ...env, NO_COLOR: '1' } }); }
     catch { throw new AiLoginError('AI_LOGIN_UNAVAILABLE'); }
-    const outcome = await new Promise<'saved' | 'rejected' | 'unavailable'>(resolve => {
-      const timer = setTimeout(() => { resolve('unavailable'); try { child.kill(); } catch { /* already gone */ } }, apiKeyImportTimeoutMs);
-      const done = (result: 'saved' | 'rejected' | 'unavailable') => { clearTimeout(timer); resolve(result); };
+    // The failure, if any: null when the key was saved.
+    const failure = await new Promise<'AI_LOGIN_UNAVAILABLE' | 'AI_API_KEY_REJECTED' | null>(resolve => {
+      const timer = setTimeout(() => { resolve('AI_LOGIN_UNAVAILABLE'); try { child.kill(); } catch { /* already gone */ } }, apiKeyImportTimeoutMs);
+      const done = (result: 'AI_LOGIN_UNAVAILABLE' | 'AI_API_KEY_REJECTED' | null) => { clearTimeout(timer); resolve(result); };
       child.stdout.resume(); child.stderr.resume();
       child.stdin.on('error', () => undefined);
-      child.on('error', () => done('unavailable'));
-      child.on('close', exitCode => done(exitCode === 0 ? 'saved' : 'rejected'));
+      child.on('error', () => done('AI_LOGIN_UNAVAILABLE'));
+      child.on('close', exitCode => done(exitCode === 0 ? null : 'AI_API_KEY_REJECTED'));
       child.stdin.end(apiKeyImportPayload(requested, key));
     });
-    if (outcome === 'unavailable') throw new AiLoginError('AI_LOGIN_UNAVAILABLE');
-    if (outcome === 'rejected') throw new AiLoginError('AI_API_KEY_REJECTED');
+    if (failure) throw new AiLoginError(failure);
     // A key that cannot be recorded would leave the student at the same step with no explanation.
     try { connection.save('api_key', requested); } catch { options.logFailure?.('AI_CONNECTION_NOT_SAVED'); throw new AiLoginError('AI_LOGIN_UNAVAILABLE'); }
     return { provider: requested, method: 'api_key' };

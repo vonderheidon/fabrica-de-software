@@ -1,6 +1,7 @@
 import { posix, resolve } from 'node:path';
 import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
+import { containerProjectsDirectory } from '#contracts';
 
 const Environment = Type.Object({
   NODE_ENV: Type.Union([Type.Literal('production'), Type.Literal('development'), Type.Literal('test')]),
@@ -34,7 +35,7 @@ export interface ControllerConfiguration {
   readonly logLevel: string;
 }
 
-export const projectsDirectory = '/projetos';
+export const projectsDirectory = containerProjectsDirectory;
 
 function hostPath(value: string | undefined): string | null {
   if (value === undefined || value === '') return null;
