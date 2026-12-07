@@ -138,6 +138,7 @@ it('reconnects through EventSource, preserves fragmented UTF-8 and issues only r
   source.open();
   expect(harness.states.at(-1)).toBe('connected');
   expect(harness.timers.size).toBe(0);
+  expect(harness.signals.filter(signal => signal.name === 'factory-controller-resync')).toHaveLength(1);
   const frame = JSON.stringify({
     entity: { type: 'attempt', id: 'tentativa-ç-🤝' },
     revision: 1,

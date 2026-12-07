@@ -103,10 +103,14 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
       const currentSource = dependencies.openSource(`/api/v1/events/stream?${params.toString()}`);
       source = currentSource;
       dependencies.setState('connecting');
+      // The browser's own reconnects resume after Last-Event-ID (or this cursor), so only the first open refreshes the views;
+      // a gap the server cannot replay arrives as a `resync` event.
+      let opened = false;
       currentSource.setOnOpen(() => {
         if (active && source === currentSource) {
           cancelGrace();
-          dependencies.dispatch('factory-controller-resync');
+          if (!opened) dependencies.dispatch('factory-controller-resync');
+          opened = true;
           dependencies.setState('connected');
         }
       });

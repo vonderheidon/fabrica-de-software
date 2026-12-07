@@ -14,7 +14,9 @@ class Source {
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
   constructor() { sources.push(this); }
-  addEventListener() {}
+  private readonly listeners = new Map<string, Array<() => void>>();
+  addEventListener(type: string, listener: () => void) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
+  emit(type: string) { for (const listener of this.listeners.get(type) ?? []) listener(); }
   close() { this.readyState = 2; }
   open() { this.readyState = 1; this.onopen?.(); }
   fail() { this.readyState = 0; this.onerror?.(); }
@@ -26,7 +28,7 @@ function Surface({ pending, failed, revision }: { pending: boolean; failed: bool
   const state = useControllerEvents();
   return createElement('div', {}, createElement(EventConnectionStatus, { state }), createElement('p', {}, `Revisão aplicada: ${revision}`));
 }
-afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; host?.remove(); sources.length = 0; vi.unstubAllGlobals(); });
+afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; host?.remove(); sources.length = 0; vi.useRealTimers(); vi.unstubAllGlobals(); });
 it('distinguishes applying recovered data from reconnecting the event stream', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('EventSource', Source);
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -41,7 +43,11 @@ it('distinguishes applying recovered data from reconnecting the event stream', a
   await render(true, false, 3); expect(host.textContent).toContain('Falha nas atualizações');
   await render(false, false, 4); expect(host.textContent).toContain('Atualizações conectadas');
   await act(async () => sources[0]!.fail()); expect(host.textContent).toContain('Atualizações conectadas');
-  await act(async () => sources[0]!.open()); expect(host.textContent).toContain('Aplicando atualizações');
+  await act(async () => sources[0]!.open()); expect(host.textContent).toContain('Atualizações conectadas');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await act(async () => sources[0]!.emit('resync'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); sources[1]!.open(); });
+  expect(host.textContent).toContain('Aplicando atualizações');
   await render(false, false, 5); expect(host.textContent).toContain('Atualizações conectadas');
   expect(host.textContent).toContain('Revisão aplicada: 5');
 });
@@ -57,7 +63,9 @@ it('keeps confirmed health during background reads but waits for applied data af
   await render(true, false, 2);
   expect(host.textContent).toContain('Atualizações conectadas');
   await render(false, false, 3);
-  await act(async () => sources[0]!.open());
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await act(async () => sources[0]!.emit('resync'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); sources[1]!.open(); });
   expect(host.textContent).toContain('Aplicando atualizações');
   await render(true, false, 4);
   expect(host.textContent).toContain('Aplicando atualizações');
