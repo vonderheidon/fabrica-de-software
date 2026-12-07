@@ -23,6 +23,14 @@ const mutation = `mutation FactoryCreateRepository($input:CreateRepositoryInput!
 const updateDescription = `mutation FactoryDescribeRepository($input:UpdateRepositoryInput!) {
   updateRepository(input:$input) { clientMutationId repository { id } }
 }`;
+/**
+ * The send time is local and `createdAt` is GitHub's, so the comparison runs on GitHub's clock (offset from its `Date` header).
+ * A local clock off by more than this limit refuses a new creation before it is sent: a creation recorded with a wrong clock
+ * would stop being confirmable once the clock is corrected.
+ */
+export const creationClockSkewLimitMs = 5 * 60_000;
+/** `createdAt` is truncated to whole seconds. */
+const createdAtGranularityMs = 1000;
 export function createRemoteScaffolder(reader: GraphQLReader, authorization?: ScaffoldAuthorization) {
   const allowed = (remote: Remote | undefined, accountId: string, push = false) => Boolean(authorization &&
     (('kind' in authorization && authorization.kind === 'confirmed_plan') || ('accountId' in authorization && authorization.accountId === accountId &&
@@ -76,7 +84,10 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
       if (object(response.data.viewer).id !== accountId || node.id !== repositoryId || node.name !== remote.name || owner.id !== remote.ownerId || owner.login !== i.repositoryOwner ||
         node.url !== `https://github.com/${i.repositoryOwner}/${remote.name}` || node.isPrivate !== (remote.visibility === 'private') || node.isArchived !== false ||
         (effect.receipt?.id !== repositoryId && node.description !== `${i.marker} Factory-Operation:${effect.operationId}`) || !effect.sentAtMs || typeof node.createdAt !== 'string' ||
-        !Number.isFinite(Date.parse(node.createdAt)) || Date.parse(node.createdAt) < effect.sentAtMs - 1000) return denied('CREATION_REMOTE_IDENTITY_CONFLICT','unknown');
+        !Number.isFinite(Date.parse(node.createdAt))) return denied('CREATION_REMOTE_IDENTITY_CONFLICT','unknown');
+      const clockOffsetMs = scope.getClockOffsetMs() ?? 0;
+      if (Date.parse(node.createdAt) < effect.sentAtMs - clockOffsetMs - createdAtGranularityMs)
+        return denied(Math.abs(clockOffsetMs) > creationClockSkewLimitMs ? 'CREATION_CLOCK_SKEW' : 'CREATION_REMOTE_IDENTITY_CONFLICT','unknown');
       return { state: 'confirmed',receipt: { id: repositoryId,repositoryId,ownerId: remote.ownerId,repositoryName: remote.name,visibility: remote.visibility,
         url: node.url as string,operationId: effect.operationId },reason: null,retryAtMs: null };
     } catch { return denied('CREATION_REMOTE_RESPONSE_INVALID','unknown'); }
@@ -120,6 +131,8 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
       const prior = await inspect(remote,accountId,scope,options);
       if (prior.state !== 'complete' || !prior.data || prior.data.ownerLogin !== effect.expectedIdentity.repositoryOwner) return denied('CREATION_REMOTE_READ_INCOMPLETE');
       if (prior.data.repositoryId) return denied('SCAFFOLD_REMOTE_EXISTS');
+      const clockOffsetMs = scope.getClockOffsetMs();
+      if (clockOffsetMs !== null && Math.abs(clockOffsetMs) > creationClockSkewLimitMs) return denied('CREATION_CLOCK_SKEW');
       let sent = false;
       let authorizationRejected = false;
       const beforeSend = async (context: GitHubBeforeSendContext) => {

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EffectView } from '#contracts';
 import { GraphQLReader, type CommandResponse, type GhRunner, type GitHubRunnerLifecycle } from './transport.js';
-import { createRemoteScaffolder, type ScaffoldAuthorization } from './scaffold.js';
+import { createRemoteScaffolder, creationClockSkewLimitMs, type ScaffoldAuthorization } from './scaffold.js';
 
 const authorization: ScaffoldAuthorization = { accountId: 'ACCOUNT_test',targets: [{ ownerId: 'OWNER_test',name: 'new-repo',visibility: 'private',allowPush: true }] };
 function effect(): EffectView {
@@ -10,7 +10,11 @@ function effect(): EffectView {
     state: 'running',expectedIdentity: { ownerId: 'OWNER_test',repositoryOwner: 'test-org',repositoryName: 'new-repo',visibility: 'private',planHash: 'a'.repeat(64),marker: `Factory-Creation:installation:${creationId}:${'a'.repeat(64)}` },
     confirmedIdentity: null,receipt: null,reason: null,authorized: true,revision: 2,sentAtMs: Date.now(),confirmedAtMs: null };
 }
-const response = (data: unknown) => ({ exitCode: 0,stdout: 'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n'+JSON.stringify({ data }) });
+/** How far GitHub's clock is behind the local one; null omits the `Date` header, as before the clock check. */
+let githubBehindMs: number | null = null;
+const githubNow = () => Date.now() - (githubBehindMs ?? 0);
+const response = (data: unknown) => ({ exitCode: 0,stdout: 'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'+
+  (githubBehindMs === null ? '' : `date: ${new Date(githubNow()).toUTCString()}\r\n`)+'\r\n'+JSON.stringify({ data }) });
 function fixture(mode = '',grant: ScaffoldAuthorization | undefined = authorization, monotonicNow: () => number = () => performance.now()) {
   let repository: Record<string,unknown> | null = mode === 'exists' ? { id: 'R_existing',name: 'new-repo' } : null;
   let mutations = 0; let viewer = 'ACCOUNT_test';
@@ -28,7 +32,7 @@ function fixture(mode = '',grant: ScaffoldAuthorization | undefined = authorizat
       mutations++; const input = request.variables.input as Record<string,unknown>;
       expect(input).toMatchObject({ ownerId: 'OWNER_test',name: 'new-repo',visibility: 'PRIVATE',hasWikiEnabled: false });
       expect(input).not.toHaveProperty('autoInit');
-      repository = { id: 'R_created',name: 'new-repo',url: 'https://github.com/test-org/new-repo',description: input.description,createdAt: new Date().toISOString(),isPrivate: true,isArchived: false,owner: { id: 'OWNER_test',login: 'test-org' } };
+      repository = { id: 'R_created',name: 'new-repo',url: 'https://github.com/test-org/new-repo',description: input.description,createdAt: new Date(githubNow()).toISOString(),isPrivate: true,isArchived: false,owner: { id: 'OWNER_test',login: 'test-org' } };
       if (mode === 'lost') throw new Error('Response lost');
       return response({ createRepository: { clientMutationId: mode === 'unexpected' ? 'foreign' : input.clientMutationId,repository: { id: repository.id } } });
     }
@@ -58,7 +62,7 @@ function trackAbortControllers() {
   Object.defineProperty(globalThis,'AbortController',{ ...descriptor,value: TrackedAbortController });
   return { controllers,restore: () => { if (descriptor) Object.defineProperty(globalThis,'AbortController',descriptor); } };
 }
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); githubBehindMs = null; });
 describe('remote scaffold GitHub adapter (controlled GraphQL)',() => {
   it.each(['','description-lost'])('cleans the description only after a durable identity receipt and reconciles %s without recreating', async mode => {
     const f = fixture(mode); const e = effect();
@@ -455,5 +459,35 @@ describe('remote scaffold GitHub adapter (controlled GraphQL)',() => {
     expect((await api.reconcileScaffoldRepository({ ...e,state: 'unknown' },'ACCOUNT_test')).state).toBe('unknown'); expect(runner).toHaveBeenCalledTimes(1);
     const malformed = createRemoteScaffolder(new GraphQLReader(async () => response({ viewer: { id: 'ACCOUNT_test' },node: { __typename: 'Organization',id: 'OWNER_test',login: 'test-org',repositories: { nodes: [],pageInfo: { hasNextPage: true,endCursor: null } } } })),authorization);
     expect((await malformed.inspectScaffoldRemote({ ownerId: 'OWNER_test',name: 'new-repo',visibility: 'private' },'ACCOUNT_test')).state).toBe('unavailable');
+  });
+  describe('clock skew between the controller and GitHub',() => {
+    it('confirms a creation when the local clock is ahead within the limit',async () => {
+      githubBehindMs = 3 * 60_000;
+      const f = fixture(); const e = effect();
+      expect(await f.api.createScaffoldRepository(e,'ACCOUNT_test',async () => {})).toMatchObject({ state: 'confirmed',reason: null });
+      const lost = fixture('lost'); const pending = effect();
+      await lost.api.createScaffoldRepository(pending,'ACCOUNT_test',async () => {});
+      expect((await lost.api.reconcileScaffoldRepository({ ...pending,state: 'unknown' },'ACCOUNT_test')).state).toBe('confirmed');
+    });
+    it('still refuses a repository created before the send when the clocks agree',async () => {
+      githubBehindMs = 0;
+      const f = fixture('lost'); const e = effect(); await f.api.createScaffoldRepository(e,'ACCOUNT_test',async () => {});
+      f.change('createdAt',new Date(Date.now() - 60_000).toISOString());
+      expect(await f.api.reconcileScaffoldRepository({ ...e,state: 'unknown' },'ACCOUNT_test')).toMatchObject({ state: 'unknown',reason: 'CREATION_REMOTE_IDENTITY_CONFLICT' });
+    });
+    it('refuses to send a creation when the local clock is off beyond the limit',async () => {
+      githubBehindMs = 3 * 60 * 60_000;
+      const f = fixture(); const e = effect();
+      expect(await f.api.createScaffoldRepository(e,'ACCOUNT_test',async () => {})).toMatchObject({ state: 'failed_known',reason: 'CREATION_CLOCK_SKEW' });
+      expect(f.mutations()).toBe(0);
+    });
+    it('reconciles a creation recorded with a skewed clock and reports the skew instead of a conflict otherwise',async () => {
+      const f = fixture('lost'); const e = effect(); await f.api.createScaffoldRepository(e,'ACCOUNT_test',async () => {});
+      githubBehindMs = creationClockSkewLimitMs + 60 * 60_000;
+      f.change('createdAt',new Date(githubNow()).toISOString());
+      expect((await f.api.reconcileScaffoldRepository({ ...e,state: 'unknown' },'ACCOUNT_test')).state).toBe('confirmed');
+      f.change('createdAt','2000-01-01T00:00:00Z');
+      expect(await f.api.reconcileScaffoldRepository({ ...e,state: 'unknown' },'ACCOUNT_test')).toMatchObject({ state: 'unknown',reason: 'CREATION_CLOCK_SKEW' });
+    });
   });
 });

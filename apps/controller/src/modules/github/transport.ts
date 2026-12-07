@@ -31,7 +31,8 @@ export interface GitHubQueryOptions {
   deadlineMonotonicMs?: number;
 }
 export interface GitHubRateLimitSnapshot { limit: number; remaining: number; resetAtMs: number | null }
-type GitHubThrottleState = { retryAtMs: number; rateLimit?: GitHubRateLimitSnapshot };
+/** clockOffsetMs: local clock minus GitHub's `Date` header at the last response (the header has second granularity, so it never understates the offset). */
+type GitHubThrottleState = { retryAtMs: number; rateLimit?: GitHubRateLimitSnapshot; clockOffsetMs?: number };
 export type GhRunner = (input: string, onSend?: () => void, responseBytes?: number, control?: GitHubRunnerControl) => Promise<CommandResponse>;
 interface PreparedRunner { run: GhRunner }
 type GhRunnerPreparer = (context: GitHubBeforeSendContext, input: string) => Promise<PreparedRunner>;
@@ -519,6 +520,11 @@ export class GraphQLReader {
     return snapshot?.resetAtMs !== null && snapshot?.resetAtMs !== undefined && snapshot.resetAtMs <= this.now() ? null : snapshot ?? null;
   }
 
+  /** Local clock minus GitHub's clock, observed at the last response that carried a `Date` header; null before any. */
+  getClockOffsetMs(): number | null {
+    return this.throttle.clockOffsetMs ?? null;
+  }
+
   private recordRateLimit(limitValue: unknown, remainingValue: unknown, resetAtMs: number | null): void {
     const limit = Number(limitValue);
     const remaining = Number(remainingValue);
@@ -835,6 +841,8 @@ export class GraphQLReader {
         const headerResetSeconds = Number(headers.get('x-ratelimit-reset'));
         const headerResetAtMs = Number.isSafeInteger(headerResetSeconds) && headerResetSeconds > 0 ? headerResetSeconds * 1000 : null;
         this.recordRateLimit(headers.get('x-ratelimit-limit'), headers.get('x-ratelimit-remaining'), headerResetAtMs);
+        const serverDateMs = Date.parse(headers.get('date') ?? '');
+        if (Number.isFinite(serverDateMs)) this.throttle.clockOffsetMs = this.now() - serverDateMs;
         if (status === 401) return result('authentication_invalid', null, ['AUTHENTICATION_INVALID']);
         let body: Record<string, unknown> = {};
         try { body = object(JSON.parse(match[3] ?? '')); }

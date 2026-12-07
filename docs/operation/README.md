@@ -175,6 +175,7 @@ A imagem da Fábrica é Linux **x64** (`platform: linux/amd64`). Em Mac com chip
 | `GITHUB_TOKEN` ou `GH_TOKEN` definido | O login do GitHub não roda com essas variáveis no ambiente (diagnóstico `GITHUB_TOKEN_ENVIRONMENT`). Remova-as do ambiente do contêiner. |
 | OMP não atualiza (`OMP_UPDATE_FAILED` em Ferramentas) | Não impede o uso; a Fábrica segue com a versão atual. Veja a rede e reinicie com `fabrica`. |
 | Projeto com "Pasta do projeto indisponível" | A pasta sumiu de `./projetos`. Restaure-a; não há religação automática. |
+| Criação de projeto para com `CREATION_CLOCK_SKEW` ("Relógio do computador fora de hora") | O relógio do computador difere do horário do GitHub em mais de 5 minutos (comum em dual boot, quando Windows e Linux leem o relógio do hardware de formas diferentes). Ligue a sincronização automática de data e hora e tente de novo. Até 5 minutos de diferença, a Fábrica compensa pelo horário informado pelo GitHub. |
 
 A tabela de [Recuperação por situação](#recuperação-por-situação) cobre falhas da própria esteira (conflitos, capturas, publicações).
 
