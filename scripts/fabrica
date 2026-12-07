@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Comando `fabrica`: confere a âncora do Bridge do Maestri e inicia o controlador no contêiner.
+# `fabrica --restart` (de qualquer shell do contêiner) pede à âncora que reinicie o controlador já em execução.
 # Mensagens citam só nomes de variáveis, nunca valores; o token não passa por argv, log nem banco.
 set +x
 set -u
 
 root="${FABRICA_HOME:-/app}"
 entry="$root/dist/apps/controller/src/main.js"
+# Presente quando o controlador termina: a âncora o inicia de novo em vez de voltar ao prompt.
+restart_flag="${FABRICA_RESTART_FLAG:-/tmp/fabrica-restart}"
 
 fail() {
   printf 'fabrica: %s\n' "$1" >&2
@@ -13,6 +16,31 @@ fail() {
   for line in "$@"; do printf '  %s\n' "$line" >&2; done
   exit 1
 }
+
+controller_pids() {
+  local process command
+  for process in /proc/[0-9]*; do
+    command="$(tr '\0' '\n' < "$process/cmdline" 2>/dev/null)" || continue
+    [[ "$command" == "node"$'\n'"$entry" ]] && printf '%s\n' "${process#/proc/}"
+  done
+}
+
+# Não exige o Bridge: quem reinicia é a âncora, que mantém a própria conexão.
+if [[ "${1:-}" == --restart ]]; then
+  mapfile -t pids < <(controller_pids)
+  ((${#pids[@]} > 0)) || fail 'nenhum controlador em execução.' 'Digite fabrica no Terminal-âncora.'
+  ((${#pids[@]} == 1)) || fail "há ${#pids[@]} controladores em execução; reinicie pelo Terminal-âncora."
+  : > "$restart_flag" || fail "não foi possível gravar $restart_flag."
+  if ! kill -TERM "${pids[0]}"; then
+    rm -f "$restart_flag"
+    fail 'não foi possível encerrar o controlador em execução.'
+  fi
+  for _ in $(seq 300); do
+    [[ -e "/proc/${pids[0]}" ]] || exit 0
+    sleep 0.1
+  done
+  fail 'o controlador não encerrou em 30 s.'
+fi
 
 how_to=(
   'Abra no Maestri o terminal conectado ao contêiner "fabrica" (o Terminal-âncora) e digite fabrica ali.'
@@ -107,4 +135,11 @@ else
 fi
 export FABRICA_OMP_UPDATE
 
-exec node "$entry"
+rm -f "$restart_flag"
+while :; do
+  node "$entry"
+  status=$?
+  [[ -e "$restart_flag" ]] || exit "$status"
+  rm -f "$restart_flag"
+  printf 'fabrica: reiniciando o controlador...\n' >&2
+done

@@ -95,8 +95,8 @@ docker compose -f compose.dev.yaml run --rm dev npm run test:browser
 Compilação e testes não comprovam a integração com Maestri/OMP/GitHub nem a interface. Para testar um checkout no contêiner `fabrica` sem recriá-lo (a recriação derruba o Terminal-âncora), use o `compose.test.yaml` e o `scripts/test-deploy.sh`:
 
 1. Uma vez: `FACTORY_PORT=4320 FABRICA_PROJECTS_DIR=<pasta dos projetos> docker compose -f compose.yaml -f compose.test.yaml up -d --build`. O contêiner passa a ler `/app/dist` do volume `fabrica-test-dist`. Reabra o Terminal-âncora no Maestri.
-2. A cada mudança, na raiz do checkout: `bash scripts/test-deploy.sh "$PWD"`. O script compila uma cópia num contêiner Linux (sem gravar no checkout), publica no volume, reinicia o controlador na âncora (`fabrica-ancora`, ou `FABRICA_ANCHOR`) e termina com "controlador no ar em http://127.0.0.1:4320/".
-3. Recrie o contêiner (e reabra a âncora) só quando `package.json`, `package-lock.json` ou o `Dockerfile` mudarem. Nunca use `down -v`.
+2. A cada mudança, na raiz do checkout: `bash scripts/test-deploy.sh "$PWD"`. O script compila uma cópia num contêiner Linux (sem gravar no checkout), publica no volume, pede à âncora que reinicie o controlador (`fabrica --restart` via `docker exec`, qualquer que seja o nome do terminal) e termina com "controlador no ar em http://127.0.0.1:4320/". O controlador precisa estar rodando na âncora; se não estiver, digite `fabrica` nela.
+3. Recrie o contêiner (e reabra a âncora) só quando `package.json`, `package-lock.json`, o `Dockerfile` ou `scripts/fabrica` mudarem. Nunca use `down -v`.
 
 Reiniciar o controlador interrompe as tentativas em curso. Execuções reais com OMP/GitHub têm custo e efeitos: exigem autorização.
 

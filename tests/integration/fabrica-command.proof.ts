@@ -1,6 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const script = resolve('scripts/fabrica');
@@ -124,5 +126,43 @@ describe('fabrica anchor validation', () => {
     const result = run(anchor, resolve('.cache/does-not-exist'));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('docker compose build');
+  });
+});
+
+describe('fabrica --restart', () => {
+  const lines = (file: string) => existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+  async function until(condition: () => boolean) {
+    for (let i = 0; i < 100 && !condition(); i++) await sleep(50);
+    expect(condition()).toBe(true);
+  }
+
+  it('refuses when no controller is running', () => {
+    const fabricaHome = home();
+    const result = spawnSync('bash', [script, '--restart'], { env: { PATH: process.env.PATH ?? '', FABRICA_HOME: fabricaHome, FABRICA_RESTART_FLAG: resolve(fabricaHome, 'restart') }, encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nenhum controlador em execução');
+  });
+
+  it('makes the running anchor start the controller again, then exits normally once it stops on its own', async () => {
+    const fabricaHome = home();
+    const runs = resolve(fabricaHome, 'runs');
+    // First run waits for SIGTERM like the controller; the second one stops by itself.
+    writeFileSync(resolve(fabricaHome, 'dist/apps/controller/src/main.js'), `import fs from 'node:fs';
+fs.appendFileSync(${JSON.stringify(runs)}, 'run\\n');
+if (fs.readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean).length === 1) { setInterval(() => {}, 1000); process.once('SIGTERM', () => process.exit(0)); }
+`);
+    const env = { PATH: process.env.PATH ?? '', FABRICA_HOME: fabricaHome, FABRICA_RESTART_FLAG: resolve(fabricaHome, 'restart'), ...anchor, ...omp({ volume: true }).env };
+    const anchorShell = spawn('bash', [script], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    anchorShell.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    const exited = once(anchorShell, 'exit');
+    await until(() => lines(runs).length === 1);
+
+    const restart = spawnSync('bash', [script, '--restart'], { env: { PATH: env.PATH, FABRICA_HOME: fabricaHome, FABRICA_RESTART_FLAG: env.FABRICA_RESTART_FLAG }, encoding: 'utf8' });
+    expect(restart.status).toBe(0);
+    expect((await exited)[0]).toBe(0);
+    expect(lines(runs)).toHaveLength(2);
+    expect(stderr).toContain('reiniciando o controlador');
+    expect(existsSync(env.FABRICA_RESTART_FLAG)).toBe(false);
   });
 });
