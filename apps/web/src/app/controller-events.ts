@@ -4,6 +4,8 @@ import { HttpControllerEventFrame, type HttpEventPage as EventPage } from '#cont
 export type EventConnectionState = 'connecting' | 'connected' | 'applying' | 'reconnecting' | 'unavailable';
 export type ControllerEventNotice = HttpControllerEventFrame & { seq: string };
 export type ControllerEventSignal = 'factory-controller-event' | 'factory-controller-resync';
+/** EventSource reconnects by itself after the server ends its bounded stream; the indicator changes only if that reconnect stalls. */
+const reconnectGraceMs = 10_000;
 
 export interface ControllerStreamMessage {
   data: string;
@@ -46,12 +48,21 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
   let lastSeq = '0';
   let requestRevision = 0;
   let reconnectTimer: number | null = null;
+  let graceTimer: number | null = null;
+  let reconnectStalled = false;
   let source: ControllerEventSource | null = null;
 
   function cancelReconnect(): void {
     if (reconnectTimer === null) return;
     dependencies.clearTimer(reconnectTimer);
     reconnectTimer = null;
+  }
+
+  function cancelGrace(): void {
+    reconnectStalled = false;
+    if (graceTimer === null) return;
+    dependencies.clearTimer(graceTimer);
+    graceTimer = null;
   }
 
   function scheduleReconnect(delayMs: number, callback: () => void): void {
@@ -65,6 +76,7 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
   function onResync(currentSource: ControllerEventSource): void {
     if (!active || resyncing || source !== currentSource) return;
     resyncing = true;
+    cancelGrace();
     source = null;
     currentSource.close();
     dependencies.setState('reconnecting');
@@ -93,6 +105,7 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
       dependencies.setState('connecting');
       currentSource.setOnOpen(() => {
         if (active && source === currentSource) {
+          cancelGrace();
           dependencies.dispatch('factory-controller-resync');
           dependencies.setState('connected');
         }
@@ -100,9 +113,17 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
       currentSource.setOnError(() => {
         if (!active || source !== currentSource) return;
         if (currentSource.readyState !== dependencies.closedReadyState) {
-          dependencies.setState('unavailable');
+          if (!reconnectStalled && graceTimer === null) {
+            graceTimer = dependencies.setTimer(() => {
+              graceTimer = null;
+              if (!active || source !== currentSource) return;
+              reconnectStalled = true;
+              dependencies.setState('unavailable');
+            }, reconnectGraceMs);
+          }
           return;
         }
+        cancelGrace();
         source = null;
         currentSource.close();
         dependencies.setState('unavailable');
@@ -130,6 +151,7 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
     active = false;
     requestRevision += 1;
     cancelReconnect();
+    cancelGrace();
     const currentSource = source;
     source = null;
     currentSource?.close();

@@ -83,7 +83,8 @@ export function installEventRoutes(
           yield 'event: resync\ndata: {"code":"EVENT_RESYNC_REQUIRED"}\n\n';
           return;
         }
-        yield ': connected\n\n';
+        // The stream ends at streamLifetimeMs by design; ask EventSource to reconnect promptly instead of its ~3 s default.
+        yield 'retry: 1000\n: connected\n\n';
         while (!controller.signal.aborted) {
           const page = storage.getEvents({ ...fromHttpEventStreamQuery(request.query), cursor, limit: '100' });
           for (const event of page.items) {

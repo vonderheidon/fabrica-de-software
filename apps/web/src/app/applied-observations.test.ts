@@ -40,7 +40,7 @@ it('distinguishes applying recovered data from reconnecting the event stream', a
   expect(host.textContent).toContain('Falha nas atualizações');
   await render(true, false, 3); expect(host.textContent).toContain('Falha nas atualizações');
   await render(false, false, 4); expect(host.textContent).toContain('Atualizações conectadas');
-  await act(async () => sources[0]!.fail()); expect(host.textContent).toContain('Falha nas atualizações');
+  await act(async () => sources[0]!.fail()); expect(host.textContent).toContain('Atualizações conectadas');
   await act(async () => sources[0]!.open()); expect(host.textContent).toContain('Aplicando atualizações');
   await render(false, false, 5); expect(host.textContent).toContain('Atualizações conectadas');
   expect(host.textContent).toContain('Revisão aplicada: 5');

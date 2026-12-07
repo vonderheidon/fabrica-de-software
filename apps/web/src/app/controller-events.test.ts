@@ -131,11 +131,13 @@ it('reconnects through EventSource, preserves fragmented UTF-8 and issues only r
   const source = harness.sources[0]!.source;
   source.open();
   source.fail(0);
-  expect(harness.states.at(-1)).toBe('unavailable');
-  expect(harness.timers.size).toBe(0);
+  expect(harness.states.at(-1)).toBe('connected');
+  expect([...harness.timers.values()].map(timer => timer.delayMs)).toEqual([10_000]);
   expect(harness.requests).toHaveLength(2);
 
   source.open();
+  expect(harness.states.at(-1)).toBe('connected');
+  expect(harness.timers.size).toBe(0);
   const frame = JSON.stringify({
     entity: { type: 'attempt', id: 'tentativa-ç-🤝' },
     revision: 1,
@@ -159,13 +161,14 @@ it('recovers through reconnect and resync without repeating save, start, answer 
   const stop = observeControllerEvents(harness.dependencies);
   await settle();
   harness.sources[0]!.source.fail(0);
-  expect(harness.states.at(-1)).toBe('unavailable');
+  expect(harness.states.at(-1)).toBe('connecting');
   const callsBeforeResync = { ...harness.mutationCalls };
   harness.sources[0]!.source.emit('resync');
 
   expect(harness.signals.map(signal => signal.name)).toContain('factory-controller-resync');
   expect(harness.states.at(-1)).toBe('reconnecting');
   expect(harness.sources[0]!.source.closeCount).toBe(1);
+  expect([...harness.timers.values()].map(timer => timer.delayMs)).toEqual([250]);
   harness.runTimer(250);
   await settle();
 
@@ -192,6 +195,26 @@ it('bounds retry after a terminal stream close and refreshes observations', asyn
   await settle();
   expect(harness.sources[1]?.url).toContain('cursor=9');
   expect(harness.requests.every(request => request.method === 'GET')).toBe(true);
+  stop();
+});
+
+it('reports failure only when the automatic reconnect stalls past the grace period', async () => {
+  const harness = createHarness();
+  const stop = observeControllerEvents(harness.dependencies);
+  await settle();
+  const source = harness.sources[0]!.source;
+  source.open();
+  source.fail(0);
+  source.fail(0);
+  expect(harness.states.at(-1)).toBe('connected');
+  expect([...harness.timers.values()].map(timer => timer.delayMs)).toEqual([10_000]);
+  harness.runTimer(10_000);
+  expect(harness.states.at(-1)).toBe('unavailable');
+  source.fail(0);
+  expect(harness.states.at(-1)).toBe('unavailable');
+  expect(harness.timers.size).toBe(0);
+  source.open();
+  expect(harness.states.at(-1)).toBe('connected');
   stop();
 });
 
