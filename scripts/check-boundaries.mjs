@@ -144,8 +144,8 @@ export function inspectPortability(directory = root) {
   const errors = [];
   const visit = (path) => {
     const relativePath = normalize(relative(directory, path));
-    // Historical schema snapshots and migrations are preserved as published.
-    if (relativePath === 'resources/storage' || relativePath.startsWith('apps/controller/src/modules/storage/migrations')) return;
+    // Historical schema snapshots and migrations are preserved as published; browser evidence is local, gitignored output.
+    if (relativePath === 'resources/storage' || relativePath.startsWith('apps/controller/src/modules/storage/migrations') || relativePath === 'tests/browser/evidence') return;
     const entry = readdirSyncSafe(path);
     if (entry) { for (const child of entry) if (!portabilitySkipped.has(child.name)) visit(resolve(path, child.name)); return; }
     if (textFile.test(relativePath)) errors.push(...inspectWindowsResidue(relativePath, readFileSync(path, 'utf8')));
