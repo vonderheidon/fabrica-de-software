@@ -38,7 +38,7 @@ try { await realpath(directory); } catch (error) {
 const gitCommands = [];
 /** @type {{command: string, exitCode: number, diagnostic: string} | null} */
 let gitFailure = null;
-/** Local fixture only. A read-only Git adapter, never a Windows keyring context.
+/** Local fixture only. A read-only Git adapter, never an authorized GitHub CLI context.
  * @type {import('../../apps/controller/src/modules/workspaces/git.js').GitReader}
  */
 const git = async (cwd, args, input) => {

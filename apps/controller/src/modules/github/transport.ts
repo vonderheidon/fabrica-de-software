@@ -432,7 +432,7 @@ export function createGhRunner(context: GitHubContext): GhRunner {
 }
 
 const messages = {
-  CONTEXT_UNAVAILABLE: ['Authorized Windows keyring context is unavailable.', 'Run the controller in the authorized host context.'],
+  CONTEXT_UNAVAILABLE: ['Authorized GitHub CLI context is unavailable.', 'Run the controller in the authorized host context.'],
   AUTHENTICATION_INVALID: ['GitHub authentication is absent or invalid.', 'Restore authentication outside the factory and query again.'],
   RATE_LIMITED: ['GitHub requested a delay before further queries.', 'Wait until retryAtMs and query again.'],
   ACCESS_DENIED: ['GitHub denied access to the requested resource.', 'Check account permissions outside the factory.'],

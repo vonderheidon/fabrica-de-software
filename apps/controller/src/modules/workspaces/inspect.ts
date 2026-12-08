@@ -6,7 +6,7 @@ import type { GitHub } from '../github/index.js';
 import type { GitReader } from './git.js';
 
 const messages = {
-  CONTEXT_UNAVAILABLE: ['Authorized Git context is unavailable.', 'Use the authorized Windows host context.'],
+  CONTEXT_UNAVAILABLE: ['Authorized Git context is unavailable.', 'Run the controller in the authorized host context.'],
   ORIGIN_INVALID: ['The origin is not an accessible Git working tree or GitHub repository URL.', 'Choose an existing working tree or an exact GitHub repository URL.'],
   BRANCH_INVALID: ['The base branch name is invalid.', 'Choose an exact branch name.'],
   BRANCH_NOT_FOUND: ['The selected base branch does not exist in the inspected origin.', 'Choose an existing branch; inspection does not fetch or create branches.'],
