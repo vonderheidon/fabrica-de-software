@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import type { Delivery, DeliveryDiff } from '#contracts';
 import type { Storage } from '../../apps/controller/src/modules/storage/index.js';
@@ -77,7 +77,8 @@ it('initializes clean storage and preserves the multi-round reference graph acro
     const projectStorage = createProjectStorageInspector(f.directory, undefined, f.storage);
     const managedRoot = await projectStorage.resolveAttemptRoot(f.attemptId, true);
     const workspacePath = await projectStorage.resolveAttemptWorkspace(f.attemptId);
-    const git = await writeRetainedGit(managedRoot, workspacePath, f.attemptId, firstDeliveryId);
+    const issueNumber = f.db.prepare<[string], { issue_number: number }>('SELECT issue_number FROM attempts WHERE id=?').get(f.attemptId)!.issue_number;
+    const git = await writeRetainedGit(managedRoot, workspacePath, issueNumber, firstDeliveryId);
     f.workspaces.captureDelivery.mockImplementation(async input => {
       const gitRef = `refs/factory/deliveries/${input.deliveryId}`;
       if (input.deliveryId !== firstDeliveryId) {
@@ -92,6 +93,9 @@ it('initializes clean storage and preserves the multi-round reference graph acro
     expect(secondDeliveryId).not.toBe(firstDeliveryId);
     const secondChecks = [{ id: 'npm.cmd run build', outcome: 'recorded by the controlled producer fixture', evidence: 'Round two producer evidence for the corrected version.' }];
     await f.implement(secondChecks);
+    // The final Reviewer's stop is requested but not yet observed: its terminal stays registered without a confirmed stop.
+    // The owned probes below stand in for it, so removal must wait for their observed stop receipt.
+    vi.mocked(f.execution.preparePassageHandoff).mockImplementationOnce(async () => {});
     await f.approve();
     const deliveryId = f.storage.getRounds(f.attemptId).entries.at(-1)!.deliveryId;
     expect(deliveryId).toBe(secondDeliveryId);

@@ -22,8 +22,9 @@ export async function inventory(root: string, directory = root): Promise<Measure
 
 export function sizes(files: MeasuredFile[]) {
   const sum = (predicate: (path: string) => boolean) => files.filter(f => predicate(f.path)).reduce((n, f) => n + f.sizeBytes, 0);
-  const workspace = (path: string) => path.startsWith('work/') || path.startsWith('issues/') || path.includes('/managed/issues/');
-  const retainedGit = (path: string) => path.startsWith('git/') || path.includes('/managed/git/');
+  // Retained history lives per issue (issues/<n>/history.git); the rest of the issue folder is operational work.
+  const retainedGit = (path: string) => path.startsWith('git/') || path.includes('/managed/git/') || /(?:^|\/)issues\/[1-9][0-9]*\/history\.git\//.test(path);
+  const workspace = (path: string) => !retainedGit(path) && (path.startsWith('work/') || path.startsWith('issues/') || path.includes('/managed/issues/'));
   return {
     databaseBytes: sum(p => p === 'factory.sqlite'), walBytes: sum(p => p === 'factory.sqlite-wal'),
     sharedMemoryBytes: sum(p => p === 'factory.sqlite-shm'),

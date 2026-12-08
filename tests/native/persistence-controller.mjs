@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { join, resolve, relative, isAbsolute } from 'node:path';
+import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import Database from 'better-sqlite3';
 import { persistenceReferenceSnapshot } from './persistence-references.mjs';
 import { loadConfiguration } from '../../dist/apps/controller/src/config.js';
@@ -45,7 +45,9 @@ let gitFailure = null;
 const git = async (cwd, args, input) => {
   const location = relative(directory, cwd);
   assert(location && !location.startsWith('..') && !isAbsolute(location));
-  assert(location.startsWith('git') || location.startsWith('work'));
+  // Git only reads the attempt's managed storage (retained history and workspace), resolved like production does.
+  const managed = relative(directory, await resolveFixtureRoot(attemptId));
+  assert(location === managed || location.startsWith(managed + sep));
   const commands = ['rev-parse', 'rev-list', 'for-each-ref', 'fsck', 'ls-tree', 'hash-object', 'ls-files', 'diff', 'cat-file'];
   const command = args.find(arg => commands.includes(arg));
   assert(command && !args.some(arg => ['-w', '--force', '-f', '--hard'].includes(arg)));
@@ -124,7 +126,7 @@ async function handle(action) {
       assert(passage.passageId);
       // Owned physical probes associated with fixture passages, not Maestri terminals.
       const child = fork(new URL('./persistence-probe.mjs', import.meta.url), [], {
-        cwd: join(directory, 'work', attemptId, 'implementation'), stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        cwd: await resolveFixtureWorkspace(attemptId), stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       });
       processes.set(passage.passageId, child);
       await new Promise((resolveReady, reject) => {

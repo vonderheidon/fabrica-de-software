@@ -30,9 +30,10 @@ export function retainedGitObjects() {
   return { objects, baseSha, contentIdentity, commitSha, approvedBlob, approvedBytes, ignore };
 }
 
-export async function writeRetainedGit(managedRoot: string, implementation: string, attemptId: string, deliveryId: string) {
+export async function writeRetainedGit(managedRoot: string, implementation: string, issueNumber: number, deliveryId: string) {
   const fixture = retainedGitObjects();
-  const repository = join(managedRoot, 'git', `${attemptId}.git`);
+  // Same layout as issueHistoryRepositoryReference: one retained history per issue.
+  const repository = join(managedRoot, 'issues', String(issueNumber), 'history.git');
   const gitRef = `refs/factory/deliveries/${deliveryId}`;
   for (const [metadata, bare] of [[repository, true], [join(implementation, '.git'), false]] as const) {
     await mkdir(join(metadata, 'objects', 'info'), { recursive: true });
@@ -46,7 +47,7 @@ export async function writeRetainedGit(managedRoot: string, implementation: stri
       await writeFile(join(metadata, 'objects', oid.slice(0, 2), oid.slice(2)), bytes, { flag: 'wx' });
     }
   }
-  await writeFile(join(repository, 'factory-owner'), attemptId, { flag: 'wx' });
+  await writeFile(join(repository, 'factory-owner'), `issue:${issueNumber}`, { flag: 'wx' });
   await writeFile(join(implementation, '.gitignore'), fixture.ignore, { flag: 'wx' });
   await writeFile(join(implementation, 'tracked.txt'), fixture.approvedBytes, { flag: 'wx' });
   await mkdir(join(implementation, 'node_modules', '.cache'), { recursive: true });
