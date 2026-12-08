@@ -46,7 +46,7 @@ Também existem `npm run test:http`, `npm run test:acceptance`, `npm run test:br
 | `config/container/` | Configuração inicial do OMP e `gitconfig` da imagem |
 | `scripts/`, `tests/` | Build, comando `fabrica`, verificações e testes |
 | `Dockerfile`, `compose*.yaml` | Imagem (estágios `dev` e `runtime`) e composições |
-| `docs/` | Manual de operação, contêiner de desenvolvimento, manutenção do Maestri e roadmap |
+| `docs/` | Manual de operação, contêiner de desenvolvimento e manutenção do Maestri |
 
 ## Referências
 
