@@ -31,7 +31,7 @@ async function directoryIdentity(path: string): Promise<string> {
   if (!info.isDirectory() || info.isSymbolicLink() || relative(resolve(path), canonical) !== '') throw new ScaffoldWorkspaceError('SCAFFOLD_PATH_REDIRECTED');
   return `${canonical}:${info.dev}:${info.ino}:${info.birthtimeMs}`;
 }
-export async function inspectScaffoldDestination(projectsRoot: string, destinationRelative: string) {
+async function inspectScaffoldDestination(projectsRoot: string, destinationRelative: string) {
   if (!isAbsolute(projectsRoot) || /^\\\\/.test(projectsRoot)) throw new ScaffoldWorkspaceError('SCAFFOLD_ROOT_INVALID');
   const parts = pathParts(destinationRelative); const configuredRoot = resolve(projectsRoot);
   // Inspect each ancestor as well as every segment inside the configured root.

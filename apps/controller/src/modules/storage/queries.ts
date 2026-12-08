@@ -183,7 +183,7 @@ const plans: Record<DetailSection, SectionPlan> = {
   resources: { from: 'resources t JOIN passages p ON p.id=t.passage_id', key: "printf('%020d',t.created_at_ms)||':'||t.id", delivery: 'p.delivery_version', round: 'p.round_number',
     select: 't.id,t.attempt_id AS attemptId,t.passage_id AS passageId,t.kind,t.reference,t.owned,t.launch_state AS launchState,t.stop_state AS stopState,t.diagnostic,t.revision,t.removed' },
 };
-export function readDetailPage(db: Database.Database, attemptId: string, query: AttemptDetailQuery): DetailPage | null {
+function readDetailPage(db: Database.Database, attemptId: string, query: AttemptDetailQuery): DetailPage | null {
   if (!query.section) { if (query.cursor) throw cursorError(); return null; }
   const a = readAttempt(db, attemptId); const s = readSettings(db);
   if (query.section === 'profiles') {

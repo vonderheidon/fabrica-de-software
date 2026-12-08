@@ -4,7 +4,7 @@ import { posix } from 'node:path';
 import { createLinuxReferenceRemoval, linuxRemovalAvailable, statIdentity, type LinuxRemovalOptions } from './deletion-linux.js';
 import { blocksDeletion, type DeletionBlocker, type DeletionPreview, type DeletionTarget } from '#contracts';
 
-export interface DeletionPathClaim {
+interface DeletionPathClaim {
   readonly key: string;
   readonly kind: DeletionTarget['target_kind'];
   readonly path: string;

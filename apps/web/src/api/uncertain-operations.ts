@@ -1,4 +1,4 @@
-export type UncertainOperationKind = 'project.delete' | 'project-create' | 'project-register' | 'scaffold-create' | 'scaffold-reconcile' | 'settings-save' | 'profile-delete' | 'github-account-binding' | 'onboarding-root-save' | 'onboarding-complete' | 'onboarding-suppress' | 'queue-toggle' | 'queue-enable' | 'queue-pause' | 'attempt-start' | 'attempt-decision' | 'attempt-cancel' | 'delivery-publish';
+type UncertainOperationKind = 'project.delete' | 'project-create' | 'project-register' | 'scaffold-create' | 'scaffold-reconcile' | 'settings-save' | 'profile-delete' | 'github-account-binding' | 'onboarding-root-save' | 'onboarding-complete' | 'onboarding-suppress' | 'queue-toggle' | 'queue-enable' | 'queue-pause' | 'attempt-start' | 'attempt-decision' | 'attempt-cancel' | 'delivery-publish';
 
 export type UncertainOperation = {
   operationId: string;

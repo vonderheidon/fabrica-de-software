@@ -4,7 +4,7 @@ import { posix } from 'node:path';
 import type { ToolObservation } from '#contracts';
 import { gitSafety } from '../workspaces/index.js';
 
-export type FixedTool = 'git' | 'gh' | 'omp' | 'maestri';
+type FixedTool = 'git' | 'gh' | 'omp' | 'maestri';
 export type ToolPaths = Readonly<Record<FixedTool, string>>;
 type Runner = (path: string, args: readonly string[], timeoutMs: number) => Promise<string>;
 
@@ -30,7 +30,7 @@ const versionPatterns: Record<Exclude<FixedTool, 'maestri'>, RegExp> = {
 const bridgeHealthy = /^Remote connection healthy\.$/u;
 
 /** Diagnostic of an OMP that works but could not be updated when the controller was started. */
-export const ompUpdateFailedCause = 'OMP_UPDATE_FAILED';
+const ompUpdateFailedCause = 'OMP_UPDATE_FAILED';
 
 class ToolProbeError extends Error {
   constructor(readonly code: string) { super(code); }

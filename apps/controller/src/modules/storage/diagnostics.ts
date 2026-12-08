@@ -11,7 +11,7 @@ import { readOperation, OperationError, type StoredOperation } from './operation
 import { StorageError } from './errors.js';
 
 export interface DiagnosticCommand { operationId: string; body: DiagnosticRequest }
-export const supportedChecks = (scope: DiagnosticContext['scope']): DiagnosticCheck[] =>
+const supportedChecks = (scope: DiagnosticContext['scope']): DiagnosticCheck[] =>
   scope === 'creation' ? ['configuration', 'github_identity', 'resources'] : ['configuration', 'github_identity', 'maestri_context', ...(scope === 'attempt' ? ['resources' as const] : [])];
 
 export function diagnostic(check: DiagnosticCheck, code: string, cause: string, recovery: string,

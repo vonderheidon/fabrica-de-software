@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import type { GitHubLoginView } from '#contracts';
 
 /** The only page a login sends the portal to: gh's device flow is completed there with the one-time code. */
-export const deviceLoginAddress = 'https://github.com/login/device';
+const deviceLoginAddress = 'https://github.com/login/device';
 
 export type GitHubLoginErrorCode = 'GITHUB_LOGIN_NOT_PENDING' | 'GITHUB_LOGIN_UNAVAILABLE';
 export class GitHubLoginError extends Error {
@@ -14,7 +14,7 @@ export class GitHubLoginError extends Error {
 /** What the login needs from the panel portal (`PanelPortal` satisfies it); the github module does not import execution. */
 export interface LoginPortal { navigate(address: string): Promise<void>; backToPanel(): Promise<void> }
 
-export type LoginSpawner = (executable: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
+type LoginSpawner = (executable: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
 
 export interface GitHubLoginOptions {
   /** Fixed gh path of the image and the gh configuration directory on the volume (GH_CONFIG_DIR). Neither is chosen by a request. */

@@ -8,7 +8,7 @@ export interface GitContext {
 export interface GitResponse { exitCode: number; stdout: string }
 export interface GitInput { input?: string | Buffer; indexFile?: string; isolatedConfig?: boolean; commitTime?: number; timeoutMs?: number }
 export type GitReader = (cwd: string, args: readonly string[], input?: GitInput) => Promise<GitResponse>;
-export const gitLimits = Object.freeze({ timeoutMs: 15_000, responseBytes: 4_194_304 });
+const gitLimits = Object.freeze({ timeoutMs: 15_000, responseBytes: 4_194_304 });
 // Git 2.45 introduced both this flag and its environment equivalent.
 // https://github.com/git/git/blob/v2.45.0/Documentation/RelNotes/2.45.0.txt
 export const gitSafety = Object.freeze({ minimumVersion: '2.45.0', options: ['--no-optional-locks', '--no-lazy-fetch'] as const });

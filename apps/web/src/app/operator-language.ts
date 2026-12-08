@@ -495,7 +495,7 @@ export function operatorFactLabel(key: string): string {
   return factLabels[normalized] ?? factLabels[key] ?? 'Informação adicional';
 }
 
-export function operatorFactValue(value: unknown): string {
+function operatorFactValue(value: unknown): string {
   if (value === null || value === undefined) return 'Não observado';
   if (typeof value === 'boolean') return value ? 'Sim' : 'Não';
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'Não observado';

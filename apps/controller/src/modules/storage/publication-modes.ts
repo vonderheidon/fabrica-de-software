@@ -5,7 +5,7 @@ import { readAttempt, readCapture } from './attempts.js';
 import { digest, configurationETag, readConfiguration } from './configuration-reads.js';
 import { readSettings } from './settings.js';
 
-export const modeOrder: readonly DeliveryMode[] = ['icr', 'commit', 'pr'];
+const modeOrder: readonly DeliveryMode[] = ['icr', 'commit', 'pr'];
 export function authorizedMode(db: Database.Database, attemptId: string): DeliveryMode {
   const upgrade = db.prepare<[string], { target_mode: DeliveryMode }>('SELECT target_mode FROM publication_upgrades WHERE attempt_id=? ORDER BY rowid DESC LIMIT 1').get(attemptId);
   return upgrade?.target_mode ?? db.prepare<[string], { mode: DeliveryMode }>("SELECT json_extract(capture_json,'$.configuration.configuration.defaultDeliveryMode') AS mode FROM attempts WHERE id=?").get(attemptId)!.mode;

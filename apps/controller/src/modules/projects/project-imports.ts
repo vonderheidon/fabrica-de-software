@@ -24,7 +24,7 @@ export const supportsProjectImportGitHub = (value: object): value is Pick<GitHub
 
 const windowsReserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 /** A single, portable path segment: the factory never lets the operator name anything but one folder directly under the projects root. */
-export function validFolderName(name: string): boolean {
+function validFolderName(name: string): boolean {
   return name.length > 0 && name.length <= 255 && name === name.trim() && !/[\\/:*?"<>|\x00-\x1f\x7f]/.test(name) && name !== '.' && name !== '..'
     && !name.endsWith('.') && !windowsReserved.test(name);
 }

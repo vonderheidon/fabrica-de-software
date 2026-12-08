@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { OperationError } from './operations.js';
 
-export const configurationLockMessage = 'Este projeto tem uma tentativa ou publicação em andamento. Aguarde a conclusão ou cancele a tentativa e aguarde a confirmação da parada para alterar as configurações.';
+const configurationLockMessage = 'Este projeto tem uma tentativa ou publicação em andamento. Aguarde a conclusão ou cancele a tentativa e aguarde a confirmação da parada para alterar as configurações.';
 
 export function projectConfigurationLock(db: Database.Database, projectId: string): { attempt_id: string } | null {
   const conditions = ['a.result IS NULL',

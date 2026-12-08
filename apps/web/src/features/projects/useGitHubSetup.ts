@@ -5,7 +5,7 @@ import { getControllerInstanceId, HttpError, requestJsonWithMetadata } from '../
 import { readUncertainOperations } from '../../api/uncertain-operations.js';
 import { accountBindingAction, eligibleGitHubAccounts, linkedAccountMatchesSettings } from './github-setup-model.js';
 
-export type GitHubVerificationState =
+type GitHubVerificationState =
   | { status: 'idle'; data: null; settingsEtag: null; error: null }
   | { status: 'checking'; data: GitHubSetupOptions | null; settingsEtag: string; error: null }
   | { status: 'ready'; data: GitHubSetupOptions; settingsEtag: string; error: null }

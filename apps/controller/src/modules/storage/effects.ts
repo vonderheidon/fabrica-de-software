@@ -13,7 +13,7 @@ import { StorageError } from './errors.js';
 import { authorizedMode } from './publication-modes.js';
 import { readDeliveryTarget } from './delivery-targets.js';
 
-export type EffectOrigin = { attemptId: string; creationId?: never; deliveryId?: string } | { creationId: string; attemptId?: never; deliveryId?: never };
+type EffectOrigin = { attemptId: string; creationId?: never; deliveryId?: string } | { creationId: string; attemptId?: never; deliveryId?: never };
 export interface EffectIntent {
   origin: EffectOrigin; kind: EffectView['kind']; scopeKey: string; expectedIdentity: EffectIdentity;
   authorization: { accountId: string; mode: DeliveryMode | CreationMode; sourceOperationId: string };

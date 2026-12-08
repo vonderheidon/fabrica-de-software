@@ -11,9 +11,9 @@ export class AiLoginError extends Error {
 }
 
 /** What the login needs from the panel portal (`PanelPortal` satisfies it). */
-export interface AiLoginPortal { navigate(address: string): Promise<void>; backToPanel(): Promise<void> }
+interface AiLoginPortal { navigate(address: string): Promise<void>; backToPanel(): Promise<void> }
 
-export type AiLoginSpawner = (executable: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
+type AiLoginSpawner = (executable: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
 
 export interface AiLoginOptions {
   /** Fixed OMP path of the image (the volume copy). Never chosen by a request. */
@@ -40,8 +40,8 @@ export interface AiLoginOptions {
   logFailure?: (code: string) => void;
 }
 
-export interface AiLoginRelay { close(): Promise<void> }
-export interface AiLoginRelayHooks {
+interface AiLoginRelay { close(): Promise<void> }
+interface AiLoginRelayHooks {
   /** Runs once OMP answered the provider's redirect to the callback path and the relay answered the portal in its place. */
   onCallback: () => void;
 }
@@ -87,18 +87,18 @@ const apiKeyProviders: Record<AiLoginProvider, { omp: string; format: RegExp }> 
  * Importing it keeps the stored OAuth credentials and replaces only the earlier API key of that provider. Kept isolated: it is
  * the one place that knows OMP's credential file format.
  */
-export function apiKeyImportPayload(provider: AiLoginProvider, key: string): string {
+function apiKeyImportPayload(provider: AiLoginProvider, key: string): string {
   return JSON.stringify({ version: 1, credentials: [{ provider: apiKeyProviders[provider].omp, credential: { type: 'api_key', key } }] });
 }
 
 const apiKeyImportTimeoutMs = 15_000;
 
-export function apiKeyMatchesProvider(provider: AiLoginProvider, key: string): boolean { return apiKeyProviders[provider].format.test(key); }
+function apiKeyMatchesProvider(provider: AiLoginProvider, key: string): boolean { return apiKeyProviders[provider].format.test(key); }
 
 const defaultSpawner: AiLoginSpawner = (executable, args, options) =>
   spawn(executable, [...args], { cwd: options.cwd, env: options.env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
 
-export const isLoopbackAddress = (address: string): boolean =>
+const isLoopbackAddress = (address: string): boolean =>
   address === 'localhost' || address === '::1' || /^127\./.test(address) || /^::ffff:127\./i.test(address);
 
 /** The IPv4 of the first non-loopback interface (the container's eth0 on the bridge network), or loopback when there is none. */

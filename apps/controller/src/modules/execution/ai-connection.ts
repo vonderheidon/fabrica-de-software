@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import type { AiConnectionState, AiLoginProvider } from '#contracts';
 
 /** Which AI account is connected and how. `provider` is `null` for a record from before the provider was stored. */
-export type AiConnectionRecord = AiConnectionState;
+type AiConnectionRecord = AiConnectionState;
 
 /** Whether an AI account was connected through the panel. It outlives the process: restarts and updates of the container keep it. */
 export interface AiConnection {

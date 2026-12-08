@@ -22,7 +22,6 @@ export { ScaffoldFile as HttpScaffoldFile } from './scaffold.js';
 export { ScaffoldAccount as HttpScaffoldAccount } from './scaffold.js';
 export { ScaffoldEngineering as HttpScaffoldEngineering } from './scaffold.js';
 export { ScaffoldPlan as HttpScaffoldPlan } from './scaffold.js';
-export { ScaffoldPlanV3 as HttpScaffoldPlanV3 } from './scaffold.js';
 export { ScaffoldPlanned as HttpScaffoldPlanned } from './scaffold.js';
 export { ScaffoldOptions as HttpScaffoldOptions } from './scaffold.js';
 export { CreateScaffold as HttpCreateScaffold } from './scaffold.js';

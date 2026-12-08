@@ -450,7 +450,7 @@ const messages = {
   BRANCH_NOT_FOUND: ['The selected GitHub branch does not exist or is inaccessible.', 'Select an existing branch and verify repository permissions.'],
 } satisfies Record<GitHubDiagnostic['code'], [string, string]>;
 
-export function diagnostic(code: GitHubDiagnostic['code']): GitHubDiagnostic {
+function diagnostic(code: GitHubDiagnostic['code']): GitHubDiagnostic {
   const [message, recovery] = messages[code];
   return { code, message, recovery };
 }
@@ -458,7 +458,7 @@ export function result<T>(state: GitHubQueryResult<T>['state'], data: T | null, 
   return { state, data, diagnostics: [...new Set(codes)].map(diagnostic), retryAtMs };
 }
 /** Sanitized provider failure for a mutation. Never carries stderr, headers, variables or request content. */
-export interface GitHubProviderError { reason: string; message: string }
+interface GitHubProviderError { reason: string; message: string }
 /** Diagnostic-only view: the message never enters results, effects, storage or HTTP responses. */
 export interface GitHubProviderErrorObservation extends GitHubProviderError { operationId: string | null }
 /** Mutation results expose only the reason code derived from GitHub's error type or HTTP status. */
@@ -474,7 +474,7 @@ function providerCode(value: unknown): string | null {
   const code = value.toUpperCase().replace(/[^A-Z0-9]+/gu, '_').replace(/^_+|_+$/gu, '').slice(0, 100);
   return code ? `GITHUB_${code}` : null;
 }
-export function providerError(status: number, body: Record<string, unknown>): GitHubProviderError {
+function providerError(status: number, body: Record<string, unknown>): GitHubProviderError {
   const errors = Array.isArray(body.errors) ? body.errors.filter((error): error is Record<string, unknown> => error !== null && typeof error === 'object' && !Array.isArray(error)) : [];
   const types = errors.map(error => error.type ?? (error.extensions && typeof error.extensions === 'object' ? (error.extensions as Record<string, unknown>).code : undefined));
   const reason = (status < 200 || status >= 300 ? `GITHUB_HTTP_${status}` : null) ?? types.map(providerCode).find(code => code !== null) ?? 'GITHUB_GRAPHQL_ERROR';
@@ -490,7 +490,7 @@ export function string(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) throw new Error('RESPONSE_INVALID');
   return value;
 }
-export function boolean(value: unknown): boolean {
+function boolean(value: unknown): boolean {
   if (typeof value !== 'boolean') throw new Error('RESPONSE_INVALID');
   return value;
 }

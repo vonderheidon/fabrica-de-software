@@ -7,7 +7,7 @@ export function deletionOperation(db: Database.Database, projectId: string): str
   return db.prepare<[string], { operation_id: string }>('SELECT operation_id FROM project_deletions WHERE project_id=?')
     .get(projectId)?.operation_id ?? null;
 }
-export function deletionPending(operationId: string): never {
+function deletionPending(operationId: string): never {
   throw new OperationError(409, 'PROJECT_DELETION_PENDING', 'Este projeto tem uma exclusão pendente.', {
     recovery: deletionRecovery, facts: { operation_id: operationId },
   });

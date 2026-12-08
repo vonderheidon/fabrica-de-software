@@ -5,7 +5,7 @@ import { requestJsonWithMetadata } from '../api/http.js';
 export function notificationTarget(hash: string): string | null {
   return /^#principal\/tentativas\?attemptId=[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}&dialog=detail$/.test(hash) ? hash : null;
 }
-export const notificationBodies = { question_pending: 'Uma tentativa aguarda sua decisão.', failure: 'Uma tentativa precisa de atenção.', completion: 'Uma tentativa foi concluída.' };
+const notificationBodies = { question_pending: 'Uma tentativa aguarda sua decisão.', failure: 'Uma tentativa precisa de atenção.', completion: 'Uma tentativa foi concluída.' };
 export function isNotificationEvent(type: string): boolean {
   return ['question-raised', 'attempt.icr-completed', 'attempt.commit-completed', 'attempt.pr-completed', 'dispatch.failed', 'workspace.failed', 'capture.failed', 'review.workspace.partial', 'attempt.failed', 'attempt.blocked', 'active-time.expired', 'question.expired', 'tracking-lost', 'publication.failed', 'publication.partial'].includes(type);
 }

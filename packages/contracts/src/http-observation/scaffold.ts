@@ -27,11 +27,9 @@ const scaffoldPlanFields = {
     account: ScaffoldAccount, owner_id: Type.Union([text(256), Type.Null()]),
     owner_login: Type.Optional(text(100)), effects: Type.Array(text(128), { maxItems: 20 }),
 } as const;
-export const ScaffoldPlanV3 = Type.Object({ ...scaffoldPlanFields, input: ScaffoldInput }, closed);
-export type ScaffoldPlanV3 = Static<typeof ScaffoldPlanV3>;
-export const ScaffoldPlan = ScaffoldPlanV3;
-export type ScaffoldPlan = ScaffoldPlanV3;
-export const ScaffoldPlanned = Type.Object({ plan_hash: digest, plan: ScaffoldPlanV3, prerequisites: Type.Array(Prerequisite, { maxItems: 100 }) }, closed);
+export const ScaffoldPlan = Type.Object({ ...scaffoldPlanFields, input: ScaffoldInput }, closed);
+export type ScaffoldPlan = Static<typeof ScaffoldPlan>;
+export const ScaffoldPlanned = Type.Object({ plan_hash: digest, plan: ScaffoldPlan, prerequisites: Type.Array(Prerequisite, { maxItems: 100 }) }, closed);
 export type ScaffoldPlanned = Static<typeof ScaffoldPlanned>;
 export const ScaffoldOptions = Type.Object({
     catalog: Type.Object({ id: text(128), version: Type.Literal(1), digest }, closed),
@@ -40,13 +38,13 @@ export const ScaffoldOptions = Type.Object({
     account: ScaffoldAccount, prerequisites: Type.Array(Prerequisite, { maxItems: 100 }), event_cursor: Type.String({ pattern: '^[0-9]+$' }),
 }, closed);
 export type ScaffoldOptions = Static<typeof ScaffoldOptions>;
-export const CreateScaffold = Type.Object({ plan_hash: digest, plan: ScaffoldPlanV3, authorized: Type.Literal(true) }, closed);
+export const CreateScaffold = Type.Object({ plan_hash: digest, plan: ScaffoldPlan, authorized: Type.Literal(true) }, closed);
 export type CreateScaffold = Static<typeof CreateScaffold>;
 export const CreationParams = Type.Object({ creationId: OperationId }, closed);
 export const CreationStep = Type.Object({ step: Type.Union([Type.Literal('directory'), Type.Literal('files'), Type.Literal('git'), Type.Literal('baseline'), Type.Literal('registration')]), state: Type.Union([Type.Literal('not_started'), Type.Literal('running'), Type.Literal('confirmed'), Type.Literal('unknown')]) }, closed);
 export type CreationStep = Static<typeof CreationStep>;
 export const ProjectCreation = Type.Object({
-    id: OperationId, operation_id: OperationId, project_id: Type.Union([OperationId, Type.Null()]), plan_hash: digest, plan: ScaffoldPlanV3,
+    id: OperationId, operation_id: OperationId, project_id: Type.Union([OperationId, Type.Null()]), plan_hash: digest, plan: ScaffoldPlan,
     state: Type.Union(['pending', 'running', 'completed', 'partial', 'failed'].map(s => Type.Literal(s))),
     revision: Type.Integer({ minimum: 1 }), baseline_sha: Type.Union([Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' }), Type.Null()]), baseline_ref: nullable,
     diagnostic: nullable, created_at_ms: Type.Integer({ minimum: 0 }),

@@ -19,10 +19,10 @@ import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
 export { createProjectDeletions } from './project-deletions.js';
 export { createDeletionCoordinator } from './deletion.js';
-export { createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectImports, type ProjectImportDependencies, type ProjectImportWorkspaces } from './project-imports.js';
+export { createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectImports,   } from './project-imports.js';
 export { createScaffold, type Scaffold, type ScaffoldDependencies } from './scaffold.js';
 export { loadScaffoldCatalog as validateScaffoldResources } from './scaffold-resources.js';
-export { interpretIssue } from '../pipeline/index.js';
+;
 
 export interface ProjectDependencies {
   storage: Storage;

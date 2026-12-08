@@ -23,26 +23,26 @@ import { createProjectStorageInspector, type ProjectStoragePersistence } from '.
 import { createProjectStorageTransitionWorkspace } from './project-storage-transition.js';
 import { createRetainedHistoryMigrator, type RetainedHistoryMigrationStore } from './retained-history-migration.js';
 export { createDeletionInspector, nativeDeletionInspectionPlatform } from './deletion.js';
-export type { DeletionInspection, DeletionInspectionInput, DeletionInspectionPlatform, DeletionPathClaim, DeletionPathObservation } from './deletion.js';
-export type { LocalCommitResult } from './publication.js';
+export type { DeletionInspection,    DeletionPathObservation } from './deletion.js';
+;
 export { ScaffoldWorkspaceError, validateScaffoldBranch } from './scaffold.js';
 export type { EnvironmentObservation, FolderCapability } from './recovery.js';
-export { CaptureError, captureLimits, type CaptureInput, type CapturedContent } from './capture.js';
-export { ProjectStorageError, projectStorageRootRelative, requireAttemptAreaResolver, requireAttemptRootResolver } from './project-storage.js';
-export { IssueProgressError, renderIssueProgress, writeIssueProgressFile } from './issue-progress.js';
-export type { IssueProgressDecision, IssueProgressDocument, IssueProgressIdentity, IssueProgressMilestone,
+export { CaptureError,  type CaptureInput, type CapturedContent } from './capture.js';
+export { ProjectStorageError,  requireAttemptAreaResolver, requireAttemptRootResolver } from './project-storage.js';
+export { IssueProgressError,  writeIssueProgressFile } from './issue-progress.js';
+export type { IssueProgressDecision,   IssueProgressMilestone,
   IssueProgressPredecessor, IssueProgressRound } from './issue-progress.js';
-export { createProjectStorageTransitionWorkspace } from './project-storage-transition.js';
-export type { AttemptAreaResolver, AttemptRootResolver, AttemptWorkspacePathResolver, ProjectStoragePersistence } from './project-storage.js';
+;
+export type { AttemptAreaResolver, AttemptRootResolver,   } from './project-storage.js';
 import { resolve } from 'node:path';
 import type { ToolObservation } from '#contracts';
-export { WorkspacePreparationError } from './prepare.js';
+;
 
 export type { GitContext } from './git.js';
 export { gitSafety } from './git.js';
 export { ProjectFolderError, projectFolderBlocker } from './project-folder.js';
-export type { FolderReservation } from './project-folder.js';
-export type { DeliveryTaskInput, DeliveryTargetInspection, TargetCommitResult } from './delivery-target.js';
+;
+export type {   TargetCommitResult } from './delivery-target.js';
 export interface WorkspaceOptions { github: Pick<GitHub, 'getRepository' | 'resolveBranch'> & Partial<Pick<GitHub,'listBranches'>>; context?: GitContext; dataDirectory?: string; /** Directories whose children project deletion may remove (Linux only); without them deletion stays observation-only. */ deletionRoots?: readonly string[]; pushAuthorization?: PushAuthorization; scaffoldAuthorization?: import('../github/index.js').ScaffoldAuthorization; projectStorage?: ProjectStoragePersistence; commitIdentity?: CommitIdentityResolver; historyMigration?: RetainedHistoryMigrationStore }
 export function createWorkspaces(options: WorkspaceOptions) {
   const git: GitReader | undefined = options.context ? createGitReader(options.context) : undefined;

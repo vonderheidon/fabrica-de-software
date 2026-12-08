@@ -1,4 +1,4 @@
-import type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference } from '#contracts';
+import type { ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference } from '#contracts';
 import { createMaestriOmp } from './adapters/maestri-omp/adapter.js';
 import { loadRoleResources } from './roles.js';
 import { createToolRejectionLog, type ToolRejectionLog } from './rejection-log.js';
@@ -7,9 +7,9 @@ export type PassageHandle = Readonly<{ passageId: string }>;
 import type { ExecutionCode } from './errors.js';
 import type { ToolObservation } from '#contracts';
 import type { AttemptAreaResolver } from '../workspaces/index.js';
-export { ExecutionError, ResultValidationError, type ResultValidationIssue, type ExecutionCode, type ExecutionFacts } from './errors.js';
-export type { ToolRejection, ToolRejectionLog } from './rejection-log.js';
-export type PassageState = 'starting' | 'ready' | 'partial' | 'interrupted' | 'cancelled';
+export { ExecutionError, ResultValidationError,  type ExecutionCode,  } from './errors.js';
+;
+type PassageState = 'starting' | 'ready' | 'partial' | 'interrupted' | 'cancelled';
 export interface PassageRecord {
   handle: PassageHandle; binding: PassageBinding; requestHash: string; state: PassageState;
   roleResource: RoleResourceReference; terminalName: string; diagnostic: ExecutionCode | null;
@@ -92,7 +92,7 @@ export interface ExecutionOptions {
   /** Defaults to resources distributed next to the application. */
   roleDirectory?: string;
 }
-export interface InteractionSurface {
+interface InteractionSurface {
   kind: 'terminal'; reference: string; available: boolean; reason: string | null;
   open: (() => Promise<void>) | null;
 }
@@ -119,9 +119,9 @@ export function createExecution(options: ExecutionOptions): Execution {
   options.logRejection ??= createToolRejectionLog(options.dataDirectory);
   return createMaestriOmp(options, loadRoleResources(options.roleDirectory));
 }
-export type { CatalogModel, ExecutionCatalog, ExecutionProfileValue, ExecutionProfileValue as ExecutionProfile, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference };
+export type {       PassageRequest,  RoleResourceReference };
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
-export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, type AiLogin, type AiLoginOptions, type AiLoginErrorCode, type AiLoginRelay, type AiLoginRelayHooks, type AiLoginRelayStarter } from './ai-login.js';
-export { createFileAiConnection, createMemoryAiConnection, type AiConnection, type AiConnectionRecord } from './ai-connection.js';
-export { createPanelPortal, panelPortalName, PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';
+export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, type AiLogin,  type AiLoginErrorCode,   type AiLoginRelayStarter } from './ai-login.js';
+export { createFileAiConnection,    } from './ai-connection.js';
+export { createPanelPortal,  PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';

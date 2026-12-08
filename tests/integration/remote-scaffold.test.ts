@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
-import { HttpCreationView, HttpScaffoldInput, HttpScaffoldOptions, HttpScaffoldPlanned, type CreateScaffold, type EffectReceipt, type EffectView, type GitHubMutationResult, type ScaffoldInputV3, type SessionResponse } from '#contracts';
+import { HttpCreationView, HttpScaffoldInput, HttpScaffoldOptions, HttpScaffoldPlanned, type CreateScaffold, type EffectReceipt, type EffectView, type GitHubMutationResult, type ScaffoldInput, type SessionResponse } from '#contracts';
 import { createScaffold, type ScaffoldDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { acceptCreation } from '../../apps/controller/src/modules/storage/creations.js';
@@ -102,7 +102,7 @@ async function fixture(failure = '') {
   };
   const scaffold = createScaffold({ storage,github,workspaces,projectsFolder: projectsFolderAt(directory),logFailure: vi.fn() }); cleanup.push(() => scaffold.close());
   const options = await scaffold.getOptions(); const template = options.templates[0]!;
-  const input: ScaffoldInputV3 = { name: 'Local name',templateId: template.id,templateDigest: template.digest,destinationRelative: 'project',
+  const input: ScaffoldInput = { name: 'Local name',templateId: template.id,templateDigest: template.digest,destinationRelative: 'project',
     creationMode: 'remote_push',baseBranch: 'release/base',triageEnabled: false,boardName: 'Kanban custom',
     remote: { ownerId: 'OWNER_test',name: 'different-name',visibility: 'private' } };
   const authorize = async (): Promise<CreateScaffold> => {

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { HttpDeliveryDetail as DeliveryDetail } from '#contracts';
 import { operatorCodeLabel, operatorErrorMessage } from '../../app/operator-language.js';
 
-export type DeliveryStepState = 'ok' | 'attention' | 'inactive';
+type DeliveryStepState = 'ok' | 'attention' | 'inactive';
 const stateLabel: Record<DeliveryStepState, string> = { ok: 'ok', attention: 'atenção', inactive: 'inativo' };
 type Commit = NonNullable<DeliveryDetail['publication']['commit']>;
 export type CommitBlock = NonNullable<Commit['blocked']>;

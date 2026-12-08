@@ -95,7 +95,7 @@ export function assertPreparationProfileRoles(
   }
 }
 
-export function missingProfileTypes(db: Database.Database): ProfileRole[] {
+function missingProfileTypes(db: Database.Database): ProfileRole[] {
   const rows = db.prepare<[], { profile_type: string }>(`SELECT DISTINCT profile_type FROM execution_profiles
     WHERE deleted_at_ms IS NULL`).all();
   const available = new Set<ProfileRole>();

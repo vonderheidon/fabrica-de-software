@@ -58,7 +58,7 @@ const ownership = {
 } as const;
 
 export type DeletionTable = keyof typeof ownership | 'operation_requests' | 'events';
-export interface DeletionBlock {
+interface DeletionBlock {
   readonly code: 'PROJECT_DELETION_EXTERNAL_REFERENCE' | 'PROJECT_DELETION_AMBIGUOUS_OWNERSHIP';
   readonly reason: string;
   readonly recovery: string;
