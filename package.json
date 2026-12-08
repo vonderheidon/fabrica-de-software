@@ -27,7 +27,6 @@
     "test:persistence": "vitest run tests/acceptance/persistence-maintenance.test.ts tests/acceptance/persistence-audit.test.ts tests/acceptance/execution-composition.test.ts tests/acceptance/persistence-report.test.ts tests/boundaries.test.ts --reporter=verbose",
     "proof:persistence": "node scripts/persistence-proof.mjs",
     "test:maintenance-native": "npm run build && vitest run --config config/vitest.maintenance.config.ts --reporter=verbose",
-    "acceptance:check": "node scripts/first-slice-evidence.mjs",
     "test:container": "node scripts/smoke-container.mjs",
     "start": "node scripts/start-host.mjs"
   },
