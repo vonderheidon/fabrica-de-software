@@ -38,3 +38,5 @@ export function createProjectDeletions(dependencies: {
     },
   };
 }
+
+export type ProjectDeletions = ReturnType<typeof createProjectDeletions>;

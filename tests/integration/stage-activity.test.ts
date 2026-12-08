@@ -12,7 +12,6 @@ import { toHttpAttemptMeasurements, toHttpAttemptDetail } from '../../apps/contr
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { digest } from '../../apps/controller/src/modules/storage/configuration-reads.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 
 let fixture: AttemptFixture | undefined;
 afterEach(async () => { vi.useRealTimers(); await fixture?.close(); fixture = undefined; });
@@ -133,15 +132,15 @@ it.each([0, 1000])('projects an explicitly configured question TTL of %s without
 
 it('serializes StageActivity through protected HTTP operation, detail and measurement routes', async () => {
   const f = await start();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage,
-    undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline);
+  const app = createApp(f.composition);
   try {
     const host = '127.0.0.1:4310';
     expect((await app.inject({ url: '/api/v1/operation', headers: { host } })).statusCode).toBe(401);
     const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin: `http://${host}`, 'x-factory-client': 'web' }, payload: {} });
     expect(session.statusCode).toBe(200);
     const headers = { host, cookie: String(session.headers['set-cookie']).split(';')[0]! };
-    // App startup interrupts prior work. Start this controlled attempt after recovery.
+    // App startup interrupts prior work: since the composition owns that bootstrap, the restart is made explicit here. Start this controlled attempt after recovery.
+    f.storage.interruptAttempts();
     confirmTerminalStops(f, f.id);
     const saved = await f.preparations.createPreparation(f.projectId, { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: {}, previous_attempt_id: f.id }, { operationId: randomUUID(), expectedRevision: undefined });
     const preparation = saved.view.preparation;

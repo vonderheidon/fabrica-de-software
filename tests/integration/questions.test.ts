@@ -5,7 +5,6 @@ import { attemptFixture, complete, type AttemptFixture } from '../fixtures/attem
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { openStorage, type AnswerCommand } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 
 const fixtures: AttemptFixture[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)) await f.close(); });
@@ -155,7 +154,7 @@ describe('formal decisions and durable answers', () => {
     expect(f.storage.getQuestion(f.id, q).view).toMatchObject({ state: 'delivery_unknown', deliveryReceipt: null });
     expect((await f.pipeline.answerQuestion(c)).state).toBe('unknown'); await f.pipeline.drain();
     expect(f.execution.answerQuestion).toHaveBeenCalledTimes(1); expect(f.storage.getAttempt(f.id).suspension).toBe('HUMAN_DECISION');
-    expect(f.logFailure).toHaveBeenCalledWith('PIPELINE_EFFECT_FAILED');
+    expect(f.logFailure).toHaveBeenCalledWith('PIPELINE_EFFECT_FAILED', 'pipeline');
   });
 });
 
@@ -213,11 +212,12 @@ describe('captured scope and current criteria', () => {
 describe('independent clocks and limits', () => {
   it('starts without inference limits and keeps cost observations separate', async () => {
     const f = await attemptFixture(); fixtures.push(f);
-    f.tools[0]!.state = 'unavailable'; f.tools[0]!.version = null; f.tools[0]!.cause = 'TEST_UNAVAILABLE'; f.tools[0]!.affectedRequirements = ['RF-22'];
+    // `f.tools[0]` is `node`, which the composition observes itself; `git` is the controlled entry now.
+    f.tools[1]!.state = 'unavailable'; f.tools[1]!.version = null; f.tools[1]!.cause = 'TEST_UNAVAILABLE'; f.tools[1]!.affectedRequirements = ['RF-22'];
     const c = await f.prepare(); const op = await f.pipeline.startAttempt(c.body, c.context); await f.pipeline.drain();
     expect(f.storage.getMeasurements(op.resource.id)).toMatchObject({ cost: { state: 'not_applicable' }, activeTime: { state: 'not_applicable' } });
     f.issue.id = 'I_cost_observed'; f.issue.number = 19;
-    Object.assign(f.tools[0]!, { state: 'observed', version: '24.0.0', cause: null, affectedRequirements: [] });
+    Object.assign(f.tools[1]!, { state: 'observed', version: '24.0.0', cause: null, affectedRequirements: [] });
     const ready = await f.prepare(); const started = await f.pipeline.startAttempt(ready.body, ready.context); await f.pipeline.drain();
     const metrics = f.storage.getMeasurements(started.resource.id);
     expect(metrics).toMatchObject({ cost: { state: 'unavailable', reason: 'EXECUTOR_COST_NOT_OBSERVED' } });
@@ -279,7 +279,7 @@ describe('independent clocks and limits', () => {
 
 it('offers protected question/answer/measurement HTTP with question ETag, operation receipt and no automatic retry', async () => {
   const f = await fixture();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, undefined, f.pipeline);
+  const app = createApp(f.composition);
   await app.ready(); // Bootstrap first: createApp interrupts previously running attempts by design.
   f.issue.id = 'I_http'; f.issue.number = 18; const prepared = await f.prepare(); const op = await f.pipeline.startAttempt(prepared.body, prepared.context); await f.pipeline.drain();
   const id = op.resource.id; const handle = { passageId: f.storage.getAttempt(id).passageId }; const binding = f.persistence.getPassage(handle).binding;

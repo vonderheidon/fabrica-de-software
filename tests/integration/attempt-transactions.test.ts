@@ -172,7 +172,7 @@ describe('atomic attempt acceptance', () => {
     } finally { await dispatchPipeline.close(); }
   });
   it('refuses invalid observations rather than filling tool versions or losing pending requirements', async () => {
-    const f = await fixture(); const c = await f.prepare(); f.tools[0]!.version = null;
+    const f = await fixture(); const c = await f.prepare(); f.tools[1]!.version = null; // `f.tools[0]` is `node`, which the composition observes itself
     await expect(f.pipeline.startAttempt(c.body, c.context)).rejects.toMatchObject({ code: 'CAPTURE_INVALID' });
     expect(f.storage.getOperation(c.context.operationId)).toBeNull(); expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
   });

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GitHubBranch, GitHubQueryResult, GitHubRepository, OriginInspection, ProjectFolderInspection, ProjectImportView, ProjectPage, RepositoryReference, SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
+import { appForTest, layered, withWorkspaces } from '../fixtures/composition.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createProjectFolderWorkspace } from '../../apps/controller/src/modules/workspaces/project-folder.js';
 import type { GitReader } from '../../apps/controller/src/modules/workspaces/git.js';
@@ -107,12 +108,16 @@ const host = '127.0.0.1:4310';
 const bootstrap = { host, origin: `http://${host}`, 'content-type': 'application/json', 'x-factory-client': 'web' };
 type App = ReturnType<typeof createApp>;
 
-function launch(directory: string, behavior: GitBehavior) {
+async function launch(directory: string, behavior: GitBehavior) {
   const storage = openStorage({ dataDirectory: directory, busyTimeoutMs: 25 });
   const git = createGit(behavior);
+  // One complete GitHub client: the real one with the repository reads and the setup reads of this suite on top. `projectImports` and `projects`
+  // receive this same client from the composition, so there is no second `githubSetup` and no fallback to a real adapter.
+  const client = layered(createGitHub(), github, githubSetup);
   const workspaces = { ...createProjectFolderWorkspace(github, git), inspectOrigin: createInspectOrigin(behavior) };
-  const configuration = loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory);
-  const app = createApp(configuration, storage, undefined, { github, githubSetup, workspaces, projectsFolder: projectsFolderAt(join(directory, 'projects')) });
+  const app = await appForTest({ directory, storage, ports: { github: client },
+    overrides: { workspaces: withWorkspaces(workspaces, { dataDirectory: directory, projectStorage: storage, github: client }),
+      projectsFolder: projectsFolderAt(join(directory, 'projects')) } });
   resources.push(app);
   return { app, storage };
 }
@@ -125,7 +130,7 @@ async function setup(options: { projectsRoot?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-imports-')); directories.push(directory);
   const root = join(directory, 'projects'); mkdirSync(root);
   const behavior = createBehavior();
-  const { app, storage } = launch(directory, behavior);
+  const { app, storage } = await launch(directory, behavior);
   if (options.projectsRoot !== false) {
     const settings = storage.getGlobalConfiguration(); const changes = { projects_root: root };
     storage.saveSettings({ operationId: randomUUID(), expectedRevision: settings.etag, body: { changes }, changes });
@@ -349,7 +354,7 @@ describe('restart', () => {
     // Simulate the crash: the connection dies while the worker is still inside the clone.
     f.storage.close();
 
-    const second = launch(f.directory, createBehavior());
+    const second = await launch(f.directory, createBehavior());
     await second.app.ready();
     const view = await settle(second.app, await login(second.app), id);
     expect(view).toMatchObject({ state: 'completed', adopted: false, cleanup: 'not_needed' });

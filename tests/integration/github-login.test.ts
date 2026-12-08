@@ -7,8 +7,8 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GitHubLoginView } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 import { createGitHub, createGitHubLogin, type LoginPortal } from '../../apps/controller/src/modules/github/index.js';
 import { PortalError } from '../../apps/controller/src/modules/execution/index.js';
 
@@ -28,7 +28,7 @@ function fakeGh() {
     exit: (exitCode: number) => child.emit('close', exitCode, null) };
 }
 
-function setup(options: { environment?: NodeJS.ProcessEnv; portalFails?: boolean; codeTimeoutMs?: number } = {}) {
+async function setup(options: { environment?: NodeJS.ProcessEnv; portalFails?: boolean; codeTimeoutMs?: number } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-login-'));
   const configDirectory = join(directory, 'gh');
   const storage = openStorage({ dataDirectory: directory });
@@ -41,7 +41,7 @@ function setup(options: { environment?: NodeJS.ProcessEnv; portalFails?: boolean
   };
   const login = createGitHubLogin({ executable, configDirectory, cwd: directory, environment: options.environment ?? {}, portal, spawnProcess,
     ...(options.codeTimeoutMs ? { codeTimeoutMs: options.codeTimeoutMs } : {}) });
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, ports: { githubLogin: login } });
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
   const open = async () => {
     const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
@@ -56,7 +56,7 @@ function setup(options: { environment?: NodeJS.ProcessEnv; portalFails?: boolean
 }
 
 it('runs gh auth login --web, reads the one-time code and presses Enter for gh', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   const starting = api.start();
   await vi.waitFor(() => expect(f.processes).toHaveLength(1));
@@ -75,7 +75,7 @@ it('runs gh auth login --web, reads the one-time code and presses Enter for gh',
 });
 
 it('reads a code split across output chunks and ignores later output', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   const starting = api.start();
   await vi.waitFor(() => expect(f.processes).toHaveLength(1));
@@ -89,7 +89,7 @@ it('reads a code split across output chunks and ignores later output', async () 
 });
 
 it('takes the portal to the device page and brings it back to the panel when gh exits with code 0', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   // gh writes hosts.yml in the configuration directory; the double has no gh, so it leaves one with a loose mode.
   mkdirSync(f.configDirectory, { recursive: true });
@@ -111,7 +111,7 @@ it('takes the portal to the device page and brings it back to the panel when gh 
 });
 
 it('brings the portal back with the retry option when gh exits with an error, and a new start runs gh again', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   const starting = api.start();
   await vi.waitFor(() => expect(f.processes).toHaveLength(1));
@@ -130,7 +130,7 @@ it('brings the portal back with the retry option when gh exits with an error, an
 });
 
 it('fails without touching the portal when gh ends before printing a code', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   const starting = api.start();
   await vi.waitFor(() => expect(f.processes).toHaveLength(1));
@@ -142,7 +142,7 @@ it('fails without touching the portal when gh ends before printing a code', asyn
 });
 
 it('abandons a gh that never prints the code', async () => {
-  const f = setup({ codeTimeoutMs: 20 });
+  const f = await setup({ codeTimeoutMs: 20 });
   const api = await f.open();
   const response = await api.start();
   expect(response.json<GitHubLoginView>()).toMatchObject({ state: 'failed', error_code: 'GITHUB_LOGIN_CODE_TIMEOUT' });
@@ -150,7 +150,7 @@ it('abandons a gh that never prints the code', async () => {
 });
 
 it('starts one gh for concurrent requests', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   const first = api.start(); const second = api.start();
   await vi.waitFor(() => expect(f.processes).toHaveLength(1));
@@ -162,7 +162,7 @@ it('starts one gh for concurrent requests', async () => {
 });
 
 it('keeps the login running when the portal cannot be reached', async () => {
-  const f = setup({ portalFails: true });
+  const f = await setup({ portalFails: true });
   const api = await f.open();
   const starting = api.start();
   await vi.waitFor(() => expect(f.processes).toHaveLength(1));
@@ -178,7 +178,7 @@ it('keeps the login running when the portal cannot be reached', async () => {
 
 it('does not run gh while GH_TOKEN or GITHUB_TOKEN overrides the volume credentials', async () => {
   for (const environment of [{ GH_TOKEN: 'x' }, { GITHUB_TOKEN: 'y' }]) {
-    const f = setup({ environment });
+    const f = await setup({ environment });
     const response = await (await f.open()).start();
     expect(response.json<GitHubLoginView>()).toMatchObject({ state: 'failed', error_code: 'GITHUB_LOGIN_TOKEN_ENVIRONMENT' });
     expect(f.spawnProcess).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ it('does not run gh while GH_TOKEN or GITHUB_TOKEN overrides the volume credenti
 });
 
 it('refuses without a CSRF token', async () => {
-  const f = setup();
+  const f = await setup();
   const session = await f.app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
   const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': 'wrong' };
   expect((await f.app.inject({ method: 'POST', url: '/api/v1/github/login', headers, payload: {} })).statusCode).toBe(403);

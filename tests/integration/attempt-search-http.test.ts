@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { attemptFixture, type AttemptFixture } from '../fixtures/attempt.js';
 
 const host = '127.0.0.1:4310';
@@ -17,8 +16,7 @@ describe('attempt search HTTP contract', () => {
   it('maps snake-case filters to the historical search and gives guidance for invalid periods', async () => {
     const fixture = await attemptFixture();
     fixtures.push(fixture);
-    const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: fixture.directory, FACTORY_LOG_LEVEL: 'silent' }, fixture.directory),
-      fixture.storage, undefined, undefined, { github: fixture.github, workspaces: fixture.workspaces }, fixture.pipeline);
+    const app = createApp(fixture.composition);
     apps.push(app);
     const command = await fixture.prepare();
     await fixture.pipeline.startAttempt(command.body, command.context);

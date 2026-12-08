@@ -6,7 +6,7 @@ import type { BackendMeasurement } from './backend-measurement.js';
 import { observationWire, type ObservationWireControls } from './observation-wire.js';
 import { createQueue } from '../../apps/controller/src/modules/projects/index.js';
 import type { IssueQueueContext } from '../../apps/controller/src/modules/github/index.js';
-import { attemptFixture, complete } from './attempt.js';
+import { attemptBase, attemptWorkspaces, complete, composeAttemptFixture, type AttemptFixture } from './attempt.js';
 
 // Private test protocol. No query, argv, response body or environment is retained.
 export type ObservationPurpose = 'display' | 'scheduler' | 'scope' | 'authorization';
@@ -46,30 +46,30 @@ export async function observationFixture(scenario: ObservationScenario, meter?: 
     || ![1, 2, 3].includes(scenario.memberships) || ![1, 2].includes(scenario.pages)
     || !Number.isSafeInteger(scenario.latencyMs) || scenario.latencyMs < 0
     || !Number.isSafeInteger(scenario.largeCommentBytes) || scenario.largeCommentBytes < 0 || scenario.largeCommentBytes > 900_000) throw new Error('INVALID_SYNTHETIC_SCENARIO');
-  const f = await attemptFixture();
+  const base = attemptBase();
+  let composed: AttemptFixture | undefined;
   try {
-    await f.pipeline.close();
     // Bind synthetic identities to the real UUID order used by queue's tie breaker.
-    const projectIds = [f.projectId, f.register()].sort();
+    const projectIds = [base.projectId, base.register()].sort();
     const issues = new Map<string, IssueContext>();
     const items = new Map<string, ProjectItem[]>();
-    const projects = new Map<string, typeof f.project>();
+    const projects = new Map<string, typeof base.project>();
     for (const [index, projectId] of projectIds.entries()) {
       const boardId = `PVT_synthetic_${index}`;
-      const current = f.storage.getConfiguration(projectId);
+      const current = base.storage.getConfiguration(projectId);
       const { id: _id, project_id: _project, revision: _revision, created_at_ms: _created, ...configuration } = current.view.configuration;
       const mapping = { ...configuration.github_project!, id: boardId } as import('#contracts').ProjectMapping;
-      f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId,
+      base.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId,
         body: { project_changes: { github_project: mapping, automation_enabled: true } },
         configuration: { ...configuration, github_project: mapping, automation_enabled: true }, globalChanges: {} });
-      projects.set(boardId, { ...structuredClone(f.project), project: { ...f.project.project, id: boardId } });
+      projects.set(boardId, { ...structuredClone(base.project), project: { ...base.project.project, id: boardId } });
       const rows: ProjectItem[] = [];
       for (let number = 1; number <= scenario.issuesPerProject; number++) {
         const id = `I_synthetic_${index}_${number}`;
         const itemId = `ITEM_synthetic_${index}_${number}`;
-        const issue = { ...structuredClone(f.issue), id, number, title: `Synthetic ${number}`, url: `${f.issue.repository.url}/issues/${number}`,
+        const issue = { ...structuredClone(base.issue), id, number, title: `Synthetic ${number}`, url: `${base.issue.repository.url}/issues/${number}`,
           memberships: Array.from({ length: scenario.memberships }, (_, membership) => ({
-            ...structuredClone(f.issue.memberships[0]!), itemId: membership === 0 ? itemId : `${itemId}_${membership}`,
+            ...structuredClone(base.issue.memberships[0]!), itemId: membership === 0 ? itemId : `${itemId}_${membership}`,
             projectId: membership === 0 ? boardId : `PVT_extra_${membership}`,
           })) };
         issues.set(id, issue);
@@ -131,9 +131,13 @@ export async function observationFixture(scenario: ObservationScenario, meter?: 
       if (remote) return remote.getIssueContextById(id);
       const value = issues.get(id); if (!value) throw new Error('UNKNOWN_SYNTHETIC_ISSUE'); return response(value, scenario.pages);
     });
-    const queue = createQueue({ storage: f.storage, github, workspaces: f.workspaces, hostName: 'synthetic-host' });
+    // The queue of the composition is this one: a real `Queue` over the counted GitHub, so `createProjects` and the pipeline read through the same counter.
+    const queue = createQueue({ storage: base.storage, github, workspaces: base.workspaces, hostName: 'synthetic-host' });
+    const f = composed = await composeAttemptFixture(base, { overrides: { workspaces: attemptWorkspaces(base), queue } });
+    // The scheduler of the composition must not read the counted GitHub in the background.
+    await f.pipeline.close();
     return {
-      storage: f.storage, directory: f.directory, projectIds, samples, queue, issues, projects, items, pipeline: f.pipeline, purposeGitHub: remote,
+      composition: f.composition, storage: f.storage, directory: f.directory, projectIds, samples, queue, issues, projects, items, pipeline: f.pipeline, purposeGitHub: remote,
       github: { ...f.github, ...github }, workspaces: f.workspaces, readFullIssueContext,
       scenario,
       advance(ms: number) { if (!Number.isSafeInteger(ms) || ms < 0) throw new Error('INVALID_CLOCK_ADVANCE'); now += ms; },
@@ -160,7 +164,7 @@ export async function observationFixture(scenario: ObservationScenario, meter?: 
       },
       async close() { if (closed) return; closed = true; try { await f.close(); } finally { clock.mockRestore(); } },
     };
-  } catch (error) { await f.close(); throw error; }
+  } catch (error) { if (composed) await composed.close(); else base.dispose(); throw error; }
 }
 
 export async function withObservationFixture<T>(scenario: ObservationScenario,

@@ -6,6 +6,8 @@ import ts from 'typescript';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const moduleRoot = 'apps/controller/src/modules/';
+const controllerRoot = 'apps/controller/src/';
+const compositionRoot = `${controllerRoot}composition.ts`;
 const nodeModules = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
 const normalize = (path) => path.replaceAll('\\', '/');
 const moduleOf = (path) => normalize(path).startsWith(moduleRoot) ? normalize(path).slice(moduleRoot.length).split('/')[0] : undefined;
@@ -39,6 +41,12 @@ export function inspectSource(filename, source) {
       }
     }
   }
+  // `overrides` swaps internal modules for test doubles; only tests (ignored by inspectTree) and composition.ts itself may name it.
+  const overridesForbidden = file.startsWith(controllerRoot) && file !== compositionRoot;
+  const callsComposeController = (callee) => (ts.isIdentifier(callee) && callee.text === 'composeController')
+    || (ts.isPropertyAccessExpression(callee) && callee.name.text === 'composeController');
+  const isOverridesProperty = (property) => (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))
+    && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) && property.name.text === 'overrides';
   const report = (message) => { errors.push(`${file}: ${message}`); };
   const inspectImport = (specifier) => {
     if (web && (nodeModules.has(specifier) || /^(?:node:|better-sqlite3(?:\/|$)|@oh-my-pi\/)/.test(specifier))) report('UI cannot import server IO/runtime');
@@ -69,6 +77,11 @@ export function inspectSource(filename, source) {
       const argument = node.arguments[0];
       if (argument && ts.isStringLiteral(argument)) inspectImport(argument.text);
       else report('computed module imports cannot be checked');
+    }
+    if (overridesForbidden && ts.isCallExpression(node) && callsComposeController(node.expression)) {
+      for (const argument of node.arguments) {
+        if (ts.isObjectLiteralExpression(argument) && argument.properties.some(isOverridesProperty)) report('internal overrides are test-only');
+      }
     }
     const expression = ts.isCallExpression(node) ? node.expression : undefined;
     const member = expression && (ts.isPropertyAccessExpression(expression) ? expression.name.text :

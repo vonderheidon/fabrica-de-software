@@ -11,6 +11,7 @@ import { openStorage, type Storage } from '../../apps/controller/src/modules/sto
 import { createWorkspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { createProjectStorageInspector } from '../../apps/controller/src/modules/workspaces/project-storage.js';
 import { attemptFixture } from '../fixtures/attempt.js';
+import { appForTest } from '../fixtures/composition.js';
 
 const roots: string[] = [];
 const applications: Array<ReturnType<typeof createApp>> = [];
@@ -19,7 +20,7 @@ const host = '127.0.0.1:4310';
 const origin = `http://${host}`;
 const bootstrap = { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' };
 
-function environment() {
+async function environment() {
   const installRoot = mkdtempSync(join(process.cwd(), '.cache', 'factory-storage-transition-'));
   roots.push(installRoot);
   const dataDirectory = resolve(installRoot, 'var', 'factory');
@@ -27,8 +28,9 @@ function environment() {
   const storage = openStorage({ dataDirectory }); storages.push(storage);
   const github = createGitHub();
   const workspaces = createWorkspaces({ github, dataDirectory, projectStorage: storage });
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: dataDirectory, FACTORY_LOG_LEVEL: 'silent' }, installRoot), storage,
-    undefined, { workspaces });
+  // The real Workspaces of this install, complete: a test replaces one of its methods to simulate a lost response.
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_DATA_DIR: dataDirectory, FACTORY_LOG_LEVEL: 'silent' }, installRoot), storage,
+    ports: { github }, overrides: { workspaces } });
   applications.push(app);
   const source = { kind: 'local' as const, location: installRoot };
   const project = storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined,
@@ -43,7 +45,7 @@ async function session(app: ReturnType<typeof createApp>) {
   return { ...bootstrap, cookie: String(response.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': body.csrf_token };
 }
 
-async function prepareLocation(f: ReturnType<typeof environment>) {
+async function prepareLocation(f: Awaited<ReturnType<typeof environment>>) {
   const relative = `var/factory/projects/${f.projectId}/v1/managed`;
   const root = resolve(f.installRoot, ...relative.split('/'));
   mkdirSync(root, { recursive: true });
@@ -116,7 +118,7 @@ describe('project storage transition', () => {
   });
 
   it('publishes the configuration plan and moves the registered root after an explicit V08 command', async () => {
-    const f = environment(); const source = await prepareLocation(f); const headers = await session(f.app);
+    const f = await environment(); const source = await prepareLocation(f); const headers = await session(f.app);
     const view = await f.app.inject({ method: 'GET', url: `/api/v1/projects/${f.projectId}/configuration`, headers });
     expect(view.statusCode).toBe(200);
     const configuration = view.json<ConfigurationView>();
@@ -161,7 +163,7 @@ describe('project storage transition', () => {
   });
 
   it('refuses a displayed plan when the source directory identity was replaced', async () => {
-    const f = environment(); const source = await prepareLocation(f); const headers = await session(f.app);
+    const f = await environment(); const source = await prepareLocation(f); const headers = await session(f.app);
     const view = await f.app.inject({ method: 'GET', url: `/api/v1/projects/${f.projectId}/configuration`, headers });
     const plan = view.json<ConfigurationView>().storage.transition_plan!;
     const replacement = `${source.root}-previous`;
@@ -179,7 +181,7 @@ describe('project storage transition', () => {
   });
 
   it('reconciles a response lost after the atomic move across restart without losing the only copy', async () => {
-    const f = environment(); const source = await prepareLocation(f); const headers = await session(f.app);
+    const f = await environment(); const source = await prepareLocation(f); const headers = await session(f.app);
     const view = await f.app.inject({ method: 'GET', url: `/api/v1/projects/${f.projectId}/configuration`, headers });
     const plan = view.json<ConfigurationView>().storage.transition_plan!;
     const command: StorageTransitionCommand = { location_key: plan.location_key, source_location_id: plan.source_location_id,
@@ -199,8 +201,8 @@ describe('project storage transition', () => {
     await f.app.close();
     const restartedStorage = openStorage({ dataDirectory: f.dataDirectory }); storages.push(restartedStorage);
     const restartedWorkspaces = createWorkspaces({ github: f.github, dataDirectory: f.dataDirectory, projectStorage: restartedStorage });
-    const restartedApp = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.dataDirectory, FACTORY_LOG_LEVEL: 'silent' }, f.installRoot),
-      restartedStorage, undefined, { workspaces: restartedWorkspaces });
+    const restartedApp = await appForTest({ configuration: loadConfiguration({ FACTORY_DATA_DIR: f.dataDirectory, FACTORY_LOG_LEVEL: 'silent' }, f.installRoot),
+      storage: restartedStorage, ports: { github: f.github }, overrides: { workspaces: restartedWorkspaces } });
     applications.push(restartedApp);
     const newHeaders = await session(restartedApp);
     const pending = await restartedApp.inject({ method: 'GET', url: `/api/v1/projects/${f.projectId}/configuration`, headers: newHeaders });
@@ -229,7 +231,7 @@ describe('project storage transition', () => {
   });
 
   it('keeps both copies when destination and source coexist during reconciliation', async () => {
-    const f = environment(); const source = await prepareLocation(f); const headers = await session(f.app);
+    const f = await environment(); const source = await prepareLocation(f); const headers = await session(f.app);
     const view = await f.app.inject({ method: 'GET', url: `/api/v1/projects/${f.projectId}/configuration`, headers });
     const plan = view.json<ConfigurationView>().storage.transition_plan!;
     const command: StorageTransitionCommand = { location_key: plan.location_key, source_location_id: plan.source_location_id,

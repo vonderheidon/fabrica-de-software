@@ -9,8 +9,8 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AiLoginView } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 import { containerInterfaceAddress, createAiLogin, createCallbackRelayStarter } from '../../apps/controller/src/modules/execution/index.js';
 
 // Explicit opt-in (`npm run test:http`): the relay is a real TCP forwarder, so these cases bind ephemeral ports on the
@@ -67,7 +67,7 @@ async function setup(ports: { claude: number; chatgpt: number }, windowMs?: numb
   const portal = { navigate: async (address: string) => { portalCalls.push(`navigate ${address}`); }, backToPanel: async () => { portalCalls.push('back'); } };
   const login = createAiLogin({ executable: join(tmpdir(), 'omp'), cwd: directory, environment: {}, relayAddress: interfaceAddress, ports, portal, ...(windowMs ? { windowMs } : {}), ...(graceMs ? { startRelay: createCallbackRelayStarter(graceMs) } : {}),
     spawnProcess: () => { const omp = fakeOmp(); processes.push(omp); return omp.child; } });
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, ports: { aiLogin: login } });
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
   const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };

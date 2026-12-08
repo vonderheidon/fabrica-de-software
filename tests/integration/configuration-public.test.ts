@@ -3,22 +3,24 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { ConfigurationOptions, ConfigurationSaved, PreparationCreated, PreparationView, SettingsSaved, SettingsView } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
-import { attemptFixture, complete, type AttemptFixture } from '../fixtures/attempt.js';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
+import { attemptBase, composeAttemptFixture, complete, type AttemptFixture } from '../fixtures/attempt.js';
+import { layered, purposeIssueReader } from '../fixtures/composition.js';
 import { digest } from '../../apps/controller/src/modules/storage/configuration-reads.js';
 import { createInspector } from '../../apps/controller/src/modules/workspaces/inspect.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 async function fixture(sourceKind: 'local' | 'github' = 'local') {
-  const f = await attemptFixture(undefined, undefined, undefined, undefined, false, sourceKind); cleanup.push(() => f.close());
-  const github = { ...f.github,
-    getProjectOwner: vi.fn(async () => complete(f.project.project.owner)),
-    listProjects: vi.fn(async () => complete([f.project.project])),
-    validateProjectSelection: vi.fn(async () => complete(f.project)),
-  };
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined,
-    { github, workspaces: f.workspaces }, { github: f.github, workspaces: f.workspaces });
+  const base = attemptBase(undefined, undefined, undefined, undefined, false, sourceKind);
+  // The project-reading calls of the double on top of the base GitHub, as one complete client for the single composition.
+  const github = layered(createGitHub(), {
+    getProjectOwner: vi.fn(async () => complete(base.project.project.owner)),
+    listProjects: vi.fn(async () => complete([base.project.project])),
+    validateProjectSelection: vi.fn(async () => complete(base.project)),
+  }, { getIssueContextById: purposeIssueReader(base.github) }, base.github);
+  const f = await composeAttemptFixture(base, { ports: { github } }); cleanup.push(() => f.close());
+  const app = createApp(f.composition);
   cleanup.push(() => app.close());
   const bootstrap = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: bootstrap, payload: {} });

@@ -4,7 +4,6 @@ import type { AuthorizeUpgrade, EffectView } from '#contracts';
 import { publicationFixture, type PublicationFixture } from '../fixtures/publication.js';
 import { toHttpAttemptDetail } from '../../apps/controller/src/http/execution-views.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { readCapturedConfiguration, readPreparationChoices } from '../../apps/controller/src/modules/storage/historical-configuration.js';
 const fixtures: PublicationFixture[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.close(); });
@@ -63,8 +62,8 @@ describe('publication destination is always the Pasta do projeto', () => {
     expect(detail).not.toHaveProperty('publication_target');
     expect(detail).not.toHaveProperty('publication_target_hash');
     expect(detail.history_sections ?? []).not.toContain('target_selections');
-    const config = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-    const app = createApp(config, f.storage, undefined, undefined, undefined, f.pipeline);
+    const config = f.composition.configuration;
+    const app = createApp(f.composition);
     try {
       const host = new URL(config.browserOrigin).host; const origin = config.browserOrigin;
       const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web', 'content-type': 'application/json' }, payload: {} });

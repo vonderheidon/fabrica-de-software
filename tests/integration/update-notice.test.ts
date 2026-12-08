@@ -5,8 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { UpdateNoticeView } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 import { createUpdates, fetchLatestReleaseTag } from '../../apps/controller/src/modules/updates/index.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -21,7 +21,7 @@ async function boot(currentVersion: string, latestReleaseTag: () => Promise<stri
   const logFailure = vi.fn(); const logNotice = vi.fn();
   const storage = openStorage({ dataDirectory: directory });
   const updates = createUpdates({ currentVersion, latestReleaseTag, logFailure, logNotice });
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, updates);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, ports: { updates } });
   cleanups.push(() => app.close());
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
   const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };

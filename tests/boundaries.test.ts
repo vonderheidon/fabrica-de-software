@@ -80,6 +80,21 @@ describe('static dependency boundaries', () => {
   ])('detects literal launchers through imports and constants: %s', source => {
     expect(inspectSource('apps/controller/src/modules/projects/service.ts', source).some(e => /GH belongs|Maestri\/OMP belongs/.test(e))).toBe(true);
   });
+  it('rejects internal overrides passed to composeController from production code', () => {
+    const message = 'internal overrides are test-only';
+    for (const source of [
+      "composeController({ configuration, overrides: { queue } })",
+      "composeController({ configuration, overrides })",
+      "await composition.composeController({ configuration, 'overrides': {} })",
+    ]) {
+      expect(inspectSource('apps/controller/src/main.ts', source)).toContain(`apps/controller/src/main.ts: ${message}`);
+    }
+  });
+  it('accepts composeController without overrides and the composition root itself', () => {
+    expect(inspectSource('apps/controller/src/main.ts', 'composeController({ configuration, storage, lock, ports: { execution } })')).toEqual([]);
+    expect(inspectSource('apps/controller/src/composition.ts', 'composeController({ configuration, overrides: {} })')).toEqual([]);
+    expect(inspectSource('apps/controller/src/main.ts', 'const overrides = {}; other({ overrides })')).toEqual([]);
+  });
 });
 
 describe('Linux-only portability rule', () => {

@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { vi, type Mock } from 'vitest';
 import type { GitHubMutationResult, GitHubQueryResult, ImplementerResult, IssueContext, ProjectItem, ReviewerResult, ProjectConfiguration, PreparationChoices } from '#contracts';
-import { attemptFixture, complete, confirmTerminalStops } from './attempt.js';
+import { attemptBase, attemptWorkspaces, complete, composeAttemptFixture, confirmTerminalStops } from './attempt.js';
+import { withGitHub } from './composition.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
+import { createPreparations } from '../../apps/controller/src/modules/projects/index.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import type { GitHub, GitHubBeforeSendContext, GitHubEffectRequest, IssueAuthorityContext, IssueCommentConfirmationContext, IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
 import type { Workspaces } from '../../apps/controller/src/modules/workspaces/index.js';
@@ -46,23 +48,24 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     checkout?: { name: string; sha: string };
     /** Project default for the Limpeza do ambiente, and the Preparar choice for this attempt. */
     cleanupWorkspace?: boolean; preparationCleanup?: boolean } = {}) {
-  const f = await attemptFixture(options.temporaryRoot, options.baseSha, undefined, undefined, options.recordCleanInitialization ?? false, options.sourceKind, options.projectFolder); await f.pipeline.close();
-  if (options.folderBranches) f.workspaces.projectFolderBranches.mockResolvedValue(options.folderBranches);
+  // The doubles first: the composition is built last, over the GitHub and the workspaces of this fixture (SPEC §6 passo 3).
+  const base = attemptBase(options.temporaryRoot, options.baseSha, undefined, undefined, options.recordCleanInitialization ?? false, options.sourceKind, options.projectFolder);
+  if (options.folderBranches) base.workspaces.projectFolderBranches.mockResolvedValue(options.folderBranches);
   if (options.checkout) {
     const { name, sha } = options.checkout;
-    f.workspaces.inspectProjectFolder.mockImplementation(async location => ({ location, clone: 'same_repository', repository: 'test-org/repo',
+    base.workspaces.inspectProjectFolder.mockImplementation(async location => ({ location, clone: 'same_repository', repository: 'test-org/repo',
       checkout: { kind: 'branch', name }, diagnostic: null, observed_at_ms: 1 }));
-    f.workspaces.inspectOrigin.mockImplementation(async request => ({ ...structuredClone(f.observation),
-      base: request.baseBranch === name ? { branch: name, sha, observedFrom: 'local' } : structuredClone(f.observation.base) }));
+    base.workspaces.inspectOrigin.mockImplementation(async request => ({ ...structuredClone(base.observation),
+      base: request.baseBranch === name ? { branch: name, sha, observedFrom: 'local' } : structuredClone(base.observation.base) }));
   }
   if (options.correctionLimit !== undefined || options.deliveryBranch !== undefined || options.cleanupWorkspace !== undefined) {
-    const current = f.storage.getConfiguration(f.projectId);
+    const current = base.storage.getConfiguration(base.projectId);
     const { id: _id, project_id: _project, revision: _revision, created_at_ms: _time, ...configuration } = current.view.configuration;
     const requested: Record<string, unknown> = { ...(options.correctionLimit === undefined ? {} : { correction_limit:options.correctionLimit }),...(options.deliveryBranch === undefined ? {} : { delivery_branch:options.deliveryBranch }),
       ...(options.cleanupWorkspace === undefined ? {} : { cleanup_workspace:options.cleanupWorkspace }) };
     // New projects are born with some of these on; only what really differs is a change.
     const changes = Object.fromEntries(Object.entries(requested).filter(([key, value]) => JSON.stringify((configuration as Record<string, unknown>)[key]) !== JSON.stringify(value)));
-    if (Object.keys(changes).length > 0) f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId: f.projectId,
+    if (Object.keys(changes).length > 0) base.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId: base.projectId,
       body: { project_changes: changes }, configuration: { ...configuration,...changes }, globalChanges: {} });
   }
   const verifyRetainedDelivery = vi.fn(async () => {});
@@ -90,28 +93,28 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     await authorizeMutation(authorize);
     const identity = effect.expectedIdentity;
     if (effect.kind === 'project_status') {
-      f.issue.memberships[0]!.statusValues[0]!.optionId = identity.optionId!;
+      base.issue.memberships[0]!.statusValues[0]!.optionId = identity.optionId!;
       return { state: 'unknown', receipt: null, reason: 'STATUS_READBACK_REQUIRED', retryAtMs: null };
     }
     if (effect.kind === 'issue_body') {
-      f.issue.body = body!;
+      base.issue.body = body!;
       return { state: 'unknown', receipt: null, reason: 'ISSUE_BODY_READBACK_REQUIRED', retryAtMs: null };
     }
     if (effect.kind === 'pull_request') {
       const result: GitHubMutationResult = { state: 'confirmed',receipt: { id: 'PR_test',url: `https://github.com/${identity.repositoryOwner}/${identity.repositoryName}/pull/123`,commitSha: identity.commitSha!,branchRef: identity.branchRef!,repositoryId: identity.repositoryId!,baseBranch: identity.baseBranch!, ...(identity.targetOperationId ? { targetOperationId:identity.targetOperationId,taskType:identity.taskType!,taskDescription:identity.taskDescription! } : {}) },reason: null,retryAtMs: null };
       remotePRs.set(effect.operationId,result); return result;
     }
-    const id = `COMMENT_${randomUUID()}`; const url = `${f.issue.url}#issuecomment-123`;
-    f.issue.comments.push({ id, url, body: body!, author: { id: 'ACCOUNT_test', login: 'test-user' }, updatedAt: '2026-10-17T00:00:00Z' });
+    const id = `COMMENT_${randomUUID()}`; const url = `${base.issue.url}#issuecomment-123`;
+    base.issue.comments.push({ id, url, body: body!, author: { id: 'ACCOUNT_test', login: 'test-user' }, updatedAt: '2026-10-17T00:00:00Z' });
     return { state: 'confirmed', receipt: { id, url }, reason: null, retryAtMs: null };
   });
-  const projected = withPublicationIssueProjections({ ...f.github, getRepository: vi.fn(async () => complete(structuredClone(f.issue.repository))), mutateEffect,
+  const projected = withPublicationIssueProjections({ ...base.github, getRepository: vi.fn(async () => complete(structuredClone(base.issue.repository))), mutateEffect,
     reconcilePullRequest: vi.fn<GitHub['reconcilePullRequest']>(async e => remotePRs.get(e.operationId) ?? { state: 'unknown',receipt: null,reason: 'PR_NOT_OBSERVED',retryAtMs: null }) });
   const { github, issueReader } = projected;
-  const workspaces = { ...f.workspaces, verifyRetainedDelivery, folderCapability,
+  const workspaces = { ...base.workspaces, verifyRetainedDelivery, folderCapability,
     importIntegrationBase: vi.fn<Workspaces['importIntegrationBase']>(async () => {}),
     inspectIntegrationTarget: vi.fn<Workspaces['inspectIntegrationTarget']>(async (localPath,task) => ({ localPath,baseSha:task.baseSha,rootIdentity:'controlled-target' })),
-    inspectDeliveryTarget: vi.fn<Workspaces['inspectDeliveryTarget']>(async (root,task) => ({ repository_id: f.issue.repository.id,local_path: root,
+    inspectDeliveryTarget: vi.fn<Workspaces['inspectDeliveryTarget']>(async (root,task) => ({ repository_id: base.issue.repository.id,local_path: root,
       local_identity: { ...(task.deliveryBranch ? { branch_kind:task.deliveryBranch.kind } : {}),format_version: 1,root_identity: 'controlled-target',git_directory_identity: 'controlled-git',remote_name:'origin',remote_hash:'f'.repeat(64),base_branch: task.baseBranch,base_sha: task.baseSha,
         observed_head: options.baseSha ?? 'a'.repeat(40),observed_branch_ref: 'refs/heads/main',working_state_hash: 'd'.repeat(64),index_hash: 'e'.repeat(64) },
       branch_ref: task.deliveryBranch ? `refs/heads/${task.deliveryBranch.name}` : 'refs/heads/feat/17-executable-issue',task_type: 'feat',task_description: 'Executable issue' })),
@@ -119,6 +122,8 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
       contentIdentity: delivery.contentIdentity!, entries: [], nextCursor: null, hasMore: false })),
     createLocalCommit,
     reconcileLocalCommit,
+    // The sealed destination is controlled here, so there is nothing real to verify; the native proofs opt in with the real `verifyDeliveryTarget`.
+    verifyDeliveryTarget: vi.fn<Workspaces['verifyDeliveryTarget']>(async () => {}),
     createTargetCommit: vi.fn<Workspaces['createTargetCommit']>(async (delivery,effect,_target,authorize) => createLocalCommit(delivery,effect,authorize)),
     reconcileTargetCommit: vi.fn<Workspaces['reconcileTargetCommit']>(async (delivery,effect,_target) => reconcileLocalCommit(delivery,effect)),
     pushApproved: vi.fn<Workspaces['pushApproved']>(async (_d,e,_account,authorize) => { await authorize(); const targetIdentity = e.expectedIdentity.targetOperationId
@@ -126,10 +131,17 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
       return { state: 'confirmed',receipt: { id: e.expectedIdentity.commitSha!,commitSha: e.expectedIdentity.commitSha!,branchRef: e.expectedIdentity.branchRef!,repositoryId: e.expectedIdentity.repositoryId!, ...targetIdentity },reason: null }; }),
     reconcilePush: vi.fn<Workspaces['reconcilePush']>(async () => ({ state: 'unknown',receipt: null,reason: 'REMOTE_REF_NOT_OBSERVED' })),
     captureDelivery: vi.fn(async (input: { deliveryId: string }) => ({ gitRef: `refs/factory/deliveries/${input.deliveryId}`, contentIdentity: digest(input).slice(0,40), commitSha: digest({ commit: input }).slice(0,40), hasDelta, warnings: [] })),
-    materializeReview: vi.fn(async (d: { attemptId: string }, id: string) => join(f.directory,'work',d.attemptId,'reviews',id,'checkout')),
+    materializeReview: vi.fn(async (d: { attemptId: string }, id: string) => join(base.directory,'work',d.attemptId,'reviews',id,'checkout')),
     inspectEnvironment: vi.fn<NonNullable<Workspaces['inspectEnvironment']>>(async () => ({ exists: true, contentSafe: true, stamp: 'filesystem-identity', reason: null, fileCount: 3, bytes: 30 })),
     removeEnvironment: vi.fn<NonNullable<Workspaces['removeEnvironment']>>(async (_id,_deliveries,_stamp,gate) => { gate(); }) };
-  const pipeline = createPipeline({ ...f.dependencies, github, workspaces, ...(composed ? { publication: { github, workspaces } } : {}) });
+  // `composed`: the pipeline of the composition, which always receives `publication: { github, workspaces }`. Otherwise a module pipeline without
+  // `publication`, which the composition does not reproduce (OQ-1 floor a), through `overrides.pipeline`.
+  const f = await composeAttemptFixture(base, { ports: { github: withGitHub(github) },
+    overrides: composed ? { workspaces: attemptWorkspaces(base, workspaces) }
+      : { workspaces: attemptWorkspaces(base, workspaces),
+        pipeline: createPipeline({ storage: base.storage, preparations: createPreparations({ storage: base.storage, github, workspaces }), execution: base.execution,
+          github, workspaces, observeTools: base.observeTools, hostName: base.hostName, logFailure: base.logFailure }) } });
+  const { pipeline } = f;
   if (options.baseBranch) { f.observation.base!.branch = options.baseBranch; f.observation.remote!.branch!.name = options.baseBranch; }
   let predecessorId: string | undefined;
   if (options.inheritPreviousAttempt) {
@@ -163,7 +175,6 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     const accepted = f.persistence.acceptResult({ binding: passage.binding, result, sha256: digest(result) });
     await pipeline.drain(); return accepted;
   }
-  return { ...f, pipeline, workspaces, github, issueReader, mutateEffect, verifyRetainedDelivery, folderCapability, attemptId, status, context, implement, approve,
-    async close() { await pipeline.close(); await f.close(); } };
+  return { ...f, workspaces, github, issueReader, mutateEffect, verifyRetainedDelivery, folderCapability, attemptId, status, context, implement, approve };
 }
 export type PublicationFixture = Awaited<ReturnType<typeof publicationFixture>>;

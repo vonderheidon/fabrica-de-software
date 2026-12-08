@@ -4,11 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OriginInspection, ProjectDetail, ProjectPage, ProjectsFolderView, SessionResponse, SettingsView } from '#contracts';
-import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createProjectsFolder, type ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
+import { appForTest, withWorkspaces } from '../fixtures/composition.js';
 
 const directories: string[] = [];
 const resources: { close(): unknown }[] = [];
@@ -20,7 +19,7 @@ afterEach(async () => {
 });
 
 /** `<tmp>/projetos` holds: alpha (checkout), beta (worktree-style `.git` file), Gamma (no .git), delta (symlink to alpha), notes.txt. */
-function fixture(options: { folder?: ProjectDependencies['projectsFolder']; hostPath?: string } = {}) {
+async function fixture(options: { folder?: ProjectDependencies['projectsFolder']; hostPath?: string } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-projects-folder-')); directories.push(directory);
   const projectsRoot = join(directory, 'projetos'); mkdirSync(projectsRoot);
   mkdirSync(join(projectsRoot, 'alpha', '.git'), { recursive: true });
@@ -34,12 +33,13 @@ function fixture(options: { folder?: ProjectDependencies['projectsFolder']; host
     state: 'identified', source: { kind: 'local', location: input.source.location }, local: { root: input.source.location, headSha: 'a'.repeat(40), dirty: false },
     base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' }, remote: null, diagnostics: [], githubDiagnostics: [], retryAtMs: null, executionReady: false }));
   const projectsFolder = options.folder ?? projectsFolderAt(projectsRoot, options.hostPath === undefined ? {} : { hostPath: options.hostPath });
-  const configuration = loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory);
-  const app = createApp(configuration, storage, undefined, { workspaces: { inspectOrigin, listBranches: async () => ({ branches: ['main'], state: 'complete' as const, message: null }) }, projectsFolder });
+  const workspaces = withWorkspaces({ inspectOrigin, listBranches: async () => ({ branches: ['main'], state: 'complete' as const, message: null }) },
+    { dataDirectory: directory, projectStorage: storage });
+  const app = await appForTest({ directory, storage, overrides: { workspaces, projectsFolder } });
   resources.push(app);
   return { app, storage, directory, projectsRoot, inspectOrigin };
 }
-type Fixture = ReturnType<typeof fixture>;
+type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function session(f: Fixture) {
   const response = await f.app.inject({ method: 'POST', url: '/api/v1/session', headers: bootstrap, payload: {} });
   return { ...bootstrap, cookie: String(response.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': response.json<SessionResponse>().csrf_token };
@@ -52,7 +52,7 @@ const saveRoot = (f: Fixture, headers: Record<string, string>, projects_root: st
 describe('listing of the Pasta dos projetos', () => {
   it('lists only direct subfolders that are Git checkouts, by exact name, with host paths and VS Code attach links', async () => {
     const hostPath = 'C:\\Users\\aluno\\fabrica\\projetos';
-    const f = fixture({ hostPath }); const headers = await session(f);
+    const f = await fixture({ hostPath }); const headers = await session(f);
     const response = await f.app.inject({ url: '/api/v1/projects-folder', headers });
     expect(response.statusCode).toBe(200);
     const view = response.json<ProjectsFolderView>();
@@ -61,14 +61,14 @@ describe('listing of the Pasta dos projetos', () => {
     expect(view.projects[0]).toMatchObject({ container_path: join(f.projectsRoot, 'alpha'), host_path: `${hostPath}\\alpha` });
   });
   it('marks the folders already registered as a project, by name', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     expect((await register(f, headers, join(f.projectsRoot, 'alpha'))).statusCode).toBe(201);
     const view = (await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>();
     expect(view.projects.find(entry => entry.name === 'alpha')?.registered_as).toBe('Projeto');
     expect(view.projects.find(entry => entry.name === 'beta')?.registered_as).toBeUndefined();
   });
   it('registers a folder whose GitHub remote cannot be found and names that repository in the prerequisite', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     f.inspectOrigin.mockImplementationOnce(async (input: { source: { location: string } }) => ({
       state: 'identified', source: { kind: 'local', location: input.source.location }, local: { root: input.source.location, headSha: 'a'.repeat(40), dirty: false },
       base: { branch: 'main', sha: 'a'.repeat(40), observedFrom: 'local' },
@@ -80,7 +80,7 @@ describe('listing of the Pasta dos projetos', () => {
     expect(remote?.message).toBe('O repositório acme/sumiu não foi encontrado no GitHub, ou a conta conectada não tem acesso a ele.');
   });
   it('keeps names that differ only by case apart and never folds them', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     mkdirSync(join(f.projectsRoot, 'ALPHA', '.git'), { recursive: true });
     const view = (await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>();
     expect(view.projects.map(entry => entry.name)).toEqual(['ALPHA', 'alpha', 'beta']);
@@ -89,7 +89,7 @@ describe('listing of the Pasta dos projetos', () => {
 
 describe('Pasta dos projetos not mounted or not writable', () => {
   it('reports a missing mount with a diagnostic, lists nothing and blocks the initial setup step', async () => {
-    const f = fixture({ folder: projectsFolderAt(join(tmpdir(), 'projetos-ausente'), { mounted: false }) }); const headers = await session(f);
+    const f = await fixture({ folder: projectsFolderAt(join(tmpdir(), 'projetos-ausente'), { mounted: false }) }); const headers = await session(f);
     const view = (await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>();
     expect(view).toMatchObject({ state: 'not_mounted', projects: [], diagnostic: { code: 'PROJECTS_FOLDER_NOT_MOUNTED' } });
     expect(view.diagnostic?.recovery).toContain('./projetos:/projetos');
@@ -101,14 +101,14 @@ describe('Pasta dos projetos not mounted or not writable', () => {
     expect(f.storage.getSettings().projects_root).toBeNull();
   });
   it('does not count a plain directory as a mount, as the real mount lookup sees it', async () => {
-    const f = fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test' }) }); const headers = await session(f);
+    const f = await fixture({ folder: createProjectsFolder({ path: '/nonexistent-projetos-for-test' }) }); const headers = await session(f);
     expect((await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>()).toMatchObject({ state: 'not_mounted', projects: [] });
     const plainPath = mkdtempSync(join(tmpdir(), 'factory-plain-folder-')); directories.push(plainPath);
-    const plain = fixture({ folder: createProjectsFolder({ path: plainPath }) });
+    const plain = await fixture({ folder: createProjectsFolder({ path: plainPath }) });
     expect((await plain.app.inject({ url: '/api/v1/projects-folder', headers: await session(plain) })).json<ProjectsFolderView>().state).toBe('not_mounted');
   });
   it.skipIf(process.getuid?.() === 0)('reports a mounted folder the factory cannot write to', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     chmodSync(f.projectsRoot, 0o555);
     const view = (await f.app.inject({ url: '/api/v1/projects-folder', headers })).json<ProjectsFolderView>();
     expect(view).toMatchObject({ state: 'not_writable', projects: [], diagnostic: { code: 'PROJECTS_FOLDER_NOT_WRITABLE' } });
@@ -116,7 +116,7 @@ describe('Pasta dos projetos not mounted or not writable', () => {
     chmodSync(f.projectsRoot, 0o755);
   });
   it('confirms the fixed folder once it is ready', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const saved = await saveRoot(f, headers, f.projectsRoot);
     expect(saved.statusCode).toBe(200);
     expect(saved.json<SettingsView>()).toMatchObject({ settings: { projects_root: f.projectsRoot }, projects_folder: { state: 'ready' } });
@@ -136,7 +136,7 @@ describe('exact POSIX path comparisons', () => {
     ['a Windows drive path', () => 'C:\\projetos\\alpha'],
     ['a path outside the folder', () => '/tmp/alpha'],
   ])('refuses to register %s', async (_label, locate) => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const response = await register(f, headers, locate(f.projectsRoot));
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ code: 'PROJECT_FOLDER_INVALID' });
@@ -144,7 +144,7 @@ describe('exact POSIX path comparisons', () => {
     expect(f.storage.listProjects({}).items).toHaveLength(0);
   });
   it('registers the exact direct checkout, and a checkout whose `.git` is a file', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     for (const name of ['alpha', 'beta']) {
       const response = await register(f, headers, join(f.projectsRoot, name));
       expect(response.statusCode).toBe(201);
@@ -159,14 +159,14 @@ describe('exact POSIX path comparisons', () => {
     ['a Windows drive path', () => 'C:\\projetos'],
     ['null', () => null],
   ])('keeps the folder fixed: projects_root as %s is not the folder', async (_label, locate) => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const response = await saveRoot(f, headers, locate(f.projectsRoot));
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ code: 'DIRECTORY_INVALID' });
     expect(f.storage.getSettings().projects_root).toBeNull();
   });
   it('treats a path that differs only by case as another folder for projects_root', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const response = await saveRoot(f, headers, f.projectsRoot.toUpperCase());
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ code: 'DIRECTORY_INVALID' });
@@ -175,7 +175,7 @@ describe('exact POSIX path comparisons', () => {
 
 describe('project folder that disappeared', () => {
   it('reads as "Pasta do projeto indisponível" in the list and in the detail, and recovers when the folder returns', async () => {
-    const f = fixture({ hostPath: '/home/aluno/projetos' }); const headers = await session(f);
+    const f = await fixture({ hostPath: '/home/aluno/projetos' }); const headers = await session(f);
     const location = join(f.projectsRoot, 'alpha');
     const id = (await register(f, headers, location)).json<ProjectDetail>().project.id;
     const read = async () => ({
@@ -196,7 +196,7 @@ describe('project folder that disappeared', () => {
     expect((await read()).list.folder?.available).toBe(true);
   });
   it('keeps a project registered outside the fixed folder unavailable instead of trusting its stored path', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const id = (await register(f, headers, join(f.projectsRoot, 'alpha'))).json<ProjectDetail>().project.id;
     const outside = join(f.directory, 'elsewhere'); mkdirSync(join(outside, '.git'), { recursive: true });
     const current = f.storage.getConfiguration(id);

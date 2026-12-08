@@ -51,7 +51,7 @@ for (const scenario of observationScenarios.slice(0, 2)) {
         const unexpected = async () => { throw new Error('UNEXERCISED_SETUP_OPERATION'); };
         const projects = createProjects({ storage: f.storage, github: { ...f.github,
           getProjectOwner: unexpected, listProjects: unexpected, validateProjectSelection: unexpected },
-          workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory) });
+          workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory), queue: f.queue });
         installQueueRoutes(app, { ...projects, getQueue: query => f.read(context, query) });
         await app.ready();
         try {

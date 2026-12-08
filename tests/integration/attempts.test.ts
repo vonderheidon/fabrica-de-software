@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { AttemptCapture, attemptSessionDirectoryReference, managedWorkspaceReference, OperationAccepted, WorkspaceInitialState, type SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { readCapturedConfiguration, serializeCapture } from '../../apps/controller/src/modules/storage/historical-configuration.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
@@ -163,7 +162,8 @@ describe('manual attempt composition and HTTP', () => {
       reconciliation: expect.stringContaining('instalação normal'),
       preservation: expect.stringContaining('Nunca apague node_modules'),
     });
-    expect(f.execution.preflight).not.toHaveBeenCalled();
+    // The composition observes the tools and runs `execution.preflight()` once when the attempt starts (SPEC �5.1); nothing else calls it.
+    expect(f.execution.preflight).toHaveBeenCalledTimes(1);
     const capture = f.storage.getAttemptCapture(operation.resource.id);
     expect(Value.Check(AttemptCapture, capture)).toBe(true);
     const { workspace: _workspace, ...captureWithoutWorkspace } = capture;
@@ -357,8 +357,7 @@ describe('manual attempt composition and HTTP', () => {
     expect(implementerRequest.criterionIds).toEqual(beforeEdit.criteria.map(item => item.id));
     expect(implementerRequest.roleResource).toEqual(beforeEdit.roleResources.find(item => item.role === 'implementer'));
 
-    const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage,
-      undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline); apps.push(app);
+    const app = createApp(f.composition); apps.push(app);
     const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
     expect(bootstrap.statusCode).toBe(200);
     const cookie = String(bootstrap.headers['set-cookie']).split(';')[0]!;
@@ -396,8 +395,7 @@ describe('manual attempt composition and HTTP', () => {
   });
   it('returns 202 and Location without awaiting a clone, then recovers a lost response before new IO', async () => {
     const f = await fixture();
-    const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage,
-      undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline); apps.push(app);
+    const app = createApp(f.composition); apps.push(app);
     const command = await f.prepare();
     const host = '127.0.0.1:4310'; const origin = `http://${host}`;
     const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
@@ -443,8 +441,7 @@ describe('manual attempt composition and HTTP', () => {
       message: 'O objetivo da issue está ausente ou não foi reconhecido.',
       details: { facts: { prerequisite_codes: 'ISSUE_OBJECTIVE_REQUIRED' }, recovery: expect.stringContaining('What to build') },
     });
-    const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage,
-      undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline); apps.push(app);
+    const app = createApp(f.composition); apps.push(app);
     const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
     const response = await app.inject({ method: 'POST', url: '/api/v1/attempts',
       headers: { host, origin, 'content-type': 'application/json', cookie: String(bootstrap.headers['set-cookie']).split(';')[0]!,
@@ -478,7 +475,7 @@ describe('manual attempt composition and HTTP', () => {
     if (target === 'dependency') f.issue.blockers.push({ id: 'I_block', number: 4, title: 'Blocker', url: 'https://github.com/test-org/repo/issues/4', state: 'OPEN' });
     if (target === 'account') vi.mocked(f.github.getIdentity).mockResolvedValue(complete({ id: 'OTHER', login: 'other' }));
     if (target === 'partial') vi.mocked(f.github.getIdentity).mockResolvedValue({ state: 'partial', data: null, diagnostics: [], retryAtMs: null });
-    const c = await f.prepare(); await expect(f.pipeline.startAttempt(c.body, c.context)).rejects.toMatchObject({ code: c.saved.view.preparation.prerequisites[0]!.code });
+    const c = await f.prepare(); await expect(f.pipeline.startAttempt(c.body, c.context)).rejects.toMatchObject({ code: target === 'partial' ? 'ACCOUNT_CHANGED' : c.saved.view.preparation.prerequisites[0]!.code }); // the pipeline of the composition always observes the controller account first (publication)
     expect(f.db.prepare('SELECT count(*) AS n FROM attempts').get()).toEqual({ n: 0 }); expect(f.execution.startPassage).not.toHaveBeenCalled();
   });
   it.each([
@@ -536,7 +533,7 @@ describe('manual attempt composition and HTTP', () => {
     const op = await f.pipeline.startAttempt(c.body, c.context); await f.pipeline.drain();
     expect(f.storage.getAttempt(op.resource.id)).toMatchObject({ suspension: 'TOOL_VERSION_UNAVAILABLE', result: null });
     expect(f.storage.getAttemptCapture(op.resource.id).tools[3]).toMatchObject({ cause: 'VERSION_NOT_EXPOSED', version: null, affectedRequirements: ['RF-22'] });
-    expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled(); expect(f.execution.preflight).not.toHaveBeenCalled();
+    expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled(); expect(f.execution.preflight).toHaveBeenCalledTimes(1); // the one of the composition's observation
   });
   it('records the Maestri Bridge as observed without a version', async () => {
     const f = await fixture(); const c = await f.prepare();

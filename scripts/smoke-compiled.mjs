@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -93,6 +93,11 @@ try {
   const cookie = session.headers.get('set-cookie')?.split(';')[0];
   assert(cookie);
   const bootstrap = await session.json();
+  // The compiled controller resolves the installed version relative to dist/; it must match the root package.json.
+  const updateNotice = await fetch(origin + '/api/v1/update-notice', { headers: { cookie } });
+  assert.equal(updateNotice.status, 200);
+  const rootVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version;
+  assert.equal((await updateNotice.json()).current_version, rootVersion);
   const scaffoldResponse = await fetch(origin + '/api/v1/scaffold/options', { headers: { cookie } });
   assert.equal(scaffoldResponse.status, 200);
   const scaffoldOptions = await scaffoldResponse.json();

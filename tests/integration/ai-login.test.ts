@@ -7,8 +7,8 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AiLoginView } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 import { createAiLogin, createFileAiConnection, PortalError, type AiLoginRelayStarter } from '../../apps/controller/src/modules/execution/index.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -39,7 +39,7 @@ function fakeRelays(startable = true) {
   return { relays, callbacks, startRelay };
 }
 
-function setup(options: { relayAddress?: string; windowMs?: number; portalFails?: boolean; relayStartable?: boolean; environment?: NodeJS.ProcessEnv; callbackReady?: (port: number) => Promise<boolean> } = {}) {
+async function setup(options: { relayAddress?: string; windowMs?: number; portalFails?: boolean; relayStartable?: boolean; environment?: NodeJS.ProcessEnv; callbackReady?: (port: number) => Promise<boolean> } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-ai-login-'));
   const storage = openStorage({ dataDirectory: directory });
   const processes: ReturnType<typeof fakeOmp>[] = [];
@@ -53,7 +53,7 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
   const login = createAiLogin({ executable, cwd: directory, environment: options.environment ?? {}, portal, spawnProcess, startRelay,
     callbackReady: options.callbackReady ?? (async () => true),
     relayAddress: options.relayAddress ?? '127.0.0.1', ...(options.windowMs ? { windowMs: options.windowMs } : {}) });
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, ports: { aiLogin: login } });
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
   const open = async () => {
     const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
@@ -70,7 +70,7 @@ function setup(options: { relayAddress?: string; windowMs?: number; portalFails?
 }
 
 it('runs omp login for the chosen provider on that provider\'s port and starts no relay on a loopback address', async () => {
-  const f = setup({ relayAddress: '127.0.0.1' });
+  const f = await setup({ relayAddress: '127.0.0.1' });
   const api = await f.open();
   expect((await api.status()).json<AiLoginView>()).toEqual({ state: 'idle', provider: null, launch_url: null, relay_active: false, portal_opened: false, expires_at: null, error_code: null, connection: null });
 
@@ -88,7 +88,7 @@ it('runs omp login for the chosen provider on that provider\'s port and starts n
 });
 
 it('turns the relay on only for the chosen provider\'s port, only while omp runs', async () => {
-  const f = setup({ relayAddress: '172.18.0.2' });
+  const f = await setup({ relayAddress: '172.18.0.2' });
   const api = await f.open();
   expect(f.relays).toEqual([]);
   expect((await api.status()).json<AiLoginView>().relay_active).toBe(false);
@@ -107,7 +107,7 @@ it('turns the relay on only for the chosen provider\'s port, only while omp runs
 });
 
 it('turns the relay off when omp fails or another provider replaces the login', async () => {
-  const f = setup({ relayAddress: '172.18.0.2' });
+  const f = await setup({ relayAddress: '172.18.0.2' });
   const api = await f.open();
   await api.start('claude');
   f.processes[0]!.exit(1);
@@ -120,7 +120,7 @@ it('turns the relay off when omp fails or another provider replaces the login', 
 });
 
 it('ends the login and shuts the relay when the 5-minute window expires, and a new start runs omp again', async () => {
-  const f = setup({ relayAddress: '172.18.0.2', windowMs: 80 });
+  const f = await setup({ relayAddress: '172.18.0.2', windowMs: 80 });
   const api = await f.open();
   const started = (await api.start('claude')).json<AiLoginView>();
   expect(started).toMatchObject({ state: 'running', relay_active: true });
@@ -137,7 +137,7 @@ it('ends the login and shuts the relay when the 5-minute window expires, and a n
 });
 
 it('keeps the login running when the relay cannot listen, so the pasted address still concludes it', async () => {
-  const f = setup({ relayAddress: '172.18.0.2', relayStartable: false });
+  const f = await setup({ relayAddress: '172.18.0.2', relayStartable: false });
   const api = await f.open();
   expect((await api.start('claude')).json<AiLoginView>()).toMatchObject({ state: 'running', relay_active: false });
   expect((await api.paste('http://localhost:54545/callback?code=a&state=b')).statusCode).toBe(200);
@@ -146,7 +146,7 @@ it('keeps the login running when the relay cannot listen, so the pasted address 
 });
 
 it('takes the portal to the launch page and brings it back to the panel when omp ends', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   expect((await api.portal()).statusCode).toBe(409);
   await api.start('claude');
@@ -164,7 +164,7 @@ it('takes the portal to the launch page and brings it back to the panel when omp
 it('takes the portal back to the panel with a portal command as soon as the relay answered the callback', async () => {
   // The relay's page cannot send the portal to the panel itself: localhost:<port> -> panel is cross-site and the panel
   // refuses it (FETCH_SITE_NOT_ALLOWED). `portal navigate` counts as an address-bar navigation, which the panel accepts.
-  const f = setup({ relayAddress: '172.18.0.2' });
+  const f = await setup({ relayAddress: '172.18.0.2' });
   const api = await f.open();
   await api.start('claude');
   await api.portal();
@@ -177,7 +177,7 @@ it('takes the portal back to the panel with a portal command as soon as the rela
 });
 
 it('does not navigate the portal on omp\'s "Finishing sign-in" while the relay is still answering the callback', async () => {
-  const f = setup({ relayAddress: '172.18.0.2' });
+  const f = await setup({ relayAddress: '172.18.0.2' });
   const api = await f.open();
   await api.start('claude');
   await api.portal();
@@ -192,7 +192,7 @@ it('does not navigate the portal on omp\'s "Finishing sign-in" while the relay i
 
 it('takes the portal to the launch page only once omp answers on the callback port', async () => {
   const callbackReady = vi.fn(async (_port: number) => false);
-  const f = setup({ callbackReady });
+  const f = await setup({ callbackReady });
   const api = await f.open();
   await api.start('claude');
   const refused = await api.portal();
@@ -206,7 +206,7 @@ it('takes the portal to the launch page only once omp answers on the callback po
 });
 
 it('brings the portal back after an error and a new start runs omp again', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   await api.start('chatgpt');
   await api.portal();
@@ -218,7 +218,7 @@ it('brings the portal back after an error and a new start runs omp again', async
 });
 
 it('keeps the login running when the portal cannot be reached', async () => {
-  const f = setup({ portalFails: true });
+  const f = await setup({ portalFails: true });
   const api = await f.open();
   await api.start('claude');
   const response = await api.portal();
@@ -228,7 +228,7 @@ it('keeps the login running when the portal cannot be reached', async () => {
 });
 
 it('writes the pasted address, code or API key as one line to the stdin of omp', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   expect((await api.paste('x')).statusCode).toBe(409);
   await api.start('claude');
@@ -249,7 +249,7 @@ it('writes the pasted address, code or API key as one line to the stdin of omp',
 });
 
 it('starts one omp for concurrent requests of the same provider and keeps Maestri variables out of it', async () => {
-  const f = setup({ environment: { PI_CODING_AGENT_DIR: '/data/omp', MAESTRI_TOKEN: 'secret', MAESTRI_HOST: 'h' } });
+  const f = await setup({ environment: { PI_CODING_AGENT_DIR: '/data/omp', MAESTRI_TOKEN: 'secret', MAESTRI_HOST: 'h' } });
   const api = await f.open();
   await Promise.all([api.start('claude'), api.start('claude')]);
   expect(f.spawnProcess).toHaveBeenCalledTimes(1);
@@ -259,7 +259,7 @@ it('starts one omp for concurrent requests of the same provider and keeps Maestr
 });
 
 it('refuses without a CSRF token and rejects an unknown provider', async () => {
-  const f = setup();
+  const f = await setup();
   const session = await f.app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
   const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': 'wrong' };
   expect((await f.app.inject({ method: 'POST', url: '/api/v1/ai-login', headers, payload: { provider: 'claude' } })).statusCode).toBe(403);
@@ -270,7 +270,7 @@ it('refuses without a CSRF token and rejects an unknown provider', async () => {
 
 it('without a relay (host network), brings the portal back as soon as omp reports the callback, before omp ends', async () => {
   // On Linux the provider's success page would close its window, unloading the portal, before omp ends.
-  const f = setup({ relayAddress: '127.0.0.1' });
+  const f = await setup({ relayAddress: '127.0.0.1' });
   const api = await f.open();
   await api.start('claude');
   await api.portal();
@@ -290,7 +290,7 @@ it('without a relay (host network), brings the portal back as soon as omp report
 const credentialFile = (provider: string, key: string) => ({ version: 1, credentials: [{ provider, credential: { type: 'api_key', key } }] });
 
 it('saves an API key with omp auth import over stdin, without starting omp login', async () => {
-  const f = setup({ environment: { PI_CODING_AGENT_DIR: '/data/omp', MAESTRI_TOKEN: 'secret' } });
+  const f = await setup({ environment: { PI_CODING_AGENT_DIR: '/data/omp', MAESTRI_TOKEN: 'secret' } });
   const api = await f.open();
   const pending = api.saveKey('claude', 'sk-ant-api03-key');
   await vi.waitFor(() => expect(f.spawnProcess).toHaveBeenCalledTimes(1));
@@ -313,7 +313,7 @@ it('saves an API key with omp auth import over stdin, without starting omp login
 });
 
 it('saves a ChatGPT key under the OpenAI API provider, not the subscription provider', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   const pending = api.saveKey('chatgpt', 'sk-proj-key');
   await vi.waitFor(() => expect(f.processes[0]?.stdinEnded()).toBe(true));
@@ -323,7 +323,7 @@ it('saves a ChatGPT key under the OpenAI API provider, not the subscription prov
 });
 
 it('reports a clear error when omp refuses the key, never echoes it and keeps the running OAuth login', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   await api.start('claude');
   const pending = api.saveKey('claude', 'sk-ant-bad-key');
@@ -339,7 +339,7 @@ it('reports a clear error when omp refuses the key, never echoes it and keeps th
 });
 
 it('refuses a key in the wrong format for the provider before touching omp, with a clear error', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   for (const [provider, key] of [['claude', 'abc'], ['claude', 'sk-proj-openaikey'], ['chatgpt', 'abc'], ['chatgpt', 'sk-ant-api03-key']] as const) {
     const response = await api.saveKey(provider, key);
@@ -351,7 +351,7 @@ it('refuses a key in the wrong format for the provider before touching omp, with
 });
 
 it('rejects a key that is not a single clean line, and unknown providers', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   for (const key of ['', 'two words', 'line\nbreak', 'x'.repeat(5000)]) expect((await api.saveKey('claude', key)).statusCode, key).toBe(400);
   expect((await api.saveKey('gemini', 'sk-key')).statusCode).toBe(400);
@@ -359,7 +359,7 @@ it('rejects a key that is not a single clean line, and unknown providers', async
 });
 
 it('answers unavailable when omp cannot be started for the key', async () => {
-  const f = setup();
+  const f = await setup();
   f.spawnProcess.mockImplementationOnce(() => { throw new Error('ENOENT'); });
   const api = await f.open();
   const response = await api.saveKey('claude', 'sk-ant-key');
@@ -368,7 +368,7 @@ it('answers unavailable when omp cannot be started for the key', async () => {
 });
 
 it('exposes the connected account and its method in the status: subscription after a login, API key after a saved key', async () => {
-  const f = setup();
+  const f = await setup();
   const api = await f.open();
   expect((await api.status()).json<AiLoginView>().connection).toBeNull();
 

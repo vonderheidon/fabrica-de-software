@@ -8,7 +8,6 @@ import { attemptFixture, confirmTerminalStops, leaveReviewerStopUnconfirmed, typ
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { blockCorrection } from '../../apps/controller/src/modules/storage/progress.js';
 
 const fixtures: AttemptFixture[] = [];
@@ -235,8 +234,8 @@ it('refuses to seal dispute responses from an invalid independent review', async
 
 it('serves scoped paginated dispute history only on demand without mutating or dispatching', async () => {
   const f = await disputedFixture(5, 2); f.implement(null, 'disputed'); await f.pipeline.drain();
-  const config = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(config, f.storage, undefined, undefined, undefined, f.pipeline); await app.ready();
+  const config = f.composition.configuration;
+  const app = createApp(f.composition); await app.ready();
   try {
     const host = new URL(config.browserOrigin).host; const url = `/api/v1/attempts/${f.attemptId}`;
     expect((await app.inject({ url: url + '?section=finding_disputes', headers: { host } })).statusCode).toBe(401);
@@ -575,8 +574,8 @@ it.each(['findings', 'finding_resolutions', 'finding_assessments', 'attempt_bloc
 it('projects the immutable block and paged assessment history over authenticated HTTP', async () => {
   const f = await fixture(5);
   for (let round = 1; round <= 3; round++) { f.implement(); await f.pipeline.drain(); f.accept(f.result(false)); await f.pipeline.drain(); }
-  const config = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(config, f.storage, undefined, undefined, undefined, f.pipeline); await app.ready();
+  const config = f.composition.configuration;
+  const app = createApp(f.composition); await app.ready();
   try {
     const expected = f.storage.getAttemptBlock(f.attemptId);
     const host = new URL(config.browserOrigin).host;
@@ -630,8 +629,8 @@ it('keeps rejected review and durable receipt across reopen without replaying re
 it('exposes scoped lightweight round history and on-demand review/producer details over protected HTTP', async () => {
   const f = await fixture(0); f.implement(); await f.pipeline.drain(); f.accept(f.result(false)); await f.pipeline.drain();
   const d = f.status().deliveryId!;
-  const config = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(config, f.storage, undefined, undefined, undefined, f.pipeline); await app.ready();
+  const config = f.composition.configuration;
+  const app = createApp(f.composition); await app.ready();
   try {
     const host = new URL(config.browserOrigin).host;
     const paths = [`/api/v1/attempts/${f.attemptId}/rounds`, `/api/v1/deliveries/${d}/review`, `/api/v1/deliveries/${d}/producer-result`];
@@ -811,9 +810,9 @@ it('rejects foreign, duplicate and noncanonical assessments atomically and keeps
 it('serves V02 through the authenticated decision route with Idempotency-Key and attempt If-Match', async () => {
   let app: ReturnType<typeof createApp> | null = null; let browserOrigin = '';
   const f = await fixture(4, async initial => {
-    const config = loadConfiguration({ FACTORY_DATA_DIR: initial.directory, FACTORY_LOG_LEVEL: 'silent' }, initial.directory);
+    const config = initial.composition.configuration;
     browserOrigin = config.browserOrigin;
-    app = createApp(config, initial.storage, undefined, undefined, undefined, initial.pipeline);
+    app = createApp(initial.composition);
     await app.ready();
   });
   try {

@@ -17,11 +17,6 @@ export interface ProjectImportDependencies {
 export type ProjectImportWorkspaces = Pick<Workspaces, 'inspectOrigin' | 'reserveProjectFolder' | 'resetCreatedProjectFolder' | 'cloneProjectFolder'
   | 'verifyProjectFolder' | 'removeCreatedProjectFolder' | 'inspectProjectFolder'>;
 
-const has = (value: object, names: readonly string[]) => names.every(name => typeof (value as Record<string, unknown>)[name] === 'function');
-export const supportsProjectImportWorkspaces = (value: object): value is ProjectImportWorkspaces => has(value, ['inspectOrigin', 'reserveProjectFolder',
-  'resetCreatedProjectFolder', 'cloneProjectFolder', 'verifyProjectFolder', 'removeCreatedProjectFolder', 'inspectProjectFolder']);
-export const supportsProjectImportGitHub = (value: object): value is Pick<GitHub, 'getRepository' | 'resolveBranch'> => has(value, ['getRepository', 'resolveBranch']);
-
 const windowsReserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 /** A single, portable path segment: the factory never lets the operator name anything but one folder directly under the projects root. */
 function validFolderName(name: string): boolean {

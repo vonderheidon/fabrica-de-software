@@ -3,9 +3,10 @@ import { expect, it } from 'vitest';
 import type { HttpQueueObservation } from '#contracts';
 import { toHttpQueueObservation } from '../../apps/controller/src/http/observation-views.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
+import { attemptWorkspaces } from '../fixtures/attempt.js';
+import { composeForTest, layered, purposeIssueReader } from '../fixtures/composition.js';
 import { BackendMeasurement } from '../fixtures/backend-measurement.js';
 import { observationOracle } from '../fixtures/observation-oracle.js';
 import { observationScenarios, withObservationFixture } from '../fixtures/observation-baseline.js';
@@ -127,9 +128,7 @@ it('requires session and CSRF with a warmed or shared grouped queue cache', asyn
   } };
   await withObservationFixture(scenario, async f => {
     const github = { ...createGitHub(), ...f.github };
-    const configuration = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_PORT: '4310', FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-    const app = createApp(configuration,
-      f.storage, undefined, { github, workspaces: f.workspaces }, undefined, f.pipeline);
+    const app = createApp(f.composition);
     const base = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
     async function session(target = app) {
       const response = await target.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
@@ -167,7 +166,11 @@ it('requires session and CSRF with a warmed or shared grouped queue cache', asyn
       const installationId = f.storage.getSettings().installation_id;
       await app.close();
       const reopened = openStorage({ dataDirectory: f.directory });
-      const restarted = createApp(configuration, reopened, undefined, { github, workspaces: f.workspaces }, undefined, f.pipeline);
+      // Same counted GitHub and workspaces over the reopened storage. Like the fixture, the restarted composition must not read the counted GitHub in the background.
+      const restartedComposition = await composeForTest({ directory: f.directory, storage: reopened, configuration: f.composition.configuration, ports: { github: layered(createGitHub(), { getIssueContextById: purposeIssueReader(github) }, github) },
+        overrides: { workspaces: attemptWorkspaces({ directory: f.directory, storage: reopened, workspaces: f.workspaces }) } });
+      await restartedComposition.modules.pipeline.close();
+      const restarted = createApp(restartedComposition);
       try {
         const before = physicalSends;
         expect((await restarted.inject({ url: '/api/v1/queue', headers: first })).statusCode).toBe(401);

@@ -6,17 +6,17 @@ import Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OriginRequest, PreparationCreated, StartAttempt, type GitHubProjectDetails, type GitHubQueryResult, type IssueContext, type OriginInspection, type PreparationChoices, type PreparationUpdate, type SessionResponse } from '#contracts';
-import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createPreparations, type PreparationDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
+import { appForTest, layered, withWorkspaces } from '../fixtures/composition.js';
 
 const resources: { close(): unknown }[] = []; const directories: string[] = [];
 const host = '127.0.0.1:4310'; const origin = `http://${host}`;
 const baseSha = 'a'.repeat(40);
 const complete = <T>(data: T): GitHubQueryResult<T> => ({ state: 'complete', data, diagnostics: [], retryAtMs: null });
 const mapping = { id: 'PVT_test', owner_id: 'OWNER_test', status_field_id: 'FIELD_status', status_option_ids: { backlog: 'BACKLOG', ready: 'READY', in_progress: 'PROGRESS', in_review: 'REVIEW', delivered: 'DELIVERED' } };
-function fixture() {
+async function fixture() {
   const directory = mkdtempSync(join(tmpdir(), 'factory-preparations-')); directories.push(directory);
   const storage = openStorage({ dataDirectory: directory, busyTimeoutMs: 20 }); resources.push(storage);
   const db = new Database(join(directory, 'factory.sqlite')); db.pragma('foreign_keys = ON'); resources.push(db);
@@ -59,10 +59,12 @@ function fixture() {
   };
   const workspaces = { inspectOrigin: vi.fn<PreparationDependencies['workspaces']['inspectOrigin']>(async () => structuredClone(observation)) };
   const dependencies = { storage, github, workspaces };
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, dependencies); resources.push(app);
+  // Complete doubles by name: the real GitHub client and Workspaces with the calls of the fixture on top (live), never a partial module.
+  const app = await appForTest({ directory, storage, ports: { github: layered(createGitHub(), github) },
+    overrides: { workspaces: withWorkspaces(workspaces, { dataDirectory: directory, projectStorage: storage }) } }); resources.push(app);
   return { directory, storage, db, projectId, issue, project, profile, observation, github, workspaces, app, preparations: createPreparations(dependencies) };
 }
-type Fixture = ReturnType<typeof fixture>;
+type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function session(f: Fixture) {
   const r = await f.app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
   expect(r.statusCode).toBe(200);
@@ -84,7 +86,7 @@ afterEach(async () => {
 
 describe('persistent preparation HTTP contracts', () => {
   it('passes the closed origin inspection contract for a configured repository', async () => {
-    const f = fixture();
+    const f = await fixture();
     const response = await create(f);
     expect(response.statusCode).toBe(201);
     const inspection = vi.mocked(f.workspaces.inspectOrigin).mock.calls[0];
@@ -92,7 +94,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect(Value.Check(OriginRequest, inspection?.[0])).toBe(true);
   });
   it('captures typed choices, effective values, occurrence criteria, effects and origins without changing defaults', async () => {
-    const f = fixture(); const before = f.storage.getConfiguration(f.projectId);
+    const f = await fixture(); const before = f.storage.getConfiguration(f.projectId);
     const response = await create(f, { ...choices, delivery_mode: 'pr', overrides: { correction_limit: 0, time_defaults: { ...before.view.settings.time_defaults, polling_interval_ms: 2000 } } });
     expect(response.statusCode, response.body).toBe(201); expect(Value.Check(PreparationCreated, response.json())).toBe(true);
     const result = response.json<PreparationCreated>(); const p = result.preparation;
@@ -117,7 +119,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect((await f.app.inject({ method: 'POST', url: '/api/v1/attempts', headers: await session(f), payload: {} })).statusCode).toBe(400);
   });
   it('requires session, CSRF, closed DTOs and typed overrides', async () => {
-    const f = fixture(); const headers = await session(f); const url = `/api/v1/projects/${f.projectId}/preparations`;
+    const f = await fixture(); const headers = await session(f); const url = `/api/v1/projects/${f.projectId}/preparations`;
     expect((await f.app.inject({ method: 'POST', url, headers: { host, origin }, payload: choices })).statusCode).toBe(401);
     expect((await f.app.inject({ method: 'POST', url, headers: { ...headers, 'x-csrf-token': '' }, payload: choices })).statusCode).toBe(403);
     const eventsBefore = f.db.prepare<[], { n: number }>('SELECT count(*) AS n FROM events').get()!.n;
@@ -145,7 +147,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect(f.github.getIssueContextById).not.toHaveBeenCalled(); expect(f.workspaces.inspectOrigin).not.toHaveBeenCalled();
   });
   it('uses CAS and a durable receipt; every save invalidates the previous summary', async () => {
-    const f = fixture(); const initial = await create(f); const p = initial.json<PreparationCreated>().preparation;
+    const f = await fixture(); const initial = await create(f); const p = initial.json<PreparationCreated>().preparation;
     expect((await update(f, p.id, { changes: { guidance: 'Edited' } })).statusCode).toBe(428);
     const key = randomUUID(); const body = { changes: { guidance: 'Edited' } };
     const saved = await update(f, p.id, body, String(initial.headers.etag), key); expect(saved.statusCode, saved.body).toBe(200);
@@ -160,7 +162,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect(reopened.getOperation(key)).toMatchObject({ state: 'succeeded', receipt: current.receipt });
   });
   it('recovers a lost create response and never adds another preparation or event', async () => {
-    const f = fixture(); const key = randomUUID(); const first = await create(f, choices, key);
+    const f = await fixture(); const key = randomUUID(); const first = await create(f, choices, key);
     const before = f.storage.getEvents({}).items.length;
     const recovered = await create(f, choices, key); expect(recovered.statusCode).toBe(201);
     expect(recovered.json<PreparationCreated>().preparation.id).toBe(first.json<PreparationCreated>().preparation.id);
@@ -169,7 +171,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect((await create(f, { ...choices, guidance: 'Different' }, key)).statusCode).toBe(409);
   });
   it.each(['base', 'criteria', 'account', 'configuration', 'mode'] as const)('rejects a stale authorized summary after material %s changes', async (change) => {
-    const f = fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
+    const f = await fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
     await expect(f.preparations.revalidateSummary({ preparationId: p.id, preparationRevision: p.revision, authorizedSummaryHash: p.summary_hash })).resolves.toBeDefined();
     if (change === 'base') f.observation.base!.sha = 'b'.repeat(40);
     if (change === 'criteria') f.issue.body += '\n- New criterion';
@@ -179,20 +181,20 @@ describe('persistent preparation HTTP contracts', () => {
     await expect(f.preparations.revalidateSummary({ preparationId: p.id, preparationRevision: p.revision, authorizedSummaryHash: p.summary_hash })).rejects.toMatchObject({ code: 'SUMMARY_CHANGED' });
   });
   it('does not introduce criteria from comments or invalidate scope for unrelated editorial comments', async () => {
-    const f = fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
+    const f = await fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
     f.issue.comments[0]!.body = 'Changed free comment\n- ac-999: not scope';
     const current = await f.preparations.getPreparation(p.id);
     expect(current.view.preparation.criteria_preview.criteria).toHaveLength(2); expect(current.view.preparation.summary_hash).toBe(p.summary_hash);
   });
   it.each(['repository', 'previous', 'profile'] as const)('rejects an invalid %s link without persisting it', async (kind) => {
-    const f = fixture();
+    const f = await fixture();
     if (kind === 'repository') f.issue.repository.id = 'ANOTHER_REPOSITORY';
     const body: PreparationChoices = { ...choices, ...(kind === 'previous' ? { previous_attempt_id: randomUUID() } : {}), overrides: kind === 'profile' ? { implementer_profile: { kind: 'reference', id: f.profile.id, revision: 100 } } : {} };
     expect((await create(f, body)).statusCode).toBe(kind === 'previous' ? 404 : 409);
     expect(f.db.prepare('SELECT count(*) AS n FROM preparations').get()).toEqual({ n: 0 });
   });
   it('reports partial readings, blockers and invalid criteria as prerequisites instead of granting readiness', async () => {
-    const f = fixture(); f.issue.body = '## Objetivo\nGoal\n## Acceptance criteria\n- ac-1: first\n- AC-1: duplicate'; f.issue.blockers = [{ id: 'I_block', number: 9, title: 'Dependency', url: 'https://github.com/test-org/repository/issues/9', state: 'OPEN' }];
+    const f = await fixture(); f.issue.body = '## Objetivo\nGoal\n## Acceptance criteria\n- ac-1: first\n- AC-1: duplicate'; f.issue.blockers = [{ id: 'I_block', number: 9, title: 'Dependency', url: 'https://github.com/test-org/repository/issues/9', state: 'OPEN' }];
     const first = await create(f); expect(first.statusCode, first.body).toBe(201);
     const p = first.json<PreparationCreated>().preparation;
     expect(p.prerequisites.map((v) => v.code)).toEqual(expect.arrayContaining(['OPEN_BLOCKERS', 'CRITERION_ID_DUPLICATED']));
@@ -202,7 +204,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect(current.view.preparation.prerequisites.map((v) => v.code)).toContain('READ_INCOMPLETE');
   });
   it('never returns a delayed observation as the saved current revision', async () => {
-    const f = fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
+    const f = await fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
     const config = f.storage.getConfiguration(f.projectId);
     vi.mocked(f.github.getIdentity).mockImplementationOnce(async () => {
       f.storage.savePreparation({ command: { kind: 'preparation.update', preparationId: p.id, operationId: randomUUID(), expectedRevision: String(first.headers.etag), body: { changes: { guidance: 'Concurrent edit' } } }, configurationETag: config.etag });
@@ -212,7 +214,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect(f.storage.getPreparation(p.id).view.guidance).toBe('Concurrent edit');
   });
   it('rechecks configuration under the write transaction after remote IO', async () => {
-    const f = fixture();
+    const f = await fixture();
     vi.mocked(f.github.getIssueContextById).mockImplementationOnce(async () => {
       f.storage.saveTimeDefaults({ operationId: randomUUID(), expectedRevision: f.storage.getSettingsETag(), timeDefaults: f.storage.getSettings().time_defaults });
       return complete(f.issue);
@@ -221,7 +223,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM preparations').get()).toEqual({ n: 0 });
   });
   it('rolls back the preparation, history and operation when the durable event fails', async () => {
-    const f = fixture(); const key = randomUUID();
+    const f = await fixture(); const key = randomUUID();
     f.db.exec("CREATE TRIGGER reject_preparation_event BEFORE INSERT ON events WHEN NEW.entity_type = 'preparation' BEGIN SELECT RAISE(ABORT, 'private-synthetic-error'); END;");
     const response = await create(f, choices, key); expect(response.statusCode).toBe(503); expect(response.body).not.toContain('private-synthetic-error');
     expect(f.storage.getOperation(key)).toBeNull();
@@ -229,14 +231,14 @@ describe('persistent preparation HTTP contracts', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM preparation_revisions').get()).toEqual({ n: 0 });
   });
   it('uses immutable preparation history and a project-scoped revision FK', async () => {
-    const f = fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
+    const f = await fixture(); const first = await create(f); const p = first.json<PreparationCreated>().preparation;
     expect(() => f.db.prepare('UPDATE preparation_revisions SET choices_json = ? WHERE preparation_id = ?').run('{}', p.id)).toThrow();
     expect(() => f.db.prepare('DELETE FROM preparation_revisions WHERE preparation_id = ?').run(p.id)).toThrow();
     expect(() => f.db.prepare('UPDATE preparations SET revision = 99 WHERE id = ?').run(p.id)).toThrow();
     expect(() => f.db.prepare('UPDATE preparations SET project_id = ? WHERE id = ?').run(randomUUID(), p.id)).toThrow();
   });
   it('paginates issue choices with bounded cursors and excludes PRs from executability', async () => {
-    const f = fixture(); const headers = await session(f); const url = `/api/v1/projects/${f.projectId}/issues`;
+    const f = await fixture(); const headers = await session(f); const url = `/api/v1/projects/${f.projectId}/issues`;
     const first = await f.app.inject({ url: `${url}?limit=1`, headers }); expect(first.statusCode, first.body).toBe(200);
     const page = first.json<{ next_cursor: string; has_more: boolean }>(); expect(page.has_more).toBe(true);
     const second = await f.app.inject({ url: `${url}?limit=1&cursor=${page.next_cursor}`, headers }); expect(second.statusCode).toBe(200);
@@ -244,7 +246,7 @@ describe('persistent preparation HTTP contracts', () => {
     await expect(f.preparations.listIssues(f.projectId, { cursor: page.next_cursor, search: 'other' })).rejects.toMatchObject({ code: 'ISSUE_OPTIONS_CHANGED' });
   });
   it('omits open blockers and incomplete dependency reads, then restores resolved issues', async () => {
-    const f = fixture();
+    const f = await fixture();
     f.issue.blockers = [{ id: 'I_block', number: 9, title: 'Dependency', url: `${f.issue.repository.url}/issues/9`, state: 'OPEN' }];
     expect((await f.preparations.listIssues(f.projectId, {})).items).toEqual([]);
     f.issue.blockers[0]!.state = 'CLOSED';
@@ -253,7 +255,7 @@ describe('persistent preparation HTTP contracts', () => {
     expect((await f.preparations.listIssues(f.projectId, {})).items).toEqual([]);
   });
   it('revalidates blockers after listing and invalidates the authorized summary', async () => {
-    const f = fixture();
+    const f = await fixture();
     expect((await f.preparations.listIssues(f.projectId, {})).items.length).toBeGreaterThan(0);
     const first = await create(f); const p = first.json<PreparationCreated>().preparation;
     f.issue.blockers = [{ id: 'I_block', number: 9, title: 'Dependency', url: `${f.issue.repository.url}/issues/9`, state: 'OPEN' }];
@@ -262,7 +264,7 @@ describe('persistent preparation HTTP contracts', () => {
     await expect(f.preparations.revalidateSummary({ preparationId: p.id, preparationRevision: p.revision, authorizedSummaryHash: p.summary_hash })).rejects.toMatchObject({ code: 'SUMMARY_CHANGED' });
   });
   it('only lists unarchived issues with the configured Ready status and field', async () => {
-    const f = fixture();
+    const f = await fixture();
     const base = { id: 'ITEM', kind: 'issue' as const, archived: false, contentId: f.issue.id, title: 'Issue', url: f.issue.url, executable: true };
     const items = [
       ...Object.values(mapping.status_option_ids).map((optionId) => ({ ...base, id: optionId, status: { fieldId: mapping.status_field_id, optionId } })),
@@ -280,7 +282,7 @@ describe('persistent preparation HTTP contracts', () => {
 
 describe('Ready start preparation envelope', () => {
   it('returns the durable receipt and one coherent StartAttempt from a single complete observation', async () => {
-    const f = fixture(); const operationId = randomUUID();
+    const f = await fixture(); const operationId = randomUUID();
     const result = await f.preparations.prepareReadyStart(f.projectId, choices, { operationId, expectedRevision: undefined });
     const stored = f.storage.getPreparation(result.body.preparationId);
 
@@ -300,7 +302,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it('preserves PREPARATION_INVALID and rejects an unavailable pre-write issue observation', async () => {
-    const f = fixture(); const invalidOperationId = randomUUID();
+    const f = await fixture(); const invalidOperationId = randomUUID();
     const invalidChoices = { ...choices, guidance: 'x'.repeat(8193) } as PreparationChoices;
     await expect(f.preparations.prepareReadyStart(f.projectId, invalidChoices,
       { operationId: invalidOperationId, expectedRevision: undefined })).rejects.toMatchObject({ statusCode: 400, code: 'PREPARATION_INVALID' });
@@ -317,7 +319,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it('recovers an explicitly repeated command after observation failure without duplicating its record or event', async () => {
-    const f = fixture(); const operationId = randomUUID(); const failure = new Error('synthetic post-commit observation failure');
+    const f = await fixture(); const operationId = randomUUID(); const failure = new Error('synthetic post-commit observation failure');
     const issueRead = vi.mocked(f.github.getIssueContextById);
     issueRead.mockImplementationOnce(async () => complete(f.issue));
     issueRead.mockRejectedValueOnce(failure);
@@ -341,7 +343,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it.each(['identity', 'issue', 'project', 'origin'] as const)('preserves incomplete %s observations, digest and retry time', async (source) => {
-    const f = fixture(); const operationId = randomUUID(); const retryAtMs = 99_999;
+    const f = await fixture(); const operationId = randomUUID(); const retryAtMs = 99_999;
     const partialIdentity: GitHubQueryResult<{ id: string; login: string }> = { state: 'partial', data: null, diagnostics: [], retryAtMs };
     const partialIssue: GitHubQueryResult<IssueContext> = { state: 'partial', data: null, diagnostics: [], retryAtMs };
     const partialProject: GitHubQueryResult<GitHubProjectDetails> = { state: 'partial', data: f.project, diagnostics: [], retryAtMs };
@@ -362,7 +364,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it.each(['identity', 'issue', 'project', 'origin'] as const)('rejects without an envelope when %s observation throws', async (source) => {
-    const f = fixture(); const operationId = randomUUID(); const failure = new Error(`synthetic ${source} read failure`);
+    const f = await fixture(); const operationId = randomUUID(); const failure = new Error(`synthetic ${source} read failure`);
     if (source === 'identity') vi.mocked(f.github.getIdentity).mockRejectedValueOnce(failure);
     if (source === 'issue') {
       vi.mocked(f.github.getIssueContextById).mockImplementationOnce(async () => complete(f.issue));
@@ -377,7 +379,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it('preserves the existing storage error when a recovered operation has no usable receipt', async () => {
-    const f = fixture(); const operationId = randomUUID();
+    const f = await fixture(); const operationId = randomUUID();
     await f.preparations.prepareReadyStart(f.projectId, choices, { operationId, expectedRevision: undefined });
     f.db.prepare('UPDATE operation_requests SET receipt_json=NULL WHERE operation_id=?').run(operationId);
     await expect(f.preparations.prepareReadyStart(f.projectId, choices, { operationId, expectedRevision: undefined }))
@@ -385,7 +387,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it.each(['preparation', 'configuration'] as const)('rejects a post-observation %s conflict without returning stale data', async (changed) => {
-    const f = fixture(); const operationId = randomUUID();
+    const f = await fixture(); const operationId = randomUUID();
     vi.mocked(f.github.getIdentity).mockImplementationOnce(async () => {
       if (changed === 'preparation') {
         const operation = f.storage.getOperation(operationId)!;
@@ -408,7 +410,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it('does not query a GitHub Project when the configuration has none', async () => {
-    const f = fixture(); const current = f.storage.getConfiguration(f.projectId);
+    const f = await fixture(); const current = f.storage.getConfiguration(f.projectId);
     const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = current.view.configuration;
     f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: current.etag, projectId: f.projectId,
       body: { project_changes: { github_project: null } }, configuration: { ...configuration, github_project: null }, globalChanges: {} });
@@ -420,7 +422,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it('keeps concurrent envelopes tied to their commands when observations finish in reverse order', async () => {
-    const f = fixture();
+    const f = await fixture();
     const releases: Array<(result: GitHubQueryResult<{ id: string; login: string }>) => void> = [];
     vi.mocked(f.github.getIdentity).mockImplementation(() => new Promise(resolve => releases.push(resolve)));
     const firstOperationId = randomUUID(); const secondOperationId = randomUUID();
@@ -457,7 +459,7 @@ describe('Ready start preparation envelope', () => {
   });
 
   it('renews observations and keeps the preparation readable after reopening Storage', async () => {
-    const f = fixture(); const operationId = randomUUID();
+    const f = await fixture(); const operationId = randomUUID();
     const envelope = await f.preparations.prepareReadyStart(f.projectId, choices, { operationId, expectedRevision: undefined });
     expect(f.github.getIdentity).toHaveBeenCalledTimes(1);
     expect(f.github.getIssueContextById).toHaveBeenCalledTimes(2);

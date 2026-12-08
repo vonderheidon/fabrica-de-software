@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { HttpAttemptDetail, HttpAttemptPage, HttpQuestion, HttpAttemptMeasurements, HttpDeliveryDetail, HttpReview, HttpProducerResult, HttpRoundHistory, HttpAttemptResources, type OperationAccepted } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { attemptFixture } from '../fixtures/attempt.js';
@@ -21,7 +20,7 @@ async function session(app: ReturnType<typeof createApp>) {
 
 it('rejects old command and query aliases without durable writes, preserving path identities and HTTP security', async () => {
   const f = await attemptFixture(); cleanup.push(() => f.close());
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, undefined, f.pipeline);
+  const app = createApp(f.composition);
   cleanup.push(() => app.close());
   const headers = await session(app);
   const prepared = await f.prepare();
@@ -65,7 +64,7 @@ it('rejects old command and query aliases without durable writes, preserving pat
 
 it('keeps question and answer correlation through delivery_unknown, late receipt and replay without a second dispatch', async () => {
   const f = await attemptFixture(); cleanup.push(() => f.close());
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, undefined, f.pipeline);
+  const app = createApp(f.composition);
   cleanup.push(() => app.close());
   const headers = await session(app);
   const prepared = await f.prepare(); const started = await f.pipeline.startAttempt(prepared.body, prepared.context); await f.pipeline.drain();
@@ -107,7 +106,7 @@ it('projects both historical versions, official results, checks and publication 
   const f = await publicationFixture(false); cleanup.push(() => f.close());
   await f.implement(); const first = f.status().deliveryId!; await f.approve(false);
   await f.implement(); const second = f.status().deliveryId!; await f.approve();
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, undefined, f.pipeline);
+  const app = createApp(f.composition);
   cleanup.push(() => app.close()); const headers = await session(app);
   const snapshots = () => ({ captures: f.db.prepare('SELECT id,capture_json FROM attempts ORDER BY id').all(),
     results: f.db.prepare('SELECT * FROM passage_results ORDER BY passage_id').all(),
