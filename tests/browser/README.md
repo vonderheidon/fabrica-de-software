@@ -1,6 +1,6 @@
 # Regressões do primeiro acesso
 
-Execute `npm.cmd run build`, reinicie o controller pelo host autorizado e abra a aplicação no Playwright MCP. Com a página no endereço da fábrica, execute `browser_run_code_unsafe` com `filename: 'tests/browser/onboarding-regressions.playwright.js'` (ou o caminho absoluto do arquivo).
+Execute `docker compose -f compose.dev.yaml run --rm dev npm run build`, reinicie o controller pelo host autorizado e abra a aplicação no Playwright MCP. Com a página no endereço da fábrica, execute `browser_run_code_unsafe` com `filename: 'tests/browser/onboarding-regressions.playwright.js'` (ou o caminho absoluto do arquivo).
 
 O script usa a configuração consultada como base para respostas controladas no navegador. Não grava perfis, pasta ou vínculo de conta. O catálogo é fictício e não chama providers.
 
