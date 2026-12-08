@@ -5,8 +5,6 @@
 .settings-profiles { padding-top: 18px; border-top: 1px solid var(--border); }
 .settings-profile-counts { margin: 10px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .global-settings-editor .panel-title > .eyebrow + h2 { margin-top: 5px; }
-.global-settings-editor .global-verification { padding-top: 16px; border-top: 1px solid var(--border); }
-.global-settings-editor .global-verification > p { margin: 0 0 14px; font-size: 12px; max-width: 65ch; }
 .global-settings-editor .form-section { margin: 0; padding: 24px; }
 .settings-notifications .settings-section-heading { align-items: center; }
 .settings-notifications .settings-section-heading > div { min-width: 0; }

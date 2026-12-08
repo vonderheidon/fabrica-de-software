@@ -114,7 +114,6 @@ export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository
     },
   };
 }
-export type ProjectFolderWorkspace = ReturnType<typeof createProjectFolderWorkspace>;
 /**
  * Why a Pasta do projeto cannot receive a delivery, before any agent runs: not a clone of this repository, unreadable, or in detached HEAD.
  * A remote or Git context that cannot be confirmed is reported by the origin inspection instead.

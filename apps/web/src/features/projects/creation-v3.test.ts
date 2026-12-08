@@ -10,7 +10,6 @@ import { readUncertainOperations, recordUncertainOperation } from '../../api/unc
 
 const { request, metadata } = vi.hoisted(() => ({ request: vi.fn(), metadata: vi.fn() }));
 vi.mock('../../api/http.js', async (original) => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request, requestJsonWithMetadata: metadata }));
-vi.mock('./CreationConditions.js', () => ({ CreationConditions: () => null }));
 const id = '00000000-0000-4000-8000-000000000081';
 const operationId = '00000000-0000-4000-8000-000000000082';
 const view: HttpCreationView = {

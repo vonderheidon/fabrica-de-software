@@ -22,7 +22,6 @@ export interface DeliveryTargetInspection {
   repository_id: string; local_path: string; local_identity: SealedTarget['local_identity']; branch_ref: string;
   task_type: SealedTarget['task_type']; task_description: string;
 }
-export interface SelectedDeliveryPath { path: string; rootIdentity: string | null; selectionOperationId: string | null }
 export interface TargetCommitResult { state: 'confirmed' | 'not_applicable' | 'failed_known' | 'unknown'; receipt: EffectReceipt | null; reason: string | null; block?: LocalCommitBlock }
 
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
