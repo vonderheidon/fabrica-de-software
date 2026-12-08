@@ -134,9 +134,12 @@ try {
   await staleSettings.arrayBuffer();
   const catalog = await fetch(origin + '/api/v1/projects', { headers: { cookie } });
   assert.equal(catalog.status, 200); assert.deepEqual((await catalog.json()).items, []);
-  const noGitContext = await fetch(origin + '/api/v1/projects', { method: 'POST', headers: { ...settingsHeaders, 'idempotency-key': randomUUID() }, body: JSON.stringify({ name: 'Smoke origin', source: { kind: 'local', location: directory }, base_branch: 'main' }) });
-  assert.equal(noGitContext.status, 503);
-  assert.equal((await noGitContext.json()).code, 'ORIGIN_UNAVAILABLE');
+  // A folder outside the Pasta dos projetos is refused before any origin inspection and registers nothing.
+  const outsideFolder = await fetch(origin + '/api/v1/projects', { method: 'POST', headers: { ...settingsHeaders, 'idempotency-key': randomUUID() }, body: JSON.stringify({ name: 'Smoke origin', source: { kind: 'local', location: directory }, base_branch: 'main' }) });
+  assert.equal(outsideFolder.status, 400);
+  assert.equal((await outsideFolder.json()).code, 'PROJECT_FOLDER_INVALID');
+  const catalogAfter = await fetch(origin + '/api/v1/projects', { headers: { cookie } });
+  assert.equal(catalogAfter.status, 200); assert.deepEqual((await catalogAfter.json()).items, []);
   const anonymous = await fetch(origin + '/api/v1/events/stream');
   assert.equal(anonymous.status, 401);
   await anonymous.arrayBuffer();
