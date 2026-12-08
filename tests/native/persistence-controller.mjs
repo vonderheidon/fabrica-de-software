@@ -8,6 +8,7 @@ import Database from 'better-sqlite3';
 import { persistenceReferenceSnapshot } from './persistence-references.mjs';
 import { loadConfiguration } from '../../dist/apps/controller/src/config.js';
 import { createApp } from '../../dist/apps/controller/src/http/app.js';
+import { composeController } from '../../dist/apps/controller/src/composition.js';
 import { acquireControllerLock, openStorage } from '../../dist/apps/controller/src/modules/storage/index.js';
 import { createGitHub } from '../../dist/apps/controller/src/modules/github/index.js';
 import { createWorkspaces } from '../../dist/apps/controller/src/modules/workspaces/index.js';
@@ -82,8 +83,14 @@ const preparations = createPreparations({ storage, github, workspaces });
 const execution = createExecution({ dataDirectory: directory, persistence: storage.executionPersistence() });
 const failures = /** @type {string[]} */ ([]);
 const pipeline = createPipeline({ storage, preparations, execution, workspaces, observeTools: async () => [], logFailure: code => failures.push(code) });
-const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory), storage,
-  undefined, undefined, undefined, pipeline);
+// The compiled composition, with the fixture modules as named overrides (workspaces, preparations, pipeline) and the Execution as a port.
+// The composition owns storage and lock from here on: `app.close()` closes both. Log and environment are explicit, never the process defaults.
+const composition = await composeController({
+  configuration: loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory), storage, lock,
+  logFailure: (code, _scope) => { failures.push(code); }, logNotice: () => undefined, environment: {},
+  ports: { execution }, overrides: { workspaces, preparations, pipeline },
+});
+const app = createApp(composition);
 await app.ready();
 const auditDb = new Database(join(directory, 'factory.sqlite'), { readonly: true });
 const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: {
@@ -185,7 +192,7 @@ process.on('message', message => {
 process.on('disconnect', () => {
   void (async () => {
     for (const child of processes.values()) await stop(child);
-    await app.close(); auditDb.close(); lock.close();
+    await app.close(); auditDb.close();
   })().catch(() => { process.exitCode = 1; });
 });
 const schemaObjects = /** @type {{type:string,name:string,sql:string|null}[]} */ (auditDb.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all());

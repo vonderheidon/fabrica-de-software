@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 import { createPanelPortal, type ExecutionHost } from '../../apps/controller/src/modules/execution/index.js';
 import type { CliReply, CliRunner } from '../../apps/controller/src/modules/execution/adapters/maestri-omp/native.js';
 
@@ -17,7 +17,7 @@ const panelUrl = `${origin}/`;
 
 type Portal = 'listed' | 'unlisted' | 'ghost';
 /** Simulated Maestri CLI: `list` shows the connected portals, `portal info` answers for any existing one. */
-function setup(options: { portal?: Portal; anchor?: boolean; infoReply?: CliReply } = {}) {
+async function setup(options: { portal?: Portal; anchor?: boolean; infoReply?: CliReply } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-portal-'));
   const storage = openStorage({ dataDirectory: directory });
   const anchor = options.anchor !== false;
@@ -57,7 +57,7 @@ function setup(options: { portal?: Portal; anchor?: boolean; infoReply?: CliRepl
     return absent;
   });
   const portal = createPanelPortal({ host: executionHost, panelUrl, run });
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, portal);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, ports: { panelPortal: portal } });
   cleanups.push(async () => { await app.close(); rmSync(directory, { recursive: true, force: true }); });
   const open = async () => {
     const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
@@ -68,7 +68,7 @@ function setup(options: { portal?: Portal; anchor?: boolean; infoReply?: CliRepl
 }
 
 it('reuses the existing portal by re-pointing it to the panel, without creating one', async () => {
-  const f = setup({ portal: 'listed' });
+  const f = await setup({ portal: 'listed' });
   const response = await (await f.open()).post();
   expect(response.statusCode).toBe(200);
   expect(response.json()).toEqual({ state: 'reused' });
@@ -78,7 +78,7 @@ it('reuses the existing portal by re-pointing it to the panel, without creating 
 });
 
 it('reuses a portal that exists but is not connected to the anchor, which `list` does not show', async () => {
-  const f = setup({ portal: 'unlisted' });
+  const f = await setup({ portal: 'unlisted' });
   const response = await (await f.open()).post();
   expect(response.json()).toEqual({ state: 'reused' });
   expect(f.created).toEqual([]);
@@ -86,7 +86,7 @@ it('reuses a portal that exists but is not connected to the anchor, which `list`
 });
 
 it('creates the portal with the fixed name only after the CLI confirms it does not exist', async () => {
-  const f = setup();
+  const f = await setup();
   const response = await (await f.open()).post();
   expect(response.statusCode).toBe(200);
   expect(response.json()).toEqual({ state: 'created' });
@@ -97,7 +97,7 @@ it('creates the portal with the fixed name only after the CLI confirms it does n
 });
 
 it('creates a single portal when two openings arrive together', async () => {
-  const f = setup();
+  const f = await setup();
   const session = await f.open();
   const [first, second] = await Promise.all([session.post(), session.post()]);
   expect([first.json<{ state: string }>().state, second.json<{ state: string }>().state].sort()).toEqual(['created', 'reused']);
@@ -105,7 +105,7 @@ it('creates a single portal when two openings arrive together', async () => {
 });
 
 it('does not report a portal created under a suffixed name as the panel portal', async () => {
-  const f = setup({ portal: 'ghost' });
+  const f = await setup({ portal: 'ghost' });
   const response = await (await f.open()).post();
   expect(response.statusCode).toBe(503);
   expect(response.json()).toMatchObject({ code: 'PORTAL_UNCERTAIN' });
@@ -114,7 +114,7 @@ it('does not report a portal created under a suffixed name as the panel portal',
 
 it('never creates when the CLI cannot tell whether the portal exists', async () => {
   for (const infoReply of [{ exitCode: 1, stdout: '', stderr: 'maestri: connection refused\n' }, { exitCode: 1, stdout: 'x', stderr: "maestri: error: No portal named 'Fábrica' found." }]) {
-    const f = setup({ infoReply });
+    const f = await setup({ infoReply });
     const response = await (await f.open()).post();
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({ code: 'PORTAL_UNCERTAIN' });
@@ -123,20 +123,20 @@ it('never creates when the CLI cannot tell whether the portal exists', async () 
 });
 
 it('refuses outside the Maestri anchor and without a CSRF token', async () => {
-  const outside = setup({ anchor: false });
+  const outside = await setup({ anchor: false });
   const response = await (await outside.open()).post();
   expect(response.statusCode).toBe(503);
   expect(response.json()).toMatchObject({ code: 'PORTAL_CONTEXT_UNAVAILABLE' });
   expect(outside.run).not.toHaveBeenCalled();
 
-  const f = setup();
+  const f = await setup();
   const { headers } = await f.open();
   expect((await f.app.inject({ method: 'POST', url: '/api/v1/portal/panel', headers: { ...headers, 'x-csrf-token': 'wrong' }, payload: {} })).statusCode).toBe(403);
   expect(f.run).not.toHaveBeenCalled();
 });
 
 it('navigates the portal to an address and returns to the panel by its address, whatever the history', async () => {
-  const f = setup({ portal: 'listed' });
+  const f = await setup({ portal: 'listed' });
   await f.portal.navigate('https://github.com/login/device');
   expect(f.canvas.address).toBe('https://github.com/login/device');
   await f.portal.navigate('https://provider.example/oauth/consent');
@@ -147,12 +147,12 @@ it('navigates the portal to an address and returns to the panel by its address, 
     await expect(f.portal.navigate(address)).rejects.toMatchObject({ code: 'PORTAL_ADDRESS_INVALID' });
   }
   expect(f.run).toHaveBeenCalledTimes(3);
-  const missing = setup();
+  const missing = await setup();
   await expect(missing.portal.navigate('https://github.com/login/device')).rejects.toMatchObject({ code: 'PORTAL_REJECTED' });
 });
 
 it('re-points an unloaded portal to the panel with edit when navigate is refused (a page that closed its own window)', async () => {
-  const f = setup({ portal: 'listed' });
+  const f = await setup({ portal: 'listed' });
   await f.portal.navigate('http://localhost:54545/launch');
   f.canvas.loaded = false; f.canvas.closedByPage = true; f.canvas.closedByPage = true;
   await f.portal.backToPanel();

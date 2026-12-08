@@ -6,16 +6,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ErrorResponse } from '#contracts';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
+import { appForTest } from '../fixtures/composition.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 
 const directories: string[] = [];
 const apps: ReturnType<typeof createApp>[] = [];
-function fixture() {
+async function fixture() {
   const path = mkdtempSync(join(tmpdir(), 'factory-http-'));
   directories.push(path);
   const storage = openStorage({ dataDirectory: path });
   const configuration = loadConfiguration({ FACTORY_DATA_DIR: path, FACTORY_LOG_LEVEL: 'silent' }, path);
-  const app = createApp(configuration, storage);
+  const app = await appForTest({ configuration, storage });
   apps.push(app);
   return { app, storage };
 }
@@ -27,7 +28,7 @@ afterEach(async () => {
 
 describe('controller foundation', () => {
   it('serves a schema-limited health response with real SQLite and no dispatch', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const initial = storage.getSettings();
     const response = await app.inject({ method: 'GET', url: '/api/v1/health', headers });
     expect(response.statusCode).toBe(200);
@@ -41,7 +42,7 @@ describe('controller foundation', () => {
     expect(() => storage.checkHealth()).toThrow();
   });
   it('rejects untrusted Host and unexpected query fields', async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     for (const host of ['attacker.example', 'localhost:4310', '127.0.0.1:4311']) {
       const response = await app.inject({ url: '/api/v1/health', headers: { host } });
       expect(response.statusCode).toBe(403);
@@ -50,7 +51,7 @@ describe('controller foundation', () => {
     expect((await app.inject({ url: '/api/v1/health?extra=true', headers })).statusCode).toBe(400);
   });
   it('returns standard errors and does not expose database details on failure', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const missing = await app.inject({ url: '/api/v1/settings', headers });
     expect(missing.statusCode).toBe(401);
     expect(Value.Check(ErrorResponse, missing.json())).toBe(true);

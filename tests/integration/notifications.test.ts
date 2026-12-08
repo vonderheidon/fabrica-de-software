@@ -10,7 +10,6 @@ import { claimNotification, notificationETag } from '../../apps/controller/src/m
 import { attemptEvent, recordDispatchFailure } from '../../apps/controller/src/modules/storage/attempts.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 
 const fixtures: AttemptFixture[] = [];
 const apps: ReturnType<typeof createApp>[] = [];
@@ -133,7 +132,7 @@ it('does not grant authority through a known consumer or dispatch in another acc
 });
 it('protects claims and receipts with technical session, CSRF, idempotency and current revision over HTTP', async () => {
   const f = await setup();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline); apps.push(app);
+  const app = createApp(f.composition); apps.push(app);
   const host = '127.0.0.1:4310', origin = `http://${host}`;
   expect((await app.inject({ method: 'POST', url: '/api/v1/notifications/claims', headers: { host, origin }, payload: {} })).statusCode).toBe(401);
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });

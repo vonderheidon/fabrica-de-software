@@ -6,7 +6,6 @@ import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { issueHistoryRepositoryReference, type ImplementerResult, type SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { CaptureError } from '../../apps/controller/src/modules/workspaces/index.js';
 import { openStorage, type RetryCaptureCommand } from '../../apps/controller/src/modules/storage/index.js';
 import { deliveryBaseSha } from '../../apps/controller/src/modules/storage/deliveries.js';
@@ -20,8 +19,7 @@ afterEach(async () => { for (const app of apps.splice(0)) await app.close(); for
 async function fixture(http = false) {
   const f = await attemptFixture(); fixtures.push(f);
   createProjectDeletionPersistence(f.db);
-  const app = http ? createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage,
-    undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline) : null;
+  const app = http ? createApp(f.composition) : null;
   if (app) { apps.push(app); await app.ready(); }
   const prepared = await f.prepare(); const operation = await f.pipeline.startAttempt(prepared.body, prepared.context); await f.pipeline.drain();
   const a = f.storage.getAttempt(operation.resource.id); const binding = f.persistence.getPassage({ passageId: a.passageId }).binding;

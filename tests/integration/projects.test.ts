@@ -10,13 +10,14 @@ import {
   SettingsView, type ConfigurationUpdate, type ExecutionProfile, type ProfileChanges, type GitHubProjectDetails, type GitHubProjectSelection, type GitHubQueryResult,
   type IssueContext, type OriginInspection, type ProjectDetail, type ProjectItem, type ProjectPage, type SessionResponse, type SettingsUpdate,
 } from '#contracts';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createProjectDeletionPersistence } from '../../apps/controller/src/modules/storage/project-deletions.js';
 import { type ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { createQueue } from '../../apps/controller/src/modules/projects/queue.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
+import { appForTest, layered, withExecution, withWorkspaces } from '../fixtures/composition.js';
 import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
 
 
@@ -28,7 +29,7 @@ function disableAutomation(storage: ReturnType<typeof openStorage>, projectId: s
     body: { project_changes: { automation_enabled: false } }, configuration: { ...configuration, automation_enabled: false }, globalChanges: {} });
 }
 async function queueFixture() {
-  const f = fixture(); const headers = await session(f);
+  const f = await fixture(); const headers = await session(f);
   const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
   f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)')
     .run('ACCOUNT_test', 'test-user', Date.now(), Date.now(), Date.now());
@@ -72,6 +73,9 @@ describe('complete Ready observations without dispatch', () => {
     const record = vi.spyOn(f.storage, 'recordQueueObservations');
     const response = await f.app.inject({ method: 'GET', url: '/api/v1/queue', headers: f.headers });
     expect(response.json<QueueObservation>()).toMatchObject({ enabled: true, valid: true, eligible_total: 3 });
+    // The composition has one GitHub, so the pipeline observes the controller account through the same double the display read just used.
+    // "Context unavailable" is therefore stated on that double, after the display read: the pipeline can no longer observe the account.
+    vi.mocked(f.github.getIdentity).mockResolvedValue({ state: 'context_unavailable', data: null, diagnostics: [], retryAtMs: null });
     await new Promise<void>((resolve) => setTimeout(resolve, 1100));
     expect(record).not.toHaveBeenCalled();
     expect(f.storage.listAttempts({}).items).toHaveLength(0);
@@ -344,7 +348,7 @@ const projectDetails: GitHubProjectDetails = { project: { id: mapping.id, owner:
     { id: mapping.status_option_ids.delivered, name: 'Done' },
   ] }] };
 function complete<T>(data: T): GitHubQueryResult<T> { return { state: 'complete', data, diagnostics: [], retryAtMs: null }; }
-function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependencies, 'toolObserver'> = {}, execution: ProjectDependencies['execution'] | null | undefined = undefined, folderOptions: { mounted?: boolean } = {}) {
+async function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependencies, 'toolObserver'> = {}, execution: ProjectDependencies['execution'] | null | undefined = undefined, folderOptions: { mounted?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-projects-')); directories.push(directory);
   const projectsRoot = join(directory, 'projetos'); const project = join(projectsRoot, 'repo');
   mkdirSync(join(project, '.git'), { recursive: true });
@@ -370,16 +374,20 @@ function fixture(realAdapters = false, selectionCallbacks: Pick<ProjectDependenc
     observeExecutable: vi.fn(async () => ({ state: 'not_found' as const, path: null, version: null, diagnostics: [] })),
     getAuthenticationAccounts: vi.fn(async () => ({ state: 'observed' as const, accounts: [], diagnostics: [] })),
   };
-  const configuration = loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory);
-  const resolvedExecution = execution === undefined ? { getCatalog: vi.fn(async () => structuredClone(profileCatalog)) } : execution;
-  const app = createApp(configuration, storage, undefined, realAdapters
-    ? { projectsFolder, ...selectionCallbacks, ...(resolvedExecution ? { execution: resolvedExecution } : {}) }
-    : { github, githubSetup, workspaces: { inspectOrigin,listBranches }, projectsFolder, ...selectionCallbacks, ...(resolvedExecution ? { execution: resolvedExecution } : {}) }); resources.push(app);
+  // `null` is a host without an execution context: the composition always has an Execution, so the double reports exactly that unavailability.
+  const unavailableExecution: NonNullable<ProjectDependencies['execution']> = { getCatalog: vi.fn(async (): Promise<ExecutionCatalog> => ({ state: 'unavailable', observed_at_ms: 0,
+    diagnostics: [{ code: 'EXECUTION_UNAVAILABLE', message: 'O contexto do executor OMP não está disponível.', recovery: 'Inicie a fábrica no terminal-âncora autorizado e consulte novamente.' }] })) };
+  const resolvedExecution = execution === undefined ? { getCatalog: vi.fn(async () => structuredClone(profileCatalog)) } : execution ?? unavailableExecution;
+  // Complete doubles by name: the real GitHub client and Workspaces with the fixture's calls on top (live). `realAdapters` leaves both real.
+  const app = await appForTest({ directory, storage,
+    ports: { executionFactory: withExecution(resolvedExecution), ...selectionCallbacks, ...(realAdapters ? {} : { github: layered(createGitHub(), github, githubSetup) }) },
+    // `realAdapters` leaves Workspaces to the composition (the real one): no override is the absence of the double.
+    overrides: { projectsFolder, ...(realAdapters ? {} : { workspaces: withWorkspaces({ inspectOrigin, listBranches }, { dataDirectory: directory, projectStorage: storage }) }) } }); resources.push(app);
   const db = new Database(join(directory, 'factory.sqlite')); db.pragma('foreign_keys = ON'); resources.push(db);
   createProjectDeletionPersistence(db);
   return { app, storage, db, directory, projectsRoot, project, projectsFolder, github, githubSetup, inspectOrigin,listBranches, inspection, execution: resolvedExecution };
 }
-type Fixture = ReturnType<typeof fixture>;
+type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function session(f: Fixture) {
   const r = await f.app.inject({ method: 'POST', url: '/api/v1/session', headers: bootstrap, payload: {} }); expect(r.statusCode).toBe(200);
   return { ...bootstrap, cookie: String(r.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': r.json<SessionResponse>().csrf_token };
@@ -395,7 +403,7 @@ async function putSettings(f: Fixture, headers: Record<string, string>, body: Se
 }
 describe('GitHub CLI and account observation', () => {
   it('returns sanitized active-account observations without binding or writing settings', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
     const path = '/opt/github-cli/bin/gh';
     vi.mocked(f.githubSetup.observeExecutable).mockResolvedValueOnce({
@@ -425,7 +433,7 @@ describe('GitHub CLI and account observation', () => {
   });
 
   it('keeps the linked account separate from the active account reported by GitHub CLI', async () => {
-    const f = fixture(); const headers = await session(f); const path = '/opt/github-cli/bin/gh';
+    const f = await fixture(); const headers = await session(f); const path = '/opt/github-cli/bin/gh';
     f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)')
       .run('LINKED_ACCOUNT', 'linked-user', Date.now(), Date.now(), Date.now());
     f.db.prepare("UPDATE factory_settings SET account_id='LINKED_ACCOUNT',revision=revision+1").run();
@@ -445,7 +453,7 @@ describe('GitHub CLI and account observation', () => {
   });
 
   it('offers no way to save a GitHub executable or tool preferences', async () => {
-    const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag;
+    const f = await fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag;
     const before = f.storage.getGlobalConfiguration();
     const executable = await putSettings(f, headers, { changes: {}, gh_executable_path: '/opt/tools/github-cli/gh' } as never, etag);
     expect(executable.statusCode).toBe(400);
@@ -475,8 +483,8 @@ async function reopenController(f: Fixture): Promise<void> {
     if (index >= 0) resources.splice(index, 1);
   }
   const storage = openStorage({ dataDirectory: f.directory, busyTimeoutMs: 25 }); resources.push(storage);
-  const configuration = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(configuration, storage, undefined, { github: f.github, workspaces: { inspectOrigin: f.inspectOrigin }, projectsFolder: f.projectsFolder }); resources.push(app);
+  const app = await appForTest({ directory: f.directory, storage, ports: { github: layered(createGitHub(), f.github, f.githubSetup) },
+    overrides: { workspaces: withWorkspaces({ inspectOrigin: f.inspectOrigin }, { dataDirectory: f.directory, projectStorage: storage }), projectsFolder: f.projectsFolder } }); resources.push(app);
   f.storage = storage;
   f.app = app;
 }
@@ -488,7 +496,7 @@ afterEach(async () => {
 
 describe('project registration and lightweight catalog', () => {
   it('returns sanitized validation errors keyed to project registration fields', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const response = await register(f, headers, 'x'.repeat(257));
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ code: 'VALIDATION_FAILED', field_errors: [{ field: 'name', message: 'Verifique este campo.' }] });
@@ -496,7 +504,7 @@ describe('project registration and lightweight catalog', () => {
   });
 
   it('registers a dirty local origin without remote, persists its initial revision and preserves origin bytes', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     for (const name of ['dirty.txt', 'HEAD', 'index']) writeFileSync(join(f.directory, name), `test bytes ${name} á`);
     const before = ['dirty.txt', 'HEAD', 'index'].map((name) => readFileSync(join(f.directory, name)));
     const r = await register(f, headers); expect(r.statusCode).toBe(201); expect(Value.Check(ProjectRegistered, r.json())).toBe(true);
@@ -514,7 +522,7 @@ describe('project registration and lightweight catalog', () => {
     expect(f.inspectOrigin).toHaveBeenCalledOnce(); expect(f.github.validateProjectSelection).not.toHaveBeenCalled();
   });
   it('lists branches through the authenticated API without persisting an operation',async () => {
-    const f=fixture(); const headers=await session(f);
+    const f=await fixture(); const headers=await session(f);
     const source={kind:'local',location:f.directory};
     const before=f.db.prepare('SELECT count(*) AS n FROM operation_requests').get();
     const denied=await f.app.inject({method:'POST',url:'/api/v1/branches',payload:{source},headers:{...headers,'x-csrf-token':''}});
@@ -526,7 +534,7 @@ describe('project registration and lightweight catalog', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM operation_requests').get()).toEqual(before);
   });
   it.each(['new','existing'] as const)('persists the %s Branch de entrega default without a name, and reads an older name as ignored', async kind => {
-    const f = fixture(); const headers = await session(f); const registered = await register(f,headers);
+    const f = await fixture(); const headers = await session(f); const registered = await register(f,headers);
     const project = registered.json<ProjectDetail>().project;
     const before = f.storage.getConfiguration(project.id);
     const delivery_branch = { kind };
@@ -545,7 +553,7 @@ describe('project registration and lightweight catalog', () => {
     expect(f.storage.getConfiguration(project.id).view.configuration.delivery_branch).toEqual(delivery_branch);
   });
   it.each(['remote', 'published_base', 'board'] as const)('requires repository and board identity but permits an unpublished local base: %s', async missing => {
-    const f = fixture(); const headers = await session(f); const registration = await register(f, headers);
+    const f = await fixture(); const headers = await session(f); const registration = await register(f, headers);
     const project = registration.json<ProjectDetail>().project;
     const expectedCode = missing === 'remote' ? 'REMOTE_UNCONFIRMED' : missing === 'published_base' ? 'CODE_NOT_PUBLISHED' : 'PROJECT_REQUIRED';
     const projectFields = missing === 'remote' ? {} : { source: { kind: 'local' as const, location: f.project } };
@@ -583,7 +591,7 @@ describe('project registration and lightweight catalog', () => {
     expect(f.storage.getEvents({}).items).toHaveLength(eventCount);
   });
   it('registers an existing local project when its GitHub base has no published commit and reports the missing requirement', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const repository = { id: 'REPOSITORY_test', name: 'repository', owner: { id: 'OWNER_test', login: 'test-org' },
       url: 'https://github.com/test-org/repository', defaultBranch: 'main', isPrivate: true, isArchived: false };
     f.inspection.remote = { name: 'origin', url: repository.url, confirmed: true, repository, branch: null };
@@ -597,7 +605,7 @@ describe('project registration and lightweight catalog', () => {
     expect(f.storage.getConfiguration(response.json<ProjectDetail>().project.id).view.configuration.automation_enabled).toBe(true);
   });
   it('recovers lost registration responses before inspecting again, including after reopen', async () => {
-    const f = fixture(); const headers = await session(f); const key = randomUUID();
+    const f = await fixture(); const headers = await session(f); const key = randomUUID();
     const first = await register(f, headers, 'Stable project', key); const firstBody = first.json<ProjectDetail>();
     f.inspectOrigin.mockRejectedValue(new Error('Inspection must not repeat'));
     expect((await register(f, headers, 'Stable project', key)).json()).toEqual(first.json());
@@ -609,19 +617,19 @@ describe('project registration and lightweight catalog', () => {
     expect(reopened.getOperation(key)?.state).toBe('succeeded');
   });
   it('never invents a local identity when the authorized Git context is missing', async () => {
-    const f = fixture(true); const headers = await session(f);
+    const f = await fixture(true); const headers = await session(f);
     const r = await register(f, headers); expect(r.statusCode).toBe(503); expect(r.json()).toMatchObject({ code: 'ORIGIN_UNAVAILABLE' });
     expect(f.storage.listProjects({}).items).toEqual([]); expect(f.storage.getEvents({}).items).toEqual([]);
   });
   it('stores canonical GitHub identity from inspection rather than trusting caller IDs or folder names', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     f.inspection.source = { kind: 'local', location: f.project };
     f.inspection.remote = { name: 'origin', url: 'git@github.com:test-org/repository.git', confirmed: true, branch: null, repository: { id: 'REPOSITORY_test', name: 'repository', owner: { id: 'OWNER_test', login: 'test-org' }, url: 'https://github.com/test-org/repository', defaultBranch: 'main', isPrivate: true, isArchived: false } };
     const r = await f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { ...headers, 'idempotency-key': randomUUID() }, payload: { name: 'Unrelated name', source: { kind: 'local', location: f.project }, base_branch: 'main' } });
     expect(r.statusCode).toBe(201); expect(r.json<ProjectDetail>().project.source).toMatchObject({ repository_id: 'REPOSITORY_test', repository_url: 'https://github.com/test-org/repository' });
   });
   it('uses a bounded cursor tied to filters, account, installation and stable name/ID order', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     for (const name of ['Equal', 'Equal', 'Other', 'Literal_%']) expect((await register(f, headers, name)).statusCode).toBe(201);
     const first = f.storage.listProjects({ limit: '1', search: 'Equal' }); expect(first.has_more).toBe(true);
     await register(f, headers, 'Equal'); // New registrations do not enter an existing continuation.
@@ -635,7 +643,7 @@ describe('project registration and lightweight catalog', () => {
     expect((await f.app.inject({ url: '/api/v1/projects?cursor=malformed', headers })).statusCode).toBe(400);
   });
   it('rejects invalid schemas, IDs, missing keys, session and CSRF without writes', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const body = { name: 'Test', source: { kind: 'local', location: f.project }, base_branch: 'main' };
     for (const [extra, payload, status] of [
       [{ cookie: '' }, body, 401], [{ 'x-csrf-token': '' }, body, 403], [{ 'idempotency-key': '' }, body, 400],
@@ -649,7 +657,7 @@ describe('project registration and lightweight catalog', () => {
 
 describe('global and aggregate configuration', () => {
   it.each(['designatedHost', 'dataRoot', 'maestriSettings', 'designated_host', 'data_root', 'maestri_settings_json'])('rejects retired editable field %s on both aggregate routes without side effects', async field => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const before = f.storage.getConfiguration(id); const events = f.storage.getEvents({});
     const changes = { projects_root: null, [field]: 'forbidden-override' };
     for (const [url, payload, etag] of [
@@ -663,7 +671,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getConfiguration(id)).toEqual(before); expect(f.storage.getEvents({})).toEqual(events);
   });
   it('starts with empty profiles and preserves exact profiles and omitted nested defaults', async () => {
-    const f = fixture(); const headers = await session(f); const initial = f.storage.getGlobalConfiguration(); expect(initial.view.profiles).toEqual([]);
+    const f = await fixture(); const headers = await session(f); const initial = f.storage.getGlobalConfiguration(); expect(initial.view.profiles).toEqual([]);
     const first = await putSettings(f, headers, { changes: { time_defaults: { polling_interval_ms: 25000 } }, profile_changes: [profile] });
     expect(first.statusCode).toBe(200); expect(Value.Check(SettingsSaved, first.json())).toBe(true);
     const saved = first.json<SettingsView>(); expect(saved.profiles[0]).toMatchObject(profile);
@@ -674,7 +682,7 @@ describe('global and aggregate configuration', () => {
     expect((await f.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: { ...headers, 'idempotency-key': randomUUID(), 'if-match': String(second.headers.etag) }, payload: { changes: {}, profile_changes: [{ ...profile, executor: 'unsupported' }] } })).statusCode).toBe(400);
   });
   it('returns 428/412 for missing/stale ETag and recovers the original accepted receipt before CAS', async () => {
-    const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag; const key = randomUUID();
+    const f = await fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag; const key = randomUUID();
     const body = { changes: { time_defaults: { polling_interval_ms: 21000 } } };
     const first = await putSettings(f, headers, body, etag, key); expect(first.statusCode).toBe(200);
     expect((await putSettings(f, headers, { changes: { time_defaults: { polling_interval_ms: 22000 } } }, etag)).statusCode).toBe(412);
@@ -685,7 +693,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getEvents({}).items).toHaveLength(1);
   });
   it.each(['events', 'operation_requests'] as const)('rolls back settings, profile, operation and receipt when %s persistence fails', async (table) => {
-    const f = fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration(); const key = randomUUID();
+    const f = await fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration(); const key = randomUUID();
     const body: SettingsUpdate = { changes: { time_defaults: { polling_interval_ms: 23000 } }, profile_changes: profileCommands([profile]) };
     f.db.exec(`CREATE TRIGGER fail_settings_save BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'test failure'); END`);
     const response = await putSettings(f, headers, body, before.etag, key);
@@ -697,7 +705,7 @@ describe('global and aggregate configuration', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM events WHERE operation_id = ?').get(key)).toEqual({ n: 0 });
   });
   it('commits one settings operation and event for concurrent requests with the same ID', async () => {
-    const f = fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration(); const key = randomUUID();
+    const f = await fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration(); const key = randomUUID();
     const body: SettingsUpdate = { changes: { time_defaults: { polling_interval_ms: 23000 } }, profile_changes: profileCommands([profile]) };
     const [first, second] = await Promise.all([
       putSettings(f, headers, body, before.etag, key),
@@ -712,7 +720,7 @@ describe('global and aggregate configuration', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM events WHERE operation_id = ?').get(key)).toEqual({ n: 1 });
   });
   it('recovers the original settings receipt after reopen before path validation and stale CAS', async () => {
-    const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag; const key = randomUUID();
+    const f = await fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag; const key = randomUUID();
     const body: SettingsUpdate = { changes: { projects_root: f.projectsRoot } };
     const first = await putSettings(f, headers, body, etag, key);
     expect(first.statusCode).toBe(200);
@@ -729,7 +737,7 @@ describe('global and aggregate configuration', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM events WHERE operation_id = ?').get(key)).toEqual({ n: 1 });
   });
   it('includes profile revisions and new profiles in the compound ETag of every project editor', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const old = f.storage.getConfiguration(id).etag;
     expect((await putSettings(f, headers, { changes: {}, profile_changes: [profile] })).statusCode).toBe(200);
     expect((await putConfiguration(f, headers, id, { project_changes: { correction_limit: 3 } }, old)).statusCode).toBe(412);
@@ -739,7 +747,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getGlobalConfiguration().view.profiles[0]).toMatchObject({ revision: 2, effort: 'changed-exactly' });
   });
   it('atomically commits all project fields, explicit globals, profiles, pointer, receipt and event', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const repository = { id: 'REPOSITORY_test', name: 'repository', owner: { id: 'OWNER_test', login: 'test-org' },
       url: 'https://github.com/test-org/repository', defaultBranch: 'main', isPrivate: true, isArchived: false };
     f.inspection.remote = { name: 'origin', url: repository.url, confirmed: true, repository,
@@ -769,7 +777,7 @@ describe('global and aggregate configuration', () => {
     expect(operation.statusCode).toBe(200); expect(operation.json()).toMatchObject({ operation_id: key, state: 'succeeded', receipt: r.json<ConfigurationSaved>().receipt });
   });
   it('rejects a saved operation ID when the project resource or account context changes', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const firstId = (await register(f, headers, 'First')).json<ProjectDetail>().project.id;
     const secondId = (await register(f, headers, 'Second')).json<ProjectDetail>().project.id;
     const body: ConfigurationUpdate = { project_changes: { correction_limit: 4 } };
@@ -787,7 +795,7 @@ describe('global and aggregate configuration', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM events WHERE operation_id = ?').get(key)).toEqual({ n: 1 });
   });
   it.each(['event', 'operation', 'revision', 'pointer'])('rolls back every aggregate when %s persistence fails', async (kind) => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     await putSettings(f, headers, { changes: {}, profile_changes: [profile] }); const p = f.storage.getGlobalConfiguration().view.profiles[0]!;
     const before = f.storage.getConfiguration(id); const events = f.storage.getEvents({}); const key = randomUUID();
     const table = kind === 'event' ? 'events' : kind === 'operation' ? 'operation_requests' : kind === 'revision' ? 'project_revisions' : 'projects';
@@ -798,7 +806,7 @@ describe('global and aggregate configuration', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM project_revisions WHERE project_id = ?').get(id)).toEqual({ n: 1 });
   });
   it('rolls back settings on unknown/duplicate profiles and invalid project profile links', async () => {
-    const f = fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
+    const f = await fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
     const r = await putSettings(f, headers, { changes: { time_defaults: { polling_interval_ms: 23000 } }, profile_changes: [{ ...profile, id: randomUUID() }] }); expect(r.statusCode).toBe(404); expect(f.storage.getGlobalConfiguration()).toEqual(before);
     const repeatedId = randomUUID(); expect((await putSettings(f, headers, { changes: {}, profile_changes: [{ ...profile, id: repeatedId }, { ...profile, id: repeatedId }] })).statusCode).toBe(400);
     const id = (await register(f, headers)).json<ProjectDetail>().project.id; const old = f.storage.getConfiguration(id);
@@ -806,7 +814,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getConfiguration(id)).toEqual(old);
   });
   it('rejects retired manual check definitions directly, nested and combined before writes or execution', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const before = f.storage.getConfiguration(id); const globalBefore = f.storage.getGlobalConfiguration();
     const count = (table: 'events' | 'operation_requests' | 'attempts' | 'preparations' | 'preparation_revisions') =>
       f.db.prepare<[], { n: number }>(`SELECT count(*) AS n FROM ${table}`).get()!.n;
@@ -834,7 +842,7 @@ describe('global and aggregate configuration', () => {
     expect(execution.getCatalog).not.toHaveBeenCalled();
   });
   it('saves and reopens only the remaining project configuration fields', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const before = f.storage.getConfiguration(id);
     const response = await putConfiguration(f, headers, id, { project_changes: { base_branch: 'release', correction_limit: 1, guidance: 'Current guidance' } }, before.etag);
     expect(response.statusCode).toBe(200);
@@ -855,11 +863,11 @@ describe('global and aggregate configuration', () => {
     } finally { reopened.close(); }
   });
   it.each([-1, 6, 1.5])('rejects invalid correction limit %s', async (correctionLimit) => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     expect((await putConfiguration(f, headers, id, { project_changes: { correction_limit: correctionLimit } })).statusCode).toBe(400);
   });
   it('rejects invalid, duplicate, incomplete, inaccessible or wrong-owner Status mappings', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     for (const selected of [
       { ...mapping, owner_id: 'different' }, { ...mapping, status_field_id: 'different' },
       { ...mapping, status_option_ids: { ...mapping.status_option_ids, ready: 'unknown' } },
@@ -870,7 +878,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getConfiguration(id).view.configuration.github_project).toBeNull();
   });
   it('rejects existing option IDs when observed names, order or mapped identities are incompatible', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const validOptions = projectDetails.singleSelectFields[0]!.options;
     const mismatches: GitHubProjectDetails[] = [
       { ...projectDetails, singleSelectFields: [{ ...projectDetails.singleSelectFields[0]!, options: validOptions.map((option, index) => ({ ...option, name: index === 0 ? 'Icebox' : option.name })) }] },
@@ -885,7 +893,7 @@ describe('global and aggregate configuration', () => {
     }
   });
   it('prevents rewriting history, deleting it, null/missing pointers or linking another project revision', async () => {
-    const f = fixture(); const headers = await session(f); const a = (await register(f, headers, 'A')).json<ProjectDetail>().project; const b = (await register(f, headers, 'B')).json<ProjectDetail>().project;
+    const f = await fixture(); const headers = await session(f); const a = (await register(f, headers, 'A')).json<ProjectDetail>().project; const b = (await register(f, headers, 'B')).json<ProjectDetail>().project;
     expect(() => f.db.prepare('UPDATE project_revisions SET correction_limit = 3 WHERE id = ?').run(a.current_revision_id)).toThrow('IMMUTABLE_RECORD');
     expect(() => f.db.prepare('DELETE FROM project_revisions WHERE id = ?').run(a.current_revision_id)).toThrow('IMMUTABLE_RECORD');
     expect(() => f.db.prepare('UPDATE projects SET current_revision_id = ? WHERE id = ?').run(b.current_revision_id, a.id)).toThrow();
@@ -894,7 +902,7 @@ describe('global and aggregate configuration', () => {
     expect(f.db.pragma('foreign_key_check')).toEqual([]);
   });
   it('returns real owner/Project fields for an unsaved selection and paginates without silently truncating', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     vi.mocked(f.github.listProjects).mockResolvedValue(complete([projectDetails.project, { ...projectDetails.project, id: 'ZZ-last' }]));
     const url = `/api/v1/projects/${id}/configuration-options?owner_id=${mapping.owner_id}&github_project_id=${mapping.id}&status_field_id=${mapping.status_field_id}&limit=1`;
     const r = await f.app.inject({ url, headers }); expect(r.statusCode).toBe(200); expect(Value.Check(ConfigurationOptions, r.json())).toBe(true);
@@ -906,9 +914,9 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getEvents({}).items).toHaveLength(1);
   });
   it('reports unavailable option reads explicitly with the production adapter', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     await f.app.close();
-    const reopened = openStorage({ dataDirectory: f.directory }); const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), reopened); resources.push(app);
+    const reopened = openStorage({ dataDirectory: f.directory }); const app = await appForTest({ configuration: loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), storage: reopened }); resources.push(app);
     const response = await app.inject({ method: 'POST', url: '/api/v1/session', headers: bootstrap, payload: {} });
     const h = { ...bootstrap, cookie: String(response.headers['set-cookie']).split(';')[0]! };
     const r = await app.inject({ url: `/api/v1/projects/${id}/configuration-options`, headers: h }); expect(r.statusCode).toBe(200);
@@ -922,7 +930,7 @@ describe('global and aggregate configuration', () => {
       getCatalog: vi.fn(async () => structuredClone(profileCatalog)),
       preflight: vi.fn(async () => ({ ready: false, code: 'CONTEXT_MISSING' as const, ompVersion: null })),
     };
-    const f = fixture(false, { toolObserver }, execution); const headers = await session(f);
+    const f = await fixture(false, { toolObserver }, execution); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
 
     const response = await f.app.inject({ url: '/api/v1/settings/tool-options', headers });
@@ -940,7 +948,7 @@ describe('global and aggregate configuration', () => {
   });
 
   it('has no route to choose or save a tool: only the read-only observation exists', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     for (const [method, url] of [['PUT', '/api/v1/settings/tool-options'], ['POST', '/api/v1/settings/tool-options'], ['PUT', '/api/v1/settings/tool-preferences'],
       ['POST', '/api/v1/settings/executables'], ['PUT', '/api/v1/settings/github-executable'], ['POST', '/api/v1/settings/github-options']] as const) {
       const response = await f.app.inject({ method, url, headers, payload: {} });
@@ -952,7 +960,7 @@ describe('global and aggregate configuration', () => {
   });
 
   it('persists the fixed projects folder and separate time and artifact choices', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const r = await putSettings(f, headers, { changes: { projects_root: f.projectsRoot,
       time_defaults: { question_ttl: { state: 'configured', value: 0, unit: 'ms' } },
       artifact_policy: { automatic_deletion: false } } });
@@ -964,7 +972,7 @@ describe('global and aggregate configuration', () => {
   });
 
   it('saving the fixed projects folder leaves registered projects and their data untouched, and any other root is refused', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     writeFileSync(join(f.project, 'existing-project-data.txt'), 'preserve this project data');
     const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
     const projectBefore = f.storage.getConfiguration(projectId);
@@ -983,7 +991,7 @@ describe('global and aggregate configuration', () => {
     expect(readFileSync(join(f.project, 'existing-project-data.txt'), 'utf8')).toBe('preserve this project data');
   });
   it.each([['missing-directory'], ['\\\\server\\share'], ['https://example.com'], ['invalid\u0000directory'], [null], ['sibling']])('rejects projects root %s other than the fixed folder without partial save', async (candidate) => {
-    const f = fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
+    const f = await fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
     const projectsRoot = candidate === 'sibling' ? join(f.directory, 'sibling') : candidate;
     if (candidate === 'sibling') mkdirSync(projectsRoot!);
     const r = await f.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: { ...headers, 'if-match': before.etag, 'idempotency-key': randomUUID() },
@@ -991,12 +999,12 @@ describe('global and aggregate configuration', () => {
     expect(r.statusCode).toBe(400); expect(r.json()).toMatchObject({ code: 'DIRECTORY_INVALID' }); expect(f.storage.getGlobalConfiguration()).toEqual(before);
   });
   it('refuses the fixed projects folder while it is not mounted, without partial save', async () => {
-    const f = fixture(false, {}, undefined, { mounted: false }); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
+    const f = await fixture(false, {}, undefined, { mounted: false }); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
     const r = await putSettings(f, headers, { changes: { time_defaults: { polling_interval_ms: 23000 }, projects_root: f.projectsRoot }, profile_changes: [profile] });
     expect(r.statusCode).toBe(409); expect(r.json()).toMatchObject({ code: 'PROJECTS_FOLDER_NOT_MOUNTED' }); expect(f.storage.getGlobalConfiguration()).toEqual(before);
   });
   it('rechecks composite revisions after asynchronous mapping validation and refuses all requested writes', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const before = f.storage.getConfiguration(id); const key = randomUUID();
     vi.mocked(f.github.validateProjectSelection).mockImplementation(async () => {
       f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: {}, profile_changes: profileCommands([profile]) }, changes: {} });
@@ -1008,7 +1016,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getGlobalConfiguration().view.profiles).toHaveLength(1);
   });
   it('keeps the confirmed repository when a changed Pasta do projeto is not a clone of it', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     f.inspection.remote = { name: 'origin', url: 'https://github.com/test-org/repository', confirmed: true, branch: null, repository: { id: 'REPOSITORY_test', name: 'repository', owner: { id: 'OWNER_test', login: 'test-org' }, url: 'https://github.com/test-org/repository', defaultBranch: 'main', isPrivate: true, isArchived: false } };
     const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     expect(f.storage.getConfiguration(id).view.configuration.source.repository_id).toBe('REPOSITORY_test');
@@ -1018,7 +1026,7 @@ describe('global and aggregate configuration', () => {
     expect(f.storage.getConfiguration(id).view.configuration.source.repository_id).toBe('REPOSITORY_test');
   });
   it('returns a sanitized unavailable response under a finite SQLite write lock', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const before = f.storage.getConfiguration(id); const key = randomUUID();
     f.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1029,7 +1037,7 @@ describe('global and aggregate configuration', () => {
     expect((await putConfiguration(f, headers, id, { project_changes: { correction_limit: 0 } })).statusCode).toBe(200);
   });
   it('rejects secret-shaped Maestri settings and credential-bearing origin URLs without retaining the input', async () => {
-    const f = fixture(true); const headers = await session(f); const marker = 'SYNTHETIC_SECRET_CREDENTIAL';
+    const f = await fixture(true); const headers = await session(f); const marker = 'SYNTHETIC_SECRET_CREDENTIAL';
     const settings = await f.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: { ...headers, 'if-match': f.storage.getGlobalConfiguration().etag, 'idempotency-key': randomUUID() }, payload: { changes: { maestriSettings: { token: marker } } } });
     expect(settings.statusCode).toBe(400); expect(settings.body).not.toContain(marker);
     const registration = await f.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { ...headers, 'idempotency-key': randomUUID() }, payload: { name: 'Test', source: { kind: 'github', location: `https://${marker}@github.com/test-org/repository` }, base_branch: 'main' } });
@@ -1038,7 +1046,7 @@ describe('global and aggregate configuration', () => {
     expect(JSON.stringify(f.storage.getGlobalConfiguration())).not.toContain(marker);
   });
   it('enforces explicit aggregate changes in the public storage contract as well as HTTP', async () => {
-    const f = fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const id = (await register(f, headers)).json<ProjectDetail>().project.id;
     const before = f.storage.getConfiguration(id);
     const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _created, ...configuration } = before.view.configuration;
     const context = { operationId: randomUUID(), expectedRevision: before.etag, projectId: id, body: { project_changes: { correction_limit: 4 } } };
@@ -1048,7 +1056,7 @@ describe('global and aggregate configuration', () => {
   });
 
   it('excludes disabled incomplete projects globally but reports their prerequisites in a scoped observation', async () => {
-    const f = fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
     disableAutomation(f.storage, projectId);
     const response = await f.app.inject({ method: 'GET', url: '/api/v1/queue?limit=25', headers });
     expect(response.statusCode).toBe(200);
@@ -1060,7 +1068,7 @@ describe('global and aggregate configuration', () => {
   });
 
   it('pauses new queue starts through the durable settings receipt while preserving incomplete candidates', async () => {
-    const f = fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
     disableAutomation(f.storage, projectId);
     f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)').run('ACCOUNT_test', 'test-user', Date.now(), Date.now(), Date.now());
     f.db.prepare('UPDATE factory_settings SET automation_enabled=1,account_id=?,designated_host=?,revision=revision+1').run('ACCOUNT_test', hostname());
@@ -1076,7 +1084,7 @@ describe('global and aggregate configuration', () => {
   });
 
   it('projects live issues, excludes drafts and pull requests, and pages candidates without turning multiples into assignments', async () => {
-    const f = fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
+    const f = await fixture(); const headers = await session(f); const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
     f.db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)').run('ACCOUNT_test', 'test-user', Date.now(), Date.now(), Date.now());
     f.db.prepare('UPDATE factory_settings SET account_id=?,designated_host=?,revision=revision+1').run('ACCOUNT_test', hostname());
     const current = f.storage.getConfiguration(projectId);
@@ -1132,7 +1140,7 @@ describe('OMP execution catalog observation', () => {
         { provider: 'provider-b', provider_name: 'provider-b', model: 'plain', model_name: 'Plain', efforts: [] },
       ] };
     const execution: NonNullable<ProjectDependencies['execution']> = { getCatalog: vi.fn(async () => structuredClone(catalog)) };
-    const f = fixture(false, {}, execution); const headers = await session(f);
+    const f = await fixture(false, {}, execution); const headers = await session(f);
     const dataVersion = f.db.pragma('data_version', { simple: true });
     const first = await f.app.inject({ url: '/api/v1/settings/execution-options', headers });
     const second = await f.app.inject({ url: '/api/v1/settings/execution-options', headers });
@@ -1147,13 +1155,13 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('reports missing or failed execution context as unavailable without exposing runtime errors', async () => {
-    const absent = fixture(false, {}, null); const absentHeaders = await session(absent);
+    const absent = await fixture(false, {}, null); const absentHeaders = await session(absent);
     const unavailable = await absent.app.inject({ url: '/api/v1/settings/execution-options', headers: absentHeaders });
     expect(unavailable.statusCode).toBe(200);
     expect(unavailable.json<ExecutionCatalog>()).toMatchObject({ state: 'unavailable', diagnostics: [{ code: 'EXECUTION_UNAVAILABLE' }] });
 
     const execution: NonNullable<ProjectDependencies['execution']> = { getCatalog: vi.fn(async () => { throw new Error('private runtime output'); }) };
-    const failed = fixture(false, {}, execution); const failedHeaders = await session(failed);
+    const failed = await fixture(false, {}, execution); const failedHeaders = await session(failed);
     const response = await failed.app.inject({ url: '/api/v1/settings/execution-options', headers: failedHeaders });
     expect(response.statusCode).toBe(200);
     expect(response.json<ExecutionCatalog>()).toMatchObject({ state: 'unavailable', diagnostics: [{ code: 'OMP_CATALOG_UNAVAILABLE' }] });
@@ -1161,7 +1169,7 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('creates typed profiles from exact catalog choices, defaults omitted guidance, and returns live counts', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const response = await putSettings(f, headers, { changes: {}, profile_changes: [{ action: 'create', profile: {
       name: 'Plain reviewer', profile_type: 'reviewer', executor: 'maestri-omp', provider: 'provider-exact', model: 'plain-model', effort: null,
     } }] });
@@ -1176,7 +1184,7 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('allows name and guidance patches while the catalog is unavailable, but blocks choice edits', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     expect((await putSettings(f, headers, { changes: {}, profile_changes: [profile] })).statusCode).toBe(200);
     const saved = f.storage.getGlobalConfiguration().view.profiles[0];
     if (!saved) throw new Error('PROFILE_NOT_FOUND');
@@ -1199,7 +1207,7 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('preserves a saved combination absent from a loaded catalog on a name patch', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     expect((await putSettings(f, headers, { changes: {}, profile_changes: [profile] })).statusCode).toBe(200);
     const saved = f.storage.getGlobalConfiguration().view.profiles[0];
     if (!saved || !f.execution) throw new Error('PROFILE_FIXTURE_MISSING');
@@ -1211,7 +1219,7 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('rejects invalid catalog combinations and old replacement-list requests without writes', async () => {
-    const f = fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
+    const f = await fixture(); const headers = await session(f); const before = f.storage.getGlobalConfiguration();
     const invalid: ProfileChanges = [{ action: 'create', profile: { name: 'Invalid effort', profile_type: 'implementer', executor: 'maestri-omp', provider: 'provider-exact', model: 'plain-model', effort: 'high', guidance: '' } }];
     expect((await putSettings(f, headers, { changes: {}, profile_changes: invalid })).statusCode).toBe(400);
     const legacy = await f.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: { ...headers, 'if-match': before.etag, 'idempotency-key': randomUUID() },
@@ -1222,7 +1230,7 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('serializes equivalent live names under concurrent creates and preserves accents and internal spaces', async () => {
-    const f = fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag;
+    const f = await fixture(); const headers = await session(f); const etag = f.storage.getGlobalConfiguration().etag;
     const create = (name: string): ProfileChanges => [{ action: 'create', profile: { name, profile_type: 'implementer', executor: 'maestri-omp', provider: 'provider-exact', model: 'model-exact-v2', effort: 'custom-effort', guidance: '' } }];
     const [first, second] = await Promise.all([
       putSettings(f, headers, { changes: {}, profile_changes: create(' Perfil A ') }, etag, randomUUID()),
@@ -1241,7 +1249,7 @@ describe('OMP execution catalog observation', () => {
   });
 
   it('blocks profile type changes and deletion while a current project default still references the profile', async () => {
-    const f = fixture(); const headers = await session(f); expect((await putSettings(f, headers, { changes: {}, profile_changes: [profile] })).statusCode).toBe(200);
+    const f = await fixture(); const headers = await session(f); expect((await putSettings(f, headers, { changes: {}, profile_changes: [profile] })).statusCode).toBe(200);
     const saved = f.storage.getGlobalConfiguration(); const profileId = saved.view.profiles[0]?.id;
     if (!profileId) throw new Error('PROFILE_NOT_FOUND');
     const projectId = (await register(f, headers)).json<ProjectDetail>().project.id;
@@ -1292,7 +1300,7 @@ describe('onboarding facts and durable completion', () => {
   }
 
   it('derives the first incomplete step and the projects folder state without GitHub or OMP reads', async () => {
-    const f = fixture(false); const headers = await session(f);
+    const f = await fixture(false); const headers = await session(f);
     const before = f.db.pragma('data_version', { simple: true });
     const response = await f.app.inject({ url: '/api/v1/settings', headers });
     expect(response.statusCode).toBe(200);
@@ -1322,7 +1330,7 @@ describe('onboarding facts and durable completion', () => {
   });
 
   it('persists suppression independently and rejects client supplied completion facts', async () => {
-    const f = fixture(); const headers = await session(f);
+    const f = await fixture(); const headers = await session(f);
     const suppressed = await putSettings(f, headers, { changes: {}, onboarding_changes: { suppressed: true } });
     expect(suppressed.statusCode).toBe(200);
     expect(suppressed.json<SettingsSaved>().onboarding).toMatchObject({ suppressed: true, completed_at_ms: null, first_incomplete_step: 'github' });
@@ -1345,7 +1353,7 @@ describe('onboarding facts and durable completion', () => {
   });
 
   it('revalidates account and writable root, completes atomically, and recovers the original receipt without another validation', async () => {
-    const f = fixture(); const headers = await session(f); await prepareCompletion(f, headers);
+    const f = await fixture(); const headers = await session(f); await prepareCompletion(f, headers);
     if (!f.execution) throw new Error('EXECUTION_FIXTURE_INCOMPLETE');
     const catalogCalls = vi.mocked(f.execution.getCatalog).mock.calls.length;
     vi.mocked(f.execution.getCatalog).mockResolvedValue({ state: 'unavailable', observed_at_ms: 50,
@@ -1400,7 +1408,7 @@ describe('onboarding facts and durable completion', () => {
   });
 
   it('keeps a failed completion uncommitted when account or folder validation fails', async () => {
-    const f = fixture(); const headers = await session(f); await prepareCompletion(f, headers);
+    const f = await fixture(); const headers = await session(f); await prepareCompletion(f, headers);
     const etag = f.storage.getGlobalConfiguration().etag;
     vi.mocked(f.github.getIdentity).mockResolvedValue(complete({ id: 'OTHER_ACCOUNT', login: 'other-user' }));
     const accountFailure = await putSettings(f, headers, { changes: {}, onboarding_changes: { complete: true } }, etag);
@@ -1417,7 +1425,7 @@ describe('onboarding facts and durable completion', () => {
   });
 
   it('rejects completion when the shared settings revision changes during external validation', async () => {
-    const f = fixture(); const headers = await session(f); await prepareCompletion(f, headers);
+    const f = await fixture(); const headers = await session(f); await prepareCompletion(f, headers);
     const etag = f.storage.getGlobalConfiguration().etag;
     vi.mocked(f.github.getIdentity).mockImplementationOnce(async () => {
       const concurrentSave = await putSettings(f, headers, { changes: { projects_root: f.projectsRoot } });
@@ -1431,7 +1439,7 @@ describe('onboarding facts and durable completion', () => {
   });
 
   it('rolls back the completion marker and receipt when the event cannot be committed', async () => {
-    const f = fixture(); const headers = await session(f); await prepareCompletion(f, headers);
+    const f = await fixture(); const headers = await session(f); await prepareCompletion(f, headers);
     f.db.exec(`CREATE TRIGGER fail_onboarding_event BEFORE INSERT ON events WHEN NEW.event_type='settings.onboarding.updated'
       BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END`);
     const beforeRevision = f.storage.getSettings().revision;
@@ -1446,7 +1454,7 @@ describe('onboarding facts and durable completion', () => {
   });
 
   it('keeps completion historical and reports later account, folder, and profile pendencies', async () => {
-    const f = fixture(); const headers = await session(f); await prepareCompletion(f, headers);
+    const f = await fixture(); const headers = await session(f); await prepareCompletion(f, headers);
     const completed = await putSettings(f, headers, { changes: {}, onboarding_changes: { complete: true } });
     expect(completed.statusCode).toBe(200);
     const completionTime = completed.json<SettingsSaved>().onboarding.completed_at_ms;

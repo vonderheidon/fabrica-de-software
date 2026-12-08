@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Writable } from 'node:stream';
-import { createApp } from '../../http/app.js';
 import { loadConfiguration } from '../../config.js';
+import { createApp } from '../../http/app.js';
+import { composeForTest } from '../../../../../tests/fixtures/composition.js';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyMigrations, loadMigrations } from '../../../../../tests/fixtures/historical-schema.js';
@@ -84,7 +85,7 @@ describe('durable project deletion acceptance and shared authorization barrier',
     await coordinator.schedule(operationId);
     expect(f.storage.getProjectDeletion(operationId)).toEqual({ operation_id: operationId, state: 'succeeded' });
     expect(removed.size).toBeGreaterThan(0);
-    expect(f.logFailure).toHaveBeenCalledWith('PROJECT_DELETION_STOP_UNCONFIRMED');
+    expect(f.logFailure).toHaveBeenCalledWith('PROJECT_DELETION_STOP_UNCONFIRMED', 'pipeline');
     expect(f.db.prepare('SELECT id FROM projects WHERE id=?').get(f.projectId)).toBeUndefined();
     expect(f.db.pragma('foreign_key_check')).toEqual([]);
   });
@@ -253,7 +254,7 @@ describe('durable project deletion acceptance and shared authorization barrier',
     let storage = f.storage;
     for (let generation = 0; generation < 2; generation++) {
       if (generation) { storage = openStorage({ dataDirectory: f.directory }); close.push(() => storage.close()); }
-      const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'info' }, f.directory), storage, stream);
+      const app = createApp(await composeForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'info' }, f.directory), storage }), { logDestination: stream });
       try {
         const path = `/api/v1/operations/${command.operationId}`;
         expect((await app.inject({ url: path, headers: { host: '127.0.0.1:4310' } })).statusCode).toBe(401);

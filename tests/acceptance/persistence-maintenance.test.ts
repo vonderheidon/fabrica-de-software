@@ -12,7 +12,6 @@ import { publicationFixture } from '../fixtures/publication.js';
 import { captureFixture } from '../fixtures/capture.js';
 import { assertNoContent, auditDatabase, inventory, sha256, sizes } from '../fixtures/persistence-measurement.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { createEnvironmentRecovery } from '../../apps/controller/src/modules/workspaces/recovery.js';
@@ -95,7 +94,7 @@ it('measures final HTTP projections at 0/16/64 MiB and retains producer/reviewer
     f.persistence.recordCancellation(f.attemptId, randomUUID());
     for (const passageId of [producer, approved.passageId]) f.persistence.recordStop({ passageId }, { passageId, state: 'confirmed' });
     await f.pipeline.close();
-    app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, undefined, f.pipeline);
+    app = createApp(f.composition);
     await app.ready();
     const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'x-factory-client': 'web' }, payload: {} });
     expect(bootstrap.statusCode).toBe(200);

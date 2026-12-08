@@ -29,8 +29,8 @@ function factory(preflight: Execution['preflight']) {
   return vi.fn<typeof createExecution>(options => ({ ...createExecution(options), preflight }));
 }
 function localHttp(fail = false) {
-  return vi.spyOn(http, 'createApp').mockImplementation((...args) => {
-    const app = createApp(...args);
+  return vi.spyOn(http, 'createApp').mockImplementation((composition, options) => {
+    const app = createApp(composition, options);
     vi.spyOn(app, 'listen').mockImplementation(async () => {
       if (fail) throw new Error('Synthetic bind failure');
       await app.ready();

@@ -46,7 +46,7 @@ for (const scenario of observationScenarios) {
         if (settings.view.settings.automation_enabled !== automationEnabled) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: settings.etag, changes, body: { changes } });
         const app = Fastify(); const unexpected = async () => { throw new Error('UNEXERCISED_SETUP_OPERATION'); };
         const projects = createProjects({ storage: f.storage, github: { ...f.github, getProjectOwner: unexpected,
-          listProjects: unexpected, validateProjectSelection: unexpected }, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory) });
+          listProjects: unexpected, validateProjectSelection: unexpected }, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory), queue: f.queue });
         installQueueRoutes(app, { ...projects, getQueue: query => f.read(context, query) }); await app.ready();
         const request = () => meter.measure('http', 'GET /api/v1/queue', () => app.inject({ url: '/api/v1/queue?limit=25' }));
         const measure = async (name: string, run: () => Promise<unknown>) => {

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImplementerResult, SessionResponse } from '#contracts';
 import { attemptFixture, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { ProjectStorageError } from '../../apps/controller/src/modules/workspaces/index.js';
@@ -235,8 +234,8 @@ describe('removal and native opening', () => {
 });
 
 it('protects recovery endpoints, validates closed bodies, returns durable cancellation and enforces account scope', async () => {
-  const f = await fixture(false); const config = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(config, f.storage, undefined, undefined, { github: f.github, workspaces: f.workspaces }, f.pipeline);
+  const f = await fixture(false);
+  const app = createApp(f.composition);
   await app.ready(); const op = await f.pipeline.startAttempt(f.prepared.body, f.prepared.context); await f.pipeline.drain();
   const id = op.resource.id; const url = `/api/v1/attempts/${id}/cancel`; const host = '127.0.0.1:4310'; const origin = `http://${host}`;
   try {

@@ -9,8 +9,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { FirstUseView } from '#contracts';
 import { openStorage, type Storage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 import { createAiLogin, createFileAiConnection, type AiLogin } from '../../apps/controller/src/modules/execution/index.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -26,14 +26,14 @@ function fakeOmp() {
 }
 
 /** One controller process over `directory`: opening it again later is a restart of the container over the same volume. */
-function boot(directory: string, options: { ai?: boolean } = {}) {
+async function boot(directory: string, options: { ai?: boolean } = {}) {
   const storage: Storage = openStorage({ dataDirectory: directory });
   const processes: ReturnType<typeof fakeOmp>[] = [];
   const login: AiLogin | undefined = options.ai === false ? undefined : createAiLogin({
     executable, cwd: directory, environment: {}, relayAddress: '127.0.0.1', connection: createFileAiConnection(join(directory, 'ai-connection.json')),
     spawnProcess: () => { const omp = fakeOmp(); processes.push(omp); return omp.child; },
   });
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, login);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, directory), storage, ...(login ? { ports: { aiLogin: login } } : {}) });
   const closed = { value: false };
   const close = async () => { if (!closed.value) { closed.value = true; await app.close(); } };
   cleanups.push(close);
@@ -66,7 +66,7 @@ function newVolume(): string {
 }
 
 it('starts at GitHub, then the AI, and releases the panel only when both logins are done', async () => {
-  const f = boot(newVolume());
+  const f = await boot(newVolume());
   const api = await f.open();
   expect(await api.firstUse()).toEqual({ step: 'github', github_linked: false, ai_connected: false });
 
@@ -87,7 +87,7 @@ it('starts at GitHub, then the AI, and releases the panel only when both logins 
 });
 
 it('asks for GitHub first even when the AI is already connected', async () => {
-  const f = boot(newVolume());
+  const f = await boot(newVolume());
   const api = await f.open();
   await api.startAi('chatgpt');
   f.processes[0]!.exit(0);
@@ -99,13 +99,13 @@ it('asks for GitHub first even when the AI is already connected', async () => {
 
 it('resumes at the step the controller kept after a restart or a new session, never from the page', async () => {
   const volume = newVolume();
-  const first = boot(volume);
+  const first = await boot(volume);
   await first.open();
   first.linkGitHub();
   // Restart in the middle: GitHub done, AI pending.
   await first.close();
 
-  const second = boot(volume);
+  const second = await boot(volume);
   const secondApi = await second.open();
   expect(await secondApi.firstUse()).toEqual({ step: 'ai', github_linked: true, ai_connected: false });
   // A second session (another page) reads the same step.
@@ -116,7 +116,7 @@ it('resumes at the step the controller kept after a restart or a new session, ne
   await second.close();
 
   // Updated or recreated container over the same volume: the assistant is gone and stays gone.
-  const third = boot(volume);
+  const third = await boot(volume);
   const thirdApi = await third.open();
   expect(await thirdApi.firstUse()).toEqual({ step: null, github_linked: true, ai_connected: true });
   expect((await (await third.open()).firstUse()).step).toBeNull();
@@ -124,7 +124,7 @@ it('resumes at the step the controller kept after a restart or a new session, ne
 });
 
 it('does not require an AI login from a controller that offers none', async () => {
-  const f = boot(newVolume(), { ai: false });
+  const f = await boot(newVolume(), { ai: false });
   const api = await f.open();
   expect(await api.firstUse()).toEqual({ step: 'github', github_linked: false, ai_connected: false });
   f.linkGitHub();
@@ -132,7 +132,7 @@ it('does not require an AI login from a controller that offers none', async () =
 });
 
 it('keeps first use behind the session like the rest of the API', async () => {
-  const f = boot(newVolume());
+  const f = await boot(newVolume());
   const response = await f.app.inject({ method: 'GET', url: '/api/v1/first-use', headers: { host, origin } });
   expect(response.statusCode).toBe(401);
 });

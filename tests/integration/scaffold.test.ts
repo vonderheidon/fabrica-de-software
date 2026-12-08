@@ -14,8 +14,7 @@ import { createLocalScaffolder } from '../../apps/controller/src/modules/workspa
 import { ScaffoldWorkspaceError } from '../../apps/controller/src/modules/workspaces/scaffold-path-guard.js';
 import { GitReadError, type GitReader } from '../../apps/controller/src/modules/workspaces/git.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest, withGitHub, withWorkspaces } from '../fixtures/composition.js';
 
 vi.mock('node:fs/promises', async importOriginal => {
   const original = await importOriginal<typeof import('node:fs/promises')>();
@@ -356,8 +355,9 @@ describe('local scaffold planning and durable creation (controlled Git and canon
     expect(f.guard.close).toHaveBeenCalledTimes(1);
   });
   it('serves only the complete mode and rejects legacy creation input at the HTTP boundary', async () => {
-    const f = fixture(); const configuration = loadConfiguration({ FACTORY_DATA_DIR: join(f.directory,'data'), FACTORY_LOG_LEVEL: 'silent' },f.directory);
-    const app = createApp(configuration,f.storage,undefined,undefined,undefined,undefined,{ github: f.github,workspaces: f.workspaces }); cleanup.push(() => app.close());
+    const f = fixture();
+    const app = await appForTest({ directory: join(f.directory,'data'), storage: f.storage, ports: { github: withGitHub(f.github) },
+    overrides: { workspaces: withWorkspaces(f.workspaces, { dataDirectory: join(f.directory,'data'), projectStorage: f.storage }) } }); cleanup.push(() => app.close());
     expect((await app.inject({ url: '/api/v1/scaffold/options',headers: { host: '127.0.0.1:4310' } })).statusCode).toBe(401);
     const headers = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers,payload: {} });
@@ -434,7 +434,8 @@ it('rejects a retired command while preserving a completed current creation and 
   const f = fixture(); const input = { ...await choices(f), name: 'templateId and ownerId literal 😀' };
   const planned = await f.scaffold.plan(input); const body: CreateScaffold = { planHash: planned.planHash, plan: planned.plan, authorized: true };
   const id = randomUUID(); const accepted = await f.scaffold.create(body, id); await f.scaffold.drain();
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined, undefined, undefined, undefined, { github: f.github, workspaces: f.workspaces }); cleanup.push(() => app.close());
+  const app = await appForTest({ directory: join(f.directory,'data'), storage: f.storage, ports: { github: withGitHub(f.github) },
+    overrides: { workspaces: withWorkspaces(f.workspaces, { dataDirectory: join(f.directory,'data'), projectStorage: f.storage }) } }); cleanup.push(() => app.close());
   const base = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
   const headers = { ...base, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<SessionResponse>().csrf_token, 'idempotency-key': id };

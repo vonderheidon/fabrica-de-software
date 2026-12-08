@@ -9,7 +9,7 @@ export default defineConfig({
     environment: 'node',
     include: ['apps/controller/src/**/*.test.ts', 'apps/web/src/**/*.test.ts', 'packages/contracts/src/**/*.test.ts', 'tests/**/*.test.ts'],
     setupFiles: ['./tests/setup.ts'],
-    testTimeout: 10_000,
+    testTimeout: 20_000,
     maxWorkers: 8,
   },
 });

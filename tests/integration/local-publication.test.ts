@@ -6,7 +6,6 @@ import { confirmTerminalStops, leaveReviewerStopUnconfirmed } from '../fixtures/
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createPublication } from '../../apps/controller/src/modules/publication/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { CaptureError } from '../../apps/controller/src/modules/workspaces/index.js';
 
 const fixtures: PublicationFixture[] = [];
@@ -224,15 +223,15 @@ it('exposes Commit completion and its receipt through the existing protected HTT
   const f = await fixture(); await f.implement();
   f.workspaces.createLocalCommit.mockResolvedValueOnce({ state: 'failed_known',receipt: null,reason: 'CONTEXT_UNAVAILABLE' });
   await f.approve();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_PORT: '4317',FACTORY_LOG_LEVEL: 'silent' },process.cwd()),f.storage,undefined,undefined,undefined,f.pipeline);
+  const app = createApp(f.composition);
   await app.ready();
   try {
     // App startup revokes old coordination. The fixture supplies an explicit stop observation before completion.
     confirmTerminalStops(f, f.attemptId);
-    const boot = await app.inject({ method: 'POST',url: '/api/v1/session',headers: { host: '127.0.0.1:4317',origin: 'http://127.0.0.1:4317','x-factory-client': 'web' },payload: {} });
+    const boot = await app.inject({ method: 'POST',url: '/api/v1/session',headers: { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','x-factory-client': 'web' },payload: {} });
     const cookie = String(boot.headers['set-cookie']).split(';')[0]!;
     const context = f.context(); const path = `/api/v1/attempts/${f.attemptId}/publication/complete`;
-    const headers = { host: '127.0.0.1:4317',origin: 'http://127.0.0.1:4317',cookie,'x-csrf-token': boot.json<{ csrf_token: string }>().csrf_token,'if-match': context.expectedRevision,'idempotency-key': context.operationId };
+    const headers = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310',cookie,'x-csrf-token': boot.json<{ csrf_token: string }>().csrf_token,'if-match': context.expectedRevision,'idempotency-key': context.operationId };
     const denied = await app.inject({ method: 'POST',url: path,headers: { ...headers,'x-csrf-token': 'invalid' },payload: toHttpCompletePublication(request(f)) });
     expect(denied.statusCode).toBe(403);
     const response = await app.inject({ method: 'POST',url: path,headers,payload: toHttpCompletePublication(request(f)) });

@@ -1,0 +1,259 @@
+import { join } from 'node:path';
+import type { ControllerConfiguration } from './config.js';
+import { OperationError, type Storage } from './modules/storage/index.js';
+import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
+import { createWorkspaces, type GitContext, type Workspaces } from './modules/workspaces/index.js';
+import { createDeletionCoordinator, createPreparations, createProjectDeletions, createProjectImports, createProjects, createProjectsFolder, createQueue, createScaffold, validateScaffoldResources,
+  type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Queue, type Scaffold } from './modules/projects/index.js';
+import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
+import * as pipelines from './modules/pipeline/index.js';
+import type { Pipeline } from './modules/pipeline/index.js';
+import { createDiagnostics, type Diagnostics } from './modules/diagnostics/index.js';
+import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
+import { createUpdates, fetchLatestReleaseTag, readInstalledVersion, type Updates } from './modules/updates/index.js';
+
+/** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
+export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
+
+/** Explicit composition seam for local contract tests; the CLI always uses the native factory. */
+export interface ControllerDependencies { executionFactory?: typeof createExecution; dataDirectory?: string; toolObserver?: ToolObserver }
+
+/** External ports: replaceable in tests. */
+export interface CompositionPorts {
+  host?: ControllerHostContext;
+  /** Ready instance; without it the composition calls `createGitHub` with the context of the host. */
+  github?: GitHubClient;
+  /** Ready instance (fixtures). Exclusive with `executionFactory`. */
+  execution?: Execution;
+  executionFactory?: typeof createExecution;
+  toolObserver?: ToolObserver;
+  panelPortal?: PanelPortal;
+  githubLogin?: GitHubLogin;
+  aiLogin?: AiLogin;
+  updates?: Updates;
+  /** Forwarded to the queue and to the pipeline; each module keeps its own default. */
+  hostName?: string;
+}
+
+/** Overrides of internal modules: the real module type, never `Partial`. Tests only. */
+export interface CompositionOverrides {
+  workspaces?: Workspaces;
+  queue?: Queue;
+  preparations?: Preparations;
+  pipeline?: Pipeline;
+  projectsFolder?: ProjectsFolder;
+  deletionCoordinator?: DeletionCoordinator;
+}
+
+export type FailureScope = 'pipeline' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check';
+
+export interface CompositionInput {
+  configuration: ControllerConfiguration;
+  /** Already open; ownership passes to the composition. */
+  storage: Storage;
+  /** Ownership passes to the composition (production). */
+  lock?: { close(): void };
+  /** Defaults to `process.env`. */
+  environment?: Readonly<Record<string, string | undefined>>;
+  /** Mandatory: no hidden default. Receives only a code and a scope. */
+  logFailure: (code: string, scope: FailureScope) => void;
+  /** Informational notice of `createUpdates`; it is not a failure. */
+  logNotice: (code: string, scope: 'update-check') => void;
+  ports?: CompositionPorts;
+  overrides?: CompositionOverrides;
+}
+
+export interface Composition {
+  readonly configuration: ControllerConfiguration;
+  readonly storage: Storage;
+  readonly modules: {
+    projects: Projects; preparations: Preparations; queue: Queue; pipeline: Pipeline; scaffold: Scaffold;
+    diagnostics: Diagnostics; projectImports: ProjectImports; projectDeletions: ProjectDeletions;
+    deletionCoordinator: DeletionCoordinator; projectsFolder: ProjectsFolder; execution: Execution;
+    panelPortal?: PanelPortal; githubLogin?: GitHubLogin; aiLogin?: AiLogin; updates?: Updates;
+  };
+  /** First phase of the shutdown. Idempotent. `clean` is false when some module rejected. */
+  revoke(): Promise<{ clean: boolean }>;
+  /** Runs `revoke()` if it has not run, then closes storage and, last, the lock. Idempotent (same promise). */
+  close(): Promise<void>;
+}
+
+/** A module with a lifecycle: closed by the composition, in creation order, in one synchronous turn. */
+interface Closable { close(): Promise<unknown> | unknown }
+
+/**
+ * The single module graph of the controller. Order (SPEC §4.3): validation, `interrupt*` bootstrap, external ports,
+ * workspaces, execution, projects, queue, deletion, pipeline, diagnostics, portal/logins/updates and, last, `recover()`.
+ * Atomic: it returns a `Composition` or closes what already exists and rethrows the original error.
+ */
+export async function composeController(input: CompositionInput): Promise<Composition> {
+  const { configuration, storage, logFailure, logNotice } = input;
+  const ports = input.ports ?? {};
+  const overrides = input.overrides ?? {};
+  const environment = input.environment ?? process.env;
+
+  // Registry of modules with a lifecycle, in creation order: revoke() closes exactly these, in one synchronous turn.
+  const closables: Closable[] = [];
+  const register = <T extends Closable>(module: T): T => { closables.push(module); return module; };
+  const unregister = (module: Closable): void => {
+    const index = closables.indexOf(module);
+    if (index >= 0) closables.splice(index, 1);
+  };
+
+  let revocation: Promise<{ clean: boolean }> | undefined;
+  const revoke = (): Promise<{ clean: boolean }> => revocation ??= (() => {
+    // Every close() starts in the same synchronous turn, before any await.
+    const outcomes = [...closables].map(module => {
+      try { return Promise.resolve(module.close()); } catch (error) { return Promise.reject(error instanceof Error ? error : new Error(String(error))); }
+    });
+    return Promise.allSettled(outcomes).then(results => ({ clean: results.every(result => result.status === 'fulfilled') }));
+  })();
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => closing ??= (async () => {
+    await revoke();
+    try { storage.close(); }
+    finally { input.lock?.close(); }
+  })();
+
+  try {
+    // 0. Programming error: rejected before any module exists.
+    if (ports.execution && ports.executionFactory) throw new Error('COMPOSITION_EXECUTION_AMBIGUOUS');
+
+    // 1. Bootstrap: before any module, so before the pipeline and its timer.
+    storage.interruptAttempts();
+    storage.interruptCreations();
+    storage.interruptDiagnostics();
+
+    // 2. Tools, contexts, GitHub and commit identity.
+    const host = ports.host;
+    const toolPaths = host?.toolPaths ?? resolveToolPaths();
+    const toolObserver = ports.toolObserver ?? createToolObserver({ paths: toolPaths, ompUpdateFailed: environment.FABRICA_OMP_UPDATE === 'failed' });
+    const githubAccess = host?.githubAccess ?? (host?.github ? { kind: host.github.kind, cwd: host.github.cwd } : undefined);
+    // The gh path and the Git path are fixed by the image: the capability comes only from the trusted composition, never from a binary on disk.
+    const githubContext = host?.github ?? (githubAccess ? { ...githubAccess, executable: toolPaths.gh } : undefined);
+    const gitContext = host?.git ?? (githubAccess ? { kind: githubAccess.kind, executable: toolPaths.git } : undefined);
+    const github: GitHubClient = ports.github ?? createGitHub({ ...(githubContext ? { context: githubContext } : {}),
+      // Operator diagnosis of rejected mutations: reason code, sanitized GitHub text and the effect operationId. Never suppressed.
+      observeProviderError: ({ reason, message, operationId }) => {
+        console.error(JSON.stringify({ level: 'error', event: 'github_mutation_rejected', code: reason, operationId, providerMessage: message }));
+      },
+      ...(host?.githubAccess || host?.github ? { attemptEffectAuthorization: { kind: 'confirmed_attempt' as const } } : {}),
+      ...(host?.githubMutationAuthorization ? { mutationAuthorization: host.githubMutationAuthorization } : {}),
+      ...(host?.scaffoldAuthorization ? { scaffoldAuthorization: host.scaffoldAuthorization } : {}) });
+    // Commits of the factory and of the agents carry the linked account: its login and the noreply address with its id.
+    const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => github.getCommitIdentity() });
+
+    // 3. The only Workspaces.
+    const workspaces: Workspaces = overrides.workspaces ?? createWorkspaces({ github, dataDirectory: configuration.dataDirectory,
+      projectStorage: storage, historyMigration: storage, commitIdentity,
+      ...(gitContext ? { context: gitContext } : {}),
+      ...(host?.githubMutationAuthorization ? { pushAuthorization: host.githubMutationAuthorization } : {}),
+      ...(host?.scaffoldAuthorization ? { scaffoldAuthorization: host.scaffoldAuthorization } : {}),
+      // Project folders, managed workspaces and bootstrap residues: the only places where deletion may remove anything.
+      deletionRoots: [configuration.projectsDirectory, join(configuration.dataDirectory, 'projects'), join(configuration.dataDirectory, 'runtime', 'bootstrap')] });
+
+    // 5. Execution. The pipeline is created later; until then (and with `overrides.pipeline`) the composition owns its close().
+    const pipelineRef: { current?: Pipeline } = {};
+    const execution: Execution = ports.execution ?? (ports.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
+      projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
+      projectStorageAreaForAttempt: workspaces.resolveAttemptArea,
+      validatePassageScope: async binding => {
+        const pipeline = pipelineRef.current;
+        if (!pipeline) throw new ExecutionError('CANCELLED');
+        await pipeline.validatePassageScope(binding);
+      },
+      validateReviewerResult: async binding => {
+        const review = storage.getReview(binding.deliveryVersion);
+        if (!review || review.passageId !== binding.passageId) throw new ExecutionError('RESOURCE_INVALID');
+        const valid = await workspaces.validateReview(storage.getDelivery(binding.deliveryVersion).delivery, review.id);
+        storage.recordReviewIntegrity(binding, valid);
+      }, ...(host?.execution ? { host: withTerminalProcessGroups({ commitIdentity, ...host.execution }) } : {}) });
+    register(execution);
+
+    // 4. Missing local tools and Maestri connectivity never hide configuration access.
+    await validateScaffoldResources();
+
+    // 6-8. One Preparations, one ProjectsFolder, one Queue.
+    const preparations: Preparations = overrides.preparations ?? createPreparations({ storage, github, workspaces });
+    const projectsFolder: ProjectsFolder = overrides.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory, hostPath: configuration.projectsHostPath });
+    const queue: Queue = overrides.queue ?? createQueue({ storage, github, workspaces, ...(ports.hostName ? { hostName: ports.hostName } : {}) });
+
+    // 9. Explicit dependencies: nothing is left to a default of the module.
+    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, queue, toolObserver });
+
+    // 10. Deletion (the cycle with the pipeline goes through `pipelineRef`), imports and scaffold.
+    const deletionCoordinator: DeletionCoordinator = register(overrides.deletionCoordinator ?? createDeletionCoordinator({ storage, workspaces,
+      logFailure: code => logFailure(code, 'project-deletion'),
+      prepareAttempts: async (ids, operationId) => {
+        const pipeline = pipelineRef.current;
+        if (!pipeline) throw new Error('PIPELINE_UNAVAILABLE');
+        await pipeline.prepareProjectDeletion(ids, operationId);
+      } }));
+    const projectDeletions = createProjectDeletions({ storage, workspaces, coordinator: deletionCoordinator });
+    const projectImports = register(createProjectImports({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'project-import') }));
+    const scaffold = register(createScaffold({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'scaffold') }));
+
+    // 11. Pipeline, by the namespace of the module. It closes the execution, so the composition stops owning that close().
+    let pipeline: Pipeline;
+    if (overrides.pipeline) pipeline = register(overrides.pipeline);
+    else {
+      pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, queue, publication: { github, workspaces },
+        observeTools: async () => {
+          const [tools, preflight] = await Promise.all([observeToolsForCapture(toolObserver), execution.preflight()]);
+          if (!preflight.ready) throw new OperationError(503, preflight.code ?? 'MAESTRI_CONNECTION_UNAVAILABLE',
+            'Não foi possível confirmar a conexão nativa com o Maestri/OMP.', {
+              recovery: 'Confira a tela Ferramentas em Configuração. Se o contexto continuar ausente, confira o terminal âncora no Maestri antes de tentar novamente.',
+            });
+          return tools;
+        },
+        ...(ports.hostName ? { hostName: ports.hostName } : {}),
+        logFailure: code => logFailure(code, 'pipeline') });
+      register(pipeline);
+      unregister(execution);
+    }
+    pipelineRef.current = pipeline;
+
+    // 12. Diagnostics always observe the execution of the composition.
+    const diagnostics = register(createDiagnostics({ storage, github, projects, execution, logFailure: code => logFailure(code, 'diagnostics') }));
+
+    // 13. Portal, logins and updates, under the same conditions as before.
+    // The panel opens as the portal "Fábrica" of the canvas, so it needs the same Maestri context as the agents.
+    const panelPortal = ports.panelPortal ?? (host?.execution ? createPanelPortal({ host: host.execution, panelUrl: `${configuration.browserOrigin}/` }) : undefined);
+    // The login writes the token to hosts.yml in GH_CONFIG_DIR (the volume) and moves the portal to the device page and back.
+    const ghConfigDirectory = environment.GH_CONFIG_DIR;
+    const githubLogin = ports.githubLogin ?? (githubContext && ghConfigDirectory ? createGitHubLogin({ executable: githubContext.executable, configDirectory: ghConfigDirectory,
+      cwd: githubContext.cwd, ...(panelPortal ? { portal: panelPortal } : {}),
+      logFailure: code => logFailure(code, 'github-login') }) : undefined);
+    if (githubLogin) register(githubLogin);
+    // `omp login` writes the provider credentials to the OMP directory of the volume. The callback relay listens on the container
+    // interface only on the bridge network; on the host network (loopback) the callback reaches OMP directly and there is no relay.
+    const aiLogin = ports.aiLogin ?? (host?.execution ? createAiLogin({ executable: host.execution.ompExecutable, cwd: configuration.dataDirectory,
+      connection: createFileAiConnection(join(configuration.dataDirectory, 'ai-connection.json')), environment: host.execution.inheritedEnvironment,
+      relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host,
+      ...(panelPortal ? { portal: panelPortal } : {}), logFailure: code => logFailure(code, 'ai-login') }) : undefined);
+    if (aiLogin) register(aiLogin);
+    // The panel tells when a newer release exists. A failed lookup only reaches the log (code), never the student.
+    let updates = ports.updates;
+    if (!updates) {
+      try {
+        updates = createUpdates({ currentVersion: readInstalledVersion(new URL('../../../../package.json', import.meta.url)), latestReleaseTag: () => fetchLatestReleaseTag(),
+          logFailure: code => logFailure(code, 'update-check'), logNotice: code => logNotice(code, 'update-check') });
+      } catch { logFailure('UPDATE_CURRENT_VERSION_INVALID', 'update-check'); }
+    }
+
+    // 14. Last step: resume what a previous run left behind, now that the pipeline exists.
+    deletionCoordinator.recover();
+    projectImports.recover();
+
+    return {
+      configuration, storage,
+      modules: { projects, preparations, queue, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
+        ...(panelPortal ? { panelPortal } : {}), ...(githubLogin ? { githubLogin } : {}), ...(aiLogin ? { aiLogin } : {}), ...(updates ? { updates } : {}) },
+      revoke, close,
+    };
+  } catch (error) {
+    // Errors while closing the partial composition never mask the original one.
+    await close().catch(() => undefined);
+    throw error;
+  }
+}

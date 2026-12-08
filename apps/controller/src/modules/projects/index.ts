@@ -13,13 +13,13 @@ import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
 import { createToolObserver, type ToolObserver } from '../tools/index.js';
-import { createQueue } from './queue.js';
+import type { Queue } from './queue.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
-export { createProjectDeletions } from './project-deletions.js';
-export { createDeletionCoordinator } from './deletion.js';
-export { createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectImports,   } from './project-imports.js';
+export { createProjectDeletions, type ProjectDeletions } from './project-deletions.js';
+export { createDeletionCoordinator, type DeletionCoordinator } from './deletion.js';
+export { createProjectImports, type ProjectImports } from './project-imports.js';
 export { createScaffold, type Scaffold, type ScaffoldDependencies } from './scaffold.js';
 export { loadScaffoldCatalog as validateScaffoldResources } from './scaffold-resources.js';
 ;
@@ -31,6 +31,7 @@ export interface ProjectDependencies {
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
   workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
   projectsFolder: ProjectsFolder;
+  queue: Queue;
   toolObserver?: ToolObserver;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
@@ -56,9 +57,8 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
   if (!Value.Check(ProjectConfiguration, configuration)) fail(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
 }
 
-export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder,
+export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder, queue,
   toolObserver = createToolObserver() }: ProjectDependencies) {
-  const queue = createQueue({ storage, github, workspaces });
   const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
     recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
   async function settingsView() {

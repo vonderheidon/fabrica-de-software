@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it } from 'vitest';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import { createApp } from '../../apps/controller/src/http/app.js';
 import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { appForTest } from '../fixtures/composition.js';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-function setup() {
+async function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'factory-shutdown-'));
   const storage = openStorage({ dataDirectory: directory });
   const db = new Database(join(directory, 'factory.sqlite'));
@@ -19,7 +19,7 @@ function setup() {
   const installation = storage.getSettings().installation_id;
   db.prepare("INSERT INTO operation_requests(operation_id,installation_id,operation_kind,resource_type,resource_id,request_hash) VALUES (?,?,'controlled.uncertain','controller','local',?)")
     .run(randomUUID(), installation, 'a'.repeat(64));
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory), storage);
+  const app = await appForTest({ configuration: loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: 'silent' }, directory), storage });
   let closed = false;
   const closeObserved = new Promise<void>(resolve => app.addHook('onClose', async () => { closed = true; resolve(); }));
   cleanups.push(async () => {
@@ -32,7 +32,7 @@ function setup() {
 }
 
 it('closes the controller with unresolved work without a pause, drain, or status query', async () => {
-  const fixture = setup();
+  const fixture = await setup();
   const host = '127.0.0.1:4310', origin = `http://${host}`;
   const session = await fixture.app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'x-factory-client': 'web' }, payload: {} });
   const headers = { host, origin, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };

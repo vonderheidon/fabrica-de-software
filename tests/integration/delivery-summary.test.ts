@@ -5,7 +5,6 @@ import { publicationFixture, type PublicationFixture } from '../fixtures/publica
 import { toHttpAttemptDetail, toHttpDeliveryDetail } from '../../apps/controller/src/http/execution-views.js';
 import { CaptureError } from '../../apps/controller/src/modules/workspaces/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 
 const fixtures: PublicationFixture[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.close(); });
@@ -135,10 +134,10 @@ it('rejects crossed attempt IDs and keeps authenticated refreshes read-only and 
   const f = await fixture('pr'); await f.implement(); await f.approve();
   const other = await fixture(); await other.implement();
   expect(() => f.storage.getAttemptDetail(f.attemptId,{ deliveryId:other.status().deliveryId! })).toThrow();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR:f.directory,FACTORY_PORT:'4317',FACTORY_LOG_LEVEL:'silent' },process.cwd()),f.storage,undefined,undefined,undefined,f.pipeline);
+  const app = createApp(f.composition);
   await app.ready();
   try {
-    const host = '127.0.0.1:4317';
+    const host = '127.0.0.1:4310';
     const boot = await app.inject({ method:'POST',url:'/api/v1/session',headers:{ host,origin:`http://${host}`,'x-factory-client':'web' },payload:{} });
     const headers = { host,cookie:String(boot.headers['set-cookie']).split(';')[0]! };
     const effects = f.storage.getEffects(f.attemptId); const seq = f.db.prepare('SELECT max(seq) AS n FROM events').get();

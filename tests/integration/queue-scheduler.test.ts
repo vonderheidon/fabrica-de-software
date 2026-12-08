@@ -7,7 +7,6 @@ import { createQueue } from '../../apps/controller/src/modules/projects/index.js
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createWorkspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { attemptFixture, complete, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
@@ -646,11 +645,10 @@ describe('authorized queue changes', () => {
   });
 
   it('returns the current summary and ETag on HTTP conflict and preserves CSRF protection', async () => {
-    const { f } = await fixture(false); const github = { ...createGitHub(), ...f.github };
-    const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_PORT: '4317', FACTORY_LOG_LEVEL: 'silent' }, f.directory),
-      f.storage, undefined, { github, workspaces: f.workspaces }, undefined, f.pipeline);
+    const { f } = await fixture(false);
+    const app = createApp(f.composition);
     try {
-      const base = { host: '127.0.0.1:4317', origin: 'http://127.0.0.1:4317', 'content-type': 'application/json', 'x-factory-client': 'web' };
+      const base = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
       const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
       const cookie = String(session.headers['set-cookie']).split(';')[0]!;
       const headers = { ...base, cookie, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { publicationFixture, type PublicationFixture } from '../fixtures/publication.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { complete, confirmTerminalStops, leaveReviewerStopUnconfirmed } from '../fixtures/attempt.js';
 import { createPublication } from '../../apps/controller/src/modules/publication/index.js';
@@ -733,8 +732,8 @@ it('keeps historical metadata and effects after reopen without GET mutations or 
 
 it('exposes protected summary/detail/section/publication routes with CAS and idempotent receipts', async () => {
   const f = await fixture(); await f.implement(); await f.approve();
-  const configuration = loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' },f.directory);
-  const app = createApp(configuration,f.storage,undefined,undefined,undefined,f.pipeline);
+  const configuration = f.composition.configuration;
+  const app = createApp(f.composition);
   const origin = configuration.browserOrigin; const host = new URL(origin).host;
   try {
     expect((await app.inject({ method: 'GET', url: '/api/v1/attempts', headers: { host } })).statusCode).toBe(401);
@@ -754,8 +753,8 @@ it('returns the durable 202 receipt for a replay whose remote outcome is unknown
   const f = await fixture(); await f.implement();
   f.mutateEffect.mockImplementation(async () => ({ state: 'unknown',receipt: null,reason: 'TIMEOUT_AFTER_SEND',retryAtMs: null }));
   await f.approve();
-  const config = loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_LOG_LEVEL: 'silent' },f.directory);
-  const app = createApp(config,f.storage,undefined,undefined,undefined,f.pipeline);
+  const config = f.composition.configuration;
+  const app = createApp(f.composition);
   try {
     const host = new URL(config.browserOrigin).host;
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers: { host,origin: config.browserOrigin,'x-factory-client': 'web','content-type': 'application/json' },payload: {} });

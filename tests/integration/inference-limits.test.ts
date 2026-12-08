@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { TimeDefaults, type PreparationCreated, type SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
-import { attemptFixture, complete } from '../fixtures/attempt.js';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
+import { attemptBase, attemptFixture, complete, composeAttemptFixture } from '../fixtures/attempt.js';
+import { layered, purposeIssueReader } from '../fixtures/composition.js';
 
 const resources: { close(): unknown }[] = [];
 afterEach(async () => { for (const resource of resources.splice(0).reverse()) await resource.close(); });
@@ -13,14 +14,15 @@ const origin = `http://${host}`;
 const invalidTimes = [0, -1, 0.5, 2_147_483_648, Number.MAX_SAFE_INTEGER, '1000', null];
 
 async function fixture() {
-  const f = await attemptFixture(); resources.push(f);
-  const github = { ...f.github,
-    getProjectOwner: async () => complete(f.project.project.owner),
-    listProjects: async () => complete([f.project.project]),
-    validateProjectSelection: async () => complete(f.project),
-  };
-  const app = createApp(loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage,
-    undefined, { github, workspaces: f.workspaces }, { github: f.github, workspaces: f.workspaces });
+  const base = attemptBase();
+  // The project-reading calls of the double on top of the base GitHub, as one complete client for the single composition.
+  const github = layered(createGitHub(), {
+    getProjectOwner: async () => complete(base.project.project.owner),
+    listProjects: async () => complete([base.project.project]),
+    validateProjectSelection: async () => complete(base.project),
+  }, { getIssueContextById: purposeIssueReader(base.github) }, base.github);
+  const f = await composeAttemptFixture(base, { ports: { github } }); resources.push(f);
+  const app = createApp(f.composition);
   resources.push(app);
   const session = await app.inject({ method: 'POST', url: '/api/v1/session',
     headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });

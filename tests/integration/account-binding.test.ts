@@ -2,15 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import { OperationView, SettingsSaved, SettingsView, type ExecutionCatalog, type SessionResponse, type SettingsUpdate } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import type { ControllerConfiguration } from '../../apps/controller/src/config.js';
-import type { ProjectDependencies } from '../../apps/controller/src/modules/projects/index.js';
+import { createGitHub, type GitHubClient } from '../../apps/controller/src/modules/github/index.js';
+import type { Execution } from '../../apps/controller/src/modules/execution/index.js';
 import { openStorage, type Storage } from '../../apps/controller/src/modules/storage/index.js';
-import { attemptFixture, type AttemptFixture } from '../fixtures/attempt.js';
+import { attemptBase, complete, composeAttemptFixture, attemptFixture, type AttemptFixture } from '../fixtures/attempt.js';
+import { appForTest, layered, purposeIssueReader, withExecution, withGitHub } from '../fixtures/composition.js';
 
 const directories: string[] = [];
 const stores: Storage[] = [];
@@ -44,7 +46,8 @@ afterEach(async () => {
 });
 
 function setupDependencies(directory: string, accountId: string, login: string, active = true, valid = true) {
-  const github: ProjectDependencies['github'] = {
+  // One complete GitHub client: identity and setup reads of this suite on top of the real one. `projects` receives it for both roles.
+  const github: Partial<GitHubClient> = {
     getIdentity: async () => ({ state: 'complete', data: { id: accountId, login }, diagnostics: [], retryAtMs: null }),
     getProjectOwner: async () => { throw new Error('Unused by account binding.'); },
     listProjects: async () => { throw new Error('Unused by account binding.'); },
@@ -52,16 +55,22 @@ function setupDependencies(directory: string, accountId: string, login: string, 
     validateProjectSelection: async () => { throw new Error('Unused by account binding.'); },
     listProjectItems: async () => { throw new Error('Unused by account binding.'); },
     getIssueContextById: async () => { throw new Error('Unused by account binding.'); },
-  };
-  const githubSetup: NonNullable<ProjectDependencies['githubSetup']> = {
     observeExecutable: async () => ({ state: 'observed', path: join(directory, 'gh'), version: '2.1.0', diagnostics: [] }),
     getAuthenticationAccounts: async () => ({ state: 'observed', accounts: [{ login, active, valid }], diagnostics: [] }),
   };
-  const execution: NonNullable<ProjectDependencies['execution']> = {
+  const execution: Partial<Execution> = {
     getCatalog: async (): Promise<ExecutionCatalog> => ({ state: 'loaded', executor: 'maestri-omp', executor_version: 'fixture', observed_at_ms: 1,
       models: [{ provider: 'provider', provider_name: 'Provider', model: 'model', model_name: 'Model', efforts: ['high'] }] }),
   };
-  return { github, githubSetup, execution, projectsFolder: projectsFolderAt(join(directory, 'projects-root')) };
+  return { github, execution, projectsFolder: projectsFolderAt(join(directory, 'projects-root')) };
+}
+
+type SetupDependencies = ReturnType<typeof setupDependencies>;
+/** The composition over these doubles: the real GitHub and Execution with the doubles on top, and the temporary Pasta dos projetos. */
+async function appFor(directory: string, storage: Storage, dependencies: SetupDependencies): Promise<ReturnType<typeof createApp>> {
+  return appForTest({ configuration: controllerConfiguration(directory), storage,
+    ports: { github: withGitHub(dependencies.github), executionFactory: withExecution(dependencies.execution) },
+    overrides: { projectsFolder: dependencies.projectsFolder } });
 }
 
 function controllerConfiguration(dataDirectory: string): ControllerConfiguration {
@@ -85,7 +94,7 @@ describe('explicit GitHub account binding', () => {
     const accountId = 'ACCOUNT_bound';
     const login = 'bound-user';
     const dependencies = setupDependencies(directory, accountId, login);
-    let app = createApp(controllerConfiguration(directory), storage, undefined, dependencies);
+    let app = await appFor(directory, storage, dependencies);
     apps.push(app);
     const session = await bootstrap(app);
     const before = storage.getGlobalConfiguration();
@@ -114,10 +123,10 @@ describe('explicit GitHub account binding', () => {
     const reopened = openStorage({ dataDirectory: directory });
     stores.push(reopened);
     const unavailableAfterRestart = setupDependencies(directory, accountId, login);
-    unavailableAfterRestart.githubSetup.observeExecutable = async () => { throw new Error('Receipt recovery must precede external IO.'); };
-    unavailableAfterRestart.githubSetup.getAuthenticationAccounts = async () => { throw new Error('Receipt recovery must precede external IO.'); };
+    unavailableAfterRestart.github.observeExecutable = async () => { throw new Error('Receipt recovery must precede external IO.'); };
+    unavailableAfterRestart.github.getAuthenticationAccounts = async () => { throw new Error('Receipt recovery must precede external IO.'); };
     unavailableAfterRestart.github.getIdentity = async () => { throw new Error('Receipt recovery must precede external IO.'); };
-    app = createApp(controllerConfiguration(directory), reopened, undefined, unavailableAfterRestart);
+    app = await appFor(directory, reopened, unavailableAfterRestart);
     apps.push(app);
     const retrySession = await bootstrap(app);
     const replay = await app.inject({ method: 'PUT', url: '/api/v1/settings', headers: {
@@ -139,7 +148,7 @@ describe('explicit GitHub account binding', () => {
     const storage = freshStorage();
     const directory = directories.at(-1)!;
     const dependencies = setupDependencies(directory, 'ACCOUNT_ineligible', 'inactive-user', false, true);
-    const app = createApp(controllerConfiguration(directory), storage, undefined, dependencies);
+    const app = await appFor(directory, storage, dependencies);
     apps.push(app);
     const session = await bootstrap(app);
     const current = storage.getGlobalConfiguration();
@@ -270,6 +279,8 @@ describe('explicit GitHub account binding', () => {
     await fixture.preparations.revalidateSummary(command.body);
     expect(fixture.storage.getSettings().account_id).toBe('ACCOUNT_test');
     expect(fixture.db.prepare("SELECT dispatch_paused FROM controller_authority WHERE id='local'").get()).toEqual({ dispatch_paused: 1 });
+    // The start observes the account itself (the composition has publication): GitHub keeps reporting the other account, so the divergence is not healed.
+    vi.mocked(fixture.github.getIdentity).mockResolvedValue(complete({ id: 'ACCOUNT_observed_elsewhere', login: 'elsewhere' }));
     await expect(fixture.pipeline.startAttempt(command.body, command.context)).rejects.toMatchObject({ code: 'ACCOUNT_CHANGED' });
     expect(fixture.storage.getSettings().account_id).toBe('ACCOUNT_test');
     expect(fixture.db.prepare("SELECT dispatch_paused FROM controller_authority WHERE id='local'").get()).toEqual({ dispatch_paused: 1 });
@@ -277,7 +288,10 @@ describe('explicit GitHub account binding', () => {
   });
 
   it('allows switching after completion despite uncertain cleanup and exposes only an informational warning fact', async () => {
-    const fixture = await attemptFixture();
+    // The same GitHub serves the attempt and, once the second account is set, the switch: the doubles of the switch go on top of the fixture's own (live).
+    const base = attemptBase();
+    const switchDoubles: Partial<GitHubClient> = {};
+    const fixture = await composeAttemptFixture(base, { ports: { github: layered(createGitHub(), switchDoubles, { getIssueContextById: purposeIssueReader(base.github) }, base.github) } });
     attempts.push(fixture);
     const command = await fixture.prepare();
     const operation = await fixture.pipeline.startAttempt(command.body, command.context);
@@ -288,7 +302,8 @@ describe('explicit GitHub account binding', () => {
     expect(fixture.storage.getAttempt(operation.resource.id).result).not.toBeNull();
 
     const dependencies = setupDependencies(fixture.directory, 'ACCOUNT_next', 'next-user');
-    const app = createApp(controllerConfiguration(fixture.directory), fixture.storage, undefined, dependencies, undefined, fixture.pipeline);
+    Object.assign(switchDoubles, dependencies.github);
+    const app = createApp(fixture.composition);
     apps.push(app);
     const session = await bootstrap(app);
     const current = fixture.storage.getGlobalConfiguration();
@@ -312,7 +327,7 @@ describe('explicit GitHub account binding', () => {
     const projectsRoot = join(directory, 'projects-root');
     mkdirSync(projectsRoot);
     const dependencies = setupDependencies(directory, 'ACCOUNT_setup', 'setup-user');
-    let app = createApp(controllerConfiguration(directory), storage, undefined, dependencies);
+    let app = await appFor(directory, storage, dependencies);
     apps.push(app);
     let session = await bootstrap(app);
 
@@ -364,7 +379,7 @@ describe('explicit GitHub account binding', () => {
     storage.close();
     const reopened = openStorage({ dataDirectory: directory });
     stores.push(reopened);
-    app = createApp(controllerConfiguration(directory), reopened, undefined, dependencies);
+    app = await appFor(directory, reopened, dependencies);
     apps.push(app);
     session = await bootstrap(app);
     const resumed = await readSettings();
@@ -391,8 +406,8 @@ describe('explicit GitHub account binding', () => {
     const completionEtag = String(completed.headers.etag);
     const completedAt = completion.onboarding.completed_at_ms;
 
-    dependencies.githubSetup!.observeExecutable = async () => { throw new Error('Receipt recovery must precede external validation.'); };
-    dependencies.githubSetup!.getAuthenticationAccounts = async () => { throw new Error('Receipt recovery must precede external validation.'); };
+    dependencies.github.observeExecutable = async () => { throw new Error('Receipt recovery must precede external validation.'); };
+    dependencies.github.getAuthenticationAccounts = async () => { throw new Error('Receipt recovery must precede external validation.'); };
     dependencies.github.getIdentity = async () => { throw new Error('Receipt recovery must precede external validation.'); };
     const completedApp = app;
     apps.splice(apps.indexOf(completedApp), 1);
@@ -400,7 +415,7 @@ describe('explicit GitHub account binding', () => {
     reopened.close();
     const afterCompletionRestart = openStorage({ dataDirectory: directory });
     stores.push(afterCompletionRestart);
-    app = createApp(controllerConfiguration(directory), afterCompletionRestart, undefined, dependencies);
+    app = await appFor(directory, afterCompletionRestart, dependencies);
     apps.push(app);
     session = await bootstrap(app);
     const replay = await saveSettings(completionBody, completionOperationId, beforeCompletion.etag);

@@ -4,12 +4,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeletionPreview, SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createDeletionCoordinator } from '../../apps/controller/src/modules/projects/index.js';
-import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createDeletionInspector } from '../../apps/controller/src/modules/workspaces/index.js';
-import { attemptFixture } from '../fixtures/attempt.js';
+import { attemptBase, attemptWorkspaces, composeAttemptFixture } from '../fixtures/attempt.js';
+import { layered } from '../fixtures/composition.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -17,20 +16,22 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 
 async function fixture() {
   // Projects without an original directory are legacy URL-sourced ones; deletion of those needs no folder inspection.
-  const f = await attemptFixture(undefined, undefined, undefined, undefined, false, 'github');
-  cleanup.push(() => f.close());
+  const base = attemptBase(undefined, undefined, undefined, undefined, false, 'github');
   // Metadata-only, controlled filesystem. These tests never delete a real path.
   const inspector = createDeletionInspector({
     policyVersion: 'http-controlled-reference/v1', safeReferenceRemoval: true,
     observe: async path => ({ path, resolvedPath: path, kind: 'directory', identity: path.toLowerCase(),
       ancestors: [{ path: '/', resolvedPath: '/', identity: 'volume' }] }) });
   const workspaces = { ...inspector, removeProjectDeletion: vi.fn(inspector.reconcileProjectDeletion) };
-  const coordinator = createDeletionCoordinator({ storage: f.storage, workspaces, logFailure: vi.fn() });
+  const coordinator = createDeletionCoordinator({ storage: base.storage, workspaces, logFailure: vi.fn() });
   // Keep acceptance pending for deterministic assertions; resume uses the real coordinator.
   const schedule = vi.spyOn(coordinator, 'schedule').mockResolvedValue();
-  const config = loadConfiguration({ FACTORY_LOG_LEVEL: 'silent' }, f.directory);
-  const app = createApp(config, f.storage, undefined, { github: { ...createGitHub(), ...f.github }, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.directory) },
-    { github: f.github, workspaces: f.workspaces }, f.pipeline, undefined, undefined, { workspaces, coordinator });
+  // One complete Workspaces: the deletion doubles (read live, so a spy on them reaches the module) over the fixture's own.
+  const f = await composeAttemptFixture(base, { overrides: { workspaces: layered(attemptWorkspaces(base), workspaces),
+    projectsFolder: projectsFolderAt(base.directory), deletionCoordinator: coordinator } });
+  cleanup.push(() => f.close());
+  const config = f.composition.configuration;
+  const app = createApp(f.composition);
   cleanup.push(async () => { await coordinator.close(); await app.close(); });
   const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: {
     host: new URL(config.browserOrigin).host, origin: config.browserOrigin, 'content-type': 'application/json', 'x-factory-client': 'web',

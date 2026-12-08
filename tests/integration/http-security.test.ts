@@ -12,20 +12,21 @@ import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { commandHeaders, httpLimits, sendOperationAccepted } from '../../apps/controller/src/http/security/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
+import { appForTest } from '../fixtures/composition.js';
 
 const directories: string[] = [];
 const apps: ReturnType<typeof createApp>[] = [];
 const host = '127.0.0.1:4310';
 const origin = `http://${host}`;
 const bootstrapHeaders = { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' };
-function fixture(logging = false) {
+async function fixture(logging = false) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-security-'));
   directories.push(directory);
   const storage = openStorage({ dataDirectory: directory, busyTimeoutMs: 25 });
   const logs: string[] = [];
   const stream = new Writable({ write(chunk: Buffer, _encoding, callback) { logs.push(chunk.toString('utf8')); callback(); } });
   const configuration = loadConfiguration({ FACTORY_DATA_DIR: directory, FACTORY_LOG_LEVEL: logging ? 'info' : 'silent' }, directory);
-  const app = createApp(configuration, storage, stream);
+  const app = await appForTest({ configuration, storage, logDestination: stream });
   apps.push(app);
   let executions = 0;
   // Test-only domain route: production exposes no settings command in this sprint.
@@ -55,7 +56,7 @@ afterEach(async () => {
 
 describe('shared public representation', () => {
   it('serializes common objects together while preserving private JSON bytes and event fields', async () => {
-    const { app, storage, directory } = fixture();
+    const { app, storage, directory } = await fixture();
     const auth = await session(app);
     expect(Object.keys(auth.body).sort()).toEqual(['csrf_token', 'instance_id']);
     const operationId = randomUUID();
@@ -88,7 +89,7 @@ describe('shared public representation', () => {
     finally { reopened.close(); }
   });
   it('rejects aliases in closed common objects and aggregate partials without writes', async () => {
-    const { app, storage } = fixture(); const auth = await session(app); const before = storage.getSettings();
+    const { app, storage } = await fixture(); const auth = await session(app); const before = storage.getSettings();
     for (const changes of [
       { time_defaults: { pollingIntervalMs: 3 } }, { artifact_policy: { automaticDeletion: false } },
       { projectsRoot: null }, { automationEnabled: false }, { timeDefaults: {} },
@@ -103,7 +104,7 @@ describe('shared public representation', () => {
 
 describe('technical session boundary', () => {
   it.each([undefined, 'null', 'https://example.com', 'http://127.0.0.1:4311', 'http://localhost:4310'])('rejects Origin %s', async (badOrigin) => {
-    const { app } = fixture();
+    const { app } = await fixture();
     const headers: Record<string, string> = { ...bootstrapHeaders };
     if (badOrigin === undefined) delete headers.origin; else headers.origin = badOrigin;
     const response = await app.inject({ method: 'POST', url: '/api/v1/session', headers, payload: {} });
@@ -112,11 +113,11 @@ describe('technical session boundary', () => {
     expect(Value.Check(ErrorResponse, response.json())).toBe(true);
   });
   it.each(['cross-site', 'same-site', 'none'])('rejects Fetch-Site %s', async (site) => {
-    const { app } = fixture();
+    const { app } = await fixture();
     expect((await app.inject({ method: 'POST', url: '/api/v1/session', headers: { ...bootstrapHeaders, 'sec-fetch-site': site }, payload: {} })).statusCode).toBe(403);
   });
   it('requires exact Host, web header, JSON and empty object, without issuing cookie for invalid requests', async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     for (const [headers, payload, status] of [
       [{ ...bootstrapHeaders, host: 'localhost:4310' }, {}, 403],
       [{ ...bootstrapHeaders, 'x-factory-client': '' }, {}, 400],
@@ -131,7 +132,7 @@ describe('technical session boundary', () => {
     }
   });
   it('generates independent 32-byte secrets, session-only host-only cookie and reuses the same session', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const before = storage.getSettings();
     const first = await session(app);
     const cookieValue = first.cookie.split('=')[1]!;
@@ -149,7 +150,7 @@ describe('technical session boundary', () => {
     expect(unknown.body.csrf_token).not.toBe(first.body.csrf_token);
   });
   it('GETs never bootstrap; operational reads and SSE require session; preflight remains closed', async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     for (const url of ['/api/v1/session', `/api/v1/operations/${randomUUID()}`, '/api/v1/events', '/api/v1/events/stream', '/api/v1/settings/github-options']) {
       const response = await app.inject({ url, headers: { host } });
       expect(response.statusCode).toBe(401);
@@ -162,7 +163,7 @@ describe('technical session boundary', () => {
     expect((await app.inject({ url: '/api/v1/session', headers: { host, cookie: valid.cookie } })).statusCode).toBe(404);
   });
   it('rejects absent/wrong/cross-session CSRF, Origin, JSON and missing session for mutations', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const first = await session(app);
     const second = await session(app);
     const headers = { ...first.headers, 'idempotency-key': randomUUID(), 'if-match': storage.getSettingsETag() };
@@ -177,12 +178,12 @@ describe('technical session boundary', () => {
     expect(storage.getSettings().revision).toBe(1);
   });
   it('revokes previous-instance cookies and CSRF at restart', async () => {
-    const first = fixture();
+    const first = await fixture();
     const valid = await session(first.app);
     await first.app.close();
     const storage = openStorage({ dataDirectory: first.directory });
     const configuration = loadConfiguration({ FACTORY_DATA_DIR: first.directory, FACTORY_LOG_LEVEL: 'silent' }, first.directory);
-    const next = createApp(configuration, storage);
+    const next = await appForTest({ configuration, storage });
     apps.push(next);
     expect((await next.inject({ url: '/api/v1/events', headers: { host, cookie: valid.cookie } })).statusCode).toBe(401);
     const renewed = await session(next, valid.cookie);
@@ -191,7 +192,7 @@ describe('technical session boundary', () => {
     expect(renewed.response.headers['set-cookie']).toBeDefined();
   });
   it('bounds bootstrap rate and documents finite server limits', async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     const valid = await session(app);
     for (let index = 1; index < httpLimits.bootstrapPerMinute; index += 1) await session(app, valid.cookie);
     const response = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { ...bootstrapHeaders, cookie: valid.cookie }, payload: {} });
@@ -202,7 +203,7 @@ describe('technical session boundary', () => {
     expect(app.server.requestTimeout).toBe(15_000);
   });
   it('bounds session memory without evicting valid sessions, and limits total requests', async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     const first = await session(app);
     let now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
@@ -223,7 +224,7 @@ describe('technical session boundary', () => {
     } finally { clock.mockRestore(); }
   });
   it('returns 413 and sanitized errors; secrets never enter logs, receipts or events', async () => {
-    const { app, logs, storage, directory } = fixture(true);
+    const { app, logs, storage, directory } = await fixture(true);
     const valid = await session(app);
     const marker = 'SYNTHETIC_SECRET_HANDLE';
     const headers = { ...valid.headers, authorization: marker, 'x-request-id': marker, 'x-bootstrap': marker };
@@ -241,7 +242,7 @@ describe('technical session boundary', () => {
     try { expect(db.prepare('SELECT * FROM operation_requests').all()).toEqual([]); } finally { db.close(); }
   });
   it('ends a handler wait with a sanitized 503 envelope', async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     app.get('/api/v1/test/timeout', { handlerTimeout: 10 }, async () => { await setTimeout(30); return {}; });
     const valid = await session(app);
     const response = await app.inject({ url: '/api/v1/test/timeout', headers: { host, cookie: valid.cookie } });
@@ -253,7 +254,7 @@ describe('technical session boundary', () => {
 
 describe('durable operation HTTP boundary', () => {
   it('recovers a lost response with the client UUID, replays before new CAS checks and scopes queries', async () => {
-    const { app, storage, directory } = fixture();
+    const { app, storage, directory } = await fixture();
     const valid = await session(app);
     const operationId = randomUUID();
     const headers = { ...valid.headers, 'idempotency-key': operationId, 'if-match': storage.getSettingsETag() };
@@ -289,7 +290,7 @@ describe('durable operation HTTP boundary', () => {
     } finally { db.close(); }
   });
   it('never ACKs or continues after event write failure; restores resource and operation index', async () => {
-    const { app, storage, directory, executions } = fixture();
+    const { app, storage, directory, executions } = await fixture();
     const valid = await session(app);
     const operationId = randomUUID();
     const initial = storage.getSettings();
@@ -307,7 +308,7 @@ describe('durable operation HTTP boundary', () => {
     } finally { db.close(); }
   });
   it('rejects a receipt response for an operation without a durable domain record', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const operationId = randomUUID();
     app.post('/api/v1/test/uncommitted', async (request, reply) => sendOperationAccepted(reply, request.id, storage, operationId));
     const valid = await session(app);
@@ -316,7 +317,7 @@ describe('durable operation HTTP boundary', () => {
     expect(response.headers.location).toBeUndefined();
   });
   it('returns ETags, rejects malformed operation IDs, and keeps GET read-only', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const valid = await session(app);
     const before = storage.getSettings();
     const response = await app.inject({ url: '/api/v1/test/etag', headers: { host, cookie: valid.cookie } });
@@ -332,7 +333,7 @@ describe('durable operation HTTP boundary', () => {
     expect(storage.getEvents({}).items).toEqual([]);
   });
   it('pages durable events with stable order, no duplicated replay events, scoped queries and resync', async () => {
-    const { app, storage } = fixture();
+    const { app, storage } = await fixture();
     const valid = await session(app);
     const operationIds: string[] = [];
     for (let index = 0; index < 3; index += 1) {

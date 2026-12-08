@@ -7,7 +7,6 @@ import { confirmTerminalStops, leaveReviewerStopUnconfirmed } from '../fixtures/
 import { createPublication } from '../../apps/controller/src/modules/publication/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 
 const fixtures: PublicationFixture[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.close(); });
@@ -366,9 +365,9 @@ it.each(['local_commit','push','pull_request'] as const)('reconciles a lost %s r
 
 it('exposes protected upgrade summary/authorization with CAS and an operation receipt over HTTP', async () => {
   const f = await fixture('icr'); await f.implement(); await f.approve();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory,FACTORY_PORT: '4317',FACTORY_LOG_LEVEL: 'silent' },process.cwd()),f.storage,undefined,undefined,undefined,f.pipeline); await app.ready();
+  const app = createApp(f.composition); await app.ready();
   try {
-    const host = '127.0.0.1:4317'; const origin = 'http://'+host;
+    const host = '127.0.0.1:4310'; const origin = 'http://'+host;
     confirmTerminalStops(f, f.attemptId);
     const boot = await app.inject({ method: 'POST',url: '/api/v1/session',headers: { host,origin,'x-factory-client': 'web' },payload: {} });
     const cookie = String(boot.headers['set-cookie']).split(';')[0]!;

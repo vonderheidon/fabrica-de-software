@@ -4,44 +4,31 @@ import type { Writable } from 'node:stream';
 import Fastify, { LogController } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { EmptyQuery, ErrorResponse, HealthResponse, OperationParams, OperationViewWithDeletion } from '#contracts';
-import type { ControllerConfiguration } from '../config.js';
-import type { Storage } from '../modules/storage/index.js';
+import type { Composition } from '../composition.js';
 import { installErrors, HttpError } from './errors.js';
 import { installAssets } from './assets.js';
 import { httpLimits, installSecurity } from './security/index.js';
 import { installEventRoutes } from './routes/events.js';
 import { installNotificationRoutes } from './routes/notifications.js';
 import { installShutdownRoutes } from './routes/shutdown.js';
-import { createProjects, createProjectsFolder, createProjectImports, supportsProjectImportGitHub, supportsProjectImportWorkspaces, type ProjectDependencies } from '../modules/projects/index.js';
-import { createCommitIdentity, createGitHub, type GitHubClient, type GitHubLogin } from '../modules/github/index.js';
-import { createWorkspaces } from '../modules/workspaces/index.js';
-import { createProjectDeletions, createDeletionCoordinator } from '../modules/projects/index.js';
 import { installProjectDeletionRoutes } from './routes/project-deletions.js';
 import { installProjectRoutes } from './routes/projects.js';
 import { installProjectImportRoutes } from './routes/project-imports.js';
-import { createPreparations, type PreparationDependencies } from '../modules/projects/index.js';
 import { installPreparationRoutes } from './routes/preparations.js';
-import { createPipeline, type Pipeline } from '../modules/pipeline/index.js';
-import { createExecution } from '../modules/execution/index.js';
 import { installAttemptRoutes } from './routes/attempts.js';
 import { installQueueRoutes } from './routes/queue.js';
 import { installDeliveryRoutes } from './routes/deliveries.js';
-import type { ToolObservation } from '#contracts';
-import { createScaffold, type ScaffoldDependencies } from '../modules/projects/index.js';
 import { installScaffoldRoutes } from './routes/scaffold.js';
-import { createDiagnostics, type DiagnosticDependencies } from '../modules/diagnostics/index.js';
 import { installOperationRoutes } from './routes/operation.js';
 import { installPortalRoutes } from './routes/portal.js';
 import { installGitHubLoginRoutes } from './routes/github-login.js';
 import { installAiLoginRoutes } from './routes/ai-login.js';
 import { installFirstUseRoutes } from './routes/first-use.js';
-import type { AiLogin, PanelPortal } from '../modules/execution/index.js';
 import { installUpdateNoticeRoutes } from './routes/update-notice.js';
-import type { Updates } from '../modules/updates/index.js';
 
-type ProjectAppDependencies = Partial<Pick<ProjectDependencies, 'github' | 'githubSetup' | 'workspaces' | 'execution' | 'projectsFolder' | 'toolObserver'>> & { githubRuntime?: GitHubClient };
-
-export function createApp(configuration: ControllerConfiguration, storage: Storage, logDestination?: Writable, projectDependencies?: ProjectAppDependencies, preparationDependencies?: Pick<PreparationDependencies, 'github' | 'workspaces'>, providedPipeline?: Pipeline, scaffoldDependencies?: Pick<ScaffoldDependencies, 'github' | 'workspaces'>, diagnosticDependencies?: Pick<DiagnosticDependencies, 'execution'>, deletionDependencies?: { workspaces: Parameters<typeof createDeletionCoordinator>[0]['workspaces']; coordinator: ReturnType<typeof createDeletionCoordinator> }, panelPortal?: PanelPortal, githubLogin?: GitHubLogin, aiLogin?: AiLogin, updates?: Updates) {
+/** HTTP surface only: it mounts routes, hooks and security over a ready `Composition`; it composes nothing and owns no module. */
+export function createApp(composition: Composition, options: { logDestination?: Writable } = {}) {
+  const { configuration, storage, modules } = composition;
   const app = Fastify({
     logController: new LogController({ disableRequestLogging: true }),
     logger: {
@@ -52,7 +39,7 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
           method.apply(this, args);
         },
       },
-      ...(logDestination ? { stream: logDestination } : {}),
+      ...(options.logDestination ? { stream: options.logDestination } : {}),
       redact: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-csrf-token"]', 'res.headers["set-cookie"]'],
       // Do not log URL/query strings, headers, bodies or arbitrary error messages.
       serializers: {
@@ -81,7 +68,16 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
 
   app.addHook('onRoute', (route) => { route.handlerTimeout ??= httpLimits.handlerTimeoutMs; });
 
-  app.addHook('onClose', async () => { storage.close(); });
+  // Shutdown belongs to the composition: revoke every module first (requests still in flight), then release storage and lock.
+  app.addHook('preClose', async () => {
+    const { clean } = await composition.revoke();
+    if (!clean) {
+      app.log.error({ code: 'COORDINATION_SHUTDOWN_FAILED' }, 'Controller coordination did not close cleanly');
+      // Report failure while allowing Fastify to finish HTTP/storage/lock cleanup.
+      process.exitCode = 1;
+    }
+  });
+  app.addHook('onClose', async () => { await composition.close(); });
   const webRoot = resolve(import.meta.dirname, '../../../../web');
   installAssets(app, webRoot);
   app.server.maxHeadersCount = httpLimits.headerCount;
@@ -92,80 +88,21 @@ export function createApp(configuration: ControllerConfiguration, storage: Stora
   installEventRoutes(app, storage, security);
   installNotificationRoutes(app, storage);
   installShutdownRoutes(app);
-  if (panelPortal) installPortalRoutes(app, panelPortal);
+  if (modules.panelPortal) installPortalRoutes(app, modules.panelPortal);
+  const { aiLogin } = modules;
   installFirstUseRoutes(app, { githubLinked: () => storage.getLinkedGitHubAccount() !== null, aiConnected: () => aiLogin ? aiLogin.connected() : null });
-  if (updates) installUpdateNoticeRoutes(app, updates);
-  if (githubLogin) {
-    installGitHubLoginRoutes(app, githubLogin);
-    app.addHook('preClose', async () => { await githubLogin.close(); });
-  }
-  if (aiLogin) {
-    installAiLoginRoutes(app, aiLogin);
-    app.addHook('preClose', async () => { await aiLogin.close(); });
-  }
-  const defaultGitHub = projectDependencies?.githubRuntime ?? createGitHub();
-  const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => defaultGitHub.getCommitIdentity() });
-  const github = projectDependencies?.github ?? defaultGitHub;
-  const workspaces = projectDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub,
-    dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity });
-  const projectsFolder = projectDependencies?.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory,
-    hostPath: configuration.projectsHostPath });
-  const projects = createProjects({ storage, github, githubSetup: projectDependencies?.githubSetup ?? defaultGitHub, workspaces, projectsFolder,
-    ...(projectDependencies?.execution ? { execution: projectDependencies.execution } : {}),
-    ...(projectDependencies?.toolObserver ? { toolObserver: projectDependencies.toolObserver } : {}) });
-  installProjectRoutes(app, projects);
-  // Test doubles without the clone methods fall back to the real adapters; imports never run on a partial one.
-  const projectImports = createProjectImports({ storage,
-    github: supportsProjectImportGitHub(github) ? github : defaultGitHub,
-    workspaces: supportsProjectImportWorkspaces(workspaces) ? workspaces : createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity }),
-    projectsFolder,
-    logFailure: code => app.log.error({ code }, 'Project import stopped') });
-  installProjectImportRoutes(app, projectImports, storage);
-  // Resume accepted or running imports once the controller is ready (boot, and HTTP tests that reopen storage).
-  app.addHook('onReady', async () => { projectImports.recover(); });
-  app.addHook('preClose', async () => { await projectImports.close(); });
-  const deletionWorkspaces = deletionDependencies?.workspaces ?? createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity });
-  const deletionCoordinator = deletionDependencies?.coordinator ?? createDeletionCoordinator({ storage, workspaces: deletionWorkspaces,
-    prepareAttempts: (ids, operationId) => pipeline.prepareProjectDeletion(ids, operationId),
-    logFailure: code => app.log.error({ code }, 'Project deletion stopped') });
-  installProjectDeletionRoutes(app, storage, createProjectDeletions({ storage, workspaces: deletionWorkspaces, coordinator: deletionCoordinator }), deletionCoordinator);
-  if (!deletionDependencies) app.addHook('preClose', async () => { await deletionCoordinator.close(); });
-  installQueueRoutes(app, projects);
-  const preparations = createPreparations({ storage, github: preparationDependencies?.github ?? defaultGitHub, workspaces: preparationDependencies?.workspaces ?? workspaces });
-  installPreparationRoutes(app, preparations);
-  storage.interruptAttempts();
-  const execution = providedPipeline ? null : createExecution({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
-    validatePassageScope: async (binding): Promise<void> => { await pipeline.validatePassageScope(binding); } });
-  const attemptWorkspaces = createWorkspaces({ github: defaultGitHub, dataDirectory: configuration.dataDirectory, projectStorage: storage, commitIdentity });
-  storage.interruptCreations();
-  const scaffold = createScaffold({ storage, github: scaffoldDependencies?.github ?? defaultGitHub, workspaces: scaffoldDependencies?.workspaces ?? attemptWorkspaces, projectsFolder,
-    logFailure: code => app.log.error({ code }, 'Scaffold creation stopped') });
-  installScaffoldRoutes(app,scaffold,storage);
-  const pipeline = providedPipeline ?? createPipeline({ storage, preparations, execution: execution!,
-    workspaces: attemptWorkspaces, github: preparationDependencies?.github ?? defaultGitHub,
-    queue: { observe: projects.observeQueue, revalidateForDispatch: projects.revalidateQueueForDispatch },
-    publication: { github: defaultGitHub, workspaces: attemptWorkspaces },
-    observeTools: async () => {
-      const now = Date.now();
-      const tools: ToolObservation[] = [{ tool: 'node', state: 'observed', version: process.versions.node, cause: null, affectedRequirements: [], observedAtMs: now },
-        ...(['git', 'gh'] as const).map(tool => ({ tool, state: 'unavailable' as const, version: null, cause: 'CONTEXT_UNAVAILABLE', affectedRequirements: ['RF-22'], observedAtMs: now }))];
-      return [...tools, ...await execution!.observeVersions()];
-    }, logFailure: code => app.log.error({ code }, 'Pipeline dispatch failed') });
-  storage.interruptDiagnostics();
-  const diagnostics = createDiagnostics({ storage, github, projects, ...(diagnosticDependencies?.execution ? { execution: diagnosticDependencies.execution } : execution ? { execution } : {}),
-    logFailure: code => app.log.error({ code }, 'Contextual diagnostic failed') });
-  installOperationRoutes(app, storage, diagnostics);
-  app.addHook('preClose', async () => {
-    // Revoke every coordinator synchronously before awaiting any pending IO.
-    const outcomes = await Promise.allSettled([pipeline.close(), scaffold.close(), diagnostics.close()]);
-    if (outcomes.some(outcome => outcome.status === 'rejected')) {
-      app.log.error({ code: 'COORDINATION_SHUTDOWN_FAILED' }, 'Controller coordination did not close cleanly');
-      // Report failure while allowing Fastify to finish HTTP/storage/lock cleanup.
-      process.exitCode = 1;
-    }
-  });
-  installAttemptRoutes(app, pipeline, storage);
-  installDeliveryRoutes(app, pipeline, storage);
+  if (modules.updates) installUpdateNoticeRoutes(app, modules.updates);
+  if (modules.githubLogin) installGitHubLoginRoutes(app, modules.githubLogin);
+  if (aiLogin) installAiLoginRoutes(app, aiLogin);
+  installProjectRoutes(app, modules.projects);
+  installProjectImportRoutes(app, modules.projectImports, storage);
+  installProjectDeletionRoutes(app, storage, modules.projectDeletions, modules.deletionCoordinator);
+  installQueueRoutes(app, modules.projects);
+  installPreparationRoutes(app, modules.preparations);
+  installScaffoldRoutes(app, modules.scaffold, storage);
+  installOperationRoutes(app, storage, modules.diagnostics);
+  installAttemptRoutes(app, modules.pipeline, storage);
+  installDeliveryRoutes(app, modules.pipeline, storage);
 
   app.get('/api/v1/operations/:operationId', {
     schema: { params: OperationParams, querystring: EmptyQuery, response: { 200: OperationViewWithDeletion, 400: ErrorResponse, 401: ErrorResponse, 404: ErrorResponse, 503: ErrorResponse } },

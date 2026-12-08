@@ -6,14 +6,22 @@ import Database from 'better-sqlite3';
 import { vi } from 'vitest';
 import type { DeliveryMode, GitHubProjectDetails, GitHubQueryResult, IssueContext, OriginInspection, OriginRequest, PreparationChoices, PreparedWorkspace, ProjectFolderInspection, StartAttempt, ToolObservation } from '#contracts';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
-import type { GitHub } from '../../apps/controller/src/modules/github/index.js';
-import { createPreparations, type PreparationDependencies } from '../../apps/controller/src/modules/projects/index.js';
-import { createPipeline, type PipelineDependencies } from '../../apps/controller/src/modules/pipeline/index.js';
+import { createGitHub, type GitHub } from '../../apps/controller/src/modules/github/index.js';
+import type { Workspaces } from '../../apps/controller/src/modules/workspaces/index.js';
+import type { PreparationDependencies } from '../../apps/controller/src/modules/projects/index.js';
+import type { PipelineDependencies } from '../../apps/controller/src/modules/pipeline/index.js';
+import type { CompositionOverrides, CompositionPorts } from '../../apps/controller/src/composition.js';
 import type { Execution, PassageRequest } from '../../apps/controller/src/modules/execution/index.js';
 import { digest, loadRoleResources } from '../../apps/controller/src/modules/execution/roles.js';
+import { composeForTest, fixtureTool, layered, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
 
 export const complete = <T>(data: T): GitHubQueryResult<T> => ({ state: 'complete', data, diagnostics: [], retryAtMs: null });
-export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), profileEffort: string | null = 'high', directoryName?: 'factory' | 'var/factory', recordInitialStorage = false, sourceKind: 'local' | 'github' = 'local', projectFolder?: string) {
+/**
+ * First half of `attemptFixture`: storage, SQLite handle, project and the doubles of GitHub, workspaces and execution. No module exists yet.
+ * Fixtures that need other doubles (publication, observation) build them from this and hand them to `composeAttemptFixture`.
+ * Whoever holds a base that was not composed must call `dispose()`.
+ */
+export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), profileEffort: string | null = 'high', directoryName?: 'factory' | 'var/factory', recordInitialStorage = false, sourceKind: 'local' | 'github' = 'local', projectFolder?: string) {
   const directory = directoryName ? join(temporaryRoot,directoryName) : mkdtempSync(join(temporaryRoot, 'factory-attempt-'));
   if (directoryName) mkdirSync(directory, { recursive: true });
   const storageOptions = { dataDirectory: directory, busyTimeoutMs: 10 };
@@ -80,11 +88,13 @@ export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.rep
   const observation: OriginInspection = { state: 'identified', source: storage.getConfiguration(projectId).view.configuration.source,
     local: null, base: { branch: 'main', sha: baseSha, observedFrom: 'github' },
     remote: { name: null, url: repository.url, confirmed: true, repository, branch: { repositoryId: repository.id, name: 'main', sha: baseSha } }, diagnostics: [], githubDiagnostics: [], retryAtMs: null, executionReady: false };
-  const github: PreparationDependencies['github'] & Pick<GitHub, 'getRateLimitSnapshot'> = {
+  const github: PreparationDependencies['github'] & Pick<GitHub, 'getRateLimitSnapshot' | 'getRepository'> = {
     getIdentity: vi.fn(async () => complete({ id: 'ACCOUNT_test', login: 'test-user' })),
     getIssueContextById: vi.fn(async () => complete(structuredClone(issue))),
     getProject: vi.fn(async () => complete(structuredClone(project))), listProjectItems: vi.fn(async () => complete([])),
     getRateLimitSnapshot: vi.fn(() => null),
+    /** Read by the authority observation of the publication, which the pipeline of the composition always has. */
+    getRepository: vi.fn(async () => complete(structuredClone(issue.repository))),
   };
   const workspaces = { inspectOrigin: vi.fn(async (_request: OriginRequest) => structuredClone(observation)),
     projectFolderBranches: vi.fn(async (): Promise<string[] | null> => ['main']),
@@ -106,7 +116,6 @@ export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.rep
         'attempts', attemptId, 'evidence', deliveryId);
     },
   };
-  const preparations = createPreparations({ storage, github, workspaces });
   const persistence = storage.executionPersistence();
   const roles = [...loadRoleResources().values()].map(r => r.reference);
   const execution: Execution = {
@@ -140,12 +149,49 @@ export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.rep
     answerQuestion: vi.fn(async () => { throw new Error('Not exercised'); }), cancelAttempt: vi.fn(async () => []),
     interactionSurface: () => ({ kind: 'terminal', reference: '', available: false, reason: 'Test fixture', open: null }), close: vi.fn(async () => {}),
   };
-  const tools: ToolObservation[] = (['node', 'git', 'gh', 'maestri', 'omp'] as const).map(tool => ({
-    tool, state: 'observed', version: tool === 'omp' ? '18.11.1' : '1.0.0', cause: null, affectedRequirements: [], observedAtMs: 1,
-  }));
-  const observeTools = vi.fn(async () => structuredClone(tools)); const logFailure = vi.fn();
-  const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, hostName: 'test-host', logFailure };
-  const pipeline = createPipeline(dependencies);
+  const tools: ToolObservation[] = (['node', 'git', 'gh', 'maestri', 'omp'] as const).map(fixtureTool);
+  const observeTools = vi.fn(async () => structuredClone(tools)); const logFailure = vi.fn(); const hostName = 'test-host';
+  /** Removes what this base owns; for a base that was never composed (the composition closes storage itself). */
+  function dispose(): void { try { storage.close(); } finally { db.close(); rmSync(directory, { recursive: true, force: true }); } }
+  return { directory, storage, db, cleanInitialization, profile, reviewerProfile, projectId, issue, project, observation, github, workspaces, persistence, roles, execution, tools, observeTools, logFailure, hostName, register, dispose };
+}
+export type AttemptBase = ReturnType<typeof attemptBase>;
+
+/**
+ * The real `Workspaces` over the data directory and the storage of the fixture, with the doubles of the base (or of `partial`) on top.
+ * What the doubles do not cover resolves inside the temporary directory, never the working directory. The members that resolve the managed root
+ * of an attempt on disk stay absent (`resolveAttemptWorkspace`, `resolveAttemptProgressFile`), as they always were in these fixtures: `prepareAttempt`
+ * is a double, so no managed root exists for the real resolver, which would answer PROJECT_STORAGE_ROOT_UNAVAILABLE (no inheritance of the predecessor
+ * workspace, a logged progress failure on every attempt). A test that wants them supplies them (`Object.assign(f.workspaces, …)`), and that wins over the absence.
+ */
+export function attemptWorkspaces(base: Pick<AttemptBase, 'directory' | 'storage' | 'workspaces'>, partial: Partial<Workspaces> = base.workspaces): Workspaces {
+  return withWorkspaces(partial, { dataDirectory: base.directory, projectStorage: base.storage, absent: ['resolveAttemptWorkspace', 'resolveAttemptProgressFile'] });
+}
+
+/** What a fixture may still decide before the composition exists. Each caller writes its `overrides` literal, so `tests/composition-overrides.test.ts` can read it. */
+export interface AttemptComposition {
+  ports?: CompositionPorts;
+  /** Replaces the default `{ workspaces: withWorkspaces(base.workspaces) }`. */
+  overrides?: CompositionOverrides;
+}
+
+/**
+ * Second half of `attemptFixture`: the production composition over the base doubles. `pipeline` and `preparations` come from `composition.modules`,
+ * so the pipeline exercises the `observeTools` of the composition (`toolObserverFrom(f.observeTools)` + `execution.preflight()`).
+ * Everything handed to `ports` and `overrides` belongs to the composition: `close()` calls only `composition.close()`.
+ */
+export async function composeAttemptFixture(base: AttemptBase, replacements: AttemptComposition = {}) {
+  const { dispose: _dispose, ...parts } = base;
+  const { directory, storage, db, issue, projectId, execution, workspaces, observeTools, logFailure, hostName } = parts;
+  // `f.observeTools` is read at every call, so `vi.spyOn(f, 'observeTools')` and `mockImplementationOnce` reach the pipeline.
+  const live: { current?: { observeTools: AttemptBase['observeTools'] } } = {};
+  const composition = await composeForTest({ directory, storage, logFailure,
+    ports: { execution, github: layered(createGitHub(), { getIssueContextById: purposeIssueReader(base.github) }, base.github), hostName, toolObserver: toolObserverFrom(() => (live.current ?? base).observeTools()), ...replacements.ports },
+    overrides: replacements.overrides ?? { workspaces: attemptWorkspaces(parts) } })
+    .catch((error: unknown) => { db.close(); rmSync(directory, { recursive: true, force: true }); throw error; });
+  const { preparations, pipeline } = composition.modules;
+  // The pieces of the composition, for module tests that assemble their own `createPipeline({ ...f.dependencies, … })`.
+  const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, hostName, logFailure };
   async function prepare(target = projectId, deliveryMode: DeliveryMode = 'icr', baseBranch?: string, previousAttemptId?: string, deliveryBranch?: PreparationChoices['overrides']['delivery_branch'],
     cleanupWorkspace?: boolean) {
     const saved = await preparations.createPreparation(target, { issue_id: issue.id, delivery_mode: deliveryMode, guidance: '',
@@ -156,8 +202,14 @@ export async function attemptFixture(temporaryRoot = tmpdir(), baseSha = 'a'.rep
     const body: StartAttempt = { preparationId: p.id, preparationRevision: p.revision, authorizedSummaryHash: p.summary_hash, authorized: true };
     return { body, context: { operationId: randomUUID(), expectedRevision: saved.etag }, saved };
   }
-  return { directory, storage, db, cleanInitialization, profile, reviewerProfile, projectId, issue, project, observation, github, workspaces, preparations, persistence, roles, execution, tools, pipeline, dependencies, observeTools, logFailure, register, prepare,
-    async close() { try { await pipeline.close(); } finally { storage.close(); db.close(); rmSync(directory, { recursive: true, force: true }); } } };
+  const fixture = { ...parts, composition, preparations, pipeline, dependencies, prepare,
+    async close() { try { await composition.close(); } finally { db.close(); rmSync(directory, { recursive: true, force: true }); } } };
+  live.current = fixture;
+  return fixture;
+}
+
+export async function attemptFixture(...args: Parameters<typeof attemptBase>) {
+  return composeAttemptFixture(attemptBase(...args));
 }
 export type AttemptFixture = Awaited<ReturnType<typeof attemptFixture>>;
 

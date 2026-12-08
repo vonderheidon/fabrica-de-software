@@ -7,14 +7,13 @@ import { Value } from '@sinclair/typebox/value';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpControllerEventFrame, HttpDiagnosticsView, HttpOperationSummary, DiagnosticsView, type DiagnosticRequest, type SessionResponse } from '#contracts';
 import { toHttpDiagnosticsView } from '../../apps/controller/src/http/observation-views.js';
-import { loadConfiguration } from '../../apps/controller/src/config.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createDiagnostics } from '../../apps/controller/src/modules/diagnostics/index.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
-import { createWorkspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { digest } from '../../apps/controller/src/modules/storage/configuration-reads.js';
 import { attemptFixture } from '../fixtures/attempt.js';
+import { composeForTest, withExecution } from '../fixtures/composition.js';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -31,8 +30,10 @@ function fixture() {
 const host = '127.0.0.1:4310';
 async function httpFixture() {
   const f = fixture();
-  const app = createApp(loadConfiguration({ FACTORY_DATA_DIR: f.directory, FACTORY_LOG_LEVEL: 'silent' }, f.directory), f.storage, undefined,
-    { github: f.github, workspaces: createWorkspaces({ github: f.github }) }, undefined, undefined, undefined, { execution: { preflight: f.preflight } });
+  // The composition owns the storage from here on; the preflight double goes on top of the real Execution, never as a partial one.
+  const composition = await composeForTest({ directory: f.directory, storage: f.storage,
+    ports: { github: f.github, executionFactory: withExecution({ preflight: f.preflight }) } });
+  const app = createApp(composition);
   cleanup.push(() => app.close());
   const base = { host, origin: `http://${host}`, 'content-type': 'application/json', 'x-factory-client': 'web' };
   const response = await app.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
@@ -77,6 +78,9 @@ describe('operational snapshots and contextual diagnostic observations', () => {
     expect(f.storage.getOperationSummary({}).integrationStatus).toMatchObject({ state: 'observed', observation: { state: 'unavailable' }, provesProviderExecution: false });
   });
   it('supports scope discriminators and rejects unsupported checks and foreign IDs before IO', async () => {
+    // The composition has one GitHub: the pipeline's 1 s poll observes the controller account through the same `getIdentity` this test counts.
+    // The poll is not under test here, so its interval stays frozen; every identity read left is one the diagnostics routes would have made.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); cleanup.push(() => { vi.useRealTimers(); });
     const f = await httpFixture();
     for (const query of ['scope=host&id='+randomUUID(), 'scope=project', 'scope=attempt&id=bad', 'scope=unknown']) {
       expect((await f.app.inject({ url: '/api/v1/diagnostics?'+query, headers: f.headers })).statusCode).toBe(400);

@@ -112,3 +112,5 @@ export function createDeletionCoordinator({ storage, workspaces, logFailure, pre
     close: async () => { closing = true; await Promise.all(active.values()); },
   };
 }
+
+export type DeletionCoordinator = ReturnType<typeof createDeletionCoordinator>;
