@@ -72,4 +72,4 @@ export function useProjectDeletionStatus(operationId: string | null, pollingInte
   return { status: current.data, loading: current.loading, error: current.error, refetch: useCallback(() => setReload((value) => value + 1), []) };
 }
 
-export { confirmProjectDeletion, resumeProjectDeletion, recoverUncertainOperation, resendProjectDeletion } from '../../api/project-deletion.js';
+export { confirmProjectDeletion, resumeProjectDeletion, recoverUncertainOperation } from '../../api/project-deletion.js';

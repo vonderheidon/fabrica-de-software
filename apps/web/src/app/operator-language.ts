@@ -551,16 +551,3 @@ export function diagnosticCopyFor(code: string, state: string, cause?: string | 
 export function isPortugueseOperatorText(value: string): boolean {
   return /[áàâãéêíóôõúüç]|\b(não|nao|esta|está|foram|foi|consulte|verifique|abra|salve|escolha|configuração|tentativa|conta|pasta|perfil|solicitação)\b/i.test(value);
 }
-
-export function operatorFieldLabel(path: string): string {
-  const field = path.split('.').filter(Boolean).at(-1)?.toLocaleLowerCase('en') ?? '';
-  const labels: Readonly<Record<string, string>> = {
-    name: 'Nome', source: 'Origem', location: 'Localização', base_branch: 'Branch-base', basebranch: 'Branch-base',
-    project_id: 'Projeto', account_id: 'Conta vinculada', projects_root: 'Raiz dos projetos', polling_interval_ms: 'Intervalo de consulta',
-    passage_active_time_ms: 'Tempo ativo por passagem', question_ttl: 'TTL da pergunta', implementer_profile_id: 'Perfil de Implementador',
-    reviewer_profile_id: 'Perfil de Revisor', correction_limit: 'Limite de correções', delivery_mode: 'Modo de entrega',
-    guidance: 'Orientações', command: 'Comando do check', cwd_relative: 'Pasta relativa do check', timeout_ms: 'Prazo do check',
-    profile_type: 'Tipo do perfil', provider: 'Provider', model: 'Modelo', effort: 'Esforço',
-  };
-  return labels[field] ?? 'Campo informado';
-}

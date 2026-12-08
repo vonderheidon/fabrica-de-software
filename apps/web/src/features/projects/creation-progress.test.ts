@@ -8,7 +8,6 @@ import { boardStages } from './creation-effects.js';
 
 const { request, metadata } = vi.hoisted(() => ({ request: vi.fn(), metadata: vi.fn() }));
 vi.mock('../../api/http.js', async (original) => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request, requestJsonWithMetadata: metadata }));
-vi.mock('./CreationConditions.js', () => ({ CreationConditions: () => null }));
 
 const id = '00000000-0000-4000-8000-000000000091';
 const boardKinds = ['create_board', 'configure_status', 'link_repository', 'configure_view', 'verify_board'] as const;
