@@ -45,6 +45,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/v1/session') return reply({ csrf_token: 'c'.repeat(43), instance_id: id(99) });
   if (url.pathname === '/api/v1/health') return reply({ status: 'ok' });
   if (url.pathname === '/api/v1/settings') return reply(settings);
+  if (url.pathname === '/api/v1/first-use') return reply({ step: null, github_linked: true, ai_connected: true });
   if (url.pathname === '/api/v1/projects') return reply(pageData);
   if (url.pathname === '/api/v1/events') return reply({ ...pageData, event_cursor: String(sequence) });
   if (url.pathname === '/api/v1/operation') {

@@ -32,6 +32,7 @@ try {
     if (route.request().resourceType() === 'eventsource') return route.fulfill({ contentType: 'text/event-stream', body: ': controlled\n\n' });
     if (url.pathname.endsWith('/session')) return reply({ csrf_token: 'c'.repeat(43), instance_id: id(99) });
     if (url.pathname.endsWith('/settings')) return reply(settings);
+    if (url.pathname.endsWith('/first-use')) return reply({ step: null, github_linked: true, ai_connected: true });
     if (url.pathname.endsWith('/projects')) return reply({ items: [], has_more: false, next_cursor: null, event_cursor: '1' });
     if (url.pathname.endsWith('/attempts')) {
       if (hold) { hold = false; await new Promise(done => { release = done; }); }
