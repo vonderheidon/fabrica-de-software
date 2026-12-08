@@ -10,4 +10,3 @@ export function createQueries(storage: Storage) {
     getOperation: (query: import('#contracts').OperationSummaryQuery) => storage.getOperationSummary(query),
   };
 }
-export type Queries = ReturnType<typeof createQueries>;

@@ -20,7 +20,7 @@ export type PreparationCommand = Identity & (
 );
 export interface SavePreparation { command: PreparationCommand; configurationETag: string; blockedSuccessorAttemptId?: string }
 export interface StoredPreparation { view: PreparationRecord; etag: string; eventCursor: string }
-export function preparationETag(db: Database.Database, record: PreparationRecord): string {
+function preparationETag(db: Database.Database, record: PreparationRecord): string {
   const s = readSettings(db);
   return `"${digest([s.installation_id, s.account_id, record.id, record.revision])}"`;
 }

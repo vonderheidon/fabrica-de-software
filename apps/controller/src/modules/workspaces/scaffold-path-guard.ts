@@ -5,7 +5,7 @@ export class ScaffoldWorkspaceError extends Error {
   constructor(readonly code: string) { super(code); }
 }
 
-export interface ScaffoldPathGuard {
+interface ScaffoldPathGuard {
   createDirectory(path: string, exclusive: boolean): Promise<void>;
   assertHeld(): void;
   close(): Promise<void>;

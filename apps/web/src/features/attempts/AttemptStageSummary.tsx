@@ -6,7 +6,7 @@ const labels: Record<StageActivity['stage'], string> = {
   reviewing: 'Revisão em andamento', publishing: 'Publicação em andamento', waiting_decision: 'Aguardando decisão',
   tracking_lost: 'Acompanhamento perdido', finished: 'Tentativa encerrada',
 };
-export function formatStageDuration(milliseconds: number): string {
+function formatStageDuration(milliseconds: number): string {
   const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;

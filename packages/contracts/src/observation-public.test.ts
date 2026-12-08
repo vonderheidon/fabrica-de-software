@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { TSchema } from '@sinclair/typebox';
 import { TypeGuard } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { DiagnosticCheck, HttpDiagnosticCheck, DiagnosticContext, HttpDiagnosticContext, DiagnosticChecks, HttpDiagnosticChecks, DiagnosticRequest, HttpDiagnosticRequest, ContextDiagnostic, HttpContextDiagnostic, DiagnosticReport, HttpDiagnosticReport, DiagnosticsView, HttpDiagnosticsView, OperationSummaryQuery, HttpOperationSummaryQuery, OperationSummary, HttpOperationSummary, QueueScope, HttpQueueScope, QueueReason, HttpQueueReason, QueueItem, HttpQueueItem, QueueDiagnostic, HttpQueueDiagnostic, QueueObservation, HttpQueueObservation, QueueQuery, HttpQueueQuery, QueueCommand, HttpQueueCommand, QueueSaved, HttpQueueSaved, QueueConflict, HttpQueueConflict, CreationMode, HttpCreationMode, ScaffoldInputV3, HttpScaffoldInput, ScaffoldFile, HttpScaffoldFile, ScaffoldAccount, HttpScaffoldAccount, ScaffoldEngineering, HttpScaffoldEngineering, ScaffoldPlanV3, HttpScaffoldPlan, HttpScaffoldPlanV3, HttpScaffoldPlanned, ScaffoldOptions, HttpScaffoldOptions, HttpCreateScaffold, HttpCreationParams, CreationStep, HttpCreationStep, HttpProjectCreation, CreationEffectIdentity, HttpCreationEffectIdentity, CreationEffect, HttpCreationBoardOperation, CreationBoardOperation, HttpCreationEffect, ControllerEvent, HttpControllerEvent, EventQuery, HttpEventQuery, EventListQuery, HttpEventListQuery, EventStreamQuery, HttpEventStreamQuery, EventPage, HttpEventPage, HttpControllerEventFrame } from './index.js';
+import { DiagnosticCheck, HttpDiagnosticCheck, DiagnosticContext, HttpDiagnosticContext, DiagnosticChecks, HttpDiagnosticChecks, DiagnosticRequest, HttpDiagnosticRequest, ContextDiagnostic, HttpContextDiagnostic, DiagnosticReport, HttpDiagnosticReport, DiagnosticsView, HttpDiagnosticsView, OperationSummaryQuery, HttpOperationSummaryQuery, OperationSummary, HttpOperationSummary, QueueScope, HttpQueueScope, QueueReason, HttpQueueReason, QueueItem, HttpQueueItem, QueueDiagnostic, HttpQueueDiagnostic, QueueObservation, HttpQueueObservation, QueueQuery, HttpQueueQuery, QueueCommand, HttpQueueCommand, QueueSaved, HttpQueueSaved, QueueConflict, HttpQueueConflict, CreationMode, HttpCreationMode, ScaffoldInput, HttpScaffoldInput, ScaffoldFile, HttpScaffoldFile, ScaffoldAccount, HttpScaffoldAccount, ScaffoldEngineering, HttpScaffoldEngineering, ScaffoldPlan, HttpScaffoldPlan, HttpScaffoldPlanned, ScaffoldOptions, HttpScaffoldOptions, HttpCreateScaffold, HttpCreationParams, CreationStep, HttpCreationStep, HttpProjectCreation, CreationEffectIdentity, HttpCreationEffectIdentity, CreationEffect, HttpCreationBoardOperation, CreationBoardOperation, HttpCreationEffect, ControllerEvent, HttpControllerEvent, EventQuery, HttpEventQuery, EventListQuery, HttpEventListQuery, EventStreamQuery, HttpEventStreamQuery, EventPage, HttpEventPage, HttpControllerEventFrame } from './index.js';
 
 // Test-only schema comparison: keywords and constraints stay verbatim; only declared JSON property names change.
 function expectedHttpSchema(schema: TSchema): unknown {
@@ -34,11 +34,11 @@ const pairs: readonly (readonly [string, TSchema, TSchema])[] = [
   ['QueueSaved', QueueSaved, HttpQueueSaved],
   ['QueueConflict', QueueConflict, HttpQueueConflict],
   ['CreationMode', CreationMode, HttpCreationMode],
-  ['ScaffoldInputV3', ScaffoldInputV3, HttpScaffoldInput],
+  ['ScaffoldInput', ScaffoldInput, HttpScaffoldInput],
   ['ScaffoldFile', ScaffoldFile, HttpScaffoldFile],
   ['ScaffoldAccount', ScaffoldAccount, HttpScaffoldAccount],
   ['ScaffoldEngineering', ScaffoldEngineering, HttpScaffoldEngineering],
-  ['ScaffoldPlanV3', ScaffoldPlanV3, HttpScaffoldPlanV3],
+  ['ScaffoldPlan', ScaffoldPlan, HttpScaffoldPlan],
   ['ScaffoldOptions', ScaffoldOptions, HttpScaffoldOptions],
   ['CreationStep', CreationStep, HttpCreationStep],
   ['CreationEffectIdentity', CreationEffectIdentity, HttpCreationEffectIdentity],
@@ -65,10 +65,10 @@ const legacyScaffoldPlan = {
   account: { state: 'complete',id: 'account',login: 'operator' },owner_id: null,effects: ['register_local_project'],
 };
 it('shares the strict current plan and rejects retired plans for reads and writes', () => {
-  expect(HttpScaffoldPlanned.properties.plan).toEqual(HttpScaffoldPlanV3);
-  expect(HttpCreateScaffold.properties.plan).toEqual(HttpScaffoldPlanV3);
+  expect(HttpScaffoldPlanned.properties.plan).toEqual(HttpScaffoldPlan);
+  expect(HttpCreateScaffold.properties.plan).toEqual(HttpScaffoldPlan);
   expect(Value.Check(HttpScaffoldPlan,legacyScaffoldPlan)).toBe(false);
-  expect(Value.Check(HttpScaffoldPlanV3,legacyScaffoldPlan)).toBe(false);
+  expect(Value.Check(HttpScaffoldPlan,legacyScaffoldPlan)).toBe(false);
   expect(Value.Check(HttpCreateScaffold,{ plan_hash: 'd'.repeat(64),plan: legacyScaffoldPlan,authorized: true })).toBe(false);
   const historical = { id,operation_id: id,project_id: null,plan_hash: 'd'.repeat(64),plan: legacyScaffoldPlan,state: 'failed',revision: 1,
     baseline_sha: null,baseline_ref: null,diagnostic: null,created_at_ms: 0 };

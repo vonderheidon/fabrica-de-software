@@ -4,7 +4,7 @@ import type { PassageBinding } from '#contracts';
 import type { ExecutionCode, ExecutionFacts, ResultValidationIssue } from './errors.js';
 
 /** One official tool call (execution_complete/execution_question) the controller refused. */
-export interface ToolRejection {
+interface ToolRejection {
   atMs: number;
   tool: 'execution_complete' | 'execution_question';
   code: ExecutionCode;

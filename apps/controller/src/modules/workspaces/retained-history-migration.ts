@@ -6,7 +6,7 @@ import { CaptureError, ensureDirectory, metadataBytes, noBorrowedObjects, plainD
 import type { GitReader } from './git.js';
 import { retainedRepositoryOwner, retainedRepositoryPath, requireAttemptRootResolver, type AttemptRootResolver } from './project-storage.js';
 
-export interface RetainedHistoryMigrationCandidate {
+interface RetainedHistoryMigrationCandidate {
   attemptId: string;
   projectId: string;
   repositoryId: string;
@@ -15,7 +15,7 @@ export interface RetainedHistoryMigrationCandidate {
   hasLegacyDeliveries: boolean;
 }
 
-export interface RetainedHistoryMigrationJournal {
+interface RetainedHistoryMigrationJournal {
   attemptId: string;
   projectId: string;
   repositoryId: string;

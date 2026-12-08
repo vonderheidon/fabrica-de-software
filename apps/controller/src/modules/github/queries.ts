@@ -1,7 +1,7 @@
 const page = 'pageInfo { hasNextPage endCursor }';
-export const accountFields = 'id login';
-export const repositoryFields = `id name url isArchived isPrivate owner { ${accountFields} } defaultBranchRef { name }`;
-export const projectFields = 'id number title url closed owner { __typename ... on User { id login } ... on Organization { id login } }';
+const accountFields = 'id login';
+const repositoryFields = `id name url isArchived isPrivate owner { ${accountFields} } defaultBranchRef { name }`;
+const projectFields = 'id number title url closed owner { __typename ... on User { id login } ... on Organization { id login } }';
 export const identityQuery = `query FactoryIdentity { viewer { ${accountFields} } }`;
 export const commitIdentityQuery = `query FactoryCommitIdentity { viewer { ${accountFields} databaseId } }`;
 export const issueReferenceQuery = 'query FactoryIssueReference($id:ID!) { node(id:$id) { __typename ... on Issue { id number repository { name owner { login } } } } }';

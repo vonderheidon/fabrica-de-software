@@ -6,11 +6,11 @@ import { clearProjectDrafts } from '../app/drafts.js';
 
 export type DeletionOriginContext = Readonly<{ projectId: string; projectName: string; projectRevision: number; contextVersion: number }>;
 const targetView = (target: DeletionPreview['targets'][number]) => ({ targetKey: target.target_key, targetKind: target.target_kind, path: target.path, state: target.state });
-export function deletionPreviewView(value: DeletionPreview) {
+function deletionPreviewView(value: DeletionPreview) {
   return { projectId: value.project_id, projectName: value.project_name, projectRevision: value.project_revision,
     authorizationDigest: value.authorization_digest, sourceKind: value.source_kind, targets: value.targets.map(targetView), blockers: value.blockers, canConfirm: value.can_confirm };
 }
-export function deletionStatusView(value: DeletionStatus) {
+function deletionStatusView(value: DeletionStatus) {
   return value.state === 'succeeded' ? { operationId: value.operation_id, state: value.state } : {
     operationId: value.operation_id, projectId: value.project_id, projectName: value.project_name, state: value.state,
     revision: value.revision, targets: value.targets.map(targetView), blockers: value.blockers, canRetry: value.can_retry,

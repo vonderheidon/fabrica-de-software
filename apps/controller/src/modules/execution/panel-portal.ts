@@ -2,7 +2,7 @@ import type { ExecutionHost } from './index.js';
 import { inheritedAnchor, runCli, type CliRunner } from './adapters/maestri-omp/native.js';
 
 /** Fixed name of the panel portal on the canvas. Maestri names a second `create` with the same name "Fábrica 2", so it is never created blind. */
-export const panelPortalName = 'Fábrica';
+const panelPortalName = 'Fábrica';
 
 export type PortalErrorCode = 'PORTAL_CONTEXT_UNAVAILABLE' | 'PORTAL_UNCERTAIN' | 'PORTAL_REJECTED' | 'PORTAL_ADDRESS_INVALID';
 export class PortalError extends Error {

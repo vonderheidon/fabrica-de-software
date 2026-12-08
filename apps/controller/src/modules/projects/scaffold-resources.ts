@@ -26,7 +26,7 @@ const manifest = Type.Object({ formatVersion: Type.Literal(1), id: Type.Literal(
   id: Type.String({ pattern: '^[a-z0-9.-]{1,128}$' }), label: Type.String({ minLength: 1, maxLength: 256 }),
   files: Type.Array(Type.Object({ path: Type.String({ minLength: 1, maxLength: 1024 }), content: Type.String({ maxLength: 65536 }) }, closed), { maxItems: 40 }),
 }, closed), { minItems: 1, maxItems: 20 }) }, closed);
-export function safeTemplatePath(path: string): boolean {
+function safeTemplatePath(path: string): boolean {
   return path.length <= 1024 && !/[\\:<>"|?*\x00-\x1f\x7f]/.test(path) && path.split('/').every(p => p.length > 0 && p !== '.' && p !== '..' &&
     !/[. ]$/.test(p) && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p) &&
     !/^(?:\.git|\.agents|\.claude|node_modules|dist|build|coverage|\.cache)$/i.test(p)) &&

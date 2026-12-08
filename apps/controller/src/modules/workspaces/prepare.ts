@@ -7,7 +7,7 @@ import { CaptureError, createWorkspaceSnapshotter, metadataBytes, noBorrowedObje
 import { githubReference } from './inspect.js';
 import { issueHistoryRepositoryRelative, retainedRepositoryOwner, requireAttemptRootResolver, requireAttemptWorkspacePathResolver, retainedRepositoryPath, type AttemptRootResolver, type AttemptWorkspacePathResolver } from './project-storage.js';
 
-export class WorkspacePreparationError extends Error {
+class WorkspacePreparationError extends Error {
   constructor(readonly code: string) { super(code); }
 }
 const within = (root: string, path: string) => {

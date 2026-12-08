@@ -19,7 +19,7 @@ export interface PublicationCommand {
   /** Branch de entrega of an ICR elevation, resolved against the Pasta do projeto when it was authorized; kept out of the request hash. */
   deliveryBranch?: DeliveryBranchChoice | null;
 }
-export const authorityReasons = ['ACCOUNT_CHANGED','AUTHORITY_UNAVAILABLE','ASSIGNEE_CHANGED','KANBAN_DIVERGENCE','PUBLICATION_CONFIGURATION_CHANGED','ISSUE_INELIGIBLE'] as const;
+const authorityReasons = ['ACCOUNT_CHANGED','AUTHORITY_UNAVAILABLE','ASSIGNEE_CHANGED','KANBAN_DIVERGENCE','PUBLICATION_CONFIGURATION_CHANGED','ISSUE_INELIGIBLE'] as const;
 export interface AuthorityObservation { reason: typeof authorityReasons[number] | null; observedAccountId: string | null; expectedStatusId: string | null; observedStatusId: string | null }
 export function effectsFor(db: Database.Database, attemptId: string): EffectView[] {
   readAttempt(db, attemptId);

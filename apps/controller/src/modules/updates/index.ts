@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import type { UpdateNoticeView } from '#contracts';
 
 /** What the student runs on the computer (host), in the folder of the compose file, to move to the new release. */
-export const updateCommands: readonly string[] = ['docker compose pull', 'docker compose up -d'];
+const updateCommands: readonly string[] = ['docker compose pull', 'docker compose up -d'];
 
-export const releaseRepository = 'vonderheidon/fabrica-de-software';
+const releaseRepository = 'vonderheidon/fabrica-de-software';
 
 const successTtlMs = 6 * 60 * 60_000;
 // Unauthenticated GitHub allows 60 requests per hour per address: a failure is not retried on every page load.

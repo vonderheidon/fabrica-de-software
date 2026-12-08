@@ -4,7 +4,7 @@ import type { CommitIdentitySource } from './client.js';
 /** Author and committer of the commits of the factory and of its agents. */
 export interface CommitIdentity { name: string; email: string }
 
-export class CommitIdentityError extends Error {
+class CommitIdentityError extends Error {
   constructor() { super('COMMIT_IDENTITY_UNAVAILABLE'); this.name = 'CommitIdentityError'; }
 }
 

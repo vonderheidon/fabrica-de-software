@@ -12,11 +12,6 @@ export const PassageBinding = Type.Object({
     round: Type.Integer({ minimum: 1, maximum: 6 }), delivery_version: OperationId,
 }, closed);
 export type PassageBinding = Static<typeof PassageBinding>;
-export const RoleResourceReference = Type.Object({
-    id: Type.Union([Type.Literal('factory.implementer'), Type.Literal('factory.reviewer')]),
-    role: PassageRole, version: Type.Literal(1), path: text(256), sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
-}, closed);
-export type RoleResourceReference = Static<typeof RoleResourceReference>;
 export const ExecutionQuestion = Type.Object({
     format_version: Type.Literal(1), decision: text(2048), context: text(8192),
     alternatives: Type.Array(text(2048), { minItems: 2, maxItems: 10, uniqueItems: true }),

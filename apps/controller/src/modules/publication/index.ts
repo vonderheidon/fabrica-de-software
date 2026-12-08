@@ -694,4 +694,3 @@ export function createPublication(deps: PublicationDependencies) {
     },
   };
 }
-export type Publication = ReturnType<typeof createPublication>;

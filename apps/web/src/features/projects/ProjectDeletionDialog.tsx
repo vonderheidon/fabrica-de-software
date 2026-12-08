@@ -9,7 +9,7 @@ import { confirmProjectDeletion, recoverUncertainOperation, useProjectDeletionPr
 
 export const deletionWarning = 'Os dados e as pastas locais deste projeto serão apagados permanentemente, sem backup. O GitHub será preservado.';
 
-export function ProjectDeletionWarnings({ hasUnsavedChanges }: { sourceKind: 'local' | 'github'; hasUnsavedChanges: boolean }) {
+function ProjectDeletionWarnings({ hasUnsavedChanges }: { sourceKind: 'local' | 'github'; hasUnsavedChanges: boolean }) {
   return <section aria-label="Perdas e preservações"><p>{deletionWarning}</p>
     {hasUnsavedChanges && <p role="note">Será usada a configuração salva, sem as alterações deste rascunho.</p>}
   </section>;
@@ -21,7 +21,7 @@ export function ProjectDeletionTargetList({ targets }: { targets: ProjectDeletio
   return <ul className="project-deletion-targets">{targets.map((target) => <li key={target.targetKey}><b>{labels[target.targetKind]}</b><span>{target.path}</span><small>{states[target.state]}</small></li>)}</ul>;
 }
 
-export function ProjectDeletionOverview({ targets, projectsFolder = null }: {
+function ProjectDeletionOverview({ targets, projectsFolder = null }: {
   targets: ProjectDeletionPreview['targets']; managedRootPath: string | null;
   /** The Pasta dos projetos, to show the project folder where it lives on the computer. */
   projectsFolder?: { container_path: string; host_path: string | null } | null;

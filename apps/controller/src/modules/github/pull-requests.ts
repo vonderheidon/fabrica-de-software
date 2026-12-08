@@ -15,7 +15,7 @@ const query = `query FactoryPullRequests($repositoryId:ID!,$head:String!,$headRe
     } pageInfo { hasNextPage endCursor }
   } } }
 }`;
-export const prUnknown = (reason: string): GitHubMutationResult => ({ state: 'unknown',receipt: null,reason,retryAtMs: null });
+const prUnknown = (reason: string): GitHubMutationResult => ({ state: 'unknown',receipt: null,reason,retryAtMs: null });
 export async function inspectPullRequest(reader: GraphQLReader, effect: EffectView, accountId: string, requireApprovedBase = false,
   options?: GitHubQueryOptions): Promise<GitHubMutationResult> {
   if (!Value.Check(EffectView,effect) || effect.kind !== 'pull_request') return prUnknown('EFFECT_INPUT_INVALID');

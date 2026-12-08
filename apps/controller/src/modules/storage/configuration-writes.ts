@@ -157,7 +157,7 @@ function record(db: Database.Database, command: ConfigurationCommand, resourceId
     .run(seq, resourceType, resourceId, resourceType === 'project' ? resourceId : null, command.operationId, eventType, revision, '{}', Date.now());
   return { operation_id: command.operationId, kind: command.kind, resource: { type: resourceType, id: resourceId }, state: 'succeeded', receipt };
 }
-export function mergeGlobalChanges(current: FactorySettings, changes: GlobalChanges): FactorySettings {
+function mergeGlobalChanges(current: FactorySettings, changes: GlobalChanges): FactorySettings {
   return { ...current, ...changes,
     time_defaults: { ...current.time_defaults, ...changes.time_defaults },
     artifact_policy: { ...current.artifact_policy, ...changes.artifact_policy },

@@ -3,7 +3,7 @@ import { assertDeletionPathsAvailable } from './project-deletion-barrier.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { CreateScaffold, CreationView, OperationId, ScaffoldPlanV3, type CreationStep, type ProjectCreation } from '#contracts';
+import { CreateScaffold, CreationView, OperationId, ScaffoldPlan, type CreationStep, type ProjectCreation } from '#contracts';
 import { configurationETag, digest, eventCursor, guarded, readSettingsView, readProject } from './configuration-reads.js';
 import { registerProject } from './configuration-writes.js';
 import { readSettings } from './settings.js';
@@ -33,7 +33,7 @@ export function readCreation(db: Database.Database, id: string): CreationView {
   const recorded = db.prepare<[string], CreationStep>('SELECT step,state FROM creation_steps WHERE creation_id=? ORDER BY rowid').all(id);
   const steps = (['directory','files','git','baseline','registration'] as const).map(step => recorded.find(s => s.step === step) ?? { step, state: 'not_started' as const });
   const storedPlan: unknown = JSON.parse(r.plan_json);
-  if (!Value.Check(ScaffoldPlanV3, storedPlan) || digest(storedPlan) !== r.plan_hash) throw new StorageError('OPERATION_DATA_INVALID');
+  if (!Value.Check(ScaffoldPlan, storedPlan) || digest(storedPlan) !== r.plan_hash) throw new StorageError('OPERATION_DATA_INVALID');
   const plan = storedPlan as ProjectCreation['plan'];
   const effects = db.prepare('SELECT * FROM effects WHERE creation_id=? ORDER BY rowid').all(id).map(row => effectView(row as Parameters<typeof effectView>[0]));
   const remoteEffects = (['create_repository','associate_origin','baseline_push'] as const).map(kind => {

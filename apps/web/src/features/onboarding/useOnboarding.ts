@@ -10,21 +10,21 @@ import {
 import { getControllerInstanceId, HttpError, requestJsonWithMetadata } from '../../api/http.js';
 import { readUncertainOperations } from '../../api/uncertain-operations.js';
 
-export type OnboardingCommandKind = 'projects-root' | 'complete' | 'suppress';
+type OnboardingCommandKind = 'projects-root' | 'complete' | 'suppress';
 
-export type OnboardingSnapshot = {
+type OnboardingSnapshot = {
   settings: SettingsView;
   etag: string;
 };
 
-export type OnboardingLoadState = {
+type OnboardingLoadState = {
   snapshot: OnboardingSnapshot | null;
   loading: boolean;
   refreshing: boolean;
   error: { message: string; requestId: string | null } | null;
 };
 
-export type OnboardingOperation =
+type OnboardingOperation =
   | { status: 'idle' }
   | { status: 'saving'; kind: OnboardingCommandKind; operationId: string }
   | { status: 'uncertain'; kind: OnboardingCommandKind; operationId: string; message: string; recoveryError: string | null; canResend: boolean }

@@ -16,13 +16,13 @@ export function checked<T extends TSchema>(schema: T, value: unknown): Static<T>
   if (!Value.Check(schema, value)) throw new Error('RESPONSE_INVALID');
   return value;
 }
-export function validBranch(branch: unknown): branch is string {
+function validBranch(branch: unknown): branch is string {
   return typeof branch === 'string' && branch.length > 0 && branch.length <= 1024 &&
     !/[\x00-\x20\x7f~^:?*\[\\]/.test(branch) && !branch.startsWith('-') && !branch.startsWith('/') &&
     !branch.endsWith('/') && !branch.endsWith('.') && !branch.includes('..') && !branch.includes('@{') &&
     branch !== '@' && branch.split('/').every((part) => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'));
 }
-export function repository(node: unknown): GitHubRepository {
+function repository(node: unknown): GitHubRepository {
   const raw = object(node);
   return checked(GitHubRepository, {
     id: raw.id, owner: raw.owner, name: raw.name, url: raw.url, isArchived: raw.isArchived, isPrivate: raw.isPrivate,
@@ -377,7 +377,6 @@ function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository) };
 }
 
-export type GitHub = ReturnType<typeof createClient>;
 export type ReadinessReason = 'READ_INCOMPLETE' | 'ACCOUNT_CHANGED' | 'NOT_AN_ISSUE' | 'ISSUE_CLOSED' | 'REPOSITORY_MISMATCH' | 'ASSIGNEE_MISMATCH' | 'PROJECT_MEMBERSHIP_MISSING' | 'STATUS_MISMATCH' | 'OPEN_BLOCKERS';
 /** A current observation for preparation, never a durable grant to dispatch or publish. */
 export function assessIssueReadiness(input: {

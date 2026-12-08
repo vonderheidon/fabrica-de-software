@@ -35,7 +35,7 @@ export interface ControllerConfiguration {
   readonly logLevel: string;
 }
 
-export const projectsDirectory = containerProjectsDirectory;
+const projectsDirectory = containerProjectsDirectory;
 
 function hostPath(value: string | undefined): string | null {
   if (value === undefined || value === '') return null;

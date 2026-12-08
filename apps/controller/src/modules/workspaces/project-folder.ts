@@ -9,7 +9,7 @@ import { githubReference } from './inspect.js';
 /** Codes are the import diagnostics the coordinator records; nothing here carries paths or URLs. */
 export class ProjectFolderError extends Error { constructor(readonly code: string) { super(code); } }
 const fail = (code: string): never => { throw new ProjectFolderError(code); };
-export const cloneTimeoutMs = 30 * 60_000;
+const cloneTimeoutMs = 30 * 60_000;
 
 export interface FolderReservation {
   /** True only when this call created the directory: the sole proof allowing the factory to remove it later. */

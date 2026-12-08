@@ -5,10 +5,10 @@ export type { GitHubMutationAuthorization, GitHubEffectRequest } from './effects
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
 import { observeGitHubCli } from './cli.js';
-export { createCommitIdentity, CommitIdentityError, noreplyEmail } from './commit-identity.js';
-export type { CommitIdentity } from './commit-identity.js';
-export { createGitHubLogin, GitHubLoginError, deviceLoginAddress } from './login.js';
-export type { GitHubLogin, GitHubLoginOptions, LoginPortal } from './login.js';
+export { createCommitIdentity,   } from './commit-identity.js';
+;
+export { createGitHubLogin, GitHubLoginError,  } from './login.js';
+export type { GitHubLogin,  LoginPortal } from './login.js';
 import { inspectPullRequest } from './pull-requests.js';
 import { createRemoteScaffolder, type ScaffoldAuthorization } from './scaffold.js';
 import { createBoardOperations } from './board.js';
@@ -16,13 +16,13 @@ import type { GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
 export type { ScaffoldAuthorization } from './scaffold.js';
 
 export { assessIssueReadiness } from './client.js';
-export type { IssueReference, ProjectSelection, ReadinessReason } from './client.js';
+;
 export type { GitHubRateLimitSnapshot } from './transport.js';
 export type { IssueAuthorityContext, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './client.js';
 export type { GitHubContext, GitHubHostAccess } from './transport.js';
 export type { GitHubBeforeSendContext } from './transport.js';
 import type { GitHubProviderErrorObservation } from './transport.js';
-export type { GitHubProviderErrorObservation };
+;
 
 const tokenVariables = ['GH_TOKEN', 'GITHUB_TOKEN'] as const;
 /** A token variable overrides the credentials of the volume, so the account the panel connects would never be the one gh uses. */

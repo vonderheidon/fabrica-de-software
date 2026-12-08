@@ -104,12 +104,11 @@ export const OperationAccepted = Type.Object({
   receipt: Type.Optional(OperationReceipt), request_id: text(128),
 }, { additionalProperties: false });
 export type OperationAccepted = Static<typeof OperationAccepted>;
-export const StorageTransitionProgress = Type.Object({
+export const OperationProgress = Type.Object({
   step: Type.Union(['planned', 'quiescence_checked', 'moving', 'verifying', 'publishing_location'].map(step => Type.Literal(step))),
   state: Type.Union(['planned', 'running', 'verified', 'uncertain', 'blocked'].map(state => Type.Literal(state))),
   generation: Type.Integer({ minimum: 1 }), revision: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
-export const OperationProgress = StorageTransitionProgress;
 export type OperationProgress = Static<typeof OperationProgress>;
 export const OperationView = Type.Object({
   operation_id: OperationId, kind: text(128), resource: OperationResource,

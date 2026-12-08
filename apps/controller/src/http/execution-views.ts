@@ -6,19 +6,19 @@ import { PassageBinding, HttpPassageBinding, ExecutionQuestion, HttpExecutionQue
 // Field-by-field HTTP projection. Never rename private documents, facts or operator content.
 function invalidView(): never { throw new Error('Invalid execution view.'); }
 
-export function toHttpPassageBinding(value: Static<typeof PassageBinding>): Static<typeof HttpPassageBinding> {
+function toHttpPassageBinding(value: Static<typeof PassageBinding>): Static<typeof HttpPassageBinding> {
   return { attempt_id: value.attemptId, passage_id: value.passageId, role: value.role, round: value.round, delivery_version: value.deliveryVersion };
 }
 
-export function toHttpExecutionQuestion(value: Static<typeof ExecutionQuestion>): Static<typeof HttpExecutionQuestion> {
+function toHttpExecutionQuestion(value: Static<typeof ExecutionQuestion>): Static<typeof HttpExecutionQuestion> {
   return { format_version: value.formatVersion, decision: value.decision, context: value.context, alternatives: value.alternatives };
 }
 
-export function toHttpCriterionOutcome(value: Static<typeof CriterionOutcome>): Static<typeof HttpCriterionOutcome> {
+function toHttpCriterionOutcome(value: Static<typeof CriterionOutcome>): Static<typeof HttpCriterionOutcome> {
   return { criterion_id: value.criterionId, verdict: value.verdict, evidence: value.evidence };
 }
 
-export function toHttpImplementerResult(value: Static<typeof ImplementerResult>): Static<typeof HttpImplementerResult> {
+function toHttpImplementerResult(value: Static<typeof ImplementerResult>): Static<typeof HttpImplementerResult> {
   return { additional_changes_justification: value.additionalChangesJustification ?? null, format_version: value.formatVersion, summary: value.summary, writes_stopped: value.writesStopped, ...(value.declaredFiles === undefined ? {} : { declared_files: value.declaredFiles }), ...(value.findingResponses === undefined ? {} : { finding_responses: value.findingResponses.map(entry1 => ({ finding_id: entry1.findingId, response_type: entry1.responseType ?? null, response: entry1.response, evidence: entry1.evidence })) }), criteria: value.criteria.map(entry1 => (toHttpCriterionOutcome(entry1))), checks: value.checks };
 }
 
@@ -26,11 +26,11 @@ export function toHttpStartAttempt(value: Static<typeof StartAttempt>): Static<t
   return { preparation_id: value.preparationId, preparation_revision: value.preparationRevision, authorized_summary_hash: value.authorizedSummaryHash, authorized: value.authorized };
 }
 
-export function toHttpAttemptStatus(value: Static<typeof AttemptStatus>): Static<typeof HttpAttemptStatus> {
+function toHttpAttemptStatus(value: Static<typeof AttemptStatus>): Static<typeof HttpAttemptStatus> {
   return { id: value.id, project_id: value.projectId, operation_id: value.operationId, passage_id: value.passageId, round: value.round, phase: value.phase, result: value.result, suspension: value.suspension, tracking: value.tracking, diagnostic: value.diagnostic, result_receipt_id: value.resultReceiptId, delivery_id: value.deliveryId, ...(value.pendingQuestionId === undefined ? {} : { pending_question_id: value.pendingQuestionId }), revision: value.revision, event_cursor: value.eventCursor };
 }
 
-export function toHttpScopeChange(value: Static<typeof ScopeChange>): Static<typeof HttpScopeChange> {
+function toHttpScopeChange(value: Static<typeof ScopeChange>): Static<typeof HttpScopeChange> {
   return { captured_criteria: value.capturedCriteria, current_criteria: value.currentCriteria, captured_digest: value.capturedDigest, current_digest: value.currentDigest, reasons: value.reasons, observed_at_ms: value.observedAtMs };
 }
 
@@ -38,7 +38,7 @@ export function toHttpQuestion(value: Static<typeof Question>): Static<typeof Ht
   return { id: value.id, attempt_id: value.attemptId, passage_id: value.passageId, delivery_id: value.deliveryId, question: toHttpExecutionQuestion(value.question), scope_change: value.scopeChange === null ? null : toHttpScopeChange(value.scopeChange), state: value.state, revision: value.revision, raised_at_ms: value.raisedAtMs, answered_at_ms: value.answeredAtMs, ttl: value.ttl, expired_at_ms: value.expiredAtMs, answer: value.answer, answer_operation_id: value.answerOperationId, delivery_receipt: value.deliveryReceipt === null ? null : { operation_id: value.deliveryReceipt.operationId, question_id: value.deliveryReceipt.questionId, passage_id: value.deliveryReceipt.passageId, received_at_ms: value.deliveryReceipt.receivedAtMs } };
 }
 
-export function toHttpPassageMeasurements(value: Static<typeof PassageMeasurements>): Static<typeof HttpPassageMeasurements> {
+function toHttpPassageMeasurements(value: Static<typeof PassageMeasurements>): Static<typeof HttpPassageMeasurements> {
   return { passage_id: value.passageId, role: value.role, round: value.round, active_time: value.activeTime, human_wait: value.humanWait, active_limit_state: value.activeLimitState, active_expired_at_ms: value.activeExpiredAtMs };
 }
 
@@ -46,7 +46,7 @@ export function toHttpAttemptMeasurements(value: Static<typeof AttemptMeasuremen
   return { stage_activity: value.stageActivity, active_time: value.activeTime, human_wait: value.humanWait, cost: value.cost, active_limit: value.activeLimit, question_ttl: value.questionTtl, active_limit_state: value.activeLimitState, active_expired_at_ms: value.activeExpiredAtMs, passages: value.passages.map(entry1 => (toHttpPassageMeasurements(entry1))), pending_requirements: value.pendingRequirements.map(entry1 => ({ cause: entry1.cause, affected_requirements: entry1.affectedRequirements, pending: entry1.pending })) };
 }
 
-export function toHttpAttemptResource(value: Static<typeof AttemptResource>): Static<typeof HttpAttemptResource> {
+function toHttpAttemptResource(value: Static<typeof AttemptResource>): Static<typeof HttpAttemptResource> {
   return { id: value.id, attempt_id: value.attemptId, passage_id: value.passageId, kind: value.kind, reference: value.reference, owned: value.owned, launch_state: value.launchState, stop_state: value.stopState, diagnostic: value.diagnostic, revision: value.revision, removed: value.removed };
 }
 
@@ -66,11 +66,11 @@ export function toHttpPassageInteraction(value: Static<typeof PassageInteraction
   return { session_reference: value.sessionReference, open_capability: value.openCapability, event_cursor: value.eventCursor };
 }
 
-export function toHttpCaptureWarning(value: Static<typeof CaptureWarning>): Static<typeof HttpCaptureWarning> {
+function toHttpCaptureWarning(value: Static<typeof CaptureWarning>): Static<typeof HttpCaptureWarning> {
   return { attempt_id: value.attemptId, passage_id: value.passageId, delivery_id: value.deliveryId, path: value.path, reason: value.reason };
 }
 
-export function toHttpDelivery(value: Static<typeof Delivery>): Static<typeof HttpDelivery> {
+function toHttpDelivery(value: Static<typeof Delivery>): Static<typeof HttpDelivery> {
   return { id: value.id, attempt_id: value.attemptId, producer_passage_id: value.producerPassageId, round: value.round, base_sha: value.baseSha, capture_state: value.captureState, git_ref: value.gitRef, repository_relative: value.repositoryRelative, content_identity: value.contentIdentity, commit_sha: value.commitSha, has_delta: value.hasDelta, diagnostic: value.diagnostic, captured_at_ms: value.capturedAtMs, revision: value.revision, warnings: value.warnings.map(entry1 => (toHttpCaptureWarning(entry1))) };
 }
 
@@ -78,7 +78,7 @@ export function toHttpCaptureRetry(value: Static<typeof CaptureRetry>): Static<t
   return { producer_passage_id: value.producerPassageId };
 }
 
-export function toHttpDiffEntry(value: Static<typeof DiffEntry>): Static<typeof HttpDiffEntry> {
+function toHttpDiffEntry(value: Static<typeof DiffEntry>): Static<typeof HttpDiffEntry> {
   return { path: value.path, old_path: value.oldPath, status: value.status, old_mode: value.oldMode, new_mode: value.newMode, binary: value.binary, unsupported: value.unsupported, patch: value.patch };
 }
 
@@ -86,7 +86,7 @@ export function toHttpDeliveryDiff(value: Static<typeof DeliveryDiff>): Static<t
   return { delivery_id: value.deliveryId, base_sha: value.baseSha, content_identity: value.contentIdentity, entries: value.entries.map(entry1 => (toHttpDiffEntry(entry1))), next_cursor: value.nextCursor, has_more: value.hasMore };
 }
 
-export function toHttpFinding(value: Static<typeof Finding>): Static<typeof HttpFinding> {
+function toHttpFinding(value: Static<typeof Finding>): Static<typeof HttpFinding> {
   return { priority: value.priority, origin_finding_id: value.originFindingId, delivery_id: value.deliveryId, content_identity: value.contentIdentity, key: value.key, criterion_ids: value.criterionIds, category: value.category, problem: value.problem, evidence: value.evidence, expected_result: value.expectedResult, blocking: value.blocking, id: value.id, review_id: value.reviewId, attempt_id: value.attemptId };
 }
 
@@ -102,7 +102,7 @@ export function toHttpProducerResult(value: Static<typeof ProducerResult>): Stat
   return value === null ? null : { binding: toHttpPassageBinding(value.binding), result: toHttpImplementerResult(value.result), sha256: value.sha256, receipt_id: value.receiptId };
 }
 
-export function toHttpEffectIdentity(value: Static<typeof EffectIdentity>): Static<typeof HttpEffectIdentity> {
+function toHttpEffectIdentity(value: Static<typeof EffectIdentity>): Static<typeof HttpEffectIdentity> {
   return { ...(value.branchKind === undefined ? {} : { branch_kind:value.branchKind }), ...(value.repositoryId === undefined ? {} : { repository_id: value.repositoryId }), ...(value.issueId === undefined ? {} : { issue_id: value.issueId }), ...(value.ownerId === undefined ? {} : { owner_id: value.ownerId }), ...(value.visibility === undefined ? {} : { visibility: value.visibility }), ...(value.planHash === undefined ? {} : { plan_hash: value.planHash }), ...(value.contentIdentity === undefined ? {} : { content_identity: value.contentIdentity }), ...(value.parentSha === undefined ? {} : { parent_sha: value.parentSha }), ...(value.branchRef === undefined ? {} : { branch_ref: value.branchRef }), ...(value.issueNumber === undefined ? {} : { issue_number: value.issueNumber }), ...(value.commitSha === undefined ? {} : { commit_sha: value.commitSha }), ...(value.commitOperationId === undefined ? {} : { commit_operation_id: value.commitOperationId }), ...(value.targetOperationId === undefined ? {} : { target_operation_id: value.targetOperationId }), ...(value.taskType === undefined ? {} : { task_type: value.taskType }), ...(value.taskDescription === undefined ? {} : { task_description: value.taskDescription }), ...(value.repositoryOwner === undefined ? {} : { repository_owner: value.repositoryOwner }), ...(value.repositoryName === undefined ? {} : { repository_name: value.repositoryName }), ...(value.baseBranch === undefined ? {} : { base_branch: value.baseBranch }), ...(value.title === undefined ? {} : { title: value.title }), ...(value.commitTime === undefined ? {} : { commit_time: value.commitTime }), ...(value.marker === undefined ? {} : { marker: value.marker }), ...(value.bodyHash === undefined ? {} : { body_hash: value.bodyHash }), ...(value.criterionIds === undefined ? {} : { criterion_ids: value.criterionIds }), ...(value.projectId === undefined ? {} : { project_id: value.projectId }), ...(value.itemId === undefined ? {} : { item_id: value.itemId }), ...(value.fieldId === undefined ? {} : { field_id: value.fieldId }), ...(value.optionId === undefined ? {} : { option_id: value.optionId }), ...(value.previousOptionId === undefined ? {} : { previous_option_id: value.previousOptionId }) };
 }
 
@@ -110,7 +110,7 @@ export function toHttpEffectReceipt(value: Static<typeof EffectReceipt>): Static
   return { id: value.id, ...(value.url === undefined ? {} : { url: value.url }), ...(value.optionId === undefined ? {} : { option_id: value.optionId }), ...(value.contentIdentity === undefined ? {} : { content_identity: value.contentIdentity }), ...(value.parentSha === undefined ? {} : { parent_sha: value.parentSha }), ...(value.branchRef === undefined ? {} : { branch_ref: value.branchRef }), ...(value.operationId === undefined ? {} : { operation_id: value.operationId }), ...(value.targetOperationId === undefined ? {} : { target_operation_id: value.targetOperationId }), ...(value.commitSha === undefined ? {} : { commit_sha: value.commitSha }), ...(value.repositoryId === undefined ? {} : { repository_id: value.repositoryId }), ...(value.baseBranch === undefined ? {} : { base_branch: value.baseBranch }), ...(value.taskType === undefined ? {} : { task_type: value.taskType }), ...(value.taskDescription === undefined ? {} : { task_description: value.taskDescription }), ...(value.ownerId === undefined ? {} : { owner_id: value.ownerId }), ...(value.repositoryName === undefined ? {} : { repository_name: value.repositoryName }), ...(value.visibility === undefined ? {} : { visibility: value.visibility }) };
 }
 
-export function toHttpEffectView(value: Static<typeof EffectView>): Static<typeof HttpEffectView> {
+function toHttpEffectView(value: Static<typeof EffectView>): Static<typeof HttpEffectView> {
   return { operation_id: value.operationId, attempt_id: value.attemptId, creation_id: value.creationId, delivery_id: value.deliveryId, kind: value.kind, scope_key: value.scopeKey, state: value.state, expected_identity: toHttpEffectIdentity(value.expectedIdentity), confirmed_identity: value.confirmedIdentity === null ? null : toHttpEffectReceipt(value.confirmedIdentity), receipt: value.receipt === null ? null : toHttpEffectReceipt(value.receipt), reason: value.reason, authorized: value.authorized, revision: value.revision, sent_at_ms: value.sentAtMs, confirmed_at_ms: value.confirmedAtMs };
 }
 
@@ -122,7 +122,7 @@ export function toHttpAuthorizeUpgrade(value: Static<typeof AuthorizeUpgrade>): 
   return { delivery_id: value.deliveryId, current_mode: value.currentMode, target_mode: value.targetMode, authorized_additional_effects_hash: value.authorizedAdditionalEffectsHash, authorized: value.authorized, ...(value.deliveryBranch === undefined ? {} : { delivery_branch: value.deliveryBranch }) };
 }
 
-export function toHttpModeUpgradeSummary(value: Static<typeof ModeUpgradeSummary>): Static<typeof HttpModeUpgradeSummary> {
+function toHttpModeUpgradeSummary(value: Static<typeof ModeUpgradeSummary>): Static<typeof HttpModeUpgradeSummary> {
   return { target_mode: value.targetMode, additional_effects: value.additionalEffects, ...(value.deliveryBranch === undefined ? {} : { delivery_branch:value.deliveryBranch }),
     suggested_branch: value.suggestedBranch, base_branch: value.baseBranch, summary_hash: value.summaryHash, capability: value.capability };
 }
@@ -139,41 +139,41 @@ export function toHttpAttemptPage(value: Static<typeof AttemptPage>): Static<typ
   return { items: value.items.map(entry1 => (toHttpAttemptSummary(entry1))), next_cursor: value.next_cursor, has_more: value.has_more, event_cursor: value.event_cursor };
 }
 
-export function toHttpPassageSummary(value: Static<typeof PassageSummary>): Static<typeof HttpPassageSummary> {
+function toHttpPassageSummary(value: Static<typeof PassageSummary>): Static<typeof HttpPassageSummary> {
   return { id: value.id, attempt_id: value.attemptId, delivery_id: value.deliveryId, round: value.round, role: value.role, state: value.state, tracking: value.tracking, diagnostic: value.diagnostic, result_receipt_id: value.resultReceiptId, created_at_ms: value.createdAtMs,
     attempt_session_id: value.attemptSessionId ?? null, session_state: value.sessionState ?? null, session_source_id: value.sessionSourceId ?? null,
     terminal_name: value.terminalName ?? null, terminal_state: value.terminalState ?? null, occupancy_state: value.occupancyState ?? null };
 }
 
-export function toHttpReviewSummary(value: Static<typeof ReviewSummary>): Static<typeof HttpReviewSummary> {
+function toHttpReviewSummary(value: Static<typeof ReviewSummary>): Static<typeof HttpReviewSummary> {
   return { id: value.id, delivery_id: value.deliveryId, attempt_id: value.attemptId, passage_id: value.passageId, implementer_passage_id: value.implementerPassageId, content_identity: value.contentIdentity, state: value.state, declared_verdict: value.declaredVerdict, reason: value.reason, independence_state: value.independenceState, diagnostic: value.diagnostic, created_at_ms: value.createdAtMs, completed_at_ms: value.completedAtMs };
 }
 
-export function toHttpQuestionSummary(value: Static<typeof QuestionSummary>): Static<typeof HttpQuestionSummary> {
+function toHttpQuestionSummary(value: Static<typeof QuestionSummary>): Static<typeof HttpQuestionSummary> {
   return { id: value.id, attempt_id: value.attemptId, passage_id: value.passageId, delivery_id: value.deliveryId, state: value.state, revision: value.revision, created_at_ms: value.createdAtMs, expires_at_ms: value.expiresAtMs, delivery_receipt: value.deliveryReceipt === null ? null : { operation_id: value.deliveryReceipt.operationId, question_id: value.deliveryReceipt.questionId, passage_id: value.deliveryReceipt.passageId, received_at_ms: value.deliveryReceipt.receivedAtMs } };
 }
 
-export function toHttpFindingDetail(value: Static<typeof FindingDetail>): Static<typeof HttpFindingDetail> {
+function toHttpFindingDetail(value: Static<typeof FindingDetail>): Static<typeof HttpFindingDetail> {
   return { priority: value.priority, origin_finding_id: value.originFindingId, delivery_id: value.deliveryId, content_identity: value.contentIdentity, key: value.key, criterion_ids: value.criterionIds, category: value.category, problem: value.problem, evidence: value.evidence, expected_result: value.expectedResult, blocking: value.blocking, id: value.id, review_id: value.reviewId, attempt_id: value.attemptId, resolutions: value.resolutions.map(entry1 => ({ review_id: entry1.reviewId, delivery_id: entry1.deliveryId, verdict: entry1.verdict, evidence: entry1.evidence })) };
 }
 
-export function toHttpFindingAssessment(value: import('#contracts').FindingAssessment): import('#contracts').HttpFindingAssessment {
+function toHttpFindingAssessment(value: import('#contracts').FindingAssessment): import('#contracts').HttpFindingAssessment {
   return { id: value.id, attempt_id: value.attemptId, finding_id: value.findingId, review_id: value.reviewId, delivery_id: value.deliveryId, round: value.round, content_identity: value.contentIdentity, progress: value.progress, evidence: value.evidence, justification: value.justification, created_at_ms: value.createdAtMs };
 }
-export function toHttpFindingDispute(value: import('#contracts').FindingDispute): import('#contracts').HttpFindingDispute {
+function toHttpFindingDispute(value: import('#contracts').FindingDispute): import('#contracts').HttpFindingDispute {
   return { id: value.id, attempt_id: value.attemptId, finding_id: value.findingId, passage_id: value.passageId,
     delivery_id: value.deliveryId, content_identity: value.contentIdentity, justification: value.justification, evidence: value.evidence,
     response_review_id: value.responseReviewId, response_verdict: value.responseVerdict, response_justification: value.responseJustification,
     response_evidence: value.responseEvidence, created_at_ms: value.createdAtMs, responded_at_ms: value.respondedAtMs,
     response_delivery_id: value.responseDeliveryId, response_content_identity: value.responseContentIdentity };
 }
-export function toHttpAttemptDecisionView(value: Static<typeof AttemptDecisionView>): Static<typeof HttpAttemptDecisionView> {
+function toHttpAttemptDecisionView(value: Static<typeof AttemptDecisionView>): Static<typeof HttpAttemptDecisionView> {
   return { id: value.id, operation_id: value.operationId, attempt_id: value.attemptId, delivery_id: value.deliveryId,
     block_id: value.blockId, block_revision: value.blockRevision, block_reason: value.blockReason, action: value.action,
     guidance: value.guidance, successor_preparation_id: value.successorPreparationId,
     successor_preparation_revision: value.successorPreparationRevision, created_at_ms: value.createdAtMs };
 }
-export function toHttpDetailItem(value: Static<typeof DetailItem>): Static<typeof HttpDetailItem> {
+function toHttpDetailItem(value: Static<typeof DetailItem>): Static<typeof HttpDetailItem> {
   if ('responseReviewId' in value) return toHttpFindingDispute(value);
   if ('progress' in value && 'findingId' in value) return toHttpFindingAssessment(value);
   if ('operationId' in value && 'blockId' in value) return toHttpAttemptDecisionView(value);
@@ -186,7 +186,7 @@ export function toHttpDetailItem(value: Static<typeof DetailItem>): Static<typeo
     context_summary: value.contextSummary, technical_contract_summary: value.technicalContractSummary, credentials_redacted: value.credentialsRedacted } : invalidView();
 }
 
-export function toHttpDetailPage(value: Static<typeof DetailPage>): Static<typeof HttpDetailPage> {
+function toHttpDetailPage(value: Static<typeof DetailPage>): Static<typeof HttpDetailPage> {
   return { section: value.section, items: value.items.map(entry1 => (toHttpDetailItem(entry1))), next_cursor: value.next_cursor, has_more: value.has_more, event_cursor: value.event_cursor };
 }
 

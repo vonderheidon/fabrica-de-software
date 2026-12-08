@@ -22,7 +22,7 @@ const milestoneLabels = {
 
 export type IssueProgressMilestone = keyof typeof milestoneLabels;
 
-export interface IssueProgressIdentity {
+interface IssueProgressIdentity {
   projectId: string;
   repositoryId: string;
   issueId: string;

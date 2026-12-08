@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { AttemptWorkspaceSnapshot, managedWorkspaceReference, ProjectRevision, ScaffoldPlanV3 } from '#contracts';
+import { AttemptWorkspaceSnapshot, managedWorkspaceReference, ProjectRevision, ScaffoldPlan } from '#contracts';
 import { readDeliveryBranchDefault, readQueueOrderJson, readStatusOptionIds } from './configuration-json.js';
 import { digest } from './configuration-reads.js';
 import { StorageError } from './errors.js';
@@ -11,7 +11,7 @@ import { readCapturedConfiguration, readPreparationChoices } from './historical-
 
 export const applicationId = 0x4e465331;
 
-export interface HistoricalLedgerEntry {
+interface HistoricalLedgerEntry {
   readonly version: number;
   readonly name: string;
   readonly checksum: string;
@@ -229,7 +229,7 @@ function inspectCreationPlans(db: Database.Database): void {
   ).all();
   for (const row of rows) {
     const plan = parseJson(row.plan_json, 'OPERATION_DATA_INVALID');
-    if (!Value.Check(ScaffoldPlanV3, plan) || digest(plan) !== row.plan_hash) {
+    if (!Value.Check(ScaffoldPlan, plan) || digest(plan) !== row.plan_hash) {
       throw new StorageError('OPERATION_DATA_INVALID');
     }
   }

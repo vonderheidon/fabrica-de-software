@@ -6,7 +6,7 @@ import { CaptureError } from './capture.js';
 import type { GitReader, GitResponse } from './git.js';
 
 /** Operator settings that change how Git reads or writes working files; everything else stays isolated. */
-export const operatorConfigKeys = ['core.autocrlf','core.eol','core.safecrlf','core.filemode','core.symlinks','core.ignorecase','core.protectntfs'] as const;
+const operatorConfigKeys = ['core.autocrlf','core.eol','core.safecrlf','core.filemode','core.symlinks','core.ignorecase','core.protectntfs'] as const;
 export type OperatorConfig = Record<string,string>;
 const allowed: readonly string[] = operatorConfigKeys;
 const maxListed = 100;
@@ -22,7 +22,7 @@ export class LandingBlocked extends CaptureError {
   constructor(code: string,readonly block?: LocalCommitBlock) { super(code); }
 }
 const shortBranch = (ref: string | null) => ref === null ? null : ref.replace(/^refs\/heads\//u,'').slice(0,1024) || null;
-export function blockOf(paths: readonly string[],branches?: { expected: string | null; current: string | null }): LocalCommitBlock {
+function blockOf(paths: readonly string[],branches?: { expected: string | null; current: string | null }): LocalCommitBlock {
   const unique = [...new Set(paths)].sort();
   return { paths: unique.slice(0,maxListed).map(path => path.slice(0,1024)),pathCount: unique.length,
     expectedBranch: shortBranch(branches?.expected ?? null),currentBranch: shortBranch(branches?.current ?? null) };
@@ -62,14 +62,14 @@ function parseDetailedStatus(output: string): DetailedStatusEntries {
   return result;
 }
 /** `status --porcelain=v2 -z`: tracked, staged, renamed and conflicted entries are `changed`; untracked and ignored are `others`. */
-export function parseStatus(output: string): StatusEntries {
+function parseStatus(output: string): StatusEntries {
   const detailed = parseDetailedStatus(output);
   return { changed: detailed.changed,others: [...detailed.untracked,...detailed.ignored] };
 }
 export interface TouchedPath { path: string; status: string; oldMode: string; newMode: string }
 const rawDiffMeta = /^:([0-7]{6}) ([0-7]{6}) (?:[a-f0-9]{40}|[a-f0-9]{64}) (?:[a-f0-9]{40}|[a-f0-9]{64}) ([A-Z][0-9]*)$/u;
 /** `diff-tree -r -z --no-renames --raw` (and `diff-index`/`diff-files --raw`): one `:meta` field, then the path. */
-export function parseTouched(output: string): TouchedPath[] {
+function parseTouched(output: string): TouchedPath[] {
   const fields = nulFields(output); const result: TouchedPath[] = [];
   for (let i = 0; i < fields.length; i += 2) {
     const meta = rawDiffMeta.exec(fields[i] ?? ''); const path = fields[i + 1];

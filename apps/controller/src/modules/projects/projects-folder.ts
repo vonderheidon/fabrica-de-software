@@ -9,7 +9,7 @@ const controlCharacters = /[\x00-\x1f\x7f]/;
 const compose = './projetos:/projetos';
 
 /** Mount points of this process, decoded from `/proc/self/mountinfo` (octal escapes such as `\040`). */
-export async function mountedPaths(): Promise<readonly string[]> {
+async function mountedPaths(): Promise<readonly string[]> {
   const table = await readFile('/proc/self/mountinfo', 'utf8');
   return table.split('\n').flatMap(line => {
     const mountPoint = line.split(' ')[4];

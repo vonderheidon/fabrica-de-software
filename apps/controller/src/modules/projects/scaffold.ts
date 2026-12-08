@@ -29,7 +29,7 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
     if (!capability.available) result.push({ code: capability.reason_code ?? 'CONTEXT_UNAVAILABLE', message: capability.reason ?? 'Git context unavailable.', recovery: capability.recovery ?? 'Start the authorized host.' });
     return result;
   };
-  async function plan(input: import('#contracts').ScaffoldInputV3): Promise<ScaffoldPlanned> {
+  async function plan(input: import('#contracts').ScaffoldInput): Promise<ScaffoldPlanned> {
     if (!Value.Check(ScaffoldInput, input) || !input.name.trim() || !input.boardName.trim()) {
       throw new OperationError(400, 'SCAFFOLD_INPUT_INVALID', 'Remote creation requires remote_push and an explicit board name.');
     }

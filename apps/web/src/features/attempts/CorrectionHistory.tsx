@@ -5,7 +5,7 @@ import { setAttemptSelection } from './execution-requests.js';
 
 type Page = NonNullable<HttpAttemptDetail['v3_details']>;
 const titles = { finding_assessments: 'Progresso dos problemas', finding_disputes: 'Contestações e respostas', decisions: 'Decisões registradas' };
-export const progressLabel = (value: string) => ({ proven: 'Progresso comprovado', partial: 'Parcial comprovado', none: 'Sem progresso', not_assessable: 'Não foi possível avaliar' })[value] ?? 'Avaliação indisponível';
+const progressLabel = (value: string) => ({ proven: 'Progresso comprovado', partial: 'Parcial comprovado', none: 'Sem progresso', not_assessable: 'Não foi possível avaliar' })[value] ?? 'Avaliação indisponível';
 export const decisionLabel = (value: string) => ({ guidance: 'Orientar a mesma tentativa', change_profile: 'Preparar sucessora com outro perfil', end: 'Encerrar tentativa' })[value] ?? 'Decisão indisponível';
 export function EvidenceList({ values }: { values: readonly string[] }) {
   return values.length ? <ul>{values.map((value, index) => <li key={index}>{value}</li>)}</ul> : <p className="muted">Evidência não registrada no histórico.</p>;

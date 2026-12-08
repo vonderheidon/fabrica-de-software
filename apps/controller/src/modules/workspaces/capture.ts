@@ -24,7 +24,7 @@ export function nul(value: string): string[] {
   if (value && !value.endsWith('\0')) throw new CaptureError('GIT_NAMES_INVALID');
   return value ? value.slice(0, -1).split('\0') : [];
 }
-export function objectId(value: string): string {
+function objectId(value: string): string {
   const oid = value.trim(); if (!Value.Check(GitObjectId, oid)) throw new CaptureError('GIT_OBJECT_INVALID'); return oid;
 }
 export async function managedRoot(dataDirectory: string, canonicalize: (p: string) => Promise<string>) {
