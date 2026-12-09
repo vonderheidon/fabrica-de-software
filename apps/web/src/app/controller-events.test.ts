@@ -242,3 +242,37 @@ it('does not accept an HTTP response with an invalid cursor as healthy observati
   expect(harness.states.at(-1)).toBe('unavailable');
   stop();
 });
+
+it('announces the presence in the stream URL and reconnects from the last cursor, without a read of the cursor or a refresh of the views, when it changes', async () => {
+  const harness = createHarness();
+  let presence: { view: 'board' | 'main' | 'other'; projectId: string | null; visible: boolean } = { view: 'board', projectId: 'project-1', visible: true };
+  const stop = observeControllerEvents({ ...harness.dependencies, presence: () => presence });
+  await settle();
+  const first = harness.sources[0]!;
+  expect(new URL(first.url, 'http://x').searchParams.get('view')).toBe('board');
+  expect(new URL(first.url, 'http://x').searchParams.get('project_id')).toBe('project-1');
+  expect(new URL(first.url, 'http://x').searchParams.get('visible')).toBe('true');
+  first.source.open();
+  const refreshes = harness.signals.filter(signal => signal.name === 'factory-controller-resync').length;
+  first.source.emit('controller-event', { data: JSON.stringify({ entity: { type: 'project', id: 'project-1' }, revision: 1, operation_id: '11111111-1111-4111-8111-111111111111', event_type: 'board.updated', facts: {} }), lastEventId: '9' });
+
+  presence = { view: 'board', projectId: 'project-1', visible: false };
+  stop.reconnect();
+  expect(first.source.closeCount).toBe(1);
+  expect(harness.sources).toHaveLength(2);
+  const second = new URL(harness.sources[1]!.url, 'http://x').searchParams;
+  expect(second.get('cursor')).toBe('9');
+  expect(second.get('visible')).toBe('false');
+  expect(harness.requests.filter(request => request.url === '/api/v1/events?limit=1')).toHaveLength(1);
+  harness.sources[1]!.source.open();
+  expect(harness.signals.filter(signal => signal.name === 'factory-controller-resync')).toHaveLength(refreshes);
+  stop();
+});
+
+it('sends no presence parameters when nothing is announced', async () => {
+  const harness = createHarness();
+  const stop = observeControllerEvents(harness.dependencies);
+  await settle();
+  expect(harness.sources[0]!.url).toBe('/api/v1/events/stream?cursor=4');
+  stop();
+});

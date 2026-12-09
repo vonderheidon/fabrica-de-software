@@ -54,6 +54,10 @@ export type BoardView = Static<typeof BoardView>;
 export const BoardQuery = Type.Object({ done: Type.Optional(Type.String({ pattern: '^(?:[1-9]|1[0-9]|20)$' })) }, closed);
 export type BoardQuery = Static<typeof BoardQuery>;
 
+/** `POST /api/v1/board/sync`: how many projects with automation on were synchronized. */
+export const BoardRefreshed = Type.Object({ synced: Type.Integer({ minimum: 0 }) }, closed);
+export type BoardRefreshed = Static<typeof BoardRefreshed>;
+
 export const EsteiraCommand = Type.Object({ ligada: Type.Boolean() }, closed);
 export type EsteiraCommand = Static<typeof EsteiraCommand>;
 export const EsteiraSaved = Type.Object({ ligada: Type.Boolean(), operation_id: OperationId, receipt: OperationReceipt }, closed);

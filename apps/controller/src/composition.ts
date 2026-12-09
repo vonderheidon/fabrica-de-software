@@ -3,8 +3,8 @@ import type { ControllerConfiguration } from './config.js';
 import { OperationError, type Storage } from './modules/storage/index.js';
 import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext, type Workspaces } from './modules/workspaces/index.js';
-import { createDeletionCoordinator, createPreparations, createProjectDeletions, createProjectImports, createProjects, createProjectsFolder, createQueue, createScaffold, validateScaffoldResources,
-  type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Queue, type Scaffold } from './modules/projects/index.js';
+import { createDeletionCoordinator, createPreparations, createProjectDeletions, createProjectImports, createProjects, createProjectsFolder, createScaffold, validateScaffoldResources,
+  type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Scaffold } from './modules/projects/index.js';
 import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import * as pipelines from './modules/pipeline/index.js';
 import { createBoard, type Board } from './modules/board/index.js';
@@ -32,14 +32,13 @@ export interface CompositionPorts {
   githubLogin?: GitHubLogin;
   aiLogin?: AiLogin;
   updates?: Updates;
-  /** Forwarded to the queue and to the pipeline; each module keeps its own default. */
+  /** Forwarded to the pipeline; each module keeps its own default. */
   hostName?: string;
 }
 
 /** Overrides of internal modules: the real module type, never `Partial`. Tests only. */
 export interface CompositionOverrides {
   workspaces?: Workspaces;
-  queue?: Queue;
   board?: Board;
   preparations?: Preparations;
   pipeline?: Pipeline;
@@ -69,7 +68,7 @@ export interface Composition {
   readonly configuration: ControllerConfiguration;
   readonly storage: Storage;
   readonly modules: {
-    projects: Projects; preparations: Preparations; queue: Queue; board: Board; pipeline: Pipeline; scaffold: Scaffold;
+    projects: Projects; preparations: Preparations; board: Board; pipeline: Pipeline; scaffold: Scaffold;
     diagnostics: Diagnostics; projectImports: ProjectImports; projectDeletions: ProjectDeletions;
     deletionCoordinator: DeletionCoordinator; projectsFolder: ProjectsFolder; execution: Execution;
     panelPortal?: PanelPortal; githubLogin?: GitHubLogin; aiLogin?: AiLogin; updates?: Updates;
@@ -85,7 +84,7 @@ interface Closable { close(): Promise<unknown> | unknown }
 
 /**
  * The single module graph of the controller. Order (SPEC §4.3): validation, `interrupt*` bootstrap, external ports,
- * workspaces, execution, projects, queue, board, deletion, pipeline, diagnostics, portal/logins/updates and, last, `recover()`.
+ * workspaces, execution, projects, board, deletion, pipeline, diagnostics, portal/logins/updates and, last, `recover()`.
  * Atomic: it returns a `Composition` or closes what already exists and rethrows the original error.
  */
 export async function composeController(input: CompositionInput): Promise<Composition> {
@@ -175,16 +174,15 @@ export async function composeController(input: CompositionInput): Promise<Compos
     // 4. Missing local tools and Maestri connectivity never hide configuration access.
     await validateScaffoldResources();
 
-    // 6-8. One Preparations, one ProjectsFolder, one Queue.
+    // 6-8. One Preparations, one ProjectsFolder.
     const preparations: Preparations = overrides.preparations ?? createPreparations({ storage, github, workspaces });
     const projectsFolder: ProjectsFolder = overrides.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory, hostPath: configuration.projectsHostPath });
-    const queue: Queue = overrides.queue ?? createQueue({ storage, github, workspaces, ...(ports.hostName ? { hostName: ports.hostName } : {}) });
 
     // The Board is the only reader of the GitHub Project for the Quadro and the automatic dispatch: one instance, closed with the composition.
     const board: Board = register(overrides.board ?? createBoard({ storage, github, logFailure: code => logFailure(code, 'board') }));
 
     // 9. Explicit dependencies: nothing is left to a default of the module.
-    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, queue, toolObserver });
+    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver });
 
     // 10. Deletion (the cycle with the pipeline goes through `pipelineRef`), imports and scaffold.
     const deletionCoordinator: DeletionCoordinator = register(overrides.deletionCoordinator ?? createDeletionCoordinator({ storage, workspaces,
@@ -252,7 +250,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
 
     return {
       configuration, storage,
-      modules: { projects, preparations, queue, board, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
+      modules: { projects, preparations, board, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
         ...(panelPortal ? { panelPortal } : {}), ...(githubLogin ? { githubLogin } : {}), ...(aiLogin ? { aiLogin } : {}), ...(updates ? { updates } : {}) },
       revoke, close,
     };

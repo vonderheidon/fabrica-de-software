@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { HttpAttemptDetail as AttemptDetail, OperationAccepted, OperationView, HttpQueueItem as QueueItem, HttpQueueObservation as QueueObservation } from '#contracts';
+import type { HttpAttemptDetail as AttemptDetail, BoardCard, BoardView, OperationAccepted, OperationView } from '#contracts';
 import { HttpError, requestJson, requestJsonWithMetadata } from '../../api/http.js';
-import { queueQuery } from '../../api/observation-requests.js';
 import { operatorCodeLabel, operatorState } from '../../app/operator-language.js';
+import { columnTitles } from './board-model.js';
 
 type DetailState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; detail: AttemptDetail; etag: string };
-type CurrentIssueState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; item: QueueItem | null };
+type ObservedIssue = { card: BoardCard; status: string | null };
+type CurrentIssueState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; item: ObservedIssue | null };
 
-export function QueueAuthorityDialog({ attemptId, onClose, onChanged }: { attemptId: string; onClose: () => void; onChanged: () => void }) {
+/** "Ver autoridade": the conditions of the attempt, with assignees and Status read from the Quadro snapshot (never from GitHub). */
+export function AuthorityDialog({ attemptId, onClose, onChanged }: { attemptId: string; onClose: () => void; onChanged: () => void }) {
   const [state, setState] = useState<DetailState>({ status: 'loading' });
   const [currentIssue, setCurrentIssue] = useState<CurrentIssueState>({ status: 'loading' });
   const [action, setAction] = useState<'idle' | 'submitting' | 'accepted' | 'failed'>('idle');
@@ -23,11 +25,10 @@ export function QueueAuthorityDialog({ attemptId, onClose, onChanged }: { attemp
       if (!etag) throw new Error('O controlador não retornou a revisão da tentativa.');
       if (version !== requestVersion.current) return;
       setState({ status: 'ready', detail: data, etag });
-      const params = new URLSearchParams(queueQuery(data.project_id, null));
-      void findCurrentIssue(params, data.issue.id).then((item) => {
+      void findCurrentIssue(data.project_id, data.issue.id).then((item) => {
         if (version === requestVersion.current) setCurrentIssue({ status: 'ready', item });
       }).catch((error: unknown) => {
-        if (version === requestVersion.current) setCurrentIssue({ status: 'error', message: error instanceof HttpError ? error.message : 'Não foi possível confirmar uma observação completa da issue.' });
+        if (version === requestVersion.current) setCurrentIssue({ status: 'error', message: error instanceof Error ? error.message : 'Não foi possível ler o Quadro para confirmar responsáveis e Status.' });
       });
     } catch (error: unknown) {
       if (version === requestVersion.current) setState({ status: 'error', message: error instanceof HttpError ? error.message : 'Não foi possível carregar a autoridade atual da tentativa.' });
@@ -88,7 +89,7 @@ export function QueueAuthorityDialog({ attemptId, onClose, onChanged }: { attemp
   const authority = state.status === 'ready' ? state.detail.authority : null;
   const divergence = authority?.reason === 'KANBAN_DIVERGENCE';
   const expectedPerson = state.status === 'ready' && currentIssue.status === 'ready'
-    ? currentIssue.item?.assignees.find(person => person.id === state.detail.expected_account_id) : null;
+    ? currentIssue.item?.card.assignees.find(person => person.id === state.detail.expected_account_id) : null;
 
   return <div className="authority-dialog">
     {state.status === 'loading' && <p role="status">Consultando as condições da tentativa…</p>}
@@ -98,7 +99,7 @@ export function QueueAuthorityDialog({ attemptId, onClose, onChanged }: { attemp
       <dl className="queue-authority-values">
         <div><dt>Motivo observado</dt><dd>{authority?.reason ? operatorCodeLabel(authority.reason) : 'Nenhuma divergência registrada'}</dd></div>
         <div><dt>Responsável esperado</dt><dd>{expectedPerson ? `@${expectedPerson.login}` : 'Conta vinculada ao início da tentativa'}</dd></div>
-        <div><dt>Responsáveis observados</dt><dd>{currentIssue.status === 'loading' ? 'Consultando leitura atual…' : currentIssue.status === 'error' ? `Não confirmado · ${currentIssue.message}` : currentIssue.item ? currentIssue.item.assignees.length ? currentIssue.item.assignees.map((assignee) => `@${assignee.login}`).join(', ') : 'Nenhum responsável observado' : 'Issue não localizada na consulta completa do Project'}</dd></div>
+        <div><dt>Responsáveis observados</dt><dd>{currentIssue.status === 'loading' ? 'Consultando leitura atual…' : currentIssue.status === 'error' ? `Não confirmado · ${currentIssue.message}` : currentIssue.item ? currentIssue.item.card.assignees.length ? currentIssue.item.card.assignees.map((assignee) => `@${assignee.login}`).join(', ') : 'Nenhum responsável observado' : 'Issue não localizada na última leitura do Quadro'}</dd></div>
         <div><dt>Etapa da tentativa</dt><dd>{operatorState(state.detail.phase).label}</dd></div>
         <div><dt>Status observado</dt><dd>{currentIssue.status === 'ready' && currentIssue.item ? currentIssue.item.status ?? 'Sem valor de Status observado' : currentIssue.status === 'error' ? `Não confirmado · ${currentIssue.message}` : 'Não confirmado'}</dd></div>
         <div><dt>Observado em</dt><dd>{authority ? new Date(authority.observed_at_ms).toLocaleString('pt-BR') : 'Ainda não observado'}</dd></div>
@@ -115,15 +116,13 @@ export function QueueAuthorityDialog({ attemptId, onClose, onChanged }: { attemp
   </div>;
 }
 
-async function findCurrentIssue(params: URLSearchParams, issueId: string): Promise<QueueItem | null> {
-  let cursor: string | null = null;
-  do {
-    if (cursor) params.set('cursor', cursor); else params.delete('cursor');
-    const queue = await requestJson<QueueObservation>(`/api/v1/queue?${params.toString()}`);
-    if (!queue.complete) throw new Error('A consulta da fila está parcial; responsáveis e Status atuais não foram confirmados.');
-    const item = queue.page.items.find((candidate) => candidate.project_id === params.get('project_id') && candidate.issue_id === issueId);
-    if (item) return item;
-    cursor = queue.page.has_more ? queue.page.next_cursor : null;
-  } while (cursor);
-  return null;
+async function findCurrentIssue(projectId: string, issueId: string): Promise<ObservedIssue | null> {
+  const board = await requestJson<BoardView>(`/api/v1/projects/${encodeURIComponent(projectId)}/board`);
+  if (board.sync.state === 'never') throw new Error('O Quadro ainda não foi sincronizado. Abra o Quadro e sincronize para ver responsáveis e Status.');
+  for (const [column, cards] of Object.entries(board.columns) as [keyof typeof columnTitles, BoardCard[]][]) {
+    const card = cards.find(candidate => candidate.issue_id === issueId);
+    if (card) return { card, status: columnTitles[column] };
+  }
+  const done = board.done.cards.find(candidate => candidate.issue_id === issueId);
+  return done ? { card: done, status: 'Done' } : null;
 }

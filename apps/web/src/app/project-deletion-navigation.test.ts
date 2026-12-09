@@ -6,7 +6,6 @@ import type { OnboardingController } from '../features/onboarding/useOnboarding.
 const api = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('../api/http.js', async original => ({ ...await original<typeof import('../api/http.js')>(), requestJson: api.read }));
 vi.mock('../features/projects/useProjects.js', () => ({ useProjects: () => ({ page: null }) }));
-vi.mock('../features/queue/useQueue.js', () => ({ useQueue: () => ({ load: { observation: null } }) }));
 vi.mock('../features/projects/ProjectForm.js', () => ({ ProjectConfigurationForm: ({ projectId }: { projectId: string | null }) => createElement('p', null, projectId ?? 'Configuração global disponível') }));
 vi.mock('../features/records/RecordsPanel.js', () => ({ RecordsPanel: ({ filters }: { filters: { projectId: string } }) => createElement('p', null, filters.projectId || 'Registros sem filtro de projeto') }));
 import { HttpError } from '../api/http.js';
@@ -18,7 +17,7 @@ const onboarding = { load: { snapshot: null }, refresh: vi.fn() } as unknown as 
 let root: Root;
 let container: HTMLDivElement;
 function Screen() {
-  return createElement(ToastProvider, null, createElement(PrincipalScreen, { route: useHashRoute(), onboarding, onOpenDialog: vi.fn(), onOpenProfileDialog: vi.fn(), onOpenInitialSetup: vi.fn(), onActionError: vi.fn() }));
+  return createElement(ToastProvider, null, createElement(PrincipalScreen, { route: useHashRoute(), onboarding, onOpenDialog: vi.fn(), onOpenProfileDialog: vi.fn(), onOpenInitialSetup: vi.fn() }));
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

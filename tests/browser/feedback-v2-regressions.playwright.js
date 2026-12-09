@@ -76,7 +76,6 @@ async (page) => {
     if (method !== 'GET') { unexpected.push(`${method} ${path}`); return route.abort(); }
     if (issueSelectionScenario && path.startsWith('/api/v1/preparations/')) return reply({ preparation: prepared.get(path.split('/').at(-1)), event_cursor: '10' });
     if (issueSelectionScenario && path.endsWith('/issues')) return reply({ items: hideSecondIssue ? issueChoices.slice(0, 1) : issueChoices, has_more: hideSecondIssue, next_cursor: hideSecondIssue ? 'more' : null, completeness: 'complete', diagnostics: [], prerequisites: [], retry_at_ms: null, event_cursor: '10' });
-    if (issueSelectionScenario && path === '/api/v1/queue') return reply({ enabled: false, complete: true, valid: true, eligible_total: 0, observed_at_ms: now, event_cursor: '10', page: { items: issueChoices.map((issue, index) => ({ project_id: projectId, project_name: 'teste667', item_id: issue.id, issue_id: issue.content_id, number: index + 1, title: issue.title, status: 'Ready', ready: true, ready_eligible: true, eligible: false, reasons: ['AUTOMATION_DISABLED'] })), has_more: false, next_cursor: null } });
     if (path === '/api/v1/settings') return reply(settings);
     if (path === '/api/v1/projects') return reply({ items: [project], has_more: false, next_cursor: null, event_cursor: '10' });
     if (path === `/api/v1/projects/${projectId}`) return reply({ project, prerequisites, event_cursor: '10' });
@@ -89,7 +88,6 @@ async (page) => {
     if (path === '/api/v1/events') return reply({ items: events, has_more: false, next_cursor: null, event_cursor: '10' });
     if (path === '/api/v1/attempts') return reply({ items: [{ id: attemptId, project_id: projectId, issue_id: 'ISSUE_fixture', issue_number: 7, phase: 'finished', result: 'delivered', suspension: null, revision: 1, created_at_ms: now, updated_at_ms: now }], has_more: false, next_cursor: null, event_cursor: '10' });
     if (path === '/api/v1/diagnostics') return reply({ context: url.searchParams.get('scope') === 'project' ? { scope: 'project', id: projectId } : { scope: 'host' }, facts: {}, diagnostics: prerequisites.slice(0, 2).map(item => ({ check: 'configuration', code: item.code, state: 'blocked', cause: item.message, recovery: item.recovery, facts: {}, affected_requirements: [], observed_at_ms: now })), reports: [], supported_checks: ['configuration'], event_cursor: '10' });
-    if (path === '/api/v1/queue') return reply({ scope: { kind: 'account' }, enabled: false, valid: false, complete: false, account: { id: null, login: null }, observed_at_ms: now, eligible_total: null, page: { items: [], has_more: false, next_cursor: null }, modes_by_project: [], order: { criterion: 'issue-number', description: 'Projects by ID, issue number and ID' }, diagnostics: [{ code: 'PROJECT_NOT_READY', message: 'teste667: quadro ausente.', recovery: 'Configure os IDs do Project e do repositório.' }], event_cursor: '10' });
     return reply({ code: 'CONTROLLED_TEST_RESOURCE', message: 'Fora do cenário controlado.' }, 503);
   };
   await page.route('**/api/v1/**', api);
@@ -194,11 +192,6 @@ async (page) => {
     assert((await customOptionText(page.locator('#diagnostic-context-choice'), attemptId)).includes('Issue #7'), 'V2-12: attempts must be selectable by issue');
     passed.push('V2-10, V2-12: eventos conhecidos, diagnóstico acionável e seletores por nome/issue');
 
-    await navigate('#principal/fila');
-    await page.getByRole('heading', { name: 'Issues e elegibilidade', exact: true }).waitFor();
-    const queueText = await page.locator('.queue-panel').innerText();
-    assert(queueText.includes('não indica falha de autenticação') && !queueText.includes('Configure os IDs') && !queueText.includes('Sort by internal ID'), 'V2-11: queue must explain account observation and hide internal ordering');
-    await screenshot('queue'); passed.push('V2-11: fila explica observação da conta e orienta configuração por nome');
     issueSelectionScenario = true;
     await navigate(`#principal/dashboard?projectId=${projectId}`);
     await page.getByRole('button', { name: 'Preparar issue', exact: true }).click();

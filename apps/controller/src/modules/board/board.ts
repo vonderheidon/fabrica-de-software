@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
-import type { BoardCard, BoardColumnKey, BoardItem, BoardQuery, BoardView, DeliveryMode, GitHubQueryResult, OperationReceipt, ProjectConfiguration, QueueScope } from '#contracts';
+import { createHash } from 'node:crypto';
+import type { BoardCard, BoardColumnKey, BoardItem, BoardQuery, BoardView, DeliveryMode, GitHubQueryResult, OperationReceipt, ProjectConfiguration } from '#contracts';
 import { OperationError, type Storage } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import { matchesObservedV3StatusMapping } from '../projects/index.js';
@@ -19,12 +19,12 @@ export interface BoardDependencies {
 
 /** The first card of the Fila Ready that the automatic dispatch may start. The pipeline prepares it and consumes the cycle. */
 export interface DispatchCandidate {
-  projectId: string; projectName: string; itemId: string; issueId: string; number: number | null;
+  projectId: string; projectName: string; itemId: string; issueId: string; number: number | null; title: string | null;
   mode: DeliveryMode; accountId: string; cycleNumber: number; syncedAtMs: number;
 }
 export interface CandidateSummary {
-  nextCandidates: { projectId: string; issueId: string; observedAtMs: number }[];
-  candidateObservation: { state: 'recorded' | 'not_observed' | 'no_snapshot'; requiresRevalidation: true; order: 'observed_queue_order'; hasMore: boolean };
+  nextCandidates: { projectId: string; projectName: string; issueId: string; number: number | null; title: string | null; observedAtMs: number }[];
+  candidateObservation: { state: 'recorded' | 'not_observed' | 'no_snapshot'; requiresRevalidation: true; order: 'observed_queue_order'; hasMore: boolean; availableCount: number; retryAtMs: number | null };
 }
 
 interface Snapshot {
@@ -103,7 +103,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       const cycle = storage.getQueueCycle(accountId, project.id, card.issueId!);
       if (!cycle?.ready || cycle.consumedAttemptId !== null) return [];
       if (storage.getLatestProjectIssueAttempt(project.id, configuration.source.repository_id!, card.issueId!)?.active) return [];
-      return [{ projectId: project.id, projectName: project.name, itemId: card.itemId, issueId: card.issueId!, number: card.number, mode, accountId,
+      return [{ projectId: project.id, projectName: project.name, itemId: card.itemId, issueId: card.issueId!, number: card.number, title: card.title, mode, accountId,
         cycleNumber: cycle.cycleNumber, syncedAtMs: snapshot.syncedAtMs ?? 0 }];
     });
   }
@@ -230,7 +230,9 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     const settings = storage.getSettings();
     return {
       project_id: project.id, revision: snapshot?.revision ?? 0,
-      sync: { state: snapshot?.state ?? 'never', synced_at_ms: snapshot?.syncedAtMs ?? null, retry_at_ms: snapshot?.retryAtMs ?? null },
+      // While GitHub rate limits, every project says so (the cards stay) and carries the one unblock time.
+      sync: now() < blockedUntilMs ? { state: 'rate_limited', synced_at_ms: snapshot?.syncedAtMs ?? null, retry_at_ms: blockedUntilMs }
+        : { state: snapshot?.state ?? 'never', synced_at_ms: snapshot?.syncedAtMs ?? null, retry_at_ms: snapshot?.retryAtMs ?? null },
       esteira: { ligada: settings.automation_enabled, ocupada: hasActiveAttempt(), project_automation: configuration.automation_enabled, queue_size: queue.length },
       columns,
       done: { expanded, loaded: snapshot?.done != null,
@@ -250,6 +252,17 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     await sync(projectId, { queue: true, done: snapshots.get(projectId)?.doneExpanded ?? false });
     dueAtMs.set(projectId, now() + effectiveIntervalMs());
     return view(projectId, snapshots.get(projectId)?.doneExpanded ? { done: '20' } : {});
+  }
+
+  /** `Atualizar painel`: synchronizes the projects with automation on, one after the other. Stops at the first rate limit (503 with `retry_at_ms`). */
+  async function synchronizeAutomated(): Promise<number> {
+    let synced = 0;
+    for (const project of projectList()) {
+      if (!storage.getConfiguration(project.id).view.configuration.automation_enabled) continue;
+      await synchronize(project.id);
+      synced += 1;
+    }
+    return synced;
   }
 
   /** Evaluates the sync policy. Cheap when nothing is due: no GitHub call. */
@@ -301,6 +314,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     },
     view,
     sync: synchronize,
+    syncAutomated: synchronizeAutomated,
     tick,
     /** The next Fila Ready card for the automatic dispatch, or null: pause, busy, a refresh pending after the last attempt, or nothing eligible. `skip` holds projects that just failed to start. */
     nextCandidate(skip: ReadonlySet<string> = new Set()): DispatchCandidate | null {
@@ -317,15 +331,24 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       const scoped = rotation().filter(project => !projectId || project.id === projectId);
       const order = interleave(scoped);
       const hasSnapshot = scoped.some(project => snapshots.get(project.id)?.syncedAtMs != null);
+      const positions = new Map(interleave(rotation()).map((candidate, index) => [`${candidate.projectId}/${candidate.itemId}`, index + 1]));
+      let availableCount = 0;
+      for (const project of scoped) {
+        const snapshot = snapshots.get(project.id);
+        if (!snapshot?.mappingValid) continue;
+        const configuration = storage.getConfiguration(project.id).view.configuration;
+        availableCount += cards(snapshot.items, configuration, project.id, positions)
+          .filter(card => (card.column === 'backlog' || card.column === 'ready') && (card.situation.code === 'available' || card.situation.code === 'mine_available')).length;
+      }
       return {
-        nextCandidates: order.slice(0, 5).map(candidate => ({ projectId: candidate.projectId, issueId: candidate.issueId, observedAtMs: candidate.syncedAtMs })),
-        candidateObservation: { state: order.length ? 'recorded' : hasSnapshot ? 'not_observed' : 'no_snapshot', requiresRevalidation: true, order: 'observed_queue_order', hasMore: order.length > 5 },
+        nextCandidates: order.slice(0, 5).map(candidate => ({ projectId: candidate.projectId, projectName: candidate.projectName, issueId: candidate.issueId, number: candidate.number, title: candidate.title, observedAtMs: candidate.syncedAtMs })),
+        candidateObservation: { state: order.length ? 'recorded' : hasSnapshot ? 'not_observed' : 'no_snapshot', requiresRevalidation: true, order: 'observed_queue_order', hasMore: order.length > 5,
+          availableCount, retryAtMs: now() < blockedUntilMs ? blockedUntilMs : null },
       };
     },
     /** `PUT /api/v1/esteira`: turns the pipeline on or off for the account, without a dialog. */
-    setEsteira(ligada: boolean): { ligada: boolean; operationId: string; receipt: OperationReceipt } {
-      const scope: QueueScope = { kind: 'account', projectIds: projectList().map(project => project.id).sort() };
-      const operation = storage.saveQueueChange({ body: { enabled: ligada, scope }, operationId: randomUUID(), expectedRevision: storage.getQueueETag(scope) });
+    setEsteira(ligada: boolean, operationId: string): { ligada: boolean; operationId: string; receipt: OperationReceipt } {
+      const operation = storage.saveEsteiraChange({ ligada, operationId });
       if (ligada) void tick().catch(() => logFailure('BOARD_TICK_FAILED'));
       return { ligada, operationId: operation.operation_id, receipt: operation.receipt! };
     },

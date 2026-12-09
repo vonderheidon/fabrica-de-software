@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { type HttpEventPage as EventPage } from '#contracts';
 import { requestJson } from '../api/http.js';
 import { invalidateAppliedObservations, useAppliedObservations } from './applied-observations.js';
+import { currentPresence, onPresenceChange } from './presence.js';
 import {
   observeControllerEvents,
   type ControllerEventSource,
@@ -29,21 +30,32 @@ export function useControllerEvents(): EventConnectionState {
   const [state, setState] = useState<EventConnectionState>('connecting');
   const applied = useAppliedObservations();
 
-  useEffect(() => observeControllerEvents({
-    readCursor: async () => {
-      const page = await requestJson<EventPage>('/api/v1/events?limit=1');
-      return { event_cursor: page.event_cursor };
-    },
-    openSource: openEventSource,
-    dispatch: (name, detail) => {
-      if (name === 'factory-controller-resync') invalidateAppliedObservations();
-      window.dispatchEvent(new CustomEvent(name, { detail }));
-    },
-    setTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
-    clearTimer: timer => window.clearTimeout(timer),
-    setState,
-    closedReadyState: EventSource.CLOSED,
-  }), []);
+  useEffect(() => {
+    const observer = observeControllerEvents({
+      presence: currentPresence,
+      readCursor: async () => {
+        const page = await requestJson<EventPage>('/api/v1/events?limit=1');
+        return { event_cursor: page.event_cursor };
+      },
+      openSource: openEventSource,
+      dispatch: (name, detail) => {
+        if (name === 'factory-controller-resync') invalidateAppliedObservations();
+        window.dispatchEvent(new CustomEvent(name, { detail }));
+      },
+      setTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
+      clearTimer: timer => window.clearTimeout(timer),
+      setState,
+      closedReadyState: EventSource.CLOSED,
+    });
+    // A screen change announces in two steps (the old screen leaves, the new one arrives): one reconnect carries the final state.
+    let reconnectQueued = false;
+    const unsubscribe = onPresenceChange(() => {
+      if (reconnectQueued) return;
+      reconnectQueued = true;
+      queueMicrotask(() => { reconnectQueued = false; observer.reconnect(); });
+    });
+    return () => { unsubscribe(); observer(); };
+  }, []);
 
   if (state === 'unavailable' || applied === 'failed') return 'unavailable';
   if (state === 'connected' && applied === 'pending') return 'applying';

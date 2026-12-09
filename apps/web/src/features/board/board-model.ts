@@ -1,0 +1,58 @@
+import type { BoardCard, BoardColumnKey, BoardSituation, BoardView } from '#contracts';
+
+export type BadgeTone = 'play' | 'queue' | 'rerun' | 'lock' | 'muted';
+export interface Badge { text: string; tone: BadgeTone }
+
+export const columnTitles: Record<Exclude<BoardColumnKey, 'done'>, string> = {
+  backlog: 'Backlog', ready: 'Ready', in_progress: 'In Progress', in_review: 'In Review',
+};
+export const columnOrder = ['backlog', 'ready', 'in_progress', 'in_review'] as const satisfies readonly Exclude<BoardColumnKey, 'done'>[];
+
+const outcomeLabels: Record<NonNullable<BoardSituation['outcome']>, string> = {
+  delivered: 'Entregue', rejected: 'Rejeitada', failed: 'Falhou', cancelled: 'Cancelada', interrupted: 'Interrompida',
+};
+
+/** The seal of a card. "Available" says nothing once the card has left Backlog and Ready: the Status already tells where it is. */
+export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees'>): Badge | null {
+  const { situation } = card;
+  const open = card.column === 'backlog' || card.column === 'ready' || card.column === null;
+  switch (situation.code) {
+    case 'available': return open ? { text: 'Disponível', tone: 'play' } : null;
+    case 'mine_available': return open ? { text: 'Sua · Disponível', tone: 'play' } : null;
+    case 'queued': return { text: `Fila Ready · ${situation.queue_position ?? 1}º`, tone: 'queue' };
+    case 'last_outcome': return { text: `Último: ${outcomeLabels[situation.outcome ?? 'failed']}`, tone: 'rerun' };
+    case 'teammate': return { text: `@${situation.login ?? 'colega'}`, tone: 'lock' };
+    case 'co_assigned': return { text: `Co-atribuída: ${card.assignees.map(person => `@${person.login}`).join(', ')}`, tone: 'lock' };
+    case 'blocked': return { text: `Bloqueada por ${(situation.blocked_by ?? []).map(number => `#${number}`).join(', ')}`, tone: 'lock' };
+    case 'missing_criteria': return { text: 'Faltam critérios de aceite', tone: 'lock' };
+    case 'draft': return { text: 'Rascunho', tone: 'muted' };
+    case 'pull_request': return { text: 'Pull request', tone: 'muted' };
+    case 'unreadable': return { text: 'Leitura incompleta', tone: 'muted' };
+    case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
+  }
+}
+
+export function cardReference(card: Pick<BoardCard, 'kind' | 'number'>): string {
+  if (card.number !== null) return `#${card.number}`;
+  return card.kind === 'draft' ? 'Rascunho' : card.kind === 'pull_request' ? 'PR' : 'Item';
+}
+
+export function assigneesLabel(card: Pick<BoardCard, 'assignees'>): string {
+  return card.assignees.length ? card.assignees.map(person => `@${person.login}`).join(', ') : 'Sem responsável';
+}
+
+export function esteiraLabel(esteira: BoardView['esteira']): string {
+  return esteira.ocupada ? 'Ocupada' : esteira.ligada ? 'Ligada · livre' : 'Pausada · livre';
+}
+
+/** The exact moment GitHub unblocks the reads; the date appears only when it is not today. */
+export function unblockLabel(retryAtMs: number, now = Date.now()): string {
+  const at = new Date(retryAtMs);
+  const sameDay = at.toDateString() === new Date(now).toDateString();
+  return sameDay ? at.toLocaleTimeString('pt-BR') : at.toLocaleString('pt-BR');
+}
+
+/** The moment until which reads are blocked, or null when GitHub is answering. */
+export function rateLimitedUntil(sync: Pick<BoardView['sync'], 'state' | 'retry_at_ms'>, now = Date.now()): number | null {
+  return sync.state === 'rate_limited' && sync.retry_at_ms !== null && sync.retry_at_ms > now ? sync.retry_at_ms : null;
+}

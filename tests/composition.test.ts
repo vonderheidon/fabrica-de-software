@@ -193,7 +193,6 @@ describe('composeController', () => {
         vi.spyOn(executionModule, 'createExecution'),
         vi.spyOn(projects, 'createPreparations'),
         vi.spyOn(projects, 'createProjectsFolder'),
-        vi.spyOn(projects, 'createQueue'),
         vi.spyOn(boardModule, 'createBoard'),
         vi.spyOn(projects, 'createProjects'),
         vi.spyOn(projects, 'createDeletionCoordinator'),
@@ -475,8 +474,6 @@ describe('composition contract', () => {
   describe('one Board (T-Q1)', () => {
     it('calls createBoard once and hands the same instance to createPipeline and the modules', async () => {
       const createBoard = vi.spyOn(boardModule, 'createBoard');
-      const createQueue = vi.spyOn(projects, 'createQueue');
-      const createProjects = vi.spyOn(projects, 'createProjects');
       const createPipeline = vi.spyOn(pipelines, 'createPipeline');
 
       const composition = await compose();
@@ -485,10 +482,6 @@ describe('composition contract', () => {
       const board = createBoard.mock.results[0]!.value;
       expect(createPipeline.mock.calls[0]![0].board).toBe(board);
       expect(composition.modules.board).toBe(board);
-      // The queue survives only to serve GET/PUT /api/v1/queue: one instance, for the projects module alone.
-      expect(createQueue).toHaveBeenCalledOnce();
-      expect(createProjects.mock.calls[0]![0].queue).toBe(createQueue.mock.results[0]!.value);
-      expect(composition.modules.queue).toBe(createQueue.mock.results[0]!.value);
     });
 
     it('closes the board in revoke(), as any Closable, and stops its timer', async () => {
@@ -680,7 +673,6 @@ describe('composition contract', () => {
     it('hands each module the keys and the instances of the production wiring', async () => {
       const createGitHub = vi.spyOn(githubModule, 'createGitHub');
       const createWorkspaces = vi.spyOn(workspacesModule, 'createWorkspaces');
-      const createQueue = vi.spyOn(projects, 'createQueue');
       const createBoard = vi.spyOn(boardModule, 'createBoard');
       const createPreparations = vi.spyOn(projects, 'createPreparations');
       const createProjects = vi.spyOn(projects, 'createProjects');
@@ -712,7 +704,6 @@ describe('composition contract', () => {
       expect(workspaceOptions.deletionRoots).toEqual([configuration.projectsDirectory, join(configuration.dataDirectory, 'projects'), join(configuration.dataDirectory, 'runtime', 'bootstrap')]);
 
       // One Queue, one Board and one Preparations (I-1, I-6), the same Board in the pipeline and in the routes.
-      expect(createQueue).toHaveBeenCalledOnce();
       expect(createBoard).toHaveBeenCalledOnce();
       expect(keys(createBoard.mock.calls[0]![0])).toEqual(['github', 'logFailure', 'storage']);
       expect(createBoard.mock.calls[0]![0].github).toBe(github);
@@ -734,12 +725,11 @@ describe('composition contract', () => {
 
       // Projects: nothing is left to a default of the module.
       const projectOptions = createProjects.mock.calls[0]![0];
-      expect(keys(projectOptions)).toEqual(['execution', 'github', 'githubSetup', 'projectsFolder', 'queue', 'storage', 'toolObserver', 'workspaces']);
+      expect(keys(projectOptions)).toEqual(['execution', 'github', 'githubSetup', 'projectsFolder', 'storage', 'toolObserver', 'workspaces']);
       expect(projectOptions.toolObserver).toBe(toolObserver);
       expect(projectOptions.execution).toBe(composition.modules.execution);
       expect(projectOptions.githubSetup).toBe(github);
       expect(projectOptions.github).toBe(github);
-      expect(projectOptions.queue).toBe(createQueue.mock.results[0]!.value);
 
       // Pipeline, deletion and diagnostics.
       const pipelineOptions = createPipeline.mock.calls[0]![0];

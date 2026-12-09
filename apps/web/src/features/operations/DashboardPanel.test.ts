@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { HttpQueueItem } from '#contracts';
-import { ProjectPrerequisiteStatus, upcomingCandidates } from './DashboardPanel.js';
+import type { HttpOperationSummary } from '#contracts';
+import { NextCandidates, ProjectPrerequisiteStatus } from './DashboardPanel.js';
 
 it('does not count execution revalidation as a pending project prerequisite', () => {
   const html = renderToStaticMarkup(createElement(ProjectPrerequisiteStatus, { prerequisites: [{ code: 'EXECUTION_REVALIDATION_REQUIRED', message: 'Revise antes de iniciar.', recovery: 'Prepare a execução.' }] }));
@@ -18,27 +18,35 @@ it.each([1, 2])('counts %i real project impediments alongside execution revalida
   expect(html).toContain('project-pending');
 });
 
-const issue: HttpQueueItem = {
-  project_id: 'abcdef12-1234-4123-8123-123456789012', project_name: 'Projeto', item_id: 'item', kind: 'issue',
-  issue_id: 'issue', number: 1, title: 'Issue pronta', url: null, assignees: [], status: 'Ready', ready: true,
-  ready_eligible: true, eligible: false, reasons: ['AUTOMATION_DISABLED'], consumption: 'available', attempt_id: null,
-  order: { position: 1, criterion: 'issue-number' },
+const base: HttpOperationSummary = {
+  stage_activity: null, account: { id: 'a', login: 'operator', observed_id: 'a', observed_at_ms: 1 }, host: { designated: null, current: 'host', matches: true },
+  automation: { enabled: true, dispatch_paused: false, project_enabled: null }, active_attempt: null, active_attempt_count: 0,
+  next_candidates: [], candidate_observation: { state: 'recorded', requires_revalidation: true, order: 'observed_queue_order', has_more: false, available_count: 0, retry_at_ms: null },
+  recent_results: [], impediments: [], integration_status: { kind: 'maestri_native', observation: null, state: 'not_checked', proves_provider_execution: false },
+  event_cursor: '0',
 };
+const candidate = (number: number, title: string, project = 'Fábrica Web') => ({ project_id: '11111111-1111-4111-8111-111111111111', project_name: project, issue_id: `I_${number}`, number, title, observed_at_ms: 1 });
+const render = (summary: HttpOperationSummary) => renderToStaticMarkup(createElement(NextCandidates, { summary }));
 
-describe('dashboard upcoming candidates', () => {
-  it('shows a ready issue when only project automation prevents automatic dispatch without changing eligibility', () => {
-    expect(upcomingCandidates([issue])).toEqual([issue]);
-    expect(issue.eligible).toBe(false);
-    expect(issue.reasons).toEqual(['AUTOMATION_DISABLED']);
+describe('Próximos candidatos', () => {
+  it('asks for a sync while the Quadro has no snapshot, instead of claiming an empty queue', () => {
+    const html = render({ ...base, candidate_observation: { ...base.candidate_observation, state: 'no_snapshot' } });
+    expect(html).toContain('Sincronize para ver os candidatos');
+    expect(html).not.toContain('Fila Ready vazia');
   });
-  it.each(['ALREADY_CONSUMED', 'ASSIGNEE_MISMATCH', 'ATTEMPT_ACTIVE', 'READ_INCOMPLETE'] as const)('does not present %s as an automation-only impediment', (reason) => {
-    expect(upcomingCandidates([{ ...issue, reasons: ['AUTOMATION_DISABLED', reason] }])).toEqual([]);
+  it('lists the rotation order and counts the available cards', () => {
+    const html = render({ ...base, next_candidates: [candidate(8, 'Segunda do rodízio', 'Loja'), candidate(3, 'Primeira')],
+      candidate_observation: { ...base.candidate_observation, available_count: 2 } });
+    expect(html.indexOf('#8 · Segunda do rodízio')).toBeLessThan(html.indexOf('#3 · Primeira'));
+    expect(html).toContain('Loja · Fila Ready');
+    expect(html).toContain('2 cards disponíveis');
   });
-  it('keeps eligible candidates in observed order and limits the preview to five', () => {
-    const items = Array.from({ length: 7 }, (_, index) => ({ ...issue, item_id: String(index), eligible: true, reasons: [] }));
-    expect(upcomingCandidates(items).map((item) => item.item_id)).toEqual(['0', '1', '2', '3', '4']);
+  it('says that nothing starts by itself while the esteira is paused', () => {
+    const html = render({ ...base, automation: { ...base.automation, enabled: false }, next_candidates: [candidate(1, 'Pronta')] });
+    expect(html).toContain('nenhum início automático');
+    expect(html).toContain('#1 · Pronta');
   });
-  it('does not treat an unready issue as ready because automation is disabled', () => {
-    expect(upcomingCandidates([{ ...issue, ready_eligible: false }])).toEqual([]);
+  it('says that the queue is empty when the snapshot has no candidate', () => {
+    expect(render({ ...base, candidate_observation: { ...base.candidate_observation, state: 'not_observed' } })).toContain('Fila Ready vazia');
   });
 });

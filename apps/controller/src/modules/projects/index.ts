@@ -13,7 +13,6 @@ import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
 import { createToolObserver, type ToolObserver } from '../tools/index.js';
-import type { Queue } from './queue.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
@@ -31,11 +30,9 @@ export interface ProjectDependencies {
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
   workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
   projectsFolder: ProjectsFolder;
-  queue: Queue;
   toolObserver?: ToolObserver;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
-export { createQueue, QueueSummaryChanged, type Queue } from './queue.js';
 export { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createProjectsFolder, type ProjectsFolder } from './projects-folder.js';
 function fail(status: 400 | 404 | 409 | 412 | 428 | 503, code: string, message: string): never { throw new OperationError(status, code, message); }
@@ -58,7 +55,7 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
   if (!Value.Check(ProjectConfiguration, configuration)) fail(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
 }
 
-export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder, queue,
+export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder,
   toolObserver = createToolObserver() }: ProjectDependencies) {
   const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
     recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
@@ -432,10 +429,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       operation = storage.getOperation(context.operationId) ?? operation;
       return operation;
     },
-    getQueue: queue.read,
-    observeQueue: queue.observe,
     listBranches: (source: import('#contracts').OriginSource) => workspaces.listBranches?.(source) ?? Promise.resolve({branches:[],state:'unavailable' as const,message:'A consulta de branches não está disponível neste host.'}),
-    saveQueue: queue.save,
     async registerProject(body: ProjectRegistration, context: CommandContext) {
       if (!Value.Check(ProjectRegistration, body)) fail(400, 'REGISTRATION_INVALID', 'Project registration is invalid.');
       rejectGitHubSource(body.source);

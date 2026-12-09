@@ -31,9 +31,9 @@ async (page) => {
   let savedGuidance = '';
   let savedBoardPosition = true;
   let preparationWrites = 0;
-  let queueReads = 0;
-  let queueMode = 'position';
-  let queueWrites = 0;
+  let boardReads = 0;
+  let esteiraOn = false;
+  let esteiraWrites = 0;
 
   const timeDefaults = {
     format_version: 1,
@@ -190,31 +190,20 @@ async (page) => {
       review: null, publication: publicationSummary('icr'), capabilities: { diff: { available: false, reason_code: 'CONTROLLED_TEST' }, complete_publication: { available: false, reason_code: 'CONTROLLED_TEST' }, reconcile_publication: { available: false, reason_code: 'CONTROLLED_TEST' } }, details: null,
     };
   };
-  const queueItem = (number, position, title) => ({
-    project_id: projectId, project_name: 'Projeto controlado', item_id: `ITEM_${number}`, kind: 'issue', issue_id: `ISSUE_${number}`,
-    number, title, url: `https://github.com/example/project/issues/${number}`, assignees: [{ id: 'account-fixture', login: 'fixture' }],
-    status: 'Ready', ready: true, ready_eligible: true, eligible: true, reasons: [], consumption: 'available', attempt_id: null,
-    order: { position, criterion: queueMode === 'position' ? 'board-position' : 'issue-number' },
+  const boardCard = (number, column, title, situation = { code: 'available' }) => ({
+    item_id: `ITEM_${number}`, kind: 'issue', issue_id: `ISSUE_${number}`, number, title, url: `https://github.com/example/project/issues/${number}`,
+    column, assignees: [], situation,
   });
-  const queueObservation = (mode, summaryHash) => {
-    const ordered = mode === 'position'
-      ? [queueItem(30, 1, 'Posição 1'), queueItem(10, 2, 'Posição 2')]
-      : [queueItem(5, 1, 'Fallback 5'), queueItem(20, 2, 'Fallback 20')];
-    return {
-      scope: { kind: 'account', project_ids: [projectId] }, enabled: false, valid: true, complete: true,
-      observation_id: id(mode === 'position' ? 901 : 902), summary_hash: summaryHash, observed_at_ms: now,
-      eligible_total: 2, modes_by_project: [{ project_id: projectId, mode: 'icr' }],
-      account: { id: 'account-fixture', login: 'fixture' }, host: { expected: null, observed: 'localhost', matches: true },
-      order: { criterion: mode === 'position' ? 'project-position' : 'issue-number', description: mode === 'position' ? 'Posição do quadro observada' : 'Número da issue crescente' },
-      page: { items: ordered, has_more: false, next_cursor: null, event_cursor: '1' }, diagnostics: [], event_cursor: '1',
-      polling: { interval_ms: 60000, backoff_max_ms: 60000, retry_at_ms: null, next_poll_at_ms: now + 60000 },
-    };
-  };
-  const queuePage = () => {
-    if (queueMode === 'position') return queueObservation('position', '1'.repeat(64));
-    if (queueMode === 'fallback') return queueObservation('fallback', '2'.repeat(64));
-    return queueObservation('fallback', '3'.repeat(64));
-  };
+  const boardView = () => ({
+    project_id: projectId, revision: boardReads, sync: { state: 'synced', synced_at_ms: now, retry_at_ms: null },
+    esteira: { ligada: esteiraOn, ocupada: false, project_automation: true, queue_size: 1 },
+    columns: {
+      backlog: [boardCard(5, 'backlog', 'Backlog livre')],
+      ready: [boardCard(30, 'ready', 'Posição 1', { code: 'queued', queue_position: 1 }), boardCard(10, 'ready', 'Card do colega', { code: 'teammate', login: 'ana-dev' })],
+      in_progress: [], in_review: [],
+    },
+    done: { expanded: false, loaded: false, cards: [] }, event_cursor: '1',
+  });
   const issueDetail = { id: issueId, number: 42, title: 'Issue controlada da tentativa', state: 'OPEN', assignees: [{ login: 'fixture' }] };
 
   const recordRequest = async route => {
@@ -307,15 +296,14 @@ async (page) => {
       return reply(route, deliveryDetail(attemptId), 200, `"delivery-${deliveryId}-1"`);
     }
     if (path === '/api/v1/events' && method === 'GET') return reply(route, pageResult([]));
-    if (path === '/api/v1/queue' && method === 'GET') {
-      const data = queuePage();
-      queueReads++;
-      return reply(route, data, 200, `"queue-${queueReads}"`);
+    if (path === `/api/v1/projects/${projectId}/board` && method === 'GET') {
+      boardReads++;
+      return reply(route, boardView(), 200, null);
     }
-    if (path === '/api/v1/queue' && method === 'PUT') {
-      queueWrites++;
-      queueMode = 'conflict';
-      return reply(route, { code: 'QUEUE_SUMMARY_CHANGED', message: 'A observação da fila mudou.', request_id: 'controlled-queue-conflict', queue: queuePage() }, 409, null);
+    if (path === '/api/v1/esteira' && method === 'PUT') {
+      esteiraWrites++;
+      esteiraOn = JSON.parse(request.postData() ?? '{}').ligada === true;
+      return reply(route, { ligada: esteiraOn, operation_id: request.headers()['idempotency-key'], receipt: { revision: esteiraWrites, event_cursor: '1' } }, 200, null);
     }
     if (path.startsWith('/api/v1/operations/') && method === 'GET') return reply(route, { operation_id: path.split('/').at(-1), state: 'succeeded', error: null, resource: { type: 'attempt', id: attemptDeliveredId }, receipt: { revision: 1, event_cursor: '1' } });
     unexpected.push(`${method} ${path}${url.search}`);
@@ -585,54 +573,33 @@ async (page) => {
     focusEvidence.push({ surface: 'new-attempt', returned: retryReturnFocus });
 
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.getByRole('link', { name: 'Fila Ready', exact: true }).click();
-    await page.getByRole('heading', { name: 'Fila Ready', exact: true, level: 1 }).waitFor();
-    await page.waitForFunction(() => document.querySelectorAll('.queue-table tbody tr').length === 2);
-    await recordDimensions('queue', 'desktop');
-    const boardOrder = await page.locator('.queue-table tbody tr .queue-issue-title').allTextContents();
-    assert(boardOrder[0]?.includes('#30') && boardOrder[1]?.includes('#10'), 'A observação completa da posição do quadro não foi renderizada na ordem recebida.');
-    const queuePanel = page.locator('.queue-panel');
-    const boardOrderText = await page.locator('.queue-order-note').innerText();
-    assert(boardOrderText.includes('Posição do quadro observada · Um projeto bloqueado não impede os demais.'), 'As frases existentes da ordem e do escopo estão incorretamente concatenadas.');
-    await assertNoRetiredControls(queuePanel);
-    await capture('queue-board-position');
-    queueMode = 'fallback';
-    await page.getByRole('button', { name: 'Revalidar fila', exact: true }).click();
-    await page.locator('.queue-order-note').filter({ hasText: 'Número da issue crescente' }).waitFor();
-    assert((await page.locator('.queue-order-note').innerText()).includes('Número da issue crescente · Um projeto bloqueado não impede os demais.'), 'O separador do texto existente não foi preservado no fallback.');
-    const fallbackOrder = await page.locator('.queue-table tbody tr .queue-issue-title').allTextContents();
-    assert(fallbackOrder[0]?.includes('#5') && fallbackOrder[1]?.includes('#20'), 'O fallback por número da issue não foi renderizado na ordem recebida.');
-    await captureFullPage('queue-fallback-full');
+    await page.getByRole('link', { name: 'Quadro', exact: true }).click();
+    await page.getByRole('heading', { name: 'Quadro', exact: true, level: 1 }).waitFor();
+    await page.getByRole('region', { name: 'Ready', exact: true }).waitFor();
+    await recordDimensions('quadro', 'desktop');
+    const readyTitles = await page.getByRole('region', { name: 'Ready', exact: true }).locator('.board-card-title').allTextContents();
+    assert(readyTitles[0] === 'Posição 1' && readyTitles[1] === 'Card do colega', 'A coluna Ready não renderizou os cards na ordem recebida.');
+    const board = page.locator('.board');
+    assert((await board.innerText()).includes('Fila Ready · 1º') && (await board.innerText()).includes('@ana-dev'), 'Os selos de fila e de colega não foram renderizados.');
+    assert(await page.getByRole('region', { name: 'Done recolhida' }).count() === 1, 'A coluna Done deveria começar recolhida.');
+    assert(!(await board.innerText()).includes('Atualizado há'), 'O Quadro não deve exibir contador de atualização.');
+    await assertNoRetiredControls(board);
+    await capture('quadro-desktop');
+    await page.getByRole('button', { name: 'Ligar esteira', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Esteira ligada' }).waitFor();
+    assert(esteiraWrites === 1 && esteiraOn, 'Ligar a esteira não enviou o comando ao controlador.');
+    await page.getByRole('button', { name: 'Pausar novos inícios', exact: true }).waitFor();
     await page.setViewportSize({ width: 390, height: 640 });
     views.narrow = await dimensions();
-    await recordDimensions('queue', 'narrow');
-    assert(views.narrow.documentWidth <= views.narrow.width, 'A fila tem overflow horizontal em tela estreita.');
-    await checkActionGeometry(page.getByRole('button', { name: 'Revalidar fila', exact: true }), 'queue', 'Revalidar fila');
-    await checkActionGeometry(page.getByRole('button', { name: 'Habilitar fila', exact: true }), 'queue', 'Habilitar fila');
-    await capture('queue-fallback-narrow');
-    await page.getByRole('button', { name: 'Habilitar fila', exact: true }).click();
-    const enableDialog = page.locator('[data-dialog="enable-queue"]');
-    await enableDialog.waitFor();
-    focusEvidence.push({ surface: 'queue-enable', initial: await active() });
-    await page.getByLabel(/Autorizo habilitar a fila/).check();
-    await enableDialog.getByRole('button', { name: 'Habilitar fila', exact: true }).click();
-    await page.getByText(/A observação da fila mudou/).waitFor();
-    const authorization = page.getByLabel(/Autorizo habilitar a fila/);
-    assert(!(await authorization.isChecked()), 'A autorização antiga permaneceu marcada após conflito de resumo.');
-    assert(await enableDialog.getByRole('button', { name: 'Habilitar fila', exact: true }).isDisabled(), 'O resumo alterado não bloqueou a autorização antiga.');
-    assert(queueWrites === 1, 'A interface repetiu o comando após o conflito.');
-    await assertNoRetiredControls(enableDialog);
+    await recordDimensions('quadro', 'narrow');
+    assert(views.narrow.documentWidth <= views.narrow.width, 'O Quadro tem overflow horizontal em tela estreita.');
+    await checkActionGeometry(page.getByRole('button', { name: 'Sincronizar', exact: true }), 'quadro', 'Sincronizar');
+    await capture('quadro-narrow');
     await page.setViewportSize({ width: 1100, height: 480 });
     views.low = await dimensions();
-    await recordDimensions('queue-enable', 'low');
-    assert(views.low.documentWidth <= views.low.width, 'A fila tem overflow horizontal na janela baixa.');
-    await checkActionGeometry(enableDialog.getByRole('button', { name: 'Cancelar', exact: true }), 'queue-enable', 'Cancelar');
-    await checkActionGeometry(enableDialog.getByRole('button', { name: 'Habilitar fila', exact: true }), 'queue-enable', 'Habilitar fila');
-    await capture('queue-summary-conflict-low');
-    await page.keyboard.press('Escape');
-    const queueReturnFocus = await active();
-    assert(queueReturnFocus?.tag === 'BUTTON' && queueReturnFocus.text.includes('Habilitar fila'), 'Fechar a autorização da fila não devolveu o foco ao acionador.');
-    focusEvidence.push({ surface: 'queue-enable', returned: queueReturnFocus });
+    await recordDimensions('quadro', 'low');
+    assert(views.low.documentWidth <= views.low.width, 'O Quadro tem overflow horizontal na janela baixa.');
+    await capture('quadro-low');
 
     const retiredRequests = requests.filter(item => /attempt-comparisons|\/checks(?:\/|\?|$)|\/artifacts(?:\/|\?|$)/i.test(item.path));
     assert(retiredRequests.length === 0, 'A interface solicitou rota comparativa ou de checks/artifacts manuais.');
@@ -661,21 +628,21 @@ async (page) => {
         'rascunho preservado após falha conhecida', 'preparar issue e nova tentativa com vínculo anterior',
         'busca global e paginação da lista', 'detalhe com resultados distintos e evidência atual do resultado do Implementador',
         'resumo sem Checks aprovados', 'nenhuma rota comparativa/check/artifact manual solicitada',
-        'ordem observada por posição e fallback por número renderizadas pelo cliente', 'conflito de resumo desmarca autorização e bloqueia novo envio',
+        'Quadro com colunas, selos e Done recolhida renderizados pelo cliente', 'ligar a esteira envia PUT /api/v1/esteira e avisa por toast',
         'foco inicial, navegação Tab, Escape e retorno ao acionador', 'janelas normal, estreita e baixa sem overflow horizontal',
       ],
       focus: focusEvidence,
       mutationCount: mutations.length,
       configurationWrites: configWrites,
       preparationWrites,
-      queueWrites,
+      esteiraWrites,
       retiredRequests,
       unexpected,
       pageErrors,
       assets: { observed_responses: assetResponses, fetched_integrity: compiledAssets },
       screenshots,
       limits: [
-        'Respostas HTTP, identidades de projeto/tentativas, posição e fallback da fila são sintéticos; isso comprova projeção e barreiras de UI, não o cálculo backend nem GitHub real.',
+        'Respostas HTTP, identidades de projeto/tentativas, colunas e selos do Quadro são sintéticos; isso comprova projeção e barreiras de UI, não o cálculo backend nem GitHub real.',
         'Sem controller, banco, Git, provider, OMP, publicação ou alteração de configuração operacional.',
         'Zoom observado em 100%; a matriz mede dimensões normais/estreitas/baixas, não alteração nativa de zoom.',
       ],
