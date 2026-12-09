@@ -24,7 +24,8 @@ export type HashRoute = {
   error: string | null;
 };
 
-const contextIds = ['projectId', 'issueId', 'attemptId', 'deliveryId', 'roundId', 'creationId', 'questionId', 'operationId'] as const;
+/** `fromAttemptId`: the Detalhe da tentativa an issue was opened from, where closing the issue returns to. */
+const contextIds = ['projectId', 'issueId', 'attemptId', 'fromAttemptId', 'deliveryId', 'roundId', 'creationId', 'questionId', 'operationId'] as const;
 const attemptSearchFilters = ['issueNumber', 'issueTitle', 'dateFrom', 'dateTo', 'timeZone', 'attemptCursors'] as const;
 
 export function routeIdentity(route: HashRoute): string {

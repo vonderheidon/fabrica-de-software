@@ -697,7 +697,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
           {showsDeliveryBranchOptions(draft.project.default_delivery_mode) && <>
             <DeliveryBranchCards label="Branch de entrega padrão (Commit)" value={draft.project.delivery_branch?.kind ?? 'new'} baseBranch={draft.project.base_branch}
               onChange={kind => updateProject(current => ({ ...current, delivery_branch: { kind } }))} />
-            <p className="muted">{draft.project.default_delivery_mode === 'pr' ? 'No PR a fábrica sempre cria uma branch nova; esta escolha vale para o Commit.' : 'O nome da branch nova é sugerido a cada issue e pode ser trocado no Preparar.'}</p>
+            <p className="muted">{draft.project.default_delivery_mode === 'pr' ? 'No PR a fábrica sempre cria uma branch nova; esta escolha vale para o Commit.' : 'O nome da branch nova é sugerido a cada issue e pode ser trocado nos Ajustes da issue.'}</p>
           </>}
           <WorkspaceCleanupField compact icr={draft.project.default_delivery_mode === 'icr'} checked={draft.project.cleanup_workspace ?? false} onChange={value => updateProject(current => ({ ...current, cleanup_workspace: value }))} />
           <ProjectConditions diagnostic={projectDiagnostic} section="origin" projectId={projectId} />

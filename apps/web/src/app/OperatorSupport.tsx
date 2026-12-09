@@ -25,7 +25,7 @@ export function OperatorDiagnosticCard({
   const copy = diagnosticCopyFor(code, state, cause, recovery);
   const localAction = inProjectConfiguration ? ({
     PROJECT_REQUIRED: 'Confirme a origem acima e escolha o quadro e as opções de Status nos campos desta tela.',
-    REMOTE_UNCONFIRMED: 'Confirme a origem GitHub nos campos desta tela antes de preparar uma issue.',
+    REMOTE_UNCONFIRMED: 'Confirme a origem GitHub nos campos desta tela antes de executar uma issue.',
     PROJECT_NOT_READY: 'Confira a origem e o quadro nos campos desta tela e salve a configuração.',
     PROJECT_QUEUE_BLOCKED: 'Confira o quadro, o acesso e os perfis nesta tela. A consulta será repetida automaticamente.',
   } as Record<string, string>)[code] : undefined;

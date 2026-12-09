@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useControllerEvents } from './useControllerEvents.js';
+import { PresenceProvider } from './presence.js';
 import { useAppliedObservation } from './applied-observations.js';
 import { EventConnectionStatus } from './EventConnectionStatus.js';
 
@@ -32,7 +33,7 @@ afterEach(async () => { if (root) await act(async () => root!.unmount()); root =
 it('distinguishes applying recovered data from reconnecting the event stream', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('EventSource', Source);
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  const render = async (pending: boolean, failed: boolean, revision: number) => act(async () => root!.render(createElement(Surface, { pending, failed, revision })));
+  const render = async (pending: boolean, failed: boolean, revision: number) => act(async () => root!.render(createElement(PresenceProvider, null, createElement(Surface, { pending, failed, revision }))));
   await render(true, false, 0);
   await act(async () => sources[0]!.open());
   expect(host.textContent).toContain('Aplicando atualizações');
@@ -55,7 +56,7 @@ it('distinguishes applying recovered data from reconnecting the event stream', a
 it('keeps confirmed health during background reads but waits for applied data after a real resync', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('EventSource', Source);
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  const render = async (pending: boolean, failed: boolean, revision: number) => act(async () => root!.render(createElement(Surface, { pending, failed, revision })));
+  const render = async (pending: boolean, failed: boolean, revision: number) => act(async () => root!.render(createElement(PresenceProvider, null, createElement(Surface, { pending, failed, revision }))));
   await render(true, false, 0);
   await act(async () => sources[0]!.open());
   expect(host.textContent).toContain('Aplicando atualizações');

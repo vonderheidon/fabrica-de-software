@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { type HttpEventPage as EventPage } from '#contracts';
 import { requestJson } from '../api/http.js';
 import { invalidateAppliedObservations, useAppliedObservations } from './applied-observations.js';
-import { currentPresence, onPresenceChange } from './presence.js';
+import { usePresence } from './presence.js';
 import {
   observeControllerEvents,
   type ControllerEventSource,
@@ -29,10 +29,11 @@ function openEventSource(url: string): ControllerEventSource {
 export function useControllerEvents(): EventConnectionState {
   const [state, setState] = useState<EventConnectionState>('connecting');
   const applied = useAppliedObservations();
+  const presence = usePresence();
 
   useEffect(() => {
     const observer = observeControllerEvents({
-      presence: currentPresence,
+      presence: presence.current,
       readCursor: async () => {
         const page = await requestJson<EventPage>('/api/v1/events?limit=1');
         return { event_cursor: page.event_cursor };
@@ -49,13 +50,13 @@ export function useControllerEvents(): EventConnectionState {
     });
     // A screen change announces in two steps (the old screen leaves, the new one arrives): one reconnect carries the final state.
     let reconnectQueued = false;
-    const unsubscribe = onPresenceChange(() => {
+    const unsubscribe = presence.subscribe(() => {
       if (reconnectQueued) return;
       reconnectQueued = true;
       queueMicrotask(() => { reconnectQueued = false; observer.reconnect(); });
     });
     return () => { unsubscribe(); observer(); };
-  }, []);
+  }, [presence]);
 
   if (state === 'unavailable' || applied === 'failed') return 'unavailable';
   if (state === 'connected' && applied === 'pending') return 'applying';

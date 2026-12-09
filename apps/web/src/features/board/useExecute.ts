@@ -1,6 +1,6 @@
 import type { IssueExecuteAccepted } from '#contracts';
 import { executeIssue } from '../../api/issues.js';
-import { operatorErrorMessage } from '../../app/operator-language.js';
+import { commandErrorMessage } from '../../app/operator-language.js';
 import type { ToastInput } from '../../app/toast-state.js';
 import { unconfirmedToast, useIssueCommand } from './useIssueCommand.js';
 
@@ -14,11 +14,9 @@ export function executeToast(target: Pick<ExecuteTarget, 'reference' | 'rerun'>,
       detail: answer.pipeline_paused ? 'Atribuída a você. A esteira está pausada: ligue-a para a fila andar.' : 'Atribuída a você; começa quando a esteira ficar livre.' };
     case 'lost_race': return { tone: 'attention', title: `@${answer.teammate ?? 'um colega'} assumiu ${target.reference}`,
       detail: 'A issue foi assumida no mesmo instante. Só a sua atribuição foi desfeita; nada foi iniciado.' };
-    case 'failed': {
-      const reason = answer.code ? operatorErrorMessage(answer.code, '') : null;
-      return { tone: 'attention', title: `Não foi possível executar ${target.reference}`,
-        detail: [answer.message ?? 'O controlador não iniciou a tentativa.', reason && reason !== answer.message ? reason : null].filter(Boolean).join(' ') };
-    }
+    // The controller's own message says why; the code is only the fallback when it sent none.
+    case 'failed': return { tone: 'attention', title: `Não foi possível executar ${target.reference}`,
+      detail: answer.message ?? (answer.code ? commandErrorMessage('execute', answer.code) : 'O controlador não iniciou a tentativa.') };
   }
 }
 

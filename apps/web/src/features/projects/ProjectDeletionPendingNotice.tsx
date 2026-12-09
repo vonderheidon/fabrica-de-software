@@ -54,7 +54,7 @@ export function ProjectDeletionPendingNotice({ projectId, projectName, revision,
     window.dispatchEvent(new Event('factory-project-deletion-pending'));
   }, [projectId, deletion.operation_id]);
   return <section className="notice" aria-label="Exclusão pendente">
-    <p>Este cadastro está em exclusão. Preparação, início, publicação e salvamento estão indisponíveis.</p>
+    <p>Este cadastro está em exclusão. Início, publicação e salvamento estão indisponíveis.</p>
     {deletion.reason && <p>{deletion.reason}</p>}{deletion.recovery && <p>Próxima ação: {deletion.recovery}</p>}
     <button ref={trigger} type="button" onClick={() => setOpen(true)}>Acompanhar exclusão</button>
     {open && <ProjectDeletionDialog originContext={{ projectId, projectName, projectRevision: revision, contextVersion: 0 }} currentRevision={revision}
