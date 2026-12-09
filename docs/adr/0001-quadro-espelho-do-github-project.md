@@ -1,0 +1,9 @@
+# Quadro como espelho do GitHub Project, com o controlador como leitor único
+
+O Quadro da Fábrica espelha o GitHub Project V3 de cada projeto em vez de manter um quadro próprio: o GitHub Project continua sendo a fonte compartilhada com a equipe, e a Fábrica só escreve nele por comando do operador (atribuir a própria conta, desfazer a própria atribuição numa corrida, mover entre Backlog e Ready). O controlador é o único processo que lê o GitHub e guarda o Quadro num snapshot **só em memória**, servido à interface e avisado por SSE; após reinício o snapshot começa vazio e é ressincronizado sob demanda. A escolha elimina o rate limit causado por vários loops de polling (interface, scheduler, observação de autoridade) e evita duplicar cards e corpos de issue no SQLite, aceitando uma leitura inicial depois de cada reinício.
+
+## Considered Options
+
+- **Quadro próprio na Fábrica**: rejeitado; quebraria o trabalho em equipe, que já vive no GitHub Project.
+- **Polling direto do navegador**: rejeitado; multiplica chamadas por aba e foi a causa do rate limit.
+- **Cache do Quadro no SQLite**: rejeitado; copia conteúdo do GitHub para o banco, contra a regra de persistir só o estado operacional, e cria uma segunda verdade para reconciliar. A segurança contra colegas vem da conferência ao vivo (`beforeSend` + leitura de confirmação) em cada escrita, não da frescura do snapshot.

@@ -10,7 +10,7 @@ _Avoid_: Sistema de descoberta, gerador de especificações
 
 **Esteira**:
 Execução coordenada do trabalho de uma conta responsável, com projetos habilitados, fila e tentativas acompanhadas.
-_Avoid_: Quadro Kanban, equipe permanente
+_Avoid_: Quadro, equipe permanente
 
 **Projeto**:
 Unidade cadastrada que associa um repositório, sua origem de trabalho e configurações reutilizáveis. Sua identidade não depende do nome ou da existência de remoto.
@@ -24,16 +24,32 @@ _Avoid_: Projeto original, ambiente da issue, destino escolhido por tentativa
 Pasta fixa `/projetos` do contêiner, montada de `./projetos` ao lado do `compose.yaml`, onde ficam os checkouts Git dos projetos do usuário. Só as suas subpastas diretas que são checkouts Git podem ser cadastradas; clone e scaffold criam a pasta ali. O banco guarda o caminho do contêiner; o caminho do host só é exibido e copiado.
 _Avoid_: Raiz configurável, pasta escolhida pelo usuário
 
-**Kanban monitorado**:
-GitHub Project explicitamente associado a um projeto para selecionar e acompanhar issues.
-_Avoid_: Projeto cadastrado
+**Quadro**:
+GitHub Project associado a um projeto e espelhado pela Fábrica como superfície de trabalho compartilhada com a equipe, um projeto por vez.
+_Avoid_: Kanban monitorado, tela do GitHub Projects
+
+**Disponível**:
+Situação de uma issue aberta do Quadro, em Backlog ou Ready, com objetivo e critérios de aceite válidos, sem bloqueadores abertos e sem responsável ou com a conta como única responsável.
+_Avoid_: Pronta para Play, pronta
+
+**Executar**:
+Comando do operador que assume uma issue Disponível para a conta e inicia uma tentativa na hora, se a esteira estiver livre, ou a coloca na Fila Ready, se estiver ocupada.
+_Avoid_: Play, Preparar
+
+**Reexecutar**:
+Executar sobre uma issue cuja última tentativa terminou sem fechá-la; com a esteira ocupada, a issue entra uma única vez na Fila Ready, sem nova tentativa automática depois.
+_Avoid_: Nova tentativa automática, retry
+
+**Comando do operador**:
+Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição numa corrida ou mover a issue entre Backlog e Ready.
+_Avoid_: Sincronização, automação
 
 **Fila Ready**:
-Conjunto de issues prontas e atribuídas exclusivamente à conta responsável pela esteira, ainda não consumidas por uma tentativa automática.
+Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila.
 _Avoid_: Evento de transição Ready, qualquer card em Ready
 
 **Ordem da fila**:
-Sequência por ID de projeto. Dentro de cada projeto, usa a posição do quadro quando `use_board_position` está ativa e todos os itens retornados têm posição; caso contrário, usa número crescente da issue (nulos por último) e ID da issue/item.
+Rodízio entre os projetos com automação ligada, por nome (A–Z, ID como desempate), que avança só nos inícios automáticos. Dentro do projeto, usa a posição no quadro quando `use_board_position` está ativa; senão, o número da issue.
 
 **Tentativa**:
 Execução identificada de uma issue, com configuração de partida, resultados, sessões e evidências próprios. Ela mantém vínculo explícito ao ambiente da issue e não substitui o histórico de tentativas anteriores.
@@ -71,9 +87,9 @@ _Avoid_: Provider, especialização
 Escolhas reutilizáveis de executor, modelo, esforço e orientação para um papel; não substituem seus critérios ou permissões.
 _Avoid_: Sessão, terminal
 
-**Preparação**:
-Escolhas editáveis para uma tentativa ainda não iniciada, sem autoridade de execução.
-_Avoid_: Execução, versão guardada como ação operacional
+**Ajustes da issue**:
+Escolhas de execução guardadas na Fábrica para uma issue (modo de entrega, perfis do Implementador e do Revisor, branch de entrega e orientação), válidas em toda execução até o operador voltar ao padrão do projeto.
+_Avoid_: Preparação, ajuste da tentativa
 
 **Ambiente da issue**:
 Área de trabalho identificada pelo projeto, repositório e ID estável da issue. O vínculo de cada tentativa registra o ambiente físico, a origem e a base de comparação. Ambientes históricos ambíguos permanecem como candidatos até sua identidade e elegibilidade serem verificadas.
@@ -100,7 +116,7 @@ Implement -> Code-review: Implementação, validações técnicas pertinentes re
 _Avoid_: Código integrado, PR criada
 
 **Branch de entrega**:
-Opção dos modos com commit que define onde o commit aterrissa na pasta do projeto: na branch em checkout, que serve de base da tentativa e permite empilhar várias issues numa mesma branch, ou em uma branch nova, criada a partir da branch base e que passa a ser a branch em checkout. O padrão pertence ao projeto, é o que a fila usa, e pode ser trocado na tentativa ou na elevação de ICR; o modo com PR sempre usa branch nova.
+Opção dos modos com commit que define onde o commit aterrissa na pasta do projeto: na branch em checkout, que serve de base da tentativa e permite empilhar várias issues numa mesma branch, ou em uma branch nova, criada a partir da branch base e que passa a ser a branch em checkout. O padrão pertence ao projeto, é o que a fila usa, e pode ser trocado nos Ajustes da issue ou na Elevação de ICR; o modo com PR sempre usa branch nova.
 _Avoid_: Quarto modo de entrega, branch base
 
 **Elevação de ICR**:

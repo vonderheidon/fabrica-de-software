@@ -1,0 +1,5 @@
+# Ajustes da issue e Executar de um clique substituem a Preparação
+
+A Preparação deixou de ser uma etapa do operador: as escolhas de execução passam a pertencer à issue (**Ajustes da issue**: modo de entrega, perfis do Implementador e do Revisor, branch de entrega e orientação), guardadas na Fábrica e válidas em toda execução até o operador voltar ao padrão do projeto. **Executar** inicia direto, sem "Revisar e autorizar", mas leva a versão da issue exibida e é recusado se ela mudou. A Preparação continua existindo só como registro interno que o Executar cria a partir do padrão do projeto e dos ajustes, e por isso quem lê o código encontra preparações sem tela que as crie.
+
+O motivo é a fila: uma preparação por tentativa não tinha resposta boa para "preparar com a esteira ocupada", e a Decisão humana "Trocar perfil" criava sucessoras preparadas e paradas. Com ajustes por issue, o mesmo Executar vale para o início na hora, para a saída da Fila Ready e para a reexecução, e "Trocar perfil" só grava o perfil nos ajustes e encerra a tentativa.
