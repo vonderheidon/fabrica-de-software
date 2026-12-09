@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import { PreparedWorkspace, RoleResourceReference, StartAttempt, type AttemptCapture, type AttemptWorkspaceBinding, type AttemptWorkspaceSnapshot, type ExecutionProfileValue, type PassageRequest, type ToolObservation, type PassageBinding, type QueueItem } from '#contracts';
 import { OperationError, type AttemptCommand, type AnswerCommand, type CaptureClaim, type RetryCaptureCommand, type Storage } from '../storage/index.js';
-import type { GitHub } from '../github/index.js';
+import { createObservationCycle, type GitHub, type ObservationCycle } from '../github/index.js';
 import { interpretIssue, preparationDigest } from './criteria.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
 import type { Preparations, Queue } from '../projects/index.js';
@@ -18,7 +18,7 @@ import { IssueProgressError, writeIssueProgressFile, type IssueProgressDecision,
 import type { AuthorizeUpgrade, CompletePublication, ReconcilePublication, MakeAttemptDecision } from '#contracts';
 
 export interface PipelineDependencies {
-  github?: Pick<GitHub, 'getIssueContextById'>;
+  github?: Pick<GitHub, 'getIssueObservation'>;
   storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareReadyStart' | 'prepareDecisionSuccessor'>; execution: Execution;
   queue?: Pick<Queue, 'observe' | 'revalidateForDispatch'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
@@ -210,8 +210,11 @@ export function createPipeline(deps: PipelineDependencies) {
   let scopePolling = false;
   let lastScopePoll = 0;
   const scopeReads = new Map<string, Promise<boolean>>();
-  /** `tolerated` is a suspension that blocks progression but not the criteria check of an official result. */
-  async function revalidateScope(binding: PassageBinding, tolerated: string | null = null): Promise<boolean> {
+  /**
+   * `tolerated` is a suspension that blocks progression but not the criteria check of an official result. `cycle` shares the single GraphQL read
+   * of the issue with the authority observation of the same watch cycle.
+   */
+  async function revalidateScope(binding: PassageBinding, tolerated: string | null = null, cycle?: ObservationCycle): Promise<boolean> {
     const prior = scopeReads.get(binding.passageId); if (prior) return prior;
     const reading = (async () => {
       const status = storage.getAttempt(binding.attemptId);
@@ -219,17 +222,18 @@ export function createPipeline(deps: PipelineDependencies) {
       if (!deps.github) throw new OperationError(503, 'SCOPE_OBSERVATION_UNAVAILABLE', 'The current issue criteria cannot be observed.',
         { facts: { reason: 'github_not_composed' } });
       const capture = storage.getAttemptCapture(binding.attemptId);
-      const response = await deps.github.getIssueContextById(capture.issue.id);
+      const response = await (cycle ?? createObservationCycle(deps.github)).read(capture.issue.id, capture.configuration.configuration.github_project?.id ?? null);
       if (closed) return false;
-      if (response.state !== 'complete' || !response.data || !('body' in response.data) || response.data.id !== capture.issue.id || response.data.repository.id !== capture.issue.repository.id) {
-        const reason = response.state !== 'complete' ? 'github_state_not_complete' : !response.data ? 'issue_data_missing'
-          : !('body' in response.data) ? 'issue_body_missing' : response.data.id !== capture.issue.id ? 'issue_id_mismatch' : 'repository_id_mismatch';
+      const observed = response.data?.issue;
+      if (response.state !== 'complete' || !observed || observed.id !== capture.issue.id || observed.repository.id !== capture.issue.repository.id) {
+        const reason = response.state !== 'complete' ? 'github_state_not_complete' : !observed ? 'issue_data_missing'
+          : observed.id !== capture.issue.id ? 'issue_id_mismatch' : 'repository_id_mismatch';
         throw new OperationError(503, 'SCOPE_OBSERVATION_UNAVAILABLE', 'A complete observation of the captured issue is required.', { facts: {
           reason, githubState: response.state, hasData: response.data !== null,
           diagnostics: response.diagnostics.map(entry => entry.code).join(',') || null, retryAtMs: response.retryAtMs,
         } });
       }
-      const preview = interpretIssue(response.data);
+      const preview = interpretIssue(observed);
       // This compares the parsed, identified criteria only. No semantic classifier and no comment adoption.
       if (preview.executable && preview.digest === capture.criteriaDigest) return true;
       const now = storage.getAttempt(binding.attemptId);
@@ -415,14 +419,16 @@ export function createPipeline(deps: PipelineDependencies) {
     if (scopePolling) return;
     if (deps.github && Date.now() - lastScopePoll >= storage.getSettings().time_defaults.polling_interval_ms) {
       scopePolling = true; lastScopePoll = Date.now();
+      // One GraphQL read per issue serves the authority and the scope observation of this cycle.
+      const cycle = createObservationCycle(deps.github);
       try {
-        if (publication) for (const id of storage.getAuthorityCandidates()) await authorityReady(publication.observeAuthority(id));
+        if (publication) for (const id of storage.getAuthorityCandidates()) await authorityReady(publication.observeAuthority(id, undefined, undefined, cycle));
         for (const [id, next] of waitingForAuthority) {
           const a = storage.getAttempt(id);
           if (a.result) waitingForAuthority.delete(id);
           else if (!a.suspension) { waitingForAuthority.delete(id); enqueue(next); }
         }
-        for (const binding of storage.getScopeCandidates()) await revalidateScope(binding);
+        for (const binding of storage.getScopeCandidates()) await revalidateScope(binding, null, cycle);
       }
       finally { scopePolling = false; }
     }

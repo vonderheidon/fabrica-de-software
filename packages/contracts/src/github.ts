@@ -86,6 +86,16 @@ export const IssueContext = Type.Object({
   memberships: Type.Array(IssueMembership), references: Type.Array(text(4096)),
 }, closed);
 export type IssueContext = Static<typeof IssueContext>;
+/** An issue as the board query reads it: connections are capped, and `*Complete` is false when GitHub has more than were read. */
+export const BoardIssue = Type.Object({
+  number: Type.Integer({ minimum: 1 }), body: Type.String({ maxLength: 1_000_000 }),
+  state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
+  assignees: Type.Array(GitHubAccount), assigneesComplete: Type.Boolean(),
+  blockers: Type.Array(IssueBlocker), blockersComplete: Type.Boolean(),
+}, closed);
+export type BoardIssue = Static<typeof BoardIssue>;
+export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);
+export type BoardItem = Static<typeof BoardItem>;
 
 // Configuration-family DTOs. GitHub adapter models and external GraphQL keys
 // retain their own representation; only these explicit public fields change.

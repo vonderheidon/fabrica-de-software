@@ -283,7 +283,7 @@ describe('backend observation measurement', () => {
     }
   }, 60_000);
 
-  it.each(['client', 'composed'] as const)('measures authority and confirmation projections through %s', async path => {
+  it.each(['client', 'composed'] as const)('measures confirmation projections through %s', async path => {
     const meter = new BackendMeasurement();
     const profiles: ObservationSelectionProfile[] = [];
     const sendOrder: string[] = [];
@@ -292,23 +292,20 @@ describe('backend observation measurement', () => {
     const fixture = await observationFixture(c12ObservationScenarios[1]!, meter, true, controls, path);
     const fields = ['issue_title', 'issue_body', 'comments', 'assignees', 'blockers', 'memberships', 'field_values', 'references'] as const;
     const expectations = {
-      authority: ['issue_title', 'issue_body', 'comments', 'references'],
       comment_confirmation: ['issue_title', 'issue_body', 'assignees', 'blockers', 'memberships', 'field_values', 'references'],
       status_confirmation: ['issue_title', 'issue_body', 'comments', 'assignees', 'blockers', 'references'],
     } as const;
     try {
       const projectionClient = fixture.purposeGitHub;
       if (!projectionClient) throw new Error('SYNTHETIC_PROJECTION_CLIENT_MISSING');
-      for (const purpose of ['authority', 'comment_confirmation', 'status_confirmation'] as const) {
+      for (const purpose of ['comment_confirmation', 'status_confirmation'] as const) {
         let priorSendOrder: readonly string[] | null = null;
         for (let repetition = 1; repetition <= 3; repetition++) {
           profiles.length = 0; sendOrder.length = 0;
           const observation = `projection-${purpose}-${path}-${repetition}`;
-          const read = async () => purpose === 'authority'
-            ? projectionClient.getIssueContextById('I_synthetic_0_1', { purpose: 'authority' })
-            : purpose === 'comment_confirmation'
-              ? projectionClient.getIssueContextById('I_synthetic_0_1', { purpose: 'comment_confirmation' })
-              : projectionClient.getIssueContextById('I_synthetic_0_1', { purpose: 'status_confirmation' });
+          const read = async () => purpose === 'comment_confirmation'
+            ? projectionClient.getIssueContextById('I_synthetic_0_1', { purpose: 'comment_confirmation' })
+            : projectionClient.getIssueContextById('I_synthetic_0_1', { purpose: 'status_confirmation' });
           const result = await meter.observe(observation, `publication.${purpose}`, () =>
             meter.measure('logical', `issue.${purpose}`, () => meter.measure('http', 'scenario', read)));
           expect(result.state).toBe('complete');
@@ -319,11 +316,7 @@ describe('backend observation measurement', () => {
           expect(absent).toEqual([...expectations[purpose]]);
           if (priorSendOrder) expect(sendOrder).toEqual(priorSendOrder);
           priorSendOrder = [...sendOrder];
-          if (purpose === 'authority') {
-            expect(Object.keys(data).sort()).toEqual(['assignees', 'blockers', 'id', 'memberships', 'repository', 'state']);
-            if (!('memberships' in data)) throw new Error('AUTHORITY_PROJECTION_SHAPE_INVALID');
-            expect(data.memberships).toHaveLength(2);
-          } else if (purpose === 'comment_confirmation') {
+          if (purpose === 'comment_confirmation') {
             expect(Object.keys(data).sort()).toEqual(['comments', 'id', 'repository']);
             if (!('comments' in data)) throw new Error('COMMENT_CONFIRMATION_PROJECTION_SHAPE_INVALID');
             expect(data.comments).toHaveLength(1);
