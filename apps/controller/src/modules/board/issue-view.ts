@@ -1,5 +1,5 @@
 import type { BoardCard, BoardItem, IssueSettingsSection, IssueSettingsWarning, IssueView, ProfileReference } from '#contracts';
-import { interpretIssue } from '../pipeline/index.js';
+import { readCriteria } from './issue-facts.js';
 import type { Storage } from '../storage/index.js';
 
 export type IssueLock = IssueSettingsSection['locked_reason'];
@@ -16,7 +16,7 @@ export function lockOf(card: Pick<BoardCard, 'kind' | 'column' | 'situation'> | 
 /** Objective and criteria exactly as the attempt will read them from the issue body. */
 export function contentOf(item: BoardItem | undefined): Pick<IssueView, 'objective' | 'criteria' | 'criteria_valid'> {
   if (!item?.issue || item.kind !== 'issue') return { objective: null, criteria: null, criteria_valid: false };
-  const preview = interpretIssue({ title: item.title ?? '', body: item.issue.body });
+  const preview = readCriteria(item.title, item.issue.body);
   return { objective: preview.objective, criteria: preview.criteria.map(({ id, text }) => ({ id, text })), criteria_valid: preview.executable };
 }
 

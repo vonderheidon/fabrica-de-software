@@ -1,7 +1,7 @@
-import type { BoardColumnKey, BoardItem, BoardSituation, ProjectConfiguration } from '#contracts';
-import { interpretIssue } from '../pipeline/index.js';
+import type { BoardColumnKey, BoardItem, BoardSituation } from '#contracts';
+import { compareText, type Mapping } from './context.js';
+import { factsOfItem, isEligible, readCriteria } from './issue-facts.js';
 
-type Mapping = NonNullable<ProjectConfiguration['github_project']>;
 const columnByKey = { backlog: 'backlog', ready: 'ready', in_progress: 'in_progress', in_review: 'in_review', delivered: 'done' } as const satisfies Record<keyof Mapping['status_option_ids'], BoardColumnKey>;
 
 /** What the controller knows about a card from the snapshot alone. Eligibility is the rule of the automatic dispatch (the Status is judged separately, by `ready`). */
@@ -36,20 +36,16 @@ export function columnOf(item: Pick<BoardItem, 'status'>, mapping: Mapping): Boa
 export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const column = columnOf(item, rule.mapping);
   const base = { itemId: item.id, kind: item.kind, issueId: item.contentId, title: item.title, url: item.url, column, ready: column === 'ready', position: item.position ?? null };
-  const issue = item.issue;
-  if (item.kind !== 'issue' || !issue) {
-    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, incomplete: item.kind === 'inaccessible' || (item.kind === 'issue' && !issue) };
+  const facts = factsOfItem(item, rule.mapping);
+  if (!facts) {
+    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
   }
-  const openBlockers = issue.blockers.filter(blocker => blocker.state === 'OPEN').map(blocker => blocker.number);
-  const criteriaInvalid = interpretIssue({ title: item.title ?? '', body: issue.body }).reasons.length > 0;
-  const incomplete = !issue.assigneesComplete || !issue.blockersComplete;
-  const assignees = issue.assignees.map(({ id, login }) => ({ id, login }));
-  const eligible = !incomplete && issue.state === 'OPEN' && rule.repositoryId !== null && issue.repository.id === rule.repositoryId &&
-    rule.accountId !== null && assignees.length === 1 && assignees[0]!.id === rule.accountId && openBlockers.length === 0 && !criteriaInvalid;
-  return { ...base, number: issue.number, assignees, eligible, closed: issue.state !== 'OPEN', openBlockers, criteriaInvalid, incomplete };
+  const criteriaInvalid = !readCriteria(facts.title, facts.body).executable;
+  const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
+  return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed: facts.state !== 'OPEN',
+    openBlockers: [...facts.openBlockers], criteriaInvalid, incomplete: !facts.complete };
 }
 
-const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 /** Order inside a project: Board position (when enabled and every item has one), then issue number, then ID. */
 export function orderWithinProject<T extends Pick<Assessment, 'position' | 'number' | 'issueId' | 'itemId'>>(items: readonly T[], useBoardPosition: boolean): T[] {
   const byPosition = useBoardPosition && items.every(item => item.position !== null);

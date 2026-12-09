@@ -6,6 +6,8 @@ import { createPresence, type Presence } from './presence.js';
 import { fingerprintOf, hasActiveAttempt, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
 
 const MINIMUM_PAUSED_INTERVAL_MS = 60_000;
+/** A request for Done keeps the column in the reads of its project for this long; each new request renews it, so two tabs in different states do not flip it. */
+const DONE_INTEREST_MS = 10 * 60_000;
 export interface SyncScope { queue: boolean; done: boolean }
 
 /** The sync policy: GitHub is read only by the controller, only when a project is due, and never while the pipeline is paused with no screen watching. */
@@ -13,6 +15,8 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   const { storage, github, now, logFailure, snapshots, run } = ctx;
   const reads = new Map<string, { promise: Promise<void>; queue: boolean; done: boolean }>();
   const dueAtMs = new Map<string, number>();
+  /** Until when each project's Done column is wanted by a recent request. */
+  const doneInterestUntilMs = new Map<string, number>();
   /** Projects whose snapshot must be refreshed before the next automatic start, after an attempt ended. */
   const awaiting = new Set<string>();
   const presence: Presence = createPresence(now);
@@ -59,7 +63,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (!project) { snapshots.delete(projectId); return; }
     const configuration = storage.getConfiguration(projectId).view.configuration;
     const mapping = configuration.github_project;
-    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, doneExpanded: false, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
+    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
     snapshots.set(projectId, snapshot);
     if (!mapping) { snapshot.state = 'unavailable'; snapshot.mappingValid = false; awaiting.delete(projectId); return; }
     const [items, details, done] = await Promise.all([
@@ -89,7 +93,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid]);
     if (fingerprint === snapshot.fingerprint) return;
     snapshot.fingerprint = fingerprint; snapshot.revision += 1;
-    storage.recordBoardUpdate(projectId, snapshot.revision);
+    storage.recordBoardUpdate(projectId);
   }
   /** One read per project at a time; callers that arrive meanwhile share it. */
   function sync(projectId: string, scope: SyncScope): Promise<void> {
@@ -101,8 +105,15 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     reads.set(projectId, { promise: current, ...scope });
     return current;
   }
-  /** The scope a refresh of the project reads: the open columns, and Done while a screen has it expanded. */
-  const scopeOf = (projectId: string): SyncScope => ({ queue: true, done: snapshots.get(projectId)?.doneExpanded ?? false });
+  /** Done is read only while a recent request wanted it. Returns whether the interest had lapsed, so the caller knows the column may be stale. */
+  function wantDone(projectId: string): boolean {
+    const t = now();
+    const lapsed = (doneInterestUntilMs.get(projectId) ?? 0) <= t;
+    doneInterestUntilMs.set(projectId, t + DONE_INTEREST_MS);
+    return lapsed;
+  }
+  /** The scope a refresh of the project reads: the open columns, and Done while a request wanted it recently. */
+  const scopeOf = (projectId: string): SyncScope => ({ queue: true, done: (doneInterestUntilMs.get(projectId) ?? 0) > now() });
   /** A read in the background that only logs its failure. */
   const syncQuietly = (projectId: string, scope: SyncScope): Promise<void> => sync(projectId, scope).catch(() => logFailure('BOARD_SYNC_FAILED'));
 
@@ -132,6 +143,11 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   function tick(): Promise<void> {
     if (run.closed) return Promise.resolve();
     return ticking ??= evaluate().finally(() => { ticking = null; });
+  }
+  /** Every project is due at once, and a tick already running is followed by another that sees it: the esteira just turned on and must not wait out the last cadence. */
+  function readNow(): Promise<void> {
+    dueAtMs.clear();
+    return (ticking ?? Promise.resolve()).catch(() => undefined).then(tick);
   }
   async function evaluate(): Promise<void> {
     const active = observeAttempt();
@@ -165,7 +181,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   timer.unref();
 
   return {
-    sync, syncQuietly, scopeOf, isReading: (projectId: string): boolean => reads.has(projectId), synchronize, synchronizeAutomated, tick, observeAttempt,
+    sync, syncQuietly, scopeOf, wantDone, isReading: (projectId: string): boolean => reads.has(projectId), synchronize, synchronizeAutomated, tick, readNow, observeAttempt,
     /** An attempt just ended or a project owes a refresh: the automatic dispatch waits. */
     refreshPending: (): boolean => finishedPending || awaiting.size > 0,
     presence: {

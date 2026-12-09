@@ -1,0 +1,56 @@
+import type { BoardItem } from '#contracts';
+import { interpretIssue } from '../pipeline/index.js';
+import type { IssueObservation } from '../github/index.js';
+import type { Mapping } from './context.js';
+
+type Membership = IssueObservation['issue']['memberships'][number];
+/** The membership of the issue in the project of the mapping, as GitHub says it now. */
+export function membershipOf(observation: IssueObservation | null | undefined, mapping: Mapping): Membership | undefined {
+  return observation?.issue.memberships.find(membership => membership.projectId === mapping.id && !membership.archived);
+}
+/** The Status option of a membership: null when the issue has none (the card then sits in Backlog). */
+export function statusOf(membership: Membership | undefined, mapping: Mapping): string | null {
+  return membership?.statusValues.find(value => value.fieldId === mapping.status_field_id)?.optionId ?? null;
+}
+
+/** What the Board judges of an issue, whichever way it was read: the card of the snapshot or a fresh observation. */
+export interface IssueFacts {
+  title: string | null;
+  body: string;
+  state: 'OPEN' | 'CLOSED';
+  repositoryId: string;
+  assignees: readonly { id: string; login: string }[];
+  openBlockers: readonly number[];
+  statusOptionId: string | null;
+  /** False when the read capped a connection: the facts cannot be trusted. */
+  complete: boolean;
+}
+
+const openBlockersOf = (blockers: readonly { number: number; state: string }[]): number[] => blockers.filter(blocker => blocker.state === 'OPEN').map(blocker => blocker.number);
+
+/** The facts of a card of the snapshot; null for an item that is not an issue with its content read. */
+export function factsOfItem(item: BoardItem, mapping: Mapping): IssueFacts | null {
+  const issue = item.issue;
+  if (item.kind !== 'issue' || !issue) return null;
+  return { title: item.title, body: issue.body, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
+    statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete };
+}
+
+/** The facts of the issue as GitHub says it now (the `beforeSend` of the writes and the readback). Whole by construction. */
+export function factsOfObservation(observation: IssueObservation, mapping: Mapping): IssueFacts {
+  const { issue } = observation;
+  return { title: issue.title, body: issue.body, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
+    statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
+}
+
+/** Objetivo and Critérios de aceite as the attempt will read them from the issue. The one reading of the criteria rule. */
+export const readCriteria = (title: string | null, body: string): ReturnType<typeof interpretIssue> => interpretIssue({ title: title ?? '', body });
+
+/**
+ * The rule of the automatic dispatch, independent of the Status: an open issue of the project repository, solely assigned to the account, with no
+ * open blocker, valid criteria and a complete read. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
+ */
+export function isEligible(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
+  return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId
+    && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid;
+}

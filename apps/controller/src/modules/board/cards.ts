@@ -5,11 +5,14 @@ import { lockOf } from './issue-view.js';
 import { ruleOf, type BoardContext } from './context.js';
 import type { Rotation } from './rotation.js';
 
+/** What the cards of a project need besides the items: where each queued card stands, which issues have Ajustes, and whether the last attempt's outcome is wanted. */
+interface CardOptions { projectId: string; queue: ReadonlyMap<string, number>; adjusted?: ReadonlySet<string>; lastOutcome?: boolean }
+
 /** The cards of the Board as the operator sees them: situation, queue position, seal and lock, all from the snapshot and the Fábrica's records. */
 export function createCards(ctx: BoardContext, rotation: Rotation) {
   const { storage } = ctx;
 
-  function cards(items: readonly BoardItem[], configuration: ProjectConfiguration, projectId: string, queue: ReadonlyMap<string, number>, adjusted: ReadonlySet<string> = new Set(), skipLast = false): BoardCard[] {
+  function cards(items: readonly BoardItem[], configuration: ProjectConfiguration, { projectId, queue, adjusted = new Set(), lastOutcome: wantsLastOutcome = true }: CardOptions): BoardCard[] {
     const mapping = configuration.github_project;
     if (!mapping) return [];
     const rule = ruleOf(ctx, configuration, mapping);
@@ -18,7 +21,7 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
       const card = assess(item, rule);
       const position = queue.get(`${projectId}/${card.itemId}`) ?? null;
       let lastOutcome: NonNullable<BoardCard['situation']['outcome']> | null = null;
-      if (!skipLast && card.kind === 'issue' && card.issueId && repositoryId && position === null) {
+      if (wantsLastOutcome && card.kind === 'issue' && card.issueId && repositoryId && position === null) {
         const latest = storage.getLatestProjectIssueAttempt(projectId, repositoryId, card.issueId);
         if (latest && !latest.active) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
       }
@@ -36,7 +39,7 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
   function cardFor(projectId: string, item: BoardItem | undefined): BoardCard | null {
     if (!item) return null;
     const configuration = storage.getConfiguration(projectId).view.configuration;
-    return cards([item], configuration, projectId, rotation.positionsOf(rotation.order()), storage.listAdjustedIssues(projectId))[0] ?? null;
+    return cards([item], configuration, { projectId, queue: rotation.positionsOf(rotation.order()), adjusted: storage.listAdjustedIssues(projectId) })[0] ?? null;
   }
   /** Why the card of the issue cannot be executed or have its settings changed now, or null. `card` is the one already built, when the caller has it. */
   function lockFor(projectId: string, issueId: string, card: BoardCard | null = cardFor(projectId, itemOf(projectId, issueId))): IssueSettingsSection['locked_reason'] {

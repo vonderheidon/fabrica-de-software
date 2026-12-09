@@ -46,10 +46,10 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     changeIssueSettings: view.changeIssueSettings,
     execute: commands.execute,
     move: commands.move,
-    /** `Sincronizar`: reads again and answers from the fresh snapshot. */
-    async sync(projectId: string): Promise<BoardView> {
+    /** `Sincronizar`: reads again (Done too, when the screen shows it) and answers from the fresh snapshot. */
+    async sync(projectId: string, query: BoardQuery = {}): Promise<BoardView> {
+      if (query.done !== undefined) sync.wantDone(projectId);
       await sync.synchronize(projectId);
-      const query: BoardQuery = ctx.snapshots.get(projectId)?.doneExpanded ? { done: '20' } : {};
       return view.view(projectId, query);
     },
     syncAutomated: sync.synchronizeAutomated,
@@ -67,7 +67,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     /** `PUT /api/v1/esteira`: turns the pipeline on or off for the account, without a dialog. */
     setPipelineEnabled(enabled: boolean, operationId: string): { enabled: boolean; operationId: string; receipt: OperationReceipt } {
       const operation = storage.savePipelineChange({ enabled, operationId });
-      if (enabled) void sync.tick().catch(() => logFailure('BOARD_TICK_FAILED'));
+      if (enabled) void sync.readNow().catch(() => logFailure('BOARD_TICK_FAILED'));
       return { enabled, operationId: operation.operation_id, receipt: operation.receipt! };
     },
     close(): void { ctx.run.closed = true; sync.close(); },

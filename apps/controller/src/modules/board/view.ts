@@ -21,15 +21,15 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     const configuration = storage.getConfiguration(projectId).view.configuration;
     const snapshot = snapshots.get(projectId);
     const expanded = query.done !== undefined;
-    if (snapshot) snapshot.doneExpanded = expanded;
-    // Done is read only on demand; the answer comes from memory and `board.updated` announces the load.
-    if (snapshot && expanded && !snapshot.done && !sync.isReading(projectId) && now() >= run.blockedUntilMs) {
+    // Done is read only on demand; the answer comes from memory and `board.updated` announces the load. A request renews the interest in Done; it never withdraws it.
+    const lapsed = expanded && sync.wantDone(projectId);
+    if (snapshot && expanded && (lapsed || !snapshot.done) && !sync.isReading(projectId) && now() >= run.blockedUntilMs) {
       void sync.syncQuietly(projectId, { queue: false, done: true });
     }
     const queue = rotation.order();
     const positions = rotation.positionsOf(queue);
     const adjusted = storage.listAdjustedIssues(projectId);
-    const all = snapshot ? cards.cards(snapshot.items, configuration, projectId, positions, adjusted) : [];
+    const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted }) : [];
     const columns: BoardView['columns'] = { backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
       const column: Exclude<BoardColumnKey, 'done'> | null = card.column === 'done' ? null : card.column;
@@ -43,7 +43,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
       pipeline: { enabled: storage.getSettings().automation_enabled, busy: hasActiveAttempt(storage), project_automation: configuration.automation_enabled, queue_size: queue.length },
       columns,
       done: { expanded, loaded: snapshot?.done != null,
-        cards: snapshot?.done ? cards.cards(snapshot.done, configuration, projectId, positions, adjusted).slice(0, Number(query.done ?? '20')) : [] },
+        cards: snapshot?.done ? cards.cards(snapshot.done, configuration, { projectId, queue: positions, adjusted }).slice(0, Number(query.done ?? '20')) : [] },
       event_cursor: storage.getGlobalConfiguration().view.event_cursor,
     };
   }
@@ -97,7 +97,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
       const snapshot = snapshots.get(project.id);
       if (!snapshot?.mappingValid) continue;
       const configuration = storage.getConfiguration(project.id).view.configuration;
-      availableCount += cards.cards(snapshot.items, configuration, project.id, positions)
+      availableCount += cards.cards(snapshot.items, configuration, { projectId: project.id, queue: positions, lastOutcome: false })
         .filter(card => (card.column === 'backlog' || card.column === 'ready') && (card.situation.code === 'available' || card.situation.code === 'mine_available')).length;
     }
     return {

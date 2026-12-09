@@ -58,11 +58,11 @@ export type { DiagnosticCommand } from './diagnostics.js';
 import { readPreparation, recoverPreparationCommand, savePreparation, type PreparationCommand, type SavePreparation, type StoredPreparation } from './preparations.js';
 import { configurationETag, digest, guarded, readConfiguration, readProject, readProjects, readSettingsView } from './configuration-reads.js';
 import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSettings, type ConfigurationCommand, type RegisterProject, type SaveConfiguration, type SaveSettings } from './configuration-writes.js';
-import { latestIssueAttempt, latestProjectIssueAttempt, openQueueCycle, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
+import { closeQueueCycle, latestIssueAttempt, latestProjectIssueAttempt, openQueueCycle, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
 import { savePipelineChange, type PipelineChange } from './pipeline-switch.js';
 import { assertIssueCommandRegistered, finishIssueCommand, isIssueCommandRegistered, registerIssueCommand, type IssueCommand, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
-export { derivedOperationId, type IssueCommand, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
+export { derivedOperationId, type IssueCommand, type IssueCommandTarget, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
 import { changeIssueSettings, listAdjustedIssues, readIssueHistory, readIssueSettings, readProfileStates, type IssueHistory, type IssueSettingsCommand, type ProfileState, type StoredIssueSettings } from './issue-settings.js';
 export type { IssueHistory, IssueSettingsCommand, ProfileState, StoredIssueSettings } from './issue-settings.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
@@ -265,6 +265,8 @@ export interface Storage {
   finishIssueCommand(operationId: string, projectId: string, kind: IssueCommandKind, result: IssueCommandResult): void;
   /** Puts the issue in the Fila Ready as an operation (Reexecutar with the esteira busy). */
   openQueueCycle(accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number };
+  /** Ends the open Fila Ready cycle of an issue the operator moved out of Ready. */
+  closeQueueCycle(accountId: string, projectId: string, issueId: string): void;
   /** Ajustes da issue (migração 064). */
   getIssueSettings(projectId: string, issueId: string): StoredIssueSettings;
   changeIssueSettings(command: IssueSettingsCommand): StoredOperation;
@@ -273,7 +275,7 @@ export interface Storage {
   getIssueHistory(projectId: string, issueId: string): IssueHistory | null;
   recordQueueObservations(observations: readonly QueueCycleObservation[]): void;
   /** Records `board.updated` for the project; null when the project is gone or being deleted. */
-  recordBoardUpdate(projectId: string, revision: number): string | null;
+  recordBoardUpdate(projectId: string): string | null;
   close(): void;
 }
 
@@ -528,13 +530,14 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       getLatestIssueAttempt: (repositoryId, issueId) => guarded(() => connection.transaction(() => latestIssueAttempt(connection, repositoryId, issueId))()),
       getLatestProjectIssueAttempt: (projectId, repositoryId, issueId) => guarded(() => connection.transaction(() => latestProjectIssueAttempt(connection, projectId, repositoryId, issueId))()),
       recordQueueObservations: observations => recordQueueObservations(connection, observations),
-      recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
+      recordBoardUpdate: projectId => guarded(() => recordBoardUpdate(connection, projectId)),
       savePipelineChange: command => savePipelineChange(connection, command),
       registerIssueCommand: command => registerIssueCommand(connection, command),
       assertIssueCommandRegistered: (operationId, projectId, kind) => guarded(() => assertIssueCommandRegistered(connection, operationId, projectId, kind)),
       isIssueCommandRegistered: (operationId, kinds) => guarded(() => isIssueCommandRegistered(connection, operationId, kinds)),
       finishIssueCommand: (operationId, projectId, kind, result) => finishIssueCommand(connection, operationId, projectId, kind, result),
       openQueueCycle: (accountId, projectId, issueId) => guarded(() => openQueueCycle(connection, accountId, projectId, issueId)),
+      closeQueueCycle: (accountId, projectId, issueId) => guarded(() => closeQueueCycle(connection, accountId, projectId, issueId)),
       getIssueSettings: (projectId, issueId) => readIssueSettings(connection, projectId, issueId),
       changeIssueSettings: command => changeIssueSettings(connection, command),
       listAdjustedIssues: projectId => guarded(() => listAdjustedIssues(connection, projectId)),

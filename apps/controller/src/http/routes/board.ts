@@ -19,9 +19,9 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
   // Served from the snapshot in memory: never a GitHub call. `?done=N` expands Done, which the Board loads in the background.
   app.get('/api/v1/projects/:projectId/board', { schema: { params: ProjectParams, querystring: BoardQuery, response: { 200: BoardView, ...errors } } },
     async request => board.view(request.params.projectId, request.query));
-  // `Sincronizar`: reads GitHub again. During the rate limit it is refused with `retry_at_ms`.
-  app.post('/api/v1/projects/:projectId/board/sync', { schema: { params: ProjectParams, querystring: EmptyQuery, response: { 200: BoardView, ...errors } } },
-    async request => board.sync(request.params.projectId));
+  // `Sincronizar`: reads GitHub again (`?done=N` when the screen shows Done). During the rate limit it is refused with `retry_at_ms`.
+  app.post('/api/v1/projects/:projectId/board/sync', { schema: { params: ProjectParams, querystring: BoardQuery, response: { 200: BoardView, ...errors } } },
+    async request => board.sync(request.params.projectId, request.query));
   // `Atualizar painel` of the Principal: the same sync, for every project with automation on.
   app.post('/api/v1/board/sync', { schema: { querystring: EmptyQuery, response: { 200: BoardRefreshed, ...errors } } },
     async () => ({ synced: await board.syncAutomated() }));
@@ -42,14 +42,14 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
   // Executar / Reexecutar: an operator command, registered as an operation before any write to GitHub. The answer says what happened.
   app.post('/api/v1/projects/:projectId/issues/:issueId/execute', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueExecute, response: { 202: IssueExecuteAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
-    const outcome = await board.execute(request.params.projectId, request.params.issueId, request.body.issue_version, operationId);
+    const outcome = await board.execute({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId });
     return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.attemptId ? { attempt_id: outcome.attemptId } : {}), ...(outcome.alreadyQueued ? { already_queued: true } : {}), ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}),
       ...(outcome.teammate ? { teammate: outcome.teammate } : {}), ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Backlog ↔ Ready by dragging: the same operator command pipeline as Executar. `moved` only after GitHub confirmed the new Status.
   app.post('/api/v1/projects/:projectId/issues/:issueId/status', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueStatus, response: { 202: IssueStatusAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
-    const outcome = await board.move(request.params.projectId, request.params.issueId, request.body.to, request.body.issue_version, operationId);
+    const outcome = await board.move({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId }, request.body.to);
     return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Back to the project default. Idempotent: removing settings that do not exist succeeds.
