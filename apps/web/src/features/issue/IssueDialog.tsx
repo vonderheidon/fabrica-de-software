@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DeliveryMode, IssueSettingsSection, IssueView } from '#contracts';
 import { HttpError } from '../../api/http.js';
 import { readIssue, resetIssueSettings, saveIssueSettings } from '../../api/issues.js';
 import { deliveryModeLabel } from '../../app/delivery-modes.js';
 import { useToast } from '../../app/Toast.js';
 import { badgeOf, cardReference, executeLabel } from '../board/board-model.js';
+import { useBoardEvents } from '../board/board-events.js';
 import { useExecute } from '../board/useExecute.js';
 import { Markdown } from './Markdown.js';
 import { draftOf, inputOf, isDirty, lastAttemptLabel, lockedMessage, statusLabel, type SettingsDraft } from './issue-model.js';
 
-const EVENT_COALESCE_MS = 250;
 const modes: DeliveryMode[] = ['icr', 'commit', 'pr'];
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; view: IssueView };
 
@@ -17,7 +17,6 @@ type Load = { status: 'loading' } | { status: 'error'; message: string } | { sta
 function useIssue(projectId: string, issueId: string) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
-  const timer = useRef<number | undefined>();
   const reload = useCallback(() => setReloadKey(value => value + 1), []);
   useEffect(() => {
     let active = true;
@@ -28,18 +27,7 @@ function useIssue(projectId: string, issueId: string) {
     });
     return () => { active = false; controller.abort(); };
   }, [projectId, issueId, reloadKey]);
-  useEffect(() => {
-    const onSignal = (event: Event): void => {
-      const notice = (event as CustomEvent).detail as { event_type?: string; project_id?: string; entity?: { id?: string } } | undefined;
-      if (event.type === 'factory-controller-event' && notice?.event_type && !/^(?:board\.updated|issue\.settings-updated|attempt\.|queue\.updated)/u.test(notice.event_type)) return;
-      if (notice?.project_id && notice.project_id !== projectId && notice.entity?.id !== projectId) return;
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(reload, EVENT_COALESCE_MS);
-    };
-    window.addEventListener('factory-controller-event', onSignal);
-    window.addEventListener('factory-controller-resync', onSignal);
-    return () => { window.clearTimeout(timer.current); window.removeEventListener('factory-controller-event', onSignal); window.removeEventListener('factory-controller-resync', onSignal); };
-  }, [projectId, reload]);
+  useBoardEvents(projectId, reload);
   return { load, reload };
 }
 

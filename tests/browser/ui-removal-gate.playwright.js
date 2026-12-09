@@ -176,7 +176,7 @@ async (page) => {
   });
   const boardView = () => ({
     project_id: projectId, revision: boardReads, sync: { state: 'synced', synced_at_ms: now, retry_at_ms: null },
-    esteira: { ligada: esteiraOn, ocupada: false, project_automation: true, queue_size: 1 },
+    pipeline: { enabled: esteiraOn, busy: false, project_automation: true, queue_size: 1 },
     columns: {
       backlog: [boardCard(5, 'backlog', 'Backlog livre')],
       ready: [boardCard(30, 'ready', 'Posição 1', { code: 'queued', queue_position: 1 }), boardCard(10, 'ready', 'Card do colega', { code: 'teammate', login: 'ana-dev' })],
@@ -267,8 +267,8 @@ async (page) => {
     }
     if (path === '/api/v1/esteira' && method === 'PUT') {
       esteiraWrites++;
-      esteiraOn = JSON.parse(request.postData() ?? '{}').ligada === true;
-      return reply(route, { ligada: esteiraOn, operation_id: request.headers()['idempotency-key'], receipt: { revision: esteiraWrites, event_cursor: '1' } }, 200, null);
+      esteiraOn = JSON.parse(request.postData() ?? '{}').enabled === true;
+      return reply(route, { enabled: esteiraOn, operation_id: request.headers()['idempotency-key'], receipt: { revision: esteiraWrites, event_cursor: '1' } }, 200, null);
     }
     if (path.startsWith('/api/v1/operations/') && method === 'GET') return reply(route, { operation_id: path.split('/').at(-1), state: 'succeeded', error: null, resource: { type: 'attempt', id: attemptDeliveredId }, receipt: { revision: 1, event_cursor: '1' } });
     unexpected.push(`${method} ${path}${url.search}`);

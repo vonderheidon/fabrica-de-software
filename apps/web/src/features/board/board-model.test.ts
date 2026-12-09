@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, cardReference, esteiraLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { badgeOf, cardReference, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
 const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = []) => ({ column, situation, assignees });
@@ -35,9 +35,9 @@ describe('card seals', () => {
 
 describe('esteira and rate limit', () => {
   it('states the esteira from what the controller reports', () => {
-    expect(esteiraLabel({ ligada: true, ocupada: true, project_automation: true, queue_size: 0 })).toBe('Ocupada');
-    expect(esteiraLabel({ ligada: true, ocupada: false, project_automation: true, queue_size: 0 })).toBe('Ligada · livre');
-    expect(esteiraLabel({ ligada: false, ocupada: false, project_automation: true, queue_size: 0 })).toBe('Pausada · livre');
+    expect(pipelineLabel({ enabled: true, busy: true, project_automation: true, queue_size: 0 })).toBe('Ocupada');
+    expect(pipelineLabel({ enabled: true, busy: false, project_automation: true, queue_size: 0 })).toBe('Ligada · livre');
+    expect(pipelineLabel({ enabled: false, busy: false, project_automation: true, queue_size: 0 })).toBe('Pausada · livre');
   });
 
   it('blocks only while the rate limit has a future unlock time', () => {

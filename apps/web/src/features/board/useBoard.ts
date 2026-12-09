@@ -1,25 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { BoardView } from '#contracts';
 import { HttpError, requestJson } from '../../api/http.js';
 import { useAppliedObservation } from '../../app/applied-observations.js';
 import { useToast } from '../../app/Toast.js';
+import { useBoardEvents } from './board-events.js';
 
-/** A burst of events (a sync emits several) becomes one read of the snapshot in memory. */
-const EVENT_COALESCE_MS = 250;
 const DONE_PAGE = '20';
 
 type Loaded = { projectId: string; view: BoardView } | null;
 export type BoardLoad = { view: BoardView | null; loading: boolean; error: string | null; syncing: boolean; blockedUntilMs: number | null };
-
-function eventMatches(detail: unknown, projectId: string): boolean {
-  const notice = detail as { event_type?: string; project_id?: string; entity?: { type?: string; id?: string } } | undefined;
-  if (!notice?.event_type) return true;
-  if (notice.event_type === 'board.updated') return notice.project_id === projectId || notice.entity?.id === projectId;
-  // The seal ⚙ ajustada follows the settings of the project's issues.
-  if (notice.event_type === 'issue.settings-updated') return notice.project_id === projectId || notice.entity?.id === projectId;
-  // The esteira and the active attempt are part of the header.
-  return notice.event_type === 'queue.updated' || notice.entity?.type === 'attempt' || notice.entity?.type === 'queue';
-}
 
 /** The Quadro of one project: reads the controller's snapshot (never GitHub), refreshes silently on `board.updated`, and `sync` asks for a new read. */
 export function useBoard(projectId: string | null, doneExpanded: boolean) {
@@ -30,7 +19,6 @@ export function useBoard(projectId: string | null, doneExpanded: boolean) {
   const [syncing, setSyncing] = useState(false);
   const [blockedUntilMs, setBlockedUntilMs] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const timer = useRef<number | undefined>();
   const reload = useCallback(() => setReloadKey(value => value + 1), []);
   const view = loaded && loaded.projectId === projectId ? loaded.view : null;
   useAppliedObservation(projectId !== null, loading, error !== null && view === null, loaded);
@@ -54,21 +42,7 @@ export function useBoard(projectId: string | null, doneExpanded: boolean) {
     return () => { active = false; controller.abort(); };
   }, [projectId, doneExpanded, reloadKey]);
 
-  useEffect(() => {
-    if (!projectId) return;
-    const onSignal = (event: Event): void => {
-      if (event.type === 'factory-controller-event' && !eventMatches((event as CustomEvent).detail, projectId)) return;
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(reload, EVENT_COALESCE_MS);
-    };
-    window.addEventListener('factory-controller-event', onSignal);
-    window.addEventListener('factory-controller-resync', onSignal);
-    return () => {
-      window.clearTimeout(timer.current);
-      window.removeEventListener('factory-controller-event', onSignal);
-      window.removeEventListener('factory-controller-resync', onSignal);
-    };
-  }, [projectId, reload]);
+  useBoardEvents(projectId, reload);
 
   useEffect(() => { setBlockedUntilMs(null); }, [projectId]);
 

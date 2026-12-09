@@ -3,7 +3,7 @@ import type { HttpOperationSummary, ProjectPage } from '#contracts';
 import { HttpError, requestJson } from '../../api/http.js';
 import { useToast } from '../../app/Toast.js';
 import { unblockLabel } from '../board/board-model.js';
-import { useEsteira } from '../board/useEsteira.js';
+import { usePipelineSwitch } from '../board/usePipelineSwitch.js';
 import { useActiveAttempt } from './useActiveAttempt.js';
 import { useOperation } from './useOperation.js';
 import type { OnboardingController } from '../onboarding/useOnboarding.js';
@@ -55,7 +55,7 @@ export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onbo
   const operation = useOperation(true);
   const active = useActiveAttempt(true);
   const toast = useToast();
-  const esteira = useEsteira(operation.refresh);
+  const pipelineSwitch = usePipelineSwitch(operation.refresh);
   const [syncing, setSyncing] = useState(false);
   const summary = operation.data;
   const blockedUntilMs = summary?.candidate_observation.retry_at_ms ?? null;
@@ -87,7 +87,7 @@ export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onbo
     <section className="card dashboard-context-card">
       <div className="line panel-title"><div><span className="eyebrow">Visão geral</span><h2>Operação</h2></div><div className="row"><button type="button" onClick={() => void refreshPanel()} aria-disabled={refreshing} disabled={blocked} title={blocked ? `GitHub bloqueado até ${unblockLabel(blockedUntilMs!)}` : undefined}>{syncing ? 'Sincronizando…' : 'Atualizar painel'}</button></div></div>
       <RequestNote loading={operation.loading} refreshing={operation.refreshing} error={operation.error} stale={operation.stale} label="conta e operação" />
-{summary && <dl className="dashboard-facts"><div><dt>Conta GitHub</dt><dd>{summary.account.login ?? (summary.account.id ? 'Login ainda não consultado' : 'Sem vínculo confirmado')}</dd></div><div><dt>Automação</dt><dd>{summary.automation.dispatch_paused ? 'Pausada' : summary.automation.enabled ? 'Habilitada' : 'Desabilitada'}{!summary.automation.dispatch_paused && <button type="button" className={summary.automation.enabled ? 'danger-button dashboard-esteira' : 'primary dashboard-esteira'} disabled={esteira.pending} onClick={() => void esteira.set(!summary.automation.enabled)}>{summary.automation.enabled ? 'Pausar novos inícios' : 'Ligar esteira'}</button>}</dd></div><div><dt>Última observação Maestri</dt><dd>{summary.integration_status.state === 'observed' ? operatorState(summary.integration_status.observation?.state).label : 'Ainda não consultada'}{summary.integration_status.state === 'observed' && summary.integration_status.observation && !operatorState(summary.integration_status.observation.state).known && <UnknownState value={summary.integration_status.observation.state} />}</dd></div></dl>}
+{summary && <dl className="dashboard-facts"><div><dt>Conta GitHub</dt><dd>{summary.account.login ?? (summary.account.id ? 'Login ainda não consultado' : 'Sem vínculo confirmado')}</dd></div><div><dt>Automação</dt><dd>{summary.automation.dispatch_paused ? 'Pausada' : summary.automation.enabled ? 'Habilitada' : 'Desabilitada'}{!summary.automation.dispatch_paused && <button type="button" className={summary.automation.enabled ? 'danger-button dashboard-pipeline-switch' : 'primary dashboard-pipeline-switch'} disabled={pipelineSwitch.pending} onClick={() => void pipelineSwitch.set(!summary.automation.enabled)}>{summary.automation.enabled ? 'Pausar novos inícios' : 'Ligar esteira'}</button>}</dd></div><div><dt>Última observação Maestri</dt><dd>{summary.integration_status.state === 'observed' ? operatorState(summary.integration_status.observation?.state).label : 'Ainda não consultada'}{summary.integration_status.state === 'observed' && summary.integration_status.observation && !operatorState(summary.integration_status.observation.state).known && <UnknownState value={summary.integration_status.observation.state} />}</dd></div></dl>}
     </section>
 
     {!onboardingView && onboarding.load.loading && <section className="card onboarding-dashboard-card" role="status"><div><span className="eyebrow">Configuração inicial</span><h2>Consultando o progresso salvo…</h2></div></section>}

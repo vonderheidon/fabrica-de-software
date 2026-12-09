@@ -3,9 +3,9 @@ import type { BoardCard, BoardColumnKey, BoardView, IssueStatusTarget } from '#c
 import { announceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
 import { useProjects } from '../projects/useProjects.js';
-import { assigneesLabel, badgeOf, canDrag, cardReference, columnOrder, dropTarget, executeLabel, columnTitles, esteiraLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { assigneesLabel, badgeOf, canDrag, cardReference, columnOrder, dropTarget, executeLabel, columnTitles, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 import { useBoard } from './useBoard.js';
-import { useEsteira } from './useEsteira.js';
+import { usePipelineSwitch } from './usePipelineSwitch.js';
 import { useExecute, type ExecuteTarget } from './useExecute.js';
 import { useMove } from './useMove.js';
 
@@ -15,7 +15,7 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
   const projectId = routeProjectId && projects.some(project => project.id === routeProjectId) ? routeProjectId : projects[0]?.id ?? null;
   const [doneExpanded, setDoneExpanded] = useState(false);
   const board = useBoard(projectId, doneExpanded);
-  const esteira = useEsteira(board.reload);
+  const pipelineSwitch = usePipelineSwitch(board.reload);
   const execution = useExecute(board.reload);
   const movement = useMove(board.reload);
   const [drag, setDrag] = useState<{ card: BoardCard; from: BoardColumnKey } | null>(null);
@@ -62,10 +62,10 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
         </div>
       </div>
       {view && <div className="row board-facts">
-        <span className={`pill ${view.esteira.ocupada ? 'warn' : view.esteira.ligada ? '' : 'neutral'}`}>Esteira: {esteiraLabel(view.esteira)}</span>
-        <span className={`pill ${view.esteira.project_automation ? '' : 'neutral'}`}>Automação do projeto: {view.esteira.project_automation ? 'habilitada' : 'desabilitada'}</span>
-        <span className="pill neutral">Fila Ready: {view.esteira.queue_size} no rodízio</span>
-        <button type="button" className={view.esteira.ligada ? 'danger-button' : 'primary'} disabled={esteira.pending} onClick={() => void esteira.set(!view.esteira.ligada)}>{view.esteira.ligada ? 'Pausar novos inícios' : 'Ligar esteira'}</button>
+        <span className={`pill ${view.pipeline.busy ? 'warn' : view.pipeline.enabled ? '' : 'neutral'}`}>Esteira: {pipelineLabel(view.pipeline)}</span>
+        <span className={`pill ${view.pipeline.project_automation ? '' : 'neutral'}`}>Automação do projeto: {view.pipeline.project_automation ? 'habilitada' : 'desabilitada'}</span>
+        <span className="pill neutral">Fila Ready: {view.pipeline.queue_size} no rodízio</span>
+        <button type="button" className={view.pipeline.enabled ? 'danger-button' : 'primary'} disabled={pipelineSwitch.pending} onClick={() => void pipelineSwitch.set(!view.pipeline.enabled)}>{view.pipeline.enabled ? 'Pausar novos inícios' : 'Ligar esteira'}</button>
       </div>}
       {blockedUntil !== null && <div className="notice board-rate" role="status"><b>GitHub bloqueou consultas temporariamente</b><p>Os cards abaixo continuam visíveis para consulta. A sincronização volta às <time dateTime={new Date(blockedUntil).toISOString()}>{unblockLabel(blockedUntil)}</time>.</p></div>}
       {view && <SyncNote sync={view.sync} blocked={blockedUntil !== null} />}

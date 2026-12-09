@@ -71,7 +71,7 @@ it('pauses new starts through PUT /api/v1/esteira with a toast', async () => {
   await render();
   await act(async () => button('Pausar novos inícios')!.click());
   const put = requestJson.mock.calls.find(call => call[0] === '/api/v1/esteira')!;
-  expect(put[1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ ligada: false }) });
+  expect(put[1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ enabled: false }) });
   expect(container.querySelector('.toast-title')?.textContent).toBe('Novos inícios pausados');
   expect(refresh).toHaveBeenCalled();
 });

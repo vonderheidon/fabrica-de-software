@@ -19,7 +19,7 @@ const card = (number: number, column: BoardCard['column'], title: string, situat
   ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation, adjusted: false, issue_version: 'a'.repeat(64) });
 const view = (change: Partial<BoardView> = {}): BoardView => ({
   project_id: 'p1', revision: 1, sync: { state: 'synced', synced_at_ms: 1, retry_at_ms: null },
-  esteira: { ligada: false, ocupada: false, project_automation: true, queue_size: 1 },
+  pipeline: { enabled: false, busy: false, project_automation: true, queue_size: 1 },
   columns: {
     backlog: [card(5, 'backlog', 'Livre no backlog')],
     ready: [card(30, 'ready', 'Primeira da fila', { code: 'queued', queue_position: 1 }, [{ id: 'a', login: 'eu' }]), card(10, 'ready', 'Do colega', { code: 'teammate', login: 'ana-dev' }, [{ id: 'b', login: 'ana-dev' }])],
@@ -111,10 +111,10 @@ it('treats a refused sync as the rate limit and keeps the board', async () => {
 });
 
 it('turns the esteira on with a toast and reads the new state', async () => {
-  let ligada = false;
+  let enabled = false;
   requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === '/api/v1/esteira') { ligada = JSON.parse(String(init?.body)).ligada; return { ligada, operation_id: 'o', receipt: { revision: 1, event_cursor: '2' } }; }
-    return view({ esteira: { ligada, ocupada: false, project_automation: true, queue_size: 1 } });
+    if (path === '/api/v1/esteira') { enabled = JSON.parse(String(init?.body)).enabled; return { enabled, operation_id: 'o', receipt: { revision: 1, event_cursor: '2' } }; }
+    return view({ pipeline: { enabled, busy: false, project_automation: true, queue_size: 1 } });
   });
   await render();
   expect(button('Pausar novos inícios')).toBeUndefined();
@@ -177,7 +177,7 @@ it('offers Executar on free cards and Reexecutar after a finished attempt, never
 
 it('Executar posts the version of the card with an Idempotency-Key, shows the result in a toast and reads the Quadro again', async () => {
   requestJson.mockResolvedValue(view());
-  requestJsonWithMetadata.mockResolvedValue({ data: { result: 'queued', esteira_pausada: true, operation_id: 'op' }, etag: null });
+  requestJsonWithMetadata.mockResolvedValue({ data: { result: 'queued', pipeline_paused: true, operation_id: 'op' }, etag: null });
   await render();
   const before = requestJson.mock.calls.length;
   await act(async () => (container.querySelector('.board-card-action') as HTMLButtonElement).click());
