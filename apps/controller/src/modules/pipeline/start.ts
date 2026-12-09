@@ -22,7 +22,7 @@ export interface PipelineDependencies {
   github?: Pick<GitHub, 'getIssueObservation'>;
   storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareStart' | 'prepareDecisionSuccessor' | 'choicesFor'>; execution: Execution;
   /** Source of the next Fila Ready card; absent, nothing is dispatched automatically. */
-  board?: Pick<Board, 'nextCandidate' | 'consumed'>;
+  board?: Pick<Board, 'nextCandidate' | 'consumed' | 'pollingIntervalMs'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
   observeTools: () => Promise<ToolObservation[]>;
   publication?: Pick<PublicationDependencies, 'github' | 'workspaces'>;
@@ -125,6 +125,8 @@ export function createPipeline(deps: PipelineDependencies) {
   /** Projects whose automatic start just failed, retried after the polling interval so the round-robin does not stall on them. */
   const failedStarts = new Map<string, number>();
   const attemptSignals = new Map<string, AbortController>();
+  /** The polling interval of the settings, slowed (as the Board's) while the GitHub quota is low. */
+  const pollingIntervalMs = (): number => deps.board?.pollingIntervalMs() ?? storage.getSettings().time_defaults.polling_interval_ms;
   async function updateIssueProgress(attemptId: string, milestone: IssueProgressMilestone): Promise<void> {
     if (!workspaces.resolveAttemptProgressFile) return;
     try {
@@ -333,7 +335,7 @@ export function createPipeline(deps: PipelineDependencies) {
     if (automaticProjectId !== undefined && (!storage.getSettings().automation_enabled || !storage.getConfiguration(automaticProjectId).view.configuration.automation_enabled)) {
       throw new OperationError(409, 'QUEUE_PAUSED', 'The queue was paused before the new attempt could be accepted.');
     }
-    // A removed environment (Limpeza do ambiente or Remover ambiente) is recreated from the base chosen in the Preparar, not inherited.
+    // A removed environment (Limpeza do ambiente or Remover ambiente) is recreated from the base of the attempt (the Ajustes da issue, else the project default), not inherited.
     // A predecessor that stopped before its managed root existed (for example, suspended while preparing) also has no workspace to inherit.
     const predecessorRemoved = p.previous_attempt_id
       ? storage.getResources(p.previous_attempt_id).entries.some(resource => resource.kind === 'implementation' && resource.removed) : false;
@@ -356,7 +358,11 @@ export function createPipeline(deps: PipelineDependencies) {
     if (!candidate) return;
     queueDispatching = true;
     try {
-      if (publication && !await publication.observeControllerAccount()) return;
+      if (publication && !await publication.observeControllerAccount()) {
+        // An unconfirmed account must not become a GitHub read every second: the project waits one polling interval like any other failed start.
+        failedStarts.set(candidate.projectId, Date.now() + pollingIntervalMs());
+        return;
+      }
       const project = storage.getConfiguration(candidate.projectId).view.configuration;
       const predecessor = project.source.repository_id ? storage.getLatestProjectIssueAttempt(candidate.projectId, project.source.repository_id, candidate.issueId) : null;
       if (predecessor?.active) return;
@@ -370,7 +376,7 @@ export function createPipeline(deps: PipelineDependencies) {
         { queueCycle: { accountId: candidate.accountId, projectId: candidate.projectId, issueId: candidate.issueId, cycleNumber: candidate.cycleNumber }, automaticProjectId: candidate.projectId });
       deps.board.consumed(candidate.projectId);
     } catch (error) {
-      failedStarts.set(candidate.projectId, Date.now() + storage.getSettings().time_defaults.polling_interval_ms);
+      failedStarts.set(candidate.projectId, Date.now() + pollingIntervalMs());
       deps.logFailure(error instanceof OperationError ? error.code : 'QUEUE_DISPATCH_FAILED');
     } finally {
       queueDispatching = false;
@@ -385,7 +391,7 @@ export function createPipeline(deps: PipelineDependencies) {
     // A Limpeza do ambiente interrupted by a restart, or a delivery completed by reconciliation, still runs once.
     if (publication) for (const attemptId of storage.getWorkspaceCleanupCandidates()) enqueue(() => recovery.cleanupAfterDelivery(attemptId));
     if (scopePolling) return;
-    if (deps.github && Date.now() - lastScopePoll >= storage.getSettings().time_defaults.polling_interval_ms) {
+    if (deps.github && Date.now() - lastScopePoll >= pollingIntervalMs()) {
       scopePolling = true; lastScopePoll = Date.now();
       // One GraphQL read per issue serves the authority and the scope observation of this cycle.
       const cycle = createObservationCycle(deps.github);

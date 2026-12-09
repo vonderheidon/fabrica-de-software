@@ -19,10 +19,10 @@ const STATUS = { fieldId: 'FIELD_test', ready: 'READY', backlog: 'BACKLOG', done
 interface Seed { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string }
 
 /** Two projects with automation on — "Project" (the fixture's) and "Alpha", registered later but first in the rotation — and the issues each Board shows. */
-async function world(options: { esteira?: boolean; seeds?: Seed[] } = {}) {
+async function world(options: { automation?: boolean; seeds?: Seed[] } = {}) {
   const f = await attemptFixture(); fixtures.push(f); await f.pipeline.close();
-  const esteira = options.esteira ?? true;
-  if (esteira) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
+  const automation = options.automation ?? true;
+  if (automation) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
   const mapping = (id: string) => ({ id, owner_id: 'OWNER_test', status_field_id: STATUS.fieldId, status_option_ids: { backlog: 'BACKLOG', ready: 'READY', in_progress: 'PROGRESS', in_review: 'REVIEW', delivered: 'DELIVERED' } });
   const source = { kind: 'local' as const, location: `${f.directory}-origin-alpha` };
   const alphaId = f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined, body: { name: 'Alpha', source, base_branch: 'main' },
@@ -66,7 +66,7 @@ const reads = (board: { github: { listBoardItems: ReturnType<typeof vi.fn> } }, 
 
 describe('sync policy', () => {
   it('makes no GitHub call in 5 simulated minutes while the esteira is paused and no stream is visible', async () => {
-    const { f } = await world({ esteira: false });
+    const { f } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     const getProject = vi.mocked(f.github.getProject);
     for (let second = 0; second < 300; second++) await step(board, 1000);
@@ -76,7 +76,7 @@ describe('sync policy', () => {
   });
 
   it('reads on open and then every 2x the interval (minimum 60 s) while paused with a visible screen; two tabs do not double the reads', async () => {
-    const { f } = await world({ esteira: false });
+    const { f } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     const first = board.presence.open({ view: 'board', projectId: f.projectId, visible: true });
     await board.tick();
@@ -90,7 +90,7 @@ describe('sync policy', () => {
   });
 
   it('does not count hidden streams or screens other than the Quadro and the Principal, and keeps a closed stream for the renewal grace', async () => {
-    const { f } = await world({ esteira: false });
+    const { f } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     board.presence.open({ view: 'board', projectId: f.projectId, visible: false });
     board.presence.open({ view: 'other', projectId: null, visible: true });
@@ -114,6 +114,23 @@ describe('sync policy', () => {
     await step(board, 5_000); expect(reads(board)).toBe(4);
   });
 
+  it.each([{ low: false }, { low: true }])('watches the running attempt at the polling interval, a quarter as often while the quota is low (low: $low)', async ({ low }) => {
+    const { f } = await world();
+    const times = { ...f.storage.getSettings().time_defaults, polling_interval_ms: 40 };
+    f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { time_defaults: times } }, changes: { time_defaults: times } });
+    const board = dispatchBoard(f, { now });
+    board.github.isQuotaLow = () => low;
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.storage.listAttempts({ result: 'active', limit: '1' }).items).toHaveLength(1);
+    const scopeReads = vi.spyOn(f.storage, 'getScopeCandidates');
+    // 60 ms later: past one interval (40 ms), short of four (160 ms).
+    const later = Date.now() + 60;
+    vi.spyOn(Date, 'now').mockImplementation(() => later);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(scopeReads).toHaveBeenCalledTimes(low ? 0 : 1);
+  });
+
   it('does not scan the queue during an attempt and refreshes it before the next automatic start once the attempt ends', async () => {
     const { f } = await world();
     const board = dispatchBoard(f, { now });
@@ -132,7 +149,7 @@ describe('sync policy', () => {
   });
 
   it('Sincronizar invalidates the cached project, reads at once and is refused with retryAtMs while GitHub rate limits', async () => {
-    const { f } = await world({ esteira: false });
+    const { f } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     await board.sync(f.projectId);
     expect(vi.mocked(board.github.invalidateProject)).toHaveBeenCalledWith('PVT_test');
@@ -151,7 +168,7 @@ describe('sync policy', () => {
 
 describe('snapshot', () => {
   it('serves the cards with their seal from memory, never from GitHub, and loads Done only when expanded', async () => {
-    const { f, seed, items } = await world({ esteira: false, seeds: [
+    const { f, seed, items } = await world({ automation: false, seeds: [
       { id: 'I_test', number: 17, item: 'ITEM_test', project: 'PVT_test' },
       { id: 'I_blocked', number: 20, item: 'ITEM_blocked', project: 'PVT_test', status: STATUS.backlog, blockers: [{ id: 'B', number: 3, url: 'https://x/3', title: 't', state: 'OPEN' }] },
       { id: 'I_mate', number: 21, item: 'ITEM_mate', project: 'PVT_test', status: STATUS.backlog, assignees: ['COLEGA'] },
@@ -185,7 +202,7 @@ describe('snapshot', () => {
   });
 
   it('records board.updated with the project and the revision only when the snapshot changes', async () => {
-    const { f, issues } = await world({ esteira: false });
+    const { f, issues } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     const updates = () => f.db.prepare("SELECT entity_id, project_id, entity_revision, facts_json FROM events WHERE event_type='board.updated' ORDER BY seq").all();
     await board.sync(f.projectId); await board.sync(f.projectId);
@@ -246,8 +263,46 @@ describe('round-robin', () => {
     expect(await order()).toEqual(['I_test', 'I_p2', 'I_p3']);
   });
 
+  it('does not ask GitHub for the account every second while the dispatch cannot confirm it', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    await board.tick();
+    vi.mocked(f.github.getIdentity).mockImplementation(async () => complete({ id: 'ACCOUNT_other', login: 'other' }));
+    const asked = () => vi.mocked(f.github.getIdentity).mock.calls.length;
+    // Each project is tried once (a failure waits one polling interval, and one tick tries one project); the following seconds ask nothing.
+    for (let project = 0; project < 2; project++) { await f.pipeline.tick(); await f.pipeline.drain(); }
+    const first = asked();
+    expect(first).toBeGreaterThan(0);
+    for (let second = 0; second < 5; second++) { await f.pipeline.tick(); await f.pipeline.drain(); }
+    expect(asked()).toBe(first);
+    expect(f.storage.listAttempts({ limit: '5' }).items).toHaveLength(0);
+  });
+
+  it('does not block the other projects while one project cannot be read after an attempt', async () => {
+    const { f, alphaId } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    await board.tick();
+    await f.pipeline.tick(); await f.pipeline.drain();
+    const active = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
+    expect(active.projectId).toBe(alphaId);
+    expect(board.nextCandidate()).toBeNull();
+    // Alpha stops answering; the attempt ends, so every project owes a refresh before the next start.
+    const alphaItems = vi.mocked(f.github.listProjectItems).getMockImplementation()!;
+    vi.mocked(f.github.listProjectItems).mockImplementation(async id => id === 'PVT_alpha' ? { state: 'unavailable', data: null, diagnostics: [], retryAtMs: null } : alphaItems(id));
+    f.storage.interruptAttempts(); confirmTerminalStops(f, active.id);
+    await step(board, 16_000);
+    expect(board.nextCandidate()?.projectId).toBe(f.projectId);
+    // The cards Alpha showed before are not trusted while it is unread; once it answers again they are back.
+    expect(board.candidateSummary(alphaId).nextCandidates).toEqual([]);
+    vi.mocked(f.github.listProjectItems).mockImplementation(alphaItems);
+    await step(board, 16_000);
+    expect(board.candidateSummary(alphaId).nextCandidates.length).toBeGreaterThan(0);
+  });
+
   it('starts nothing while the esteira is paused, but keeps the candidates for the summary', async () => {
-    const { f, alphaId } = await world({ esteira: false });
+    const { f, alphaId } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     expect(board.candidateSummary().candidateObservation.state).toBe('no_snapshot');
     await board.sync(alphaId); await board.sync(f.projectId);
@@ -269,7 +324,7 @@ async function server(options: Parameters<typeof world>[0] = {}) {
 
 describe('HTTP', () => {
   it('serves GET board from memory, syncs on demand and shows candidates only after a snapshot', async () => {
-    const s = await server({ esteira: false });
+    const s = await server({ automation: false });
     const url = `/api/v1/projects/${s.f.projectId}/board`;
     const summary = async () => (await s.app.inject({ url: '/api/v1/operation', headers: s.headers })).json<{ candidate_observation: { state: string }; next_candidates: { issue_id: string }[] }>();
     expect((await summary()).candidate_observation.state).toBe('no_snapshot');
@@ -281,14 +336,14 @@ describe('HTTP', () => {
     const calls = s.listBoardItems.mock.calls.length;
     const view = (await s.app.inject({ url, headers: s.headers })).json<BoardView>();
     expect(view.columns.ready.map(card => card.number)).toEqual([17, 18]);
-    expect(view.esteira).toMatchObject({ ligada: false, ocupada: false, project_automation: true });
+    expect(view.pipeline).toMatchObject({ enabled: false, busy: false, project_automation: true });
     expect(s.listBoardItems).toHaveBeenCalledTimes(calls);
     await s.app.inject({ method: 'POST', url: `/api/v1/projects/${s.alphaId}/board/sync`, headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: {} });
     expect((await summary()).next_candidates.map(entry => entry.issue_id)).toEqual(['I_a1', 'I_test', 'I_a2', 'I_p2']);
   });
 
   it('refuses Sincronizar during the rate limit with the unlock time', async () => {
-    const s = await server({ esteira: false });
+    const s = await server({ automation: false });
     s.listBoardItems.mockResolvedValueOnce({ state: 'rate_limited', data: null, diagnostics: [], retryAtMs: Date.now() + 600_000 });
     const sync = () => s.app.inject({ method: 'POST', url: `/api/v1/projects/${s.f.projectId}/board/sync`, headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: {} });
     expect((await sync()).statusCode).toBe(200);
@@ -304,7 +359,7 @@ describe('HTTP', () => {
   });
 
   it('Atualizar painel syncs the projects with automation on and the summary names the candidates', async () => {
-    const s = await server({ esteira: false });
+    const s = await server({ automation: false });
     const refreshed = await s.app.inject({ method: 'POST', url: '/api/v1/board/sync', headers: s.headers, payload: {} });
     expect(refreshed.statusCode).toBe(200);
     expect(refreshed.json<{ synced: number }>().synced).toBeGreaterThan(0);
@@ -317,30 +372,30 @@ describe('HTTP', () => {
   });
 
   it('answers a repeated esteira command with the original receipt and refuses the same key for another state', async () => {
-    const s = await server({ esteira: false });
+    const s = await server({ automation: false });
     const key = randomUUID();
-    const put = (ligada: boolean, idempotencyKey = key) => s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: { ...s.headers, 'idempotency-key': idempotencyKey }, payload: { ligada } });
+    const put = (enabled: boolean, idempotencyKey = key) => s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: { ...s.headers, 'idempotency-key': idempotencyKey }, payload: { enabled } });
     const first = await put(true);
     const revision = s.f.storage.getGlobalConfiguration().view.settings.revision;
     const replay = await put(true);
     expect(replay.json()).toEqual(first.json());
     expect(s.f.storage.getGlobalConfiguration().view.settings.revision).toBe(revision);
     expect((await put(false)).statusCode).toBe(409);
-    expect((await s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: s.headers, payload: { ligada: true } })).statusCode).toBe(400);
+    expect((await s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: s.headers, payload: { enabled: true } })).statusCode).toBe(400);
   });
 
   it('turns the esteira on and off without a dialog', async () => {
-    const s = await server({ esteira: false });
-    const put = (ligada: boolean) => s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: { ligada } });
+    const s = await server({ automation: false });
+    const put = (enabled: boolean) => s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: { enabled } });
     const on = await put(true);
-    expect(on.statusCode).toBe(200); expect(on.json()).toMatchObject({ ligada: true });
+    expect(on.statusCode).toBe(200); expect(on.json()).toMatchObject({ enabled: true });
     expect(s.f.storage.getSettings().automation_enabled).toBe(true);
     expect((await put(false)).statusCode).toBe(200);
     expect(s.f.storage.getSettings().automation_enabled).toBe(false);
   });
 
   it('delivers board.updated through the SSE stream after syncing and counts the visible stream', async () => {
-    const { f } = await world({ esteira: false });
+    const { f } = await world({ automation: false });
     const board = dispatchBoard(f, { now });
     const app = Fastify();
     const security = installSecurity(app, loadConfiguration({}, f.directory), f.storage.getSettings().installation_id);
@@ -364,7 +419,7 @@ describe('HTTP', () => {
 describe('Ajustes da issue', () => {
   const none: IssueSettingsInput = { delivery_mode: null, implementer_profile_id: null, reviewer_profile_id: null, delivery_branch: null, guidance: '' };
   async function opened() {
-    const s = await server({ esteira: false });
+    const s = await server({ automation: false });
     await s.board.sync(s.alphaId);
     const issueUrl = `/api/v1/projects/${s.alphaId}/issues/I_a1`;
     const get = () => s.app.inject({ url: issueUrl, headers: s.headers });

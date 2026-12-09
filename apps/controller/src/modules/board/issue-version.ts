@@ -19,10 +19,19 @@ export function versionOfItem(item: BoardItem, mapping: Mapping): IssueVersion |
     openBlockers: issue.blockers.filter(blocker => blocker.state === 'OPEN').map(blocker => blocker.number) });
 }
 
+type Membership = IssueObservation['issue']['memberships'][number];
+/** The membership of the issue in the project of the mapping, as GitHub says it now. */
+export function membershipOf(observation: IssueObservation | null | undefined, mapping: Mapping): Membership | undefined {
+  return observation?.issue.memberships.find(membership => membership.projectId === mapping.id && !membership.archived);
+}
+/** The Status option of a membership: null when the issue has none (the card then sits in Backlog). */
+export function statusOf(membership: Membership | undefined, mapping: Mapping): string | null {
+  return membership?.statusValues.find(value => value.fieldId === mapping.status_field_id)?.optionId ?? null;
+}
+
 /** The same version, from a fresh read of the issue (the `beforeSend` of the GitHub writes and the readback). */
 export function versionOfObservation(observation: IssueObservation, mapping: Mapping): IssueVersion {
   const issue = observation.issue;
-  const status = issue.memberships.find(membership => membership.projectId === mapping.id && !membership.archived)?.statusValues.find(value => value.fieldId === mapping.status_field_id);
-  return hashOf({ title: issue.title, body: issue.body, assigneeIds: issue.assignees.map(assignee => assignee.id), statusOptionId: status?.optionId ?? null,
+  return hashOf({ title: issue.title, body: issue.body, assigneeIds: issue.assignees.map(assignee => assignee.id), statusOptionId: statusOf(membershipOf(observation, mapping), mapping),
     openBlockers: issue.blockers.filter(blocker => blocker.state === 'OPEN').map(blocker => blocker.number) });
 }

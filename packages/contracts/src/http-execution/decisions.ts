@@ -19,8 +19,6 @@ export const AttemptDecisionView = Type.Object({
   block_reason: Type.Union(['no_progress', 'dispute_maintained', 'correction_limit'].map(value => Type.Literal(value))),
   action: Type.Union(['guidance', 'change_profile', 'end'].map(value => Type.Literal(value))),
   guidance: Type.Union([Type.String({ minLength: 1, maxLength: 8192 }), Type.Null()]),
-  successor_preparation_id: Type.Union([OperationId, Type.Null()]),
-  successor_preparation_revision: Type.Union([revision, Type.Null()]),
   created_at_ms: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
 }, closed);
 export type AttemptDecisionView = Static<typeof AttemptDecisionView>;

@@ -290,7 +290,7 @@ describe('operational snapshots and contextual diagnostic observations', () => {
       '/api/v1/events?operationId='+id, '/api/v1/events?projectId='+id, '/api/v1/events?attemptId='+id,
       '/api/v1/events/stream?operation_id='+id+'&operationId='+id, '/api/v1/events/stream?projectId='+id,
     ]) expect((await f.app.inject({ url, headers: f.headers })).statusCode, url).toBe(400);
-    for (const payload of [{ enabled: false }, { ligada: false, enabled: false }, { ligada: 'false' }, {}]) {
+    for (const payload of [{ ligada: false }, { enabled: false, ligada: false }, { enabled: 'false' }, {}]) {
       expect((await f.app.inject({ method: 'PUT', url: '/api/v1/esteira', payload, headers: { ...f.headers, 'idempotency-key': randomUUID() } })).statusCode).toBe(400);
     }
     expect(f.db.prepare('SELECT * FROM operation_requests').all()).toEqual(before.operations);

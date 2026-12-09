@@ -883,6 +883,8 @@ it('Trocar perfil saves the profile in the Ajustes da issue and ends the attempt
   await f.pipeline.drain();
   const decision = f.storage.getAttemptDetail(f.attemptId, { section: 'decisions' }).v3Details!;
   expect(decision.items[0]).toMatchObject({ action: 'change_profile' });
+  // The successor Preparação is an internal row (schema CHECK): the public decision does not expose it.
+  expect(Object.keys(decision.items[0]!).filter(key => key.toLowerCase().includes('successor'))).toEqual([]);
   f.db.function('factory_project_deletion_row_allowed', (_table: string, _keys: string, _context: string) => 0);
   f.db.function('factory_project_deletion_operation', () => null);
   expect(() => f.db.exec("UPDATE attempt_decisions SET action='end'")).toThrow('IMMUTABLE_RECORD');

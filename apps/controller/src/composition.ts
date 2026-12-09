@@ -1,20 +1,20 @@
 import { join } from 'node:path';
 import type { ControllerConfiguration } from './config.js';
 import { OperationError, type Storage } from './modules/storage/index.js';
-import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type OperatorCommandAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
+import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type OperatorCommandGrant, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext, type Workspaces } from './modules/workspaces/index.js';
 import { createDeletionCoordinator, createPreparations, createProjectDeletions, createProjectImports, createProjects, createProjectsFolder, createScaffold, validateScaffoldResources,
   type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Scaffold } from './modules/projects/index.js';
 import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import * as pipelines from './modules/pipeline/index.js';
-import { createBoard, type Board } from './modules/board/index.js';
+import { createBoard, createOperatorCommandRegistry, type Board } from './modules/board/index.js';
 import type { Pipeline } from './modules/pipeline/index.js';
 import { createDiagnostics, type Diagnostics } from './modules/diagnostics/index.js';
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 import { createUpdates, fetchLatestReleaseTag, readInstalledVersion, type Updates } from './modules/updates/index.js';
 
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
-export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; operatorCommandAuthorization?: OperatorCommandAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
+export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; operatorCommandAuthorization?: OperatorCommandGrant; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
 
 /** Explicit composition seam for local contract tests; the CLI always uses the native factory. */
 export interface ControllerDependencies { executionFactory?: typeof createExecution; dataDirectory?: string; toolObserver?: ToolObserver }
@@ -140,7 +140,8 @@ export async function composeController(input: CompositionInput): Promise<Compos
       },
       ...(host?.githubAccess || host?.github ? { attemptEffectAuthorization: { kind: 'confirmed_attempt' as const } } : {}),
       ...(host?.githubMutationAuthorization ? { mutationAuthorization: host.githubMutationAuthorization } : {}),
-      ...(host?.operatorCommandAuthorization ? { operatorCommandAuthorization: host.operatorCommandAuthorization } : {}),
+      // The host grants the operator's commands; the writer checks the account, the registered operation and the configured project against persisted state.
+      ...(host?.operatorCommandAuthorization ? { operatorCommandAuthorization: { ...host.operatorCommandAuthorization, registry: createOperatorCommandRegistry(storage) } } : {}),
       ...(host?.scaffoldAuthorization ? { scaffoldAuthorization: host.scaffoldAuthorization } : {}) });
     // Commits of the factory and of the agents carry the linked account: its login and the noreply address with its id.
     const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => github.getCommitIdentity() });

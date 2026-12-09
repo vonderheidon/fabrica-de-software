@@ -115,7 +115,7 @@ export const IssueExecuteAccepted = Type.Object({
   attempt_id: Type.Optional(OperationId),
   already_queued: Type.Optional(Type.Boolean()),
   /** With `queued`: the esteira (or the automation of the project) is off, so the Fila Ready waits until it is turned on. */
-  esteira_pausada: Type.Optional(Type.Boolean()),
+  pipeline_paused: Type.Optional(Type.Boolean()),
   teammate: Type.Optional(text(100)),
   code: Type.Optional(text(128)),
   message: Type.Optional(text(512)),

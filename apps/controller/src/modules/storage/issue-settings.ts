@@ -8,6 +8,7 @@ import { assertProjectAvailable } from './project-deletion-barrier.js';
 import { assertIssueSettingsProfileRoles } from './profile-integrity.js';
 import { readSettings } from './settings.js';
 import { StorageError } from './errors.js';
+import { nextEventSeq } from './event-sequence.js';
 
 interface Row {
   delivery_mode: 'icr' | 'commit' | 'pr' | null;
@@ -121,7 +122,7 @@ export function changeIssueSettings(db: Database.Database, command: IssueSetting
     } else if (previous) {
       db.prepare('DELETE FROM issue_settings WHERE project_id=? AND issue_id=?').run(command.projectId, command.issueId);
     }
-    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
+    const seq = nextEventSeq(db);
     const receipt = { revision, event_cursor: String(seq) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,?,'project',?,?,?,?)`).run(command.operationId, settings.installation_id, settings.account_id, command.kind, command.projectId, hash,
