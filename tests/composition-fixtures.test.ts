@@ -3,7 +3,6 @@ import type { ToolObservation } from '#contracts';
 import { attemptFixture, type AttemptFixture } from './fixtures/attempt.js';
 import { composeForTest, defaultToolObserver, fixtureTool, inertUpdates, toolObserverFrom, withExecution, withGitHub, withWorkspaces } from './fixtures/composition.js';
 import { publicationFixture, type PublicationFixture } from './fixtures/publication.js';
-import { observationFixture, observationScenarios } from './fixtures/observation-baseline.js';
 import { openStorage } from '../apps/controller/src/modules/storage/index.js';
 import { observeToolsForCapture } from '../apps/controller/src/modules/tools/index.js';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -123,7 +122,7 @@ describe('attemptFixture over the composition', () => {
   });
 });
 
-describe('publicationFixture and observationFixture', () => {
+describe('publicationFixture', () => {
   it('composed variant uses the pipeline of the composition; the other keeps a module pipeline without publication', async () => {
     const composed: PublicationFixture = await publicationFixture(true);
     closers.push(() => composed.close());
@@ -133,14 +132,5 @@ describe('publicationFixture and observationFixture', () => {
     expect(plain.pipeline).toBe(plain.composition.modules.pipeline);
     expect(plain.pipeline).not.toBe(composed.pipeline);
     expect(composed.workspaces.verifyRetainedDelivery).toBe(composed.verifyRetainedDelivery);
-  });
-
-  it('observation fixture exposes the queue that the composition and its projects use, counted over the synthetic GitHub', async () => {
-    const f = await observationFixture(observationScenarios[0]!);
-    closers.push(() => f.close());
-    expect(f.queue).toBeDefined();
-    const read = await f.read({ purpose: 'display', trigger: 'manual', repetition: 0, phase: 'cold', consumerId: 'test' });
-    expect(read.items.length).toBeGreaterThan(0);
-    expect(f.samples.some(sample => sample.category === 'logical')).toBe(true);
   });
 });

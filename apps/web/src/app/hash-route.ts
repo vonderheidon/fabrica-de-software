@@ -1,11 +1,11 @@
-export const tabs = ['dashboard', 'projetos', 'perfis', 'fila', 'tentativas', 'registros', 'configuracao'] as const;
+export const tabs = ['dashboard', 'projetos', 'perfis', 'quadro', 'tentativas', 'registros', 'configuracao'] as const;
 export type PrincipalTab = (typeof tabs)[number];
 
 const tabLabels: Record<PrincipalTab, string> = {
   dashboard: 'Principal',
   projetos: 'Projetos',
   perfis: 'Perfis Globais',
-  fila: 'Fila Ready',
+  quadro: 'Quadro',
   tentativas: 'Tentativas',
   registros: 'Registros',
   configuracao: 'Configuração',
@@ -13,7 +13,7 @@ const tabLabels: Record<PrincipalTab, string> = {
 
 export const dialogIds = [
   'register', 'create', 'creation-plan', 'partial', 'preparation', 'start-confirmation',
-  'enable-queue', 'authority', 'detail', 'decision', 'stop', 'delivery', 'publication',
+  'authority', 'detail', 'decision', 'stop', 'delivery', 'publication',
   'diagnostic', 'interaction', 'profile', 'initial-setup', 'project-configuration', 'shutdown',
 ] as const;
 export type DialogId = (typeof dialogIds)[number];

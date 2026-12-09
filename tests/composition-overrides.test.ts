@@ -17,13 +17,6 @@ const allowlist: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     workspaces: 'Publication needs the delivery, commit and push doubles of publicationFixture over the real Workspaces (withWorkspaces).',
     pipeline: 'Variant composed=false: a module pipeline without `publication`, which the composition does not reproduce (OQ-1 floor a).',
   },
-  'tests/fixtures/observation-baseline.ts': {
-    workspaces: 'Same workspaces doubles as attemptFixture; stated here because the fixture composes after building its own queue.',
-    queue: 'A real Queue over the counted synthetic GitHub, with the host name of the scenario: the read counter must see every queue read.',
-  },
-  'tests/integration/observation-regressions.test.ts': {
-    workspaces: 'The restarted composition keeps the workspaces double of the fixture over the reopened storage, with the same counted GitHub.',
-  },
   'tests/integration/remote-scaffold.test.ts': {
     workspaces: 'Scaffold doubles over the real Workspaces (withWorkspaces); the scaffold of the composition uses this single workspaces.',
     projectsFolder: 'The scaffold doubles write under the temporary directory of the fixture, which is the Pasta do projeto of these cases.',
@@ -68,7 +61,7 @@ const allowlist: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 };
 
 /** The keys of `CompositionOverrides`. A literal that has none of them (preparation overrides, for example) is not a composition override. */
-const overrideKeys: ReadonlySet<string> = new Set(['workspaces', 'queue', 'board', 'preparations', 'pipeline', 'projectsFolder', 'deletionCoordinator']);
+const overrideKeys: ReadonlySet<string> = new Set(['workspaces', 'board', 'preparations', 'pipeline', 'projectsFolder', 'deletionCoordinator']);
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -123,7 +116,7 @@ export function overrideUses(source: string, fileName = 'file.ts'): { keys: stri
 
 describe('composition overrides are test-only', () => {
   it('reads keys, ignores preparation overrides and flags spreads that hide keys', () => {
-    expect(overrideUses("compose({ overrides: { workspaces, queue: q }, other: 1 })").keys).toEqual(['workspaces', 'queue']);
+    expect(overrideUses("compose({ overrides: { workspaces, board: b }, other: 1 })").keys).toEqual(['workspaces', 'board']);
     expect(overrideUses("save({ overrides: { correction_limit: 1 } })")).toEqual({ keys: [], hidden: [] });
     expect(overrideUses("compose({ overrides: ok ? { pipeline } : { workspaces, pipeline: p } })").keys).toEqual(['pipeline', 'workspaces', 'pipeline']);
     expect(overrideUses("compose({ overrides: { workspaces, ...more } })").hidden).toEqual(['...more']);
@@ -133,7 +126,7 @@ describe('composition overrides are test-only', () => {
     const offList = (path: string, source: string): string[] =>
       [...new Set(overrideUses(source, path).keys)].filter(key => !allowlist[path]?.[key]);
     expect(offList('tests/integration/new-file.test.ts', 'compose({ overrides: { workspaces } })')).toEqual(['workspaces']);
-    expect(offList('tests/integration/scaffold.test.ts', 'compose({ overrides: { workspaces, queue } })')).toEqual(['queue']);
+    expect(offList('tests/integration/scaffold.test.ts', 'compose({ overrides: { workspaces, board } })')).toEqual(['board']);
     expect(offList('tests/integration/scaffold.test.ts', 'compose({ overrides: { workspaces } })')).toEqual([]);
   });
 

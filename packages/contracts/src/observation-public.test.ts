@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { TSchema } from '@sinclair/typebox';
 import { TypeGuard } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { DiagnosticCheck, HttpDiagnosticCheck, DiagnosticContext, HttpDiagnosticContext, DiagnosticChecks, HttpDiagnosticChecks, DiagnosticRequest, HttpDiagnosticRequest, ContextDiagnostic, HttpContextDiagnostic, DiagnosticReport, HttpDiagnosticReport, DiagnosticsView, HttpDiagnosticsView, OperationSummaryQuery, HttpOperationSummaryQuery, OperationSummary, HttpOperationSummary, QueueScope, HttpQueueScope, QueueReason, HttpQueueReason, QueueItem, HttpQueueItem, QueueDiagnostic, HttpQueueDiagnostic, QueueObservation, HttpQueueObservation, QueueQuery, HttpQueueQuery, QueueCommand, HttpQueueCommand, QueueSaved, HttpQueueSaved, QueueConflict, HttpQueueConflict, CreationMode, HttpCreationMode, ScaffoldInput, HttpScaffoldInput, ScaffoldFile, HttpScaffoldFile, ScaffoldAccount, HttpScaffoldAccount, ScaffoldEngineering, HttpScaffoldEngineering, ScaffoldPlan, HttpScaffoldPlan, HttpScaffoldPlanned, ScaffoldOptions, HttpScaffoldOptions, HttpCreateScaffold, HttpCreationParams, CreationStep, HttpCreationStep, HttpProjectCreation, CreationEffectIdentity, HttpCreationEffectIdentity, CreationEffect, HttpCreationBoardOperation, CreationBoardOperation, HttpCreationEffect, ControllerEvent, HttpControllerEvent, EventQuery, HttpEventQuery, EventListQuery, HttpEventListQuery, EventStreamQuery, HttpEventStreamQuery, EventPage, HttpEventPage, HttpControllerEventFrame } from './index.js';
+import { DiagnosticCheck, HttpDiagnosticCheck, DiagnosticContext, HttpDiagnosticContext, DiagnosticChecks, HttpDiagnosticChecks, DiagnosticRequest, HttpDiagnosticRequest, ContextDiagnostic, HttpContextDiagnostic, DiagnosticReport, HttpDiagnosticReport, DiagnosticsView, HttpDiagnosticsView, OperationSummaryQuery, HttpOperationSummaryQuery, OperationSummary, HttpOperationSummary, CreationMode, HttpCreationMode, ScaffoldInput, HttpScaffoldInput, ScaffoldFile, HttpScaffoldFile, ScaffoldAccount, HttpScaffoldAccount, ScaffoldEngineering, HttpScaffoldEngineering, ScaffoldPlan, HttpScaffoldPlan, HttpScaffoldPlanned, ScaffoldOptions, HttpScaffoldOptions, HttpCreateScaffold, HttpCreationParams, CreationStep, HttpCreationStep, HttpProjectCreation, CreationEffectIdentity, HttpCreationEffectIdentity, CreationEffect, HttpCreationBoardOperation, CreationBoardOperation, HttpCreationEffect, ControllerEvent, HttpControllerEvent, EventQuery, HttpEventQuery, EventListQuery, HttpEventListQuery, EventStreamQuery, HttpEventStreamQuery, EventPage, HttpEventPage, HttpControllerEventFrame } from './index.js';
 
 // Test-only schema comparison: keywords and constraints stay verbatim; only declared JSON property names change.
 function expectedHttpSchema(schema: TSchema): unknown {
@@ -24,15 +24,6 @@ const pairs: readonly (readonly [string, TSchema, TSchema])[] = [
   ['DiagnosticsView', DiagnosticsView, HttpDiagnosticsView],
   ['OperationSummaryQuery', OperationSummaryQuery, HttpOperationSummaryQuery],
   ['OperationSummary', OperationSummary, HttpOperationSummary],
-  ['QueueScope', QueueScope, HttpQueueScope],
-  ['QueueReason', QueueReason, HttpQueueReason],
-  ['QueueItem', QueueItem, HttpQueueItem],
-  ['QueueDiagnostic', QueueDiagnostic, HttpQueueDiagnostic],
-  ['QueueObservation', QueueObservation, HttpQueueObservation],
-  ['QueueQuery', QueueQuery, HttpQueueQuery],
-  ['QueueCommand', QueueCommand, HttpQueueCommand],
-  ['QueueSaved', QueueSaved, HttpQueueSaved],
-  ['QueueConflict', QueueConflict, HttpQueueConflict],
   ['CreationMode', CreationMode, HttpCreationMode],
   ['ScaffoldInput', ScaffoldInput, HttpScaffoldInput],
   ['ScaffoldFile', ScaffoldFile, HttpScaffoldFile],
@@ -82,10 +73,8 @@ const queries: readonly (readonly [TSchema, Record<string, unknown>, string, str
   [HttpEventListQuery, { operation_id: id }, 'operation_id', 'operationId'],
   [HttpEventListQuery, { project_id: id }, 'project_id', 'projectId'],
   [HttpEventStreamQuery, { attempt_id: id }, 'attempt_id', 'attemptId'],
-  [HttpQueueQuery, { project_ids: id }, 'project_ids', 'projectIds'],
   [HttpScaffoldInput, { name: 'Name', template_id: 'template', template_digest: 'a'.repeat(64), destination_relative: 'folder', creation_mode: 'remote_push', base_branch: 'main', triage_enabled: false,
     remote: { owner_id: 'owner',name: 'repo',visibility: 'private' },board_name: 'Kanban' }, 'template_id', 'templateId'],
-  [HttpQueueCommand, { enabled: true, scope: { kind: 'account', project_ids: [id] }, observation_id: id, authorized_summary_hash: 'hash' }, 'observation_id', 'observationId'],
 ];
 it.each(queries)('rejects aliases alone and alongside canonical fields %#', (schema, canonical, key, alias) => {
   expect(Value.Check(schema, canonical)).toBe(true);

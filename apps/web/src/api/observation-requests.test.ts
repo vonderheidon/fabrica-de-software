@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
-import { HttpQueueCommand, HttpScaffoldInput, HttpCreateScaffold, type HttpQueueObservation, type HttpScaffoldPlan } from '#contracts';
-import { eventListQuery, queueQuery, enableQueueRequest, createScaffoldRequest } from './observation-requests.js';
+import { HttpScaffoldInput, HttpCreateScaffold, type HttpScaffoldPlan } from '#contracts';
+import { eventListQuery, createScaffoldRequest } from './observation-requests.js';
 import { parsePayload } from '../app/useControllerEvents.js';
 
 const id = '11111111-1111-4111-8111-111111111111';
@@ -11,23 +11,6 @@ it('builds scoped query strings without changing cursor bytes or navigation iden
   const cursor = 'scope_cursor-1';
   expect(Object.fromEntries(new URLSearchParams(eventListQuery({ projectId: id, attemptId: id, operationId: id }, cursor))))
     .toEqual({ limit: '25', include_technical: 'true', project_id: id, attempt_id: id, operation_id: id, cursor });
-  expect(Object.fromEntries(new URLSearchParams(queueQuery(id, cursor))))
-    .toEqual({ limit: '25', project_id: id, cursor });
-  expect(queueQuery(null, null)).toBe('limit=25');
-});
-
-it('sends the exact queue scope and authorization from the displayed observation', () => {
-  const observation: HttpQueueObservation = {
-    scope: { kind: 'project', project_ids: [id] }, enabled: false, valid: true, complete: true,
-    observation_id: id, summary_hash: hash, observed_at_ms: 0, eligible_total: 0, modes_by_project: [{ project_id: id, mode: 'icr' }],
-    account: { id: 'account', login: 'user' }, host: { expected: 'host', observed: 'host', matches: true },
-    order: { criterion: 'position', description: 'Observed order' }, diagnostics: [], event_cursor: '0',
-    page: { items: [], next_cursor: null, has_more: false, event_cursor: '0' },
-    polling: { interval_ms: 1, backoff_max_ms: 3, retry_at_ms: null, next_poll_at_ms: 1 },
-  };
-  const body = enableQueueRequest(observation);
-  expect(Value.Check(HttpQueueCommand, body)).toBe(true);
-  expect(body).toEqual({ enabled: true, scope: observation.scope, observation_id: id, authorized_summary_hash: hash });
 });
 
 it('preserves the displayed scaffold plan and literal operator content in the creation command', () => {

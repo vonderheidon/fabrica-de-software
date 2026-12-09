@@ -1,5 +1,5 @@
 import type { Static } from '@sinclair/typebox';
-import { ContextDiagnostic, HttpContextDiagnostic, DiagnosticReport, HttpDiagnosticReport, DiagnosticsView, HttpDiagnosticsView, OperationSummaryQuery, HttpOperationSummaryQuery, OperationSummary, HttpOperationSummary, QueueScope, HttpQueueScope, QueueItem, HttpQueueItem, QueueObservation, HttpQueueObservation, QueueQuery, HttpQueueQuery, QueueCommand, HttpQueueCommand, ScaffoldInput, HttpScaffoldInput, ScaffoldEngineering, HttpScaffoldEngineering, ScaffoldPlan, HttpScaffoldPlan, ScaffoldPlanned, HttpScaffoldPlanned, ScaffoldOptions, HttpScaffoldOptions, CreateScaffold, HttpCreateScaffold, ProjectCreation, HttpProjectCreation, CreationEffectIdentity, HttpCreationEffectIdentity, CreationEffect, HttpCreationEffect, CreationView, HttpCreationView, ControllerEvent, HttpControllerEvent, EventListQuery, HttpEventListQuery, EventStreamQuery, HttpEventStreamQuery, EventPage, HttpEventPage } from '#contracts';
+import { ContextDiagnostic, HttpContextDiagnostic, DiagnosticReport, HttpDiagnosticReport, DiagnosticsView, HttpDiagnosticsView, OperationSummaryQuery, HttpOperationSummaryQuery, OperationSummary, HttpOperationSummary, ScaffoldInput, HttpScaffoldInput, ScaffoldEngineering, HttpScaffoldEngineering, ScaffoldPlan, HttpScaffoldPlan, ScaffoldPlanned, HttpScaffoldPlanned, ScaffoldOptions, HttpScaffoldOptions, CreateScaffold, HttpCreateScaffold, ProjectCreation, HttpProjectCreation, CreationEffectIdentity, HttpCreationEffectIdentity, CreationEffect, HttpCreationEffect, CreationView, HttpCreationView, ControllerEvent, HttpControllerEvent, EventListQuery, HttpEventListQuery, EventStreamQuery, HttpEventStreamQuery, EventPage, HttpEventPage } from '#contracts';
 import { toHttpAttemptSummary, toHttpEffectReceipt } from './execution-views.js';
 
 // Explicit projections preserve private documents and never traverse arbitrary facts or text.
@@ -21,27 +21,7 @@ export function fromHttpOperationSummaryQuery(value: Static<typeof HttpOperation
 }
 
 export function toHttpOperationSummary(value: Static<typeof OperationSummary>): Static<typeof HttpOperationSummary> {
-  return { stage_activity: value.stageActivity, account: { id: value.account.id, login: value.account.login, observed_id: value.account.observedId, observed_at_ms: value.account.observedAtMs }, host: value.host, automation: { enabled: value.automation.enabled, dispatch_paused: value.automation.dispatchPaused, project_enabled: value.automation.projectEnabled }, active_attempt: value.activeAttempt === null ? null : toHttpAttemptSummary(value.activeAttempt), active_attempt_count: value.activeAttemptCount, next_candidates: value.nextCandidates.map(entry1 => ({ project_id: entry1.projectId, issue_id: entry1.issueId, observed_at_ms: entry1.observedAtMs })), candidate_observation: { state: value.candidateObservation.state, requires_revalidation: value.candidateObservation.requiresRevalidation, order: value.candidateObservation.order, has_more: value.candidateObservation.hasMore }, recent_results: value.recentResults.map(entry1 => (toHttpAttemptSummary(entry1))), impediments: value.impediments.map(entry1 => (toHttpContextDiagnostic(entry1))), integration_status: { kind: value.integrationStatus.kind, observation: value.integrationStatus.observation === null ? null : toHttpContextDiagnostic(value.integrationStatus.observation), state: value.integrationStatus.state, proves_provider_execution: value.integrationStatus.provesProviderExecution }, event_cursor: value.eventCursor };
-}
-
-function toHttpQueueScope(value: Static<typeof QueueScope>): Static<typeof HttpQueueScope> {
-  return { kind: value.kind, project_ids: value.projectIds };
-}
-
-function toHttpQueueItem(value: Static<typeof QueueItem>): Static<typeof HttpQueueItem> {
-  return { project_id: value.projectId, project_name: value.projectName, item_id: value.itemId, kind: value.kind, issue_id: value.issueId, number: value.number, title: value.title, url: value.url, assignees: value.assignees, status: value.status, ready: value.ready, ready_eligible: value.readyEligible, eligible: value.eligible, reasons: value.reasons, consumption: value.consumption, attempt_id: value.attemptId, order: value.order };
-}
-
-export function toHttpQueueObservation(value: Static<typeof QueueObservation>): Static<typeof HttpQueueObservation> {
-  return { scope: toHttpQueueScope(value.scope), enabled: value.enabled, valid: value.valid, complete: value.complete, observation_id: value.observationId, summary_hash: value.summaryHash, observed_at_ms: value.observedAtMs, eligible_total: value.eligibleTotal, modes_by_project: value.modesByProject.map(entry1 => ({ project_id: entry1.projectId, mode: entry1.mode })), account: value.account, host: value.host, order: value.order, page: { items: value.page.items.map(entry2 => (toHttpQueueItem(entry2))), next_cursor: value.page.next_cursor, has_more: value.page.has_more, event_cursor: value.page.event_cursor }, diagnostics: value.diagnostics, event_cursor: value.eventCursor, polling: { interval_ms: value.polling.intervalMs, backoff_max_ms: value.polling.backoffMaxMs, retry_at_ms: value.polling.retryAtMs, next_poll_at_ms: value.polling.nextPollAtMs } };
-}
-
-export function fromHttpQueueQuery(value: Static<typeof HttpQueueQuery>): Static<typeof QueueQuery> {
-  return { ...(value.project_id === undefined ? {} : { projectId: value.project_id }), ...(value.project_ids === undefined ? {} : { projectIds: value.project_ids }), ...(value.cursor === undefined ? {} : { cursor: value.cursor }), ...(value.limit === undefined ? {} : { limit: value.limit }) };
-}
-
-export function fromHttpQueueCommand(value: Static<typeof HttpQueueCommand>): Static<typeof QueueCommand> {
-  return { enabled: value.enabled, scope: fromHttpQueueScope(value.scope), ...(value.observation_id === undefined ? {} : { observationId: value.observation_id }), ...(value.authorized_summary_hash === undefined ? {} : { authorizedSummaryHash: value.authorized_summary_hash }) };
+  return { stage_activity: value.stageActivity, account: { id: value.account.id, login: value.account.login, observed_id: value.account.observedId, observed_at_ms: value.account.observedAtMs }, host: value.host, automation: { enabled: value.automation.enabled, dispatch_paused: value.automation.dispatchPaused, project_enabled: value.automation.projectEnabled }, active_attempt: value.activeAttempt === null ? null : toHttpAttemptSummary(value.activeAttempt), active_attempt_count: value.activeAttemptCount, next_candidates: value.nextCandidates.map(entry1 => ({ project_id: entry1.projectId, project_name: entry1.projectName, issue_id: entry1.issueId, number: entry1.number, title: entry1.title, observed_at_ms: entry1.observedAtMs })), candidate_observation: { state: value.candidateObservation.state, available_count: value.candidateObservation.availableCount, retry_at_ms: value.candidateObservation.retryAtMs, requires_revalidation: value.candidateObservation.requiresRevalidation, order: value.candidateObservation.order, has_more: value.candidateObservation.hasMore }, recent_results: value.recentResults.map(entry1 => (toHttpAttemptSummary(entry1))), impediments: value.impediments.map(entry1 => (toHttpContextDiagnostic(entry1))), integration_status: { kind: value.integrationStatus.kind, observation: value.integrationStatus.observation === null ? null : toHttpContextDiagnostic(value.integrationStatus.observation), state: value.integrationStatus.state, proves_provider_execution: value.integrationStatus.provesProviderExecution }, event_cursor: value.eventCursor };
 }
 
 function toHttpScaffoldInput(value: Static<typeof ScaffoldInput>): Static<typeof HttpScaffoldInput> {
@@ -167,10 +147,6 @@ export function fromHttpEventStreamQuery(value: Static<typeof HttpEventStreamQue
 export function toHttpEventPage(value: Static<typeof EventPage>): Static<typeof HttpEventPage> {
   return { items: value.items.map(entry1 => (toHttpControllerEvent(entry1))), next_cursor: value.next_cursor, has_more: value.has_more, event_cursor: value.event_cursor };
 }
-function fromHttpQueueScope(value: Static<typeof HttpQueueScope>): Static<typeof QueueScope> {
-  return { kind: value.kind, projectIds: value.project_ids };
-}
-
 function fromHttpScaffoldPlan(value: Static<typeof HttpScaffoldPlan>): Static<typeof ScaffoldPlan> {
   return { formatVersion: value.format_version, input: fromHttpScaffoldInput(value.input), installationId: value.installation_id,
     settingsETag: value.settings_e_tag, projectsRoot: value.projects_root, destination: value.destination, parentIdentity: value.parent_identity,

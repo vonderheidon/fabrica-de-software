@@ -20,7 +20,12 @@ export interface ControllerEventSource {
   close(): void;
 }
 
+/** What the controller needs to know about this tab: its screen and whether it is visible. Only visible `board` and `main` screens keep the Board in sync. */
+export interface PresenceAnnouncement { view: 'board' | 'main' | 'other'; projectId: string | null; visible: boolean }
+
 export interface ControllerEventObserverDependencies {
+  /** The announcement sent with every stream open. */
+  presence?(): PresenceAnnouncement;
   readCursor(): Promise<Pick<EventPage, 'event_cursor'>>;
   openSource(url: string): ControllerEventSource;
   dispatch(name: ControllerEventSignal, detail?: ControllerEventNotice): void;
@@ -41,7 +46,10 @@ export function parseControllerEvent(event: ControllerStreamMessage): Controller
   }
 }
 
-export function observeControllerEvents(dependencies: ControllerEventObserverDependencies): () => void {
+/** Stops the observer; `reconnect` reopens the stream from the last cursor, to announce a changed presence. */
+export type ControllerEventObserver = (() => void) & { reconnect(): void };
+
+export function observeControllerEvents(dependencies: ControllerEventObserverDependencies): ControllerEventObserver {
   let active = true;
   let opening = false;
   let resyncing = false;
@@ -87,6 +95,65 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
     });
   }
 
+  function streamUrl(cursor: string): string {
+    const params = new URLSearchParams({ cursor });
+    const presence = dependencies.presence?.();
+    if (presence) {
+      params.set('view', presence.view);
+      if (presence.projectId) params.set('project_id', presence.projectId);
+      params.set('visible', String(presence.visible));
+    }
+    return `/api/v1/events/stream?${params.toString()}`;
+  }
+
+  /** Opens the stream after `cursor`. A new announcement (`announcing`) keeps the views: only the first open of a session refreshes them. */
+  function connect(cursor: string, announcing: boolean): void {
+    const previousSource = source;
+    source = null;
+    previousSource?.close();
+    const currentSource = dependencies.openSource(streamUrl(cursor));
+    source = currentSource;
+    if (!announcing) dependencies.setState('connecting');
+    // The browser's own reconnects resume after Last-Event-ID (or this cursor), so only the first open refreshes the views;
+    // a gap the server cannot replay arrives as a `resync` event.
+    let opened = announcing;
+    currentSource.setOnOpen(() => {
+      if (active && source === currentSource) {
+        cancelGrace();
+        if (!opened) dependencies.dispatch('factory-controller-resync');
+        opened = true;
+        dependencies.setState('connected');
+      }
+    });
+    currentSource.setOnError(() => {
+      if (!active || source !== currentSource) return;
+      if (currentSource.readyState !== dependencies.closedReadyState) {
+        if (!reconnectStalled && graceTimer === null) {
+          graceTimer = dependencies.setTimer(() => {
+            graceTimer = null;
+            if (!active || source !== currentSource) return;
+            reconnectStalled = true;
+            dependencies.setState('unavailable');
+          }, reconnectGraceMs);
+        }
+        return;
+      }
+      cancelGrace();
+      source = null;
+      currentSource.close();
+      dependencies.setState('unavailable');
+      dependencies.dispatch('factory-controller-resync');
+      scheduleReconnect(15_000, () => void openFromCurrentCursor());
+    });
+    currentSource.addEventListener('resync', () => onResync(currentSource));
+    currentSource.addEventListener('controller-event', (event) => {
+      const notice = parseControllerEvent(event);
+      if (!notice || BigInt(notice.seq) <= BigInt(lastSeq) || source !== currentSource || !active) return;
+      lastSeq = notice.seq;
+      dependencies.dispatch('factory-controller-event', notice);
+    });
+  }
+
   async function openFromCurrentCursor(): Promise<void> {
     if (!active || resyncing || opening) return;
     opening = true;
@@ -96,51 +163,7 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
       if (!active || revision !== requestRevision) return;
       if (!/^(0|[1-9][0-9]{0,19})$/.test(page.event_cursor)) throw new Error('Invalid event cursor');
       lastSeq = page.event_cursor;
-      const previousSource = source;
-      source = null;
-      previousSource?.close();
-      const params = new URLSearchParams({ cursor: lastSeq });
-      const currentSource = dependencies.openSource(`/api/v1/events/stream?${params.toString()}`);
-      source = currentSource;
-      dependencies.setState('connecting');
-      // The browser's own reconnects resume after Last-Event-ID (or this cursor), so only the first open refreshes the views;
-      // a gap the server cannot replay arrives as a `resync` event.
-      let opened = false;
-      currentSource.setOnOpen(() => {
-        if (active && source === currentSource) {
-          cancelGrace();
-          if (!opened) dependencies.dispatch('factory-controller-resync');
-          opened = true;
-          dependencies.setState('connected');
-        }
-      });
-      currentSource.setOnError(() => {
-        if (!active || source !== currentSource) return;
-        if (currentSource.readyState !== dependencies.closedReadyState) {
-          if (!reconnectStalled && graceTimer === null) {
-            graceTimer = dependencies.setTimer(() => {
-              graceTimer = null;
-              if (!active || source !== currentSource) return;
-              reconnectStalled = true;
-              dependencies.setState('unavailable');
-            }, reconnectGraceMs);
-          }
-          return;
-        }
-        cancelGrace();
-        source = null;
-        currentSource.close();
-        dependencies.setState('unavailable');
-        dependencies.dispatch('factory-controller-resync');
-        scheduleReconnect(15_000, () => void openFromCurrentCursor());
-      });
-      currentSource.addEventListener('resync', () => onResync(currentSource));
-      currentSource.addEventListener('controller-event', (event) => {
-        const notice = parseControllerEvent(event);
-        if (!notice || BigInt(notice.seq) <= BigInt(lastSeq) || source !== currentSource || !active) return;
-        lastSeq = notice.seq;
-        dependencies.dispatch('factory-controller-event', notice);
-      });
+      connect(lastSeq, false);
     } catch {
       if (!active || revision !== requestRevision) return;
       dependencies.setState('unavailable');
@@ -151,7 +174,7 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
   }
 
   void openFromCurrentCursor();
-  return () => {
+  const stop = (): void => {
     active = false;
     requestRevision += 1;
     cancelReconnect();
@@ -160,4 +183,6 @@ export function observeControllerEvents(dependencies: ControllerEventObserverDep
     source = null;
     currentSource?.close();
   };
+  // Without an open stream (still connecting, or waiting to retry) the next open already carries the current presence.
+  return Object.assign(stop, { reconnect: (): void => { if (active && source && !resyncing) connect(lastSeq, true); } });
 }

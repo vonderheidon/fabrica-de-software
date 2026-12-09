@@ -5,7 +5,6 @@ import { expect, it, vi } from 'vitest';
 import type { OnboardingController } from '../features/onboarding/useOnboarding.js';
 
 vi.mock('../features/projects/useProjects.js', () => ({ useProjects: () => ({ page: null }) }));
-vi.mock('../features/queue/useQueue.js', () => ({ useQueue: () => ({ load: { observation: null } }) }));
 vi.mock('../features/records/RecordsPanel.js', () => ({ RecordsPanel: () => createElement('p', null, 'Registros disponíveis') }));
 import { PrincipalScreen } from './PrincipalScreen.js';
 import { ToastProvider } from './Toast.js';
@@ -25,7 +24,7 @@ it('keeps the mounted screen usable when an invalid route is entered and correct
   const render = async (hash: string) => {
     await act(async () => root.render(createElement(ToastProvider, null, createElement(PrincipalScreen, {
       route: parseHash(hash), onboarding, onOpenDialog: vi.fn(), onOpenProfileDialog: vi.fn(),
-      onOpenInitialSetup: vi.fn(), onActionError: vi.fn(),
+      onOpenInitialSetup: vi.fn(),
     }))));
   };
   try {

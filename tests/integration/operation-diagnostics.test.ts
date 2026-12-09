@@ -288,15 +288,11 @@ describe('operational snapshots and contextual diagnostic observations', () => {
     for (const url of [
       '/api/v1/operation?projectId='+id, '/api/v1/operation?project_id='+id+'&projectId='+id,
       '/api/v1/events?operationId='+id, '/api/v1/events?projectId='+id, '/api/v1/events?attemptId='+id,
-      '/api/v1/events/stream?operation_id='+id+'&operationId='+id, '/api/v1/queue?projectIds='+id,
-      '/api/v1/queue?project_id='+id+'&projectId='+id,
+      '/api/v1/events/stream?operation_id='+id+'&operationId='+id, '/api/v1/events/stream?projectId='+id,
     ]) expect((await f.app.inject({ url, headers: f.headers })).statusCode, url).toBe(400);
-    for (const payload of [
-      { enabled: false, scope: { kind: 'account', projectIds: [] } },
-      { enabled: false, scope: { kind: 'account', project_ids: [], projectIds: [] } },
-      { enabled: false, scope: { kind: 'account', project_ids: [] }, observationId: id },
-      { enabled: false, scope: { kind: 'account', project_ids: [] }, authorizedSummaryHash: 'hash' },
-    ]) expect((await f.app.inject({ method: 'PUT', url: '/api/v1/queue', payload, headers: { ...f.headers, 'if-match': '"fixture"', 'idempotency-key': randomUUID() } })).statusCode).toBe(400);
+    for (const payload of [{ enabled: false }, { ligada: false, enabled: false }, { ligada: 'false' }, {}]) {
+      expect((await f.app.inject({ method: 'PUT', url: '/api/v1/esteira', payload, headers: { ...f.headers, 'idempotency-key': randomUUID() } })).statusCode).toBe(400);
+    }
     expect(f.db.prepare('SELECT * FROM operation_requests').all()).toEqual(before.operations);
     expect(f.db.prepare('SELECT * FROM events').all()).toEqual(before.events);
     expect(f.identity).not.toHaveBeenCalled(); expect(f.preflight).not.toHaveBeenCalled();

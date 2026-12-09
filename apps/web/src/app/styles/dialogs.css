@@ -51,7 +51,7 @@
 .dialog .field-guidance, .profile-delete-dialog .form-field small { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; color: #626871; font-weight: 400; }
 .dialog :is(.form-section, .preparation-section, .attempt-axis-card, .attempt-section, .publication-panel) { padding: 0 0 22px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
 .dialog :is(.form-section, .preparation-section, .attempt-section) .panel-title { margin-bottom: 18px; }
-.dialog :is(.preparation-facts, .queue-dialog-summary, .creation-plan-grid, .creation-result-grid) { gap: 12px 18px; }
+.dialog :is(.preparation-facts, .creation-plan-grid, .creation-result-grid) { gap: 12px 18px; }
 .dialog .mapping-editor { padding: 18px; border-radius: 10px; background: #f7f8f9; }
 .dialog :is(.notice, .read-state, .queue-error), .profile-delete-dialog .notice { border-radius: 8px; padding: 14px 16px; }
 .dialog :is(.notice, .read-state, .queue-error) > p:first-child { margin-top: 0; }

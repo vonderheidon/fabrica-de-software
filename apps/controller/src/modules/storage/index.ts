@@ -60,8 +60,7 @@ import { configurationETag, digest, guarded, readConfiguration, readProject, rea
 import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSettings, type ConfigurationCommand, type RegisterProject, type SaveConfiguration, type SaveSettings } from './configuration-writes.js';
 import { latestIssueAttempt, latestProjectIssueAttempt, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
-import { queueETag, recoverQueueChange, saveQueueChange, type QueueChange } from './queue.js';
-import type { QueueScope } from '#contracts';
+import { saveEsteiraChange, type EsteiraChange } from './esteira.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
 import { createDeletionWorkerPersistence } from './project-deletion-worker.js';
 ;
@@ -252,9 +251,7 @@ export interface Storage {
   getQueueCycle(accountId: string, projectId: string, issueId: string): QueueCycle | null;
   getLatestIssueAttempt(repositoryId: string, issueId: string): { id: string; active: boolean } | null;
   getLatestProjectIssueAttempt(projectId: string, repositoryId: string, issueId: string): { id: string; active: boolean } | null;
-  getQueueETag(scope: QueueScope): string;
-  recoverQueueChange(command: QueueChange): StoredOperation | null;
-  saveQueueChange(command: QueueChange): StoredOperation;
+  saveEsteiraChange(command: EsteiraChange): StoredOperation;
   recordQueueObservations(observations: readonly QueueCycleObservation[]): void;
   /** Records `board.updated` for the project; null when the project is gone or being deleted. */
   recordBoardUpdate(projectId: string, revision: number): string | null;
@@ -512,9 +509,7 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       getLatestProjectIssueAttempt: (projectId, repositoryId, issueId) => guarded(() => connection.transaction(() => latestProjectIssueAttempt(connection, projectId, repositoryId, issueId))()),
       recordQueueObservations: observations => recordQueueObservations(connection, observations),
       recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
-      getQueueETag: scope => guarded(() => connection.transaction(() => queueETag(connection, scope))()),
-      recoverQueueChange: command => guarded(() => connection.transaction(() => recoverQueueChange(connection, command))()),
-      saveQueueChange: command => saveQueueChange(connection, command),
+      saveEsteiraChange: command => saveEsteiraChange(connection, command),
       getDiagnostics: () => diagnostics,
       checkHealth: () => { connection.prepare('SELECT 1').get(); },
       close: () => { if (connection.open) connection.close(); },

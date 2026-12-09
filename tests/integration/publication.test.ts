@@ -5,9 +5,6 @@ import { createApp } from '../../apps/controller/src/http/app.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { complete, confirmTerminalStops, leaveReviewerStopUnconfirmed } from '../fixtures/attempt.js';
 import { createPublication } from '../../apps/controller/src/modules/publication/index.js';
-import { createQueue } from '../../apps/controller/src/modules/projects/index.js';
-import { observationWire } from '../fixtures/observation-wire.js';
-import { BackendMeasurement } from '../fixtures/backend-measurement.js';
 
 const fixtures: PublicationFixture[] = [];
 
@@ -232,17 +229,8 @@ it('blocks completion before approval and rejects an unauthorized delivery mode 
   expect(f.issue.comments).toEqual([]);
 });
 
-it.each(['closed_issue','missing_project','owner_changed','field_option_removed','remote_changed','partial_read','account','assignee','status','configuration'])('preserves publication authority after grouped display for %s', async scenario => {
+it.each(['closed_issue','missing_project','owner_changed','field_option_removed','remote_changed','partial_read','account','assignee','status','configuration'])('preserves publication authority when the observed issue changes: %s', async scenario => {
   const f = await fixture(); await f.implement(); const writes = f.mutateEffect.mock.calls.length;
-  f.issue.memberships.push(...['extra-a', 'extra-b'].map(itemId => ({ ...structuredClone(f.issue.memberships[0]!), itemId, projectId: itemId })));
-  let grouped = 0;
-  const remote = observationWire({ issues: new Map([[f.issue.id, f.issue]]), projects: new Map([[f.project.project.id, f.project]]),
-    items: new Map([[f.project.project.id, [{ id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true }]]]),
-    pages: 1, account: () => 'ACCOUNT_test' }, new BackendMeasurement(), { afterSend: async operation => { if (operation === 'GroupedValues') grouped++; } });
-  const queue = createQueue({ storage: f.storage, github: remote, workspaces: f.workspaces, hostName: 'test-host' });
-  const display = await queue.read({ projectId: f.projectId }); expect(display.observation.complete).toBe(true);
-  expect(grouped).toBe(1);
-  expect((await queue.read({ projectId: f.projectId })).etag).toBe(display.etag); expect(grouped).toBe(1);
   if (scenario === 'closed_issue') f.issue.state = 'CLOSED';
   if (scenario === 'missing_project') f.issue.memberships = [];
   if (scenario === 'owner_changed') f.project.project.owner.id = 'OTHER';

@@ -1,7 +1,11 @@
-import type { ProjectPage, HttpQueueItem } from '#contracts';
+import { useState } from 'react';
+import type { HttpOperationSummary, ProjectPage } from '#contracts';
+import { HttpError, requestJson } from '../../api/http.js';
+import { useToast } from '../../app/Toast.js';
+import { unblockLabel } from '../board/board-model.js';
+import { useEsteira } from '../board/useEsteira.js';
 import { useActiveAttempt } from './useActiveAttempt.js';
 import { useOperation } from './useOperation.js';
-import { useQueue } from '../queue/useQueue.js';
 import type { OnboardingController } from '../onboarding/useOnboarding.js';
 import { UnknownState } from '../../app/OperatorSupport.js';
 import { dashboardConditions, conditionDestination } from './dashboard-conditions.js';
@@ -14,8 +18,8 @@ type Props = {
   onRefreshProjects: () => void;
   onboarding: OnboardingController;
   onOpenSetup: (trigger: HTMLElement) => void;
-  onPrepare: (projectId: string, issueId: string, trigger: HTMLElement) => void;
   onAttempt: (attemptId: string, projectId: string) => void;
+  onAuthority: (attemptId: string, trigger: HTMLElement) => void;
 };
 
 export function ProjectPrerequisiteStatus({ prerequisites }: { prerequisites: ProjectPage['items'][number]['prerequisites'] }) {
@@ -23,8 +27,18 @@ export function ProjectPrerequisiteStatus({ prerequisites }: { prerequisites: Pr
   return <span className={pending ? 'project-pending' : 'success'}>{pending ? `${pending} ${pending === 1 ? 'pré-requisito pendente' : 'pré-requisitos pendentes'}` : 'Sem impedimentos registrados'}</span>;
 }
 
-export function upcomingCandidates(items: readonly HttpQueueItem[]): HttpQueueItem[] {
-  return items.filter((item) => item.eligible || (item.ready_eligible && item.reasons.length > 0 && item.reasons.every((reason) => reason === 'AUTOMATION_DISABLED'))).slice(0, 5);
+/** Próximos candidatos: the rotation order read from the Quadro snapshots, never from GitHub. */
+export function NextCandidates({ summary }: { summary: HttpOperationSummary }) {
+  const { candidate_observation: observation, next_candidates: candidates } = summary;
+  if (observation.state === 'no_snapshot') return <p className="empty-inline" role="status">Sincronize para ver os candidatos. O Quadro ainda não leu o GitHub desde que o controlador iniciou.</p>;
+  return <>
+    {!summary.automation.enabled && <p className="notice compact-notice">Esteira pausada: nenhum início automático.</p>}
+    {candidates.length === 0
+      ? <p className="empty-inline" role="status">Fila Ready vazia nos projetos com automação habilitada.</p>
+      : <ol className="dashboard-candidates">{candidates.map((candidate, index) => <li key={`${candidate.project_id}:${candidate.issue_id}`}><span className="dashboard-candidate-position">{index + 1}</span><div><b>{candidate.number === null ? candidate.title ?? 'Issue sem número' : `#${candidate.number} · ${candidate.title ?? 'Título indisponível'}`}</b><small>{candidate.project_name} · Fila Ready</small></div></li>)}</ol>}
+    {observation.has_more && <p className="muted">Há mais cards na Fila Ready além dos cinco primeiros.</p>}
+    {observation.available_count > 0 && <p className="muted">{observation.available_count} {observation.available_count === 1 ? 'card disponível' : 'cards disponíveis'} no Quadro.</p>}
+  </>;
 }
 
 function RequestNote({ loading, error, stale, empty, label }: {
@@ -36,33 +50,43 @@ function RequestNote({ loading, error, stale, empty, label }: {
   return null;
 }
 
-export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onboarding, onOpenSetup, onPrepare, onAttempt }: Props) {
+export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onboarding, onOpenSetup, onAttempt, onAuthority }: Props) {
   const operation = useOperation(true);
   const active = useActiveAttempt(true);
-  const queue = useQueue(null, true);
+  const toast = useToast();
+  const esteira = useEsteira(operation.refresh);
+  const [syncing, setSyncing] = useState(false);
   const summary = operation.data;
-  const refreshing = operation.loading || operation.refreshing || active.loading || active.refreshing || projectsLoad.loading || queue.load.status === 'loading';
-  const queueObservation = queue.load.observation;
-  const candidates = upcomingCandidates(queueObservation?.page.items ?? []);
-  const readyCount = queueObservation?.page.items.filter((item) => item.ready).length ?? 0;
-  const emptyCandidatesMessage = readyCount > 0
-    ? `${readyCount} ${readyCount === 1 ? 'issue' : 'issues'} em Ready nesta página, mas nenhum próximo candidato disponível. Abra a fila para consultar os motivos.`
-    : 'Nenhum próximo candidato disponível nesta página da fila.';
-  const queueFailure = queue.load.status === 'error' ? { message: queue.load.message, requestId: queue.load.requestId }
-    : queue.load.status === 'loading' ? queue.load.previousError : null;
+  const blockedUntilMs = summary?.candidate_observation.retry_at_ms ?? null;
+  const blocked = blockedUntilMs !== null && blockedUntilMs > Date.now();
+  const refreshing = operation.loading || operation.refreshing || active.loading || active.refreshing || projectsLoad.loading || syncing;
+
+  /** `Atualizar painel`: the projects with automation on read GitHub again; the rest of the panel reads the controller. */
+  async function refreshPanel(): Promise<void> {
+    if (refreshing || blocked) return;
+    setSyncing(true);
+    try {
+      await requestJson('/api/v1/board/sync', { method: 'POST', body: '{}' });
+    } catch (error: unknown) {
+      toast.show({ tone: 'attention', title: 'Não foi possível sincronizar os projetos', detail: error instanceof HttpError ? error.message : 'O controlador não respondeu. Tente de novo.' });
+    } finally {
+      setSyncing(false);
+    }
+    operation.refresh(); active.refresh(); onRefreshProjects();
+  }
+
   const onboardingView = onboarding.load.snapshot?.settings.onboarding;
 
   const conditions = dashboardConditions([
     ...(summary?.impediments.filter(item => item.state !== 'passed').map(item => ({ ...item, previous: Boolean(operation.error) })) ?? []),
     ...(onboardingView?.prerequisites.map(item => ({ code: item.code, cause: item.message, recovery: item.recovery, previous: Boolean(onboarding.load.error) })) ?? []),
-    ...(queueObservation?.diagnostics.map(item => ({ code: item.code, cause: item.message, recovery: item.recovery, previous: Boolean(queueFailure), ...((item.code.startsWith('PROJECT_') && queueObservation.scope.project_ids.length === 1) ? { facts: { project_id: queueObservation.scope.project_ids[0]! } } : {}) })) ?? []),
   ]);
 
   return <div className="dashboard-panels" aria-label="Resumo operacional">
     <section className="card dashboard-context-card">
-      <div className="line panel-title"><div><span className="eyebrow">Visão geral</span><h2>Operação</h2></div><div className="row"><button type="button" onClick={() => { if (refreshing) return; operation.refresh(); active.refresh(); queue.resetPages(); onRefreshProjects(); }} aria-disabled={refreshing}>Atualizar painel</button></div></div>
+      <div className="line panel-title"><div><span className="eyebrow">Visão geral</span><h2>Operação</h2></div><div className="row"><button type="button" onClick={() => void refreshPanel()} aria-disabled={refreshing} disabled={blocked} title={blocked ? `GitHub bloqueado até ${unblockLabel(blockedUntilMs!)}` : undefined}>{syncing ? 'Sincronizando…' : 'Atualizar painel'}</button></div></div>
       <RequestNote loading={operation.loading} refreshing={operation.refreshing} error={operation.error} stale={operation.stale} label="conta e operação" />
-{summary && <dl className="dashboard-facts"><div><dt>Conta GitHub</dt><dd>{summary.account.login ?? (summary.account.id ? 'Login ainda não consultado' : 'Sem vínculo confirmado')}</dd></div><div><dt>Automação</dt><dd>{summary.automation.dispatch_paused ? 'Pausada' : summary.automation.enabled ? 'Habilitada' : 'Desabilitada'}</dd></div><div><dt>Última observação Maestri</dt><dd>{summary.integration_status.state === 'observed' ? operatorState(summary.integration_status.observation?.state).label : 'Ainda não consultada'}{summary.integration_status.state === 'observed' && summary.integration_status.observation && !operatorState(summary.integration_status.observation.state).known && <UnknownState value={summary.integration_status.observation.state} />}</dd></div></dl>}
+{summary && <dl className="dashboard-facts"><div><dt>Conta GitHub</dt><dd>{summary.account.login ?? (summary.account.id ? 'Login ainda não consultado' : 'Sem vínculo confirmado')}</dd></div><div><dt>Automação</dt><dd>{summary.automation.dispatch_paused ? 'Pausada' : summary.automation.enabled ? 'Habilitada' : 'Desabilitada'}{!summary.automation.dispatch_paused && <button type="button" className={summary.automation.enabled ? 'danger-button dashboard-esteira' : 'primary dashboard-esteira'} disabled={esteira.pending} onClick={() => void esteira.set(!summary.automation.enabled)}>{summary.automation.enabled ? 'Pausar novos inícios' : 'Ligar esteira'}</button>}</dd></div><div><dt>Última observação Maestri</dt><dd>{summary.integration_status.state === 'observed' ? operatorState(summary.integration_status.observation?.state).label : 'Ainda não consultada'}{summary.integration_status.state === 'observed' && summary.integration_status.observation && !operatorState(summary.integration_status.observation.state).known && <UnknownState value={summary.integration_status.observation.state} />}</dd></div></dl>}
     </section>
 
     {!onboardingView && onboarding.load.loading && <section className="card onboarding-dashboard-card" role="status"><div><span className="eyebrow">Configuração inicial</span><h2>Consultando o progresso salvo…</h2></div></section>}
@@ -82,7 +106,7 @@ export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onbo
         <div className="line panel-title"><div><span className="eyebrow">Agora</span><h2>Tentativa ativa</h2></div></div>
         <RequestNote loading={active.loading && !active.valid} refreshing={active.refreshing} error={active.error} stale={active.stale} empty={active.valid && !active.data ? 'Nenhuma tentativa ativa.' : undefined} label="a tentativa ativa" />
         {active.data && <AttemptStageSummary activity={summary?.active_attempt?.id === active.data.id ? summary.stage_activity : null} stale={Boolean(active.error || operation.error)} />}
-        {active.data && <div className="dashboard-record"><b>Issue #{active.data.issue_number}</b><p>Resultado: {operatorState(active.data.result ?? 'running').label}{active.data.suspension && !['HUMAN_DECISION', 'TRACKING_LOST'].includes(active.data.suspension) ? ` · ${operatorCodeLabel(active.data.suspension)}` : ''}</p>{[active.data.phase, ...(active.data.result ? [active.data.result] : [])].filter((value) => !operatorState(value).known).map((value) => <UnknownState key={value} value={value} />)}<button type="button" onClick={() => onAttempt(active.data!.id, active.data!.project_id)}>Abrir detalhe e ações disponíveis</button></div>}
+        {active.data && <div className="dashboard-record"><b>Issue #{active.data.issue_number}</b><p>Resultado: {operatorState(active.data.result ?? 'running').label}{active.data.suspension && !['HUMAN_DECISION', 'TRACKING_LOST'].includes(active.data.suspension) ? ` · ${operatorCodeLabel(active.data.suspension)}` : ''}</p>{[active.data.phase, ...(active.data.result ? [active.data.result] : [])].filter((value) => !operatorState(value).known).map((value) => <UnknownState key={value} value={value} />)}<div className="row"><button type="button" onClick={() => onAttempt(active.data!.id, active.data!.project_id)}>Abrir detalhe e ações disponíveis</button><button type="button" onClick={(event) => onAuthority(active.data!.id, event.currentTarget)}>Ver autoridade</button></div></div>}
       </section>
 
       <section className="card dashboard-blockers">
@@ -92,9 +116,9 @@ export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onbo
       </section>
 
       <section className="card dashboard-queue">
-        <div className="line panel-title"><div><span className="eyebrow">A seguir</span><h2>Próximos candidatos</h2></div><a href="#principal/fila">Abrir fila</a></div>
-        <RequestNote loading={queue.load.status === 'loading' && !queueObservation && !queueFailure} refreshing={queue.load.status === 'loading' && Boolean(queueObservation)} error={queueFailure?.message ?? null} stale={Boolean(queueObservation) && (queue.load.status === 'error' || Boolean(queueFailure))} empty={queueObservation?.complete && candidates.length === 0 ? emptyCandidatesMessage : undefined} label="candidatos" />
-        {queueObservation && <>{queueObservation.complete !== true && <p className="notice compact-notice">A consulta está incompleta; a lista não confirma ausência de candidatos.</p>}{queue.pageNotice && <p className="stale-note" role="status">{queue.pageNotice}</p>}<ul className="dashboard-candidates">{candidates.map((candidate) => { const status = operatorState(candidate.status); return <li key={`${candidate.project_id}:${candidate.item_id}`}><div><b>{candidate.title ?? `Issue #${candidate.number ?? 'sem número'}`}</b><small>{candidate.project_name} · {status.label} · {candidate.eligible ? 'elegível nesta consulta' : 'Issue pronta · automação do projeto desabilitada'}</small>{!status.known && <UnknownState value={candidate.status ?? ''} />}</div>{candidate.issue_id && <button type="button" onClick={(event) => onPrepare(candidate.project_id, candidate.issue_id!, event.currentTarget)}>Preparar</button>}</li>; })}</ul><small className="muted">Elegíveis na fila: {queueObservation.eligible_total ?? 'não confirmado'} · Última atualização {queueObservation.observed_at_ms ? new Date(queueObservation.observed_at_ms).toLocaleTimeString('pt-BR') : 'não realizada'}</small></>}
+        <div className="line panel-title"><div><span className="eyebrow">A seguir</span><h2>Próximos candidatos</h2></div><a href="#principal/quadro">Abrir quadro</a></div>
+        <RequestNote loading={operation.loading && !summary} refreshing={operation.refreshing} error={operation.error} stale={operation.stale} label="candidatos" />
+        {summary && <NextCandidates summary={summary} />}
       </section>
 
       <section className="card dashboard-results">

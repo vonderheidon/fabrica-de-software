@@ -26,6 +26,6 @@ export function dashboardConditions(items: readonly Condition[]): Condition[] {
 export function conditionDestination(item: Condition): { href: string; label: string } {
   if (item.facts?.attempt_id) return { href: `#principal/tentativas?dialog=detail&attemptId=${encodeURIComponent(item.facts.attempt_id)}`, label: 'Abrir tentativa' };
   if (item.facts?.project_id) return { href: `#principal/projetos?dialog=project-configuration&projectId=${encodeURIComponent(item.facts.project_id)}`, label: 'Abrir projeto' };
-  if (item.code.startsWith('PROJECT_')) return { href: '#principal/fila', label: 'Ver projetos na fila' };
+  if (item.code.startsWith('PROJECT_')) return { href: '#principal/quadro', label: 'Ver projetos no Quadro' };
   return item.code.includes('PROFILE') ? { href: '#principal/perfis', label: 'Abrir Perfis' } : { href: '#principal/configuracao', label: 'Abrir Configuração' };
 }

@@ -5,15 +5,12 @@ import { isProjectDeletionCompleted } from '../api/project-deletion.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ProjectPage, type SettingsView } from '#contracts';
 import { Value } from '@sinclair/typebox/value';
-import { requestJson, requestJsonWithMetadata, HttpError } from '../api/http.js';
+import { requestJson, HttpError } from '../api/http.js';
 import { buildHash, parseHash, routeIdentity, type PrincipalTab, type HashRoute } from './hash-route.js';
 import { draftIdentity, getDraft, setDraft } from './drafts.js';
 import { useProjects } from '../features/projects/useProjects.js';
 import { ProjectConfigurationForm } from '../features/projects/ProjectForm.js';
-import { QueuePanel } from '../features/queue/QueuePanel.js';
-import { useQueue } from '../features/queue/useQueue.js';
-import type { OperationView, HttpQueueSaved as QueueSaved } from '#contracts';
-import { readUncertainOperations, recordUncertainOperation, resolveUncertainOperation } from '../api/uncertain-operations.js';
+import { BoardScreen } from '../features/board/BoardScreen.js';
 import { AttemptListPanel, type AttemptSearchFilters } from '../features/attempts/AttemptListPanel.js';
 import { useAppliedObservation } from './applied-observations.js';
 import { DashboardPanel } from '../features/operations/DashboardPanel.js';
@@ -97,7 +94,7 @@ function hasReadData(state: LoadState<ReadData>): state is { status: 'empty' | '
   return state.status === 'empty' || state.status === 'ready';
 }
 
-export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOpenInitialSetup, onboarding, onActionError, notificationSettings }: { notificationSettings?: ReactNode; route: HashRoute; onOpenDialog: (id: string, trigger: HTMLElement, context?: { projectId?: string; previousAttemptId?: string; attemptId?: string; issueId?: string }) => void; onOpenProfileDialog: (profileId: string | null, projectId: string | null, trigger: HTMLElement) => void; onOpenInitialSetup: (trigger: HTMLElement) => void; onboarding: OnboardingController; onActionError: (error: unknown) => void }) {
+export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOpenInitialSetup, onboarding, notificationSettings }: { notificationSettings?: ReactNode; route: HashRoute; onOpenDialog: (id: string, trigger: HTMLElement, context?: { projectId?: string; previousAttemptId?: string; attemptId?: string; issueId?: string }) => void; onOpenProfileDialog: (profileId: string | null, projectId: string | null, trigger: HTMLElement) => void; onOpenInitialSetup: (trigger: HTMLElement) => void; onboarding: OnboardingController}) {
   const [saveIssues, setSaveIssues] = useState<SaveIssue[]>([]);
   const toast = useToast();
   const identity = draftIdentity(route);
@@ -107,21 +104,7 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
   useEffect(() => { setSearch(getDraft<string>(identity, 'search') ?? searchContext); }, [identity, searchContext]);
   const state = usePanelData(route, search, reloadKey);
   const projectsCatalog = useProjects(route.tab === 'projetos' ? search : '', route.tab === 'projetos');
-  const queue = useQueue(null, route.tab === 'fila');
-  const pauseCommand = useRef<{ operationId: string; scope: NonNullable<typeof queue.load.observation>['scope']; etag: string } | null>(null);
-  const [pausing, setPausing] = useState(false);
-  const [pauseUncertain, setPauseUncertain] = useState(false);
-  const [pauseOperationId, setPauseOperationId] = useState<string | null>(null);
-  const [pauseNotice, setPauseNotice] = useState('');
-  useEffect(() => {
-    const pendingOperations = readUncertainOperations().filter((operation) => ['queue-toggle', 'queue-enable', 'queue-pause'].includes(operation.kind)).sort((left, right) => left.recordedAt - right.recordedAt);
-    const pending = pendingOperations[pendingOperations.length - 1];
-    if (!pending) return;
-    setPauseOperationId(pending.operationId);
-    setPauseUncertain(true);
-    setPauseNotice('Há uma alteração da fila sem confirmação. Consulte o estado atual antes de tentar outra ação.');
-  }, []);
-  const title = route.tab === 'dashboard' ? 'Dashboard' : ({ projetos: 'Projetos', perfis: 'Perfis Globais', fila: 'Fila Ready', tentativas: 'Tentativas', registros: 'Registros', configuracao: 'Configuração' } as const)[route.tab];
+  const title = route.tab === 'dashboard' ? 'Dashboard' : ({ projetos: 'Projetos', perfis: 'Perfis Globais', quadro: 'Quadro', tentativas: 'Tentativas', registros: 'Registros', configuracao: 'Configuração' } as const)[route.tab];
 
   const data = hasReadData(state) ? state.value : null;
   const previousData = hasReadData(state) ? null : state.previous ?? null;
@@ -176,37 +159,6 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
   const preparationProjectId = selectedProjectId || (route.tab === 'dashboard' ? dashboardProjects : projectPage)?.items[0]?.id || '';
   const isFilteredList = route.tab === 'projetos' || route.tab === 'registros';
 
-  async function consultPause(): Promise<void> {
-    const operationId = pauseCommand.current?.operationId ?? pauseOperationId;
-    if (!operationId || pausing || !pauseUncertain) return;
-    setPausing(true);
-    try {
-      const operation = await requestJson<OperationView>(`/api/v1/operations/${encodeURIComponent(operationId)}`);
-      if (operation.state === 'succeeded') {
-        resolveUncertainOperation(operationId);
-        pauseCommand.current = null;
-        setPauseOperationId(null);
-        setPauseUncertain(false);
-        setPauseNotice('A alteração da fila foi confirmada pelo recibo. O estado atual será consultado novamente; tentativas ativas permanecem preservadas.');
-        queue.resetPages();
-      } else if (operation.state === 'failed') {
-        resolveUncertainOperation(operationId);
-        pauseCommand.current = null;
-        setPauseOperationId(null);
-        setPauseUncertain(false);
-        setPauseNotice(operation.error?.message ?? 'O controlador confirmou que a alteração da fila falhou. O estado será consultado novamente.');
-        queue.resetPages();
-      } else {
-        setPauseNotice('A alteração da fila ainda não foi confirmada. Consulte novamente antes de tentar outra ação.');
-      }
-    } catch (error: unknown) {
-      setPauseNotice('Não foi possível consultar o resultado. A alteração não será enviada novamente até confirmar o estado da fila.');
-      onActionError(error);
-    } finally {
-      setPausing(false);
-    }
-  }
-
   return <>
     <div className="line heading">
       <div><h1>{title}</h1>{route.tab === 'dashboard' && <span className="muted">Acompanhe a operação e os últimos resultados dos seus projetos.</span>}</div>
@@ -231,7 +183,7 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
       {!projectsCatalog.error && projectsCatalog.page && projectsCatalog.page.items.length === 0 && <section className="card empty" role="status"><h2>{search.trim() ? 'Nenhuma correspondência' : 'Nenhum projeto cadastrado'}</h2><p>{search.trim() ? 'Altere o filtro ou cadastre uma origem.' : 'Cadastre uma origem para configurar o projeto.'}</p></section>}
       {projectsCatalog.page && projectsCatalog.page.items.length > 0 && <section className="card project-catalog"><div className="table-wrap"><table><thead><tr><th>Projeto / origem</th><th>Branch-base</th><th>Pré-requisitos</th><th>Ações</th></tr></thead><tbody>{projectsCatalog.page.items.map((project) => <tr key={project.id}><td data-label="Projeto / origem"><b>{project.name}</b><br /><small className="mono">{project.source.location}</small><br /><small>{project.source.kind === 'local' ? 'Origem local' : 'GitHub'}</small></td><td data-label="Branch-base" className="mono">{project.base_branch}</td><td data-label="Pré-requisitos">{project.prerequisites.some((item) => item.code !== 'EXECUTION_REVALIDATION_REQUIRED') ? <ul className="compact-list">{project.prerequisites.filter((item) => item.code !== 'EXECUTION_REVALIDATION_REQUIRED').map((item) => <li key={item.code}>{diagnosticCopyFor(item.code, 'blocked', item.message, item.recovery).cause}</li>)}</ul> : <span className="project-ready">Sem impedimentos registrados</span>}</td><td data-label="Ações"><div className="row project-row-actions"><button type="button" className="button-link" onClick={(event) => onOpenDialog('project-configuration', event.currentTarget, { projectId: project.id })}>Configurar projeto</button>{project.deletion ? <ProjectDeletionPendingNotice projectId={project.id} projectName={project.name} revision={project.revision} deletion={project.deletion} /> : <button type="button" onClick={(event) => onOpenDialog('preparation', event.currentTarget, { projectId: project.id })}>Preparar</button>}</div></td></tr>)}</tbody></table></div>{projectsCatalog.page.has_more && <div className="pagination-actions"><button type="button" onClick={() => void projectsCatalog.loadMore()} disabled={projectsCatalog.loading}>{projectsCatalog.loading ? 'Carregando…' : 'Carregar próxima página'}</button></div>}</section>}
     </>}
-    {route.tab === 'dashboard' && <DashboardPanel projects={dashboardProjects} projectsLoad={{ loading: state.status === 'loading', refreshing: state.status === 'loading' && Boolean(dashboardProjects), error: state.status === 'read-error' ? { message: state.message, requestId: state.requestId } : null, stale: Boolean(dashboardProjects) && (state.status === 'loading' || state.status === 'read-error'), empty: state.status !== 'loading' && state.status !== 'read-error' && isProjectPage(state.value) && state.value.items.length === 0 }} onboarding={onboarding} onOpenSetup={onOpenInitialSetup} onRefreshProjects={() => setReloadKey((value) => value + 1)} onPrepare={(projectId, issueId, trigger) => onOpenDialog('preparation', trigger, { projectId, issueId })} onAttempt={(attemptId, projectId) => {
+    {route.tab === 'dashboard' && <DashboardPanel projects={dashboardProjects} projectsLoad={{ loading: state.status === 'loading', refreshing: state.status === 'loading' && Boolean(dashboardProjects), error: state.status === 'read-error' ? { message: state.message, requestId: state.requestId } : null, stale: Boolean(dashboardProjects) && (state.status === 'loading' || state.status === 'read-error'), empty: state.status !== 'loading' && state.status !== 'read-error' && isProjectPage(state.value) && state.value.items.length === 0 }} onboarding={onboarding} onOpenSetup={onOpenInitialSetup} onRefreshProjects={() => setReloadKey((value) => value + 1)} onAuthority={(attemptId, trigger) => onOpenDialog('authority', trigger, { attemptId })} onAttempt={(attemptId, projectId) => {
       const params = new URLSearchParams(route.params);
       params.set('attemptId', attemptId); params.set('projectId', projectId); params.set('dialog', 'detail');
       window.location.hash = buildHash('tentativas', params);
@@ -247,39 +199,7 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
       <p className="muted">Ajustes compartilhados por todos os projetos desta instalação. Para configurar um projeto, <a href="#principal/projetos">abra o catálogo de projetos</a> e selecione-o.</p>
       <ProjectConfigurationForm projectId={null} notificationSettings={notificationSettings} onSaveIssue={(issue, identity) => setSaveIssues((current) => issue ? [...current.filter((item) => item.identity !== issue.identity), issue] : current.filter((item) => item.identity !== identity))} />
     </>}
-    {route.tab === 'fila' && <QueuePanel load={queue.load} linkedAccountId={onboarding.load.snapshot?.settings.settings.account_id} pageNotice={queue.pageNotice} pauseNotice={pauseNotice} pauseUncertain={pauseUncertain} retryAtMs={queue.retryAtMs} canRefresh={queue.canRefresh} onConsultPause={() => void consultPause()} onRefresh={queue.resetPages} onNextPage={queue.nextPage} onPreviousPage={queue.previousPage} canGoBack={queue.canGoBack} pausing={pausing}
-      onEnable={(trigger) => onOpenDialog('enable-queue', trigger)} onPause={() => {
-        const observation = queue.load.observation;
-        const etag = queue.load.etag;
-        if (queue.load.status !== 'ready' || pausing || pauseUncertain || !observation || !etag || !observation.enabled) return;
-        const command = pauseCommand.current ?? { operationId: crypto.randomUUID(), scope: observation.scope, etag };
-        pauseCommand.current = command;
-        setPausing(true);
-        setPauseNotice('');
-        void requestJsonWithMetadata<QueueSaved>('/api/v1/queue', { method: 'PUT', headers: { 'If-Match': command.etag, 'Idempotency-Key': command.operationId }, body: JSON.stringify({ enabled: false, scope: command.scope }) })
-          .then(({ data }) => {
-            if (data.operation_id !== command.operationId || !data.receipt) throw new Error('O recibo de pausa não corresponde à operação solicitada.');
-            resolveUncertainOperation(command.operationId);
-            pauseCommand.current = null;
-            setPauseOperationId(null);
-            setPauseUncertain(false);
-            queue.resetPages();
-          }).catch((error: unknown) => {
-            if (error instanceof HttpError && error.status < 500) {
-              resolveUncertainOperation(command.operationId);
-              pauseCommand.current = null;
-              setPauseOperationId(null);
-              setPauseUncertain(false);
-              queue.resetPages();
-            } else {
-              try { recordUncertainOperation({ operationId: command.operationId, kind: 'queue-pause', recordedAt: Date.now() }); } catch { /* Keep the command identity in memory. */ }
-              setPauseOperationId(command.operationId);
-              setPauseUncertain(true);
-              setPauseNotice('A resposta não foi confirmada. Consulte o estado atual da fila antes de tentar outra ação.');
-            }
-            onActionError(error);
-          }).finally(() => setPausing(false));
-      }} onAuthority={(attemptId, trigger) => onOpenDialog('authority', trigger, { attemptId })} />}
+    {route.tab === 'quadro' && <BoardScreen projectId={route.params.get('projectId')} />}
     {route.tab === 'tentativas' && <AttemptListPanel key={`${selectedProjectId}:${route.params.get('filter') ?? ''}:${route.params.get('issueNumber') ?? ''}:${route.params.get('issueTitle') ?? ''}:${route.params.get('dateFrom') ?? ''}:${route.params.get('dateTo') ?? ''}:${route.params.get('timeZone') ?? ''}`} projectId={selectedProjectId} result={route.params.get('filter') ?? ''}
         cursors={route.params.get('attemptCursors') ?? ''} onPageChange={(cursors) => {
           const params = new URLSearchParams(route.params);

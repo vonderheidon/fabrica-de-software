@@ -11,7 +11,7 @@ const steps: readonly { id: FirstUseStep; title: string; description: string }[]
 ];
 
 /** The areas of the panel that stay closed until both logins are done. */
-const blockedAreas = 'Principal, Projetos, Perfis, Fila Ready, Tentativas, Registros e Configuração';
+const blockedAreas = 'Principal, Projetos, Perfis, Quadro, Tentativas, Registros e Configuração';
 
 function stepState(view: FirstUseView, step: FirstUseStep): 'done' | 'current' | 'pending' {
   return (step === 'github' ? view.github_linked : view.ai_connected) ? 'done' : view.step === step ? 'current' : 'pending';

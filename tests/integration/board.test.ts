@@ -294,6 +294,38 @@ describe('HTTP', () => {
     const refused = await sync();
     expect(refused.statusCode).toBe(503);
     expect(refused.json()).toMatchObject({ code: 'GITHUB_RATE_LIMITED', facts: { retry_at_ms: expect.any(Number) } });
+    // Every project (and the Principal) shows the block with the same unlock time, and keeps its cards.
+    const retryAt = refused.json<{ facts: { retry_at_ms: number } }>().facts.retry_at_ms;
+    const other = await s.app.inject({ url: `/api/v1/projects/${s.alphaId}/board`, headers: s.headers });
+    expect(other.json<BoardView>().sync).toMatchObject({ state: 'rate_limited', retry_at_ms: retryAt });
+    const summary = await s.app.inject({ url: '/api/v1/operation', headers: s.headers });
+    expect(summary.json<{ candidate_observation: { retry_at_ms: number | null } }>().candidate_observation.retry_at_ms).toBe(retryAt);
+  });
+
+  it('Atualizar painel syncs the projects with automation on and the summary names the candidates', async () => {
+    const s = await server({ esteira: false });
+    const refreshed = await s.app.inject({ method: 'POST', url: '/api/v1/board/sync', headers: s.headers, payload: {} });
+    expect(refreshed.statusCode).toBe(200);
+    expect(refreshed.json<{ synced: number }>().synced).toBeGreaterThan(0);
+    const summary = (await s.app.inject({ url: '/api/v1/operation', headers: s.headers })).json<{
+      candidate_observation: { state: string; available_count: number }; next_candidates: { project_name: string; number: number | null; title: string | null }[] }>();
+    expect(summary.candidate_observation.state).toBe('recorded');
+    expect(summary.next_candidates.length).toBeGreaterThan(0);
+    for (const candidate of summary.next_candidates) expect(candidate).toMatchObject({ project_name: expect.any(String), number: expect.any(Number), title: expect.any(String) });
+    expect(summary.candidate_observation.available_count).toBeGreaterThanOrEqual(0);
+  });
+
+  it('answers a repeated esteira command with the original receipt and refuses the same key for another state', async () => {
+    const s = await server({ esteira: false });
+    const key = randomUUID();
+    const put = (ligada: boolean, idempotencyKey = key) => s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: { ...s.headers, 'idempotency-key': idempotencyKey }, payload: { ligada } });
+    const first = await put(true);
+    const revision = s.f.storage.getGlobalConfiguration().view.settings.revision;
+    const replay = await put(true);
+    expect(replay.json()).toEqual(first.json());
+    expect(s.f.storage.getGlobalConfiguration().view.settings.revision).toBe(revision);
+    expect((await put(false)).statusCode).toBe(409);
+    expect((await s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: s.headers, payload: { ligada: true } })).statusCode).toBe(400);
   });
 
   it('turns the esteira on and off without a dialog', async () => {

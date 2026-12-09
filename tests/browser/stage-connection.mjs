@@ -25,7 +25,7 @@ const settings = { settings: { id: 'local', installation_id: 'sprint037', accoun
   profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1', onboarding: { suppressed: true, completed_at_ms: 1, first_incomplete_step: null, prerequisites: [] }, projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null } };
 const operation = () => ({ stage_activity: stage(), account: { id: 'account', login: 'Conta controlada', observed_id: 'account', observed_at_ms: epoch }, host: { designated: 'host', current: 'host', matches: true },
   automation: { enabled: false, dispatch_paused: false, project_enabled: null }, active_attempt: attempt(), active_attempt_count: 1,
-  next_candidates: [], candidate_observation: { state: 'not_observed', requires_revalidation: true, order: 'observed_queue_order', has_more: false }, recent_results: [], impediments: [],
+  next_candidates: [], candidate_observation: { state: 'not_observed', requires_revalidation: true, order: 'observed_queue_order', has_more: false, available_count: 0, retry_at_ms: null }, recent_results: [], impediments: [],
   integration_status: { kind: 'maestri_native', state: 'not_checked', observation: null, proves_provider_execution: false }, event_cursor: String(sequence) });
 const detail = section => ({ ...attempt(), operation_id: id(3), passage_id: id(4), round: 1, tracking: stage().tracking_state, diagnostic: null, result_receipt_id: null, delivery_id: null,
   pending_question_id: null, event_cursor: String(sequence), expected_account_id: 'account', issue: { id: 'issue', number: 42, title: 'Acompanhamento verificável', url: 'https://github.com/example/project/issues/42' },
@@ -57,9 +57,6 @@ const server = createServer(async (req, res) => {
   if (url.pathname.endsWith('/resources')) return reply({ entries: [], cleanup: 'complete' });
   if (url.pathname.endsWith('/producer-result')) return reply(null);
   if (url.pathname.endsWith('/diagnostics')) return reply({ context: { scope: 'attempt', id: aid }, supported_checks: [], diagnostics: [], reports: [], event_cursor: '1' });
-  if (url.pathname === '/api/v1/queue') return reply({ scope: { kind: 'account', project_ids: [] }, enabled: false, valid: true, complete: true, observation_id: id(5), summary_hash: 'a'.repeat(64), observed_at_ms: epoch,
-    eligible_total: 0, modes_by_project: [], account: { id: 'account', login: 'Conta controlada' }, host: { expected: 'host', observed: 'host', matches: true }, order: { criterion: 'issue-number', description: 'Controlada' }, diagnostics: [], event_cursor: '1',
-    polling: { interval_ms: 15000, backoff_max_ms: 60000, retry_at_ms: null, next_poll_at_ms: Date.now() + 15000 }, page: pageData });
   if (url.pathname.startsWith('/api/v1/')) return reply({ deletion: null, ...pageData });
   try {
     const path = resolve(root, 'dist/web', url.pathname === '/' ? 'index.html' : `.${url.pathname}`);

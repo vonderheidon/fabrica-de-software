@@ -2,13 +2,10 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { buildHash, dialogIds, labelForTab, parseHash, routeIdentity, tabs, type DialogId } from './hash-route.js';
 import { useHashRoute } from './useHashRoute.js';
 import { PrincipalScreen } from './PrincipalScreen.js';
-import { HttpError } from '../api/http.js';
-import { operatorErrorMessage } from './operator-language.js';
 import { ProjectConfigurationForm, ProjectRegistrationForm } from '../features/projects/ProjectForm.js';
 import { ProfileForm } from '../features/projects/ProfileForm.js';
 import { ProjectCreationDialog } from '../features/projects/ProjectCreationDialog.js';
-import { QueueEnableDialog } from '../features/queue/QueueEnableDialog.js';
-import { QueueAuthorityDialog } from '../features/queue/QueueAuthorityDialog.js';
+import { AuthorityDialog } from '../features/board/AuthorityDialog.js';
 import { PreparationDialog } from '../features/preparations/PreparationDialog.js';
 import { AttemptDetailDialog } from '../features/attempts/AttemptDetailDialog.js';
 import type { HttpAttemptDetail as AttemptDetail } from '#contracts';
@@ -18,6 +15,7 @@ import { LocalNotificationSettings, useLocalNotifications } from './useLocalNoti
 import { useDialogs } from './useDialogs.js';
 import { wrapDialogTabFocus } from './dialog-focus.js';
 import { ToastProvider } from './Toast.js';
+import { announceScreen } from './presence.js';
 import { CloseIcon } from './CloseIcon.js';
 import './styles/dialogs.css';
 import { EventConnectionStatus } from './EventConnectionStatus.js';
@@ -32,20 +30,20 @@ import { trackProjectDeletions } from '../features/projects/project-deletion-obs
 import { ShutdownDialog } from '../features/shutdown/ShutdownDialog.js';
 import { DecisionNotification } from '../features/attempts/DecisionNotification.js';
 
-type DialogState = { status: 'ready'; message: string } | { status: 'action-error'; message: string };
+type DialogState = { status: 'ready'; message: string };
 
 const navSymbols: Record<(typeof tabs)[number], string> = {
   dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   projetos: 'M3 7V5h6l2 2h10v13H3z',
   perfis: 'M8 21v-2a4 4 0 0 1 8 0v2 M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M3 21v-2a4 4 0 0 1 3-4 M21 21v-2a4 4 0 0 0-3-4',
-  fila: 'M8 6h13 M8 12h13 M8 18h13 M3 6h1 M3 12h1 M3 18h1',
+  quadro: 'M3 4h5v16H3z M10 4h5v10h-5z M17 4h4v6h-4z',
   tentativas: 'M8 4H4v4 M4 8a9 9 0 1 1-1 8 M12 7v5l3 2',
   registros: 'M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7',
   configuracao: 'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6',
 };
 
 const navLabels: Record<(typeof tabs)[number], string> = {
-  dashboard: 'Principal', projetos: 'Projetos', perfis: 'Perfis', fila: 'Fila Ready',
+  dashboard: 'Principal', projetos: 'Projetos', perfis: 'Perfis', quadro: 'Quadro',
   tentativas: 'Tentativas', registros: 'Registros', configuracao: 'Configuração',
 };
 
@@ -64,6 +62,8 @@ function AppShellContent() {
   const firstUseView = firstUse.view;
   const gated = firstUseView === null || firstUseView.step !== null;
   const eventState = useControllerEvents();
+  // The Quadro announces itself (it knows the project); the Principal keeps the candidates fresh; any other screen asks for no reads.
+  useEffect(() => { if (route.tab !== 'quadro') announceScreen(route.tab === 'dashboard' ? 'main' : 'other'); }, [route.tab]);
   const notifications = useLocalNotifications(onboarding.load.snapshot?.settings.settings.installation_id);
   const deletionPollingIntervalMs = onboarding.load.snapshot?.settings.settings.time_defaults.polling_interval_ms ?? 15000;
   useEffect(() => trackProjectDeletions(deletionPollingIntervalMs), [deletionPollingIntervalMs]);
@@ -295,13 +295,6 @@ function AppShellContent() {
     window.location.hash = buildHash('tentativas', params);
   }
 
-  function reportActionError(error: unknown): void {
-    const message = error instanceof HttpError
-      ? operatorErrorMessage(error.code, error.message, error.status)
-      : 'A ação não foi concluída. Consulte o estado atual antes de tentar novamente.';
-    setDialogState({ status: 'action-error', message });
-  }
-
   function closeDialogImmediately(): void {
     if (dialog === 'profile' && profileSavePendingRef.current) return;
     profileSavePendingRef.current = false;
@@ -443,7 +436,7 @@ function AppShellContent() {
           ? <FirstUseLoading error={firstUse.error} onRetry={() => void firstUse.refresh()} />
           : firstUseView.step !== null
             ? <FirstUseGate view={firstUseView} firstUse={firstUse} onboarding={onboarding} />
-            : <PrincipalScreen route={route} notificationSettings={notifications.permission === 'granted' || notifications.permission === 'default' ? <LocalNotificationSettings notifications={notifications} /> : undefined} onOpenDialog={openDialog} onOpenInitialSetup={(trigger) => openDialog('initial-setup', trigger)} onboarding={onboarding} onOpenProfileDialog={(profileId, projectId, trigger) => openDialog('profile', trigger, { ...(projectId ? { projectId } : {}), ...(profileId ? { profileId } : {}) })} onActionError={reportActionError} />}</div>
+            : <PrincipalScreen route={route} notificationSettings={notifications.permission === 'granted' || notifications.permission === 'default' ? <LocalNotificationSettings notifications={notifications} /> : undefined} onOpenDialog={openDialog} onOpenInitialSetup={(trigger) => openDialog('initial-setup', trigger)} onboarding={onboarding} onOpenProfileDialog={(profileId, projectId, trigger) => openDialog('profile', trigger, { ...(projectId ? { projectId } : {}), ...(profileId ? { profileId } : {}) })} />}</div>
       </main>
     </div>
     {dialog && <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}>
@@ -518,17 +511,13 @@ function AppShellContent() {
             window.location.hash = buildHash('projetos', new URLSearchParams({ projectId, dialog: 'project-configuration' }));
           }}
         /> : <>
-          {dialogState.status === 'action-error' && <div className="read-state" role="alert"><h3>A ação não foi concluída</h3><p>{dialogState.message}</p></div>}
           {dialog === 'preparation' || dialog === 'start-confirmation' ? <PreparationDialog key={`${route.params.get('projectId') ?? ''}:${route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') ?? 'new' : 'new'}:${route.params.get('issueId') ?? ''}`} projectId={route.params.get('projectId')} initialIssueId={dialog === 'preparation' ? route.params.get('issueId') : null} previousAttemptId={route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') : null} onOpenAttempt={openAttempt} /> : dialog === 'detail' && route.params.get('attemptId') ? <AttemptDetailDialog attemptId={route.params.get('attemptId')!} selectedRound={route.params.get('roundId')} selectedDeliveryId={route.params.get('deliveryId')} onSelectionChange={(roundId, deliveryId) => {
             const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
             if (roundId) params.set('roundId', roundId); else params.delete('roundId');
             if (deliveryId) params.set('deliveryId', deliveryId); else params.delete('deliveryId');
             window.history.replaceState(null, '', buildHash('tentativas', params));
             window.dispatchEvent(new HashChangeEvent('hashchange'));
-          }} onRetry={(attempt: AttemptDetail) => openDialog('preparation', returnFocusRef.current ?? document.activeElement as HTMLElement, { projectId: attempt.project_id, previousAttemptId: attempt.id })} /> : dialog === 'enable-queue' ? <QueueEnableDialog projectId={null} onClose={closeDialog} onEnabled={() => {
-            window.dispatchEvent(new Event('factory-queue-updated'));
-            closeDialog();
-          }} /> : dialog === 'authority' && route.params.get('attemptId') ? <QueueAuthorityDialog attemptId={route.params.get('attemptId')!} onClose={closeDialog} onChanged={() => window.dispatchEvent(new Event('factory-queue-updated'))} /> : dialogState.status === 'ready' && <p>{dialogState.message}</p>}
+          }} onRetry={(attempt: AttemptDetail) => openDialog('preparation', returnFocusRef.current ?? document.activeElement as HTMLElement, { projectId: attempt.project_id, previousAttemptId: attempt.id })} /> : dialog === 'authority' && route.params.get('attemptId') ? <AuthorityDialog attemptId={route.params.get('attemptId')!} onClose={closeDialog} onChanged={() => window.dispatchEvent(new Event('factory-controller-resync'))} /> : dialogState.status === 'ready' && <p>{dialogState.message}</p>}
         </>}
       </div>
     </div>}
@@ -538,7 +527,7 @@ function AppShellContent() {
 function labelForDialog(dialog: DialogId): string {
   const labels: Record<DialogId, string> = {
     register: 'Adicionar existente', create: 'Criar projeto', 'creation-plan': 'Plano de criação', partial: 'Resultado da criação',
-    preparation: 'Preparar issue', 'start-confirmation': 'Confirmar início', 'enable-queue': 'Habilitar fila Ready',
+    preparation: 'Preparar issue', 'start-confirmation': 'Confirmar início',
     authority: 'Condições da tentativa', detail: 'Detalhe da tentativa', decision: 'Responder decisão', stop: 'Parada da tentativa',
     delivery: 'Entrega', publication: 'Reconciliação da publicação', diagnostic: 'Diagnóstico', interaction: 'Sessão operacional', profile: 'Perfil',
     'initial-setup': 'Configuração inicial', 'project-configuration': 'Configuração do projeto', shutdown: 'Encerrar controlador',
