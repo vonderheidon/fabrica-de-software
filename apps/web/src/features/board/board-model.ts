@@ -66,3 +66,14 @@ export function executeLabel(card: Pick<BoardCard, 'kind' | 'column' | 'situatio
     default: return null;
   }
 }
+
+/** Only the cards Executar can run (free or the account's, no active attempt) are dragged, and never while GitHub rate limits. */
+export function canDrag(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>, rateLimited: boolean): boolean {
+  return !rateLimited && executeLabel(card) !== null;
+}
+
+/** What a column is while a card is dragged: the other of Backlog and Ready accepts it; every other column is dimmed. */
+export function dropTarget(column: BoardColumnKey, from: BoardColumnKey | null): 'allowed' | 'forbidden' | 'origin' {
+  if (column === from) return 'origin';
+  return column === 'backlog' || column === 'ready' ? 'allowed' : 'forbidden';
+}

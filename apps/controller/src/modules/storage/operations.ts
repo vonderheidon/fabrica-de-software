@@ -151,7 +151,7 @@ export function readOperation(db: Database.Database, operationId: string): Store
         receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');
     return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project', id: row.resource_id }, state: 'succeeded', receipt };
   }
-  if (row.operation_kind === 'issue.execute' && row.resource_type === 'project') return readIssueExecuteOperation(db, operationId, row.resource_id, receipt);
+  if ((row.operation_kind === 'issue.execute' || row.operation_kind === 'issue.status') && row.resource_type === 'project') return readIssueExecuteOperation(db, operationId, row.operation_kind, row.resource_id, receipt);
   if (row.operation_kind === 'scaffold.reconcile' && row.resource_type === 'creation') {
     const request = db.prepare<[string,string],{ state: StoredOperation['state']; diagnostic: string | null }>('SELECT state,diagnostic FROM creation_reconciliations WHERE operation_id=? AND creation_id=?').get(operationId,row.resource_id);
     if (!request || !receipt || !event || event.entity_type !== 'creation' || event.entity_id !== row.resource_id || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');

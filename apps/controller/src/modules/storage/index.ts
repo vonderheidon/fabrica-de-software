@@ -33,7 +33,7 @@ import { Value } from '@sinclair/typebox/value';
 ;
 import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import type { IssueExecuteResult, CatalogQuery, ConfigurationView, EventPage, EventQuery, FactorySettings, ProjectDetail, ProjectPage, SettingsView } from '#contracts';
+import type { CatalogQuery, ConfigurationView, EventPage, EventQuery, FactorySettings, ProjectDetail, ProjectPage, SettingsView } from '#contracts';
 import { StorageError } from './errors.js';
 import { assertDatabaseSnapshotUnchanged, assertNoOrphanedDatabaseSidecars, captureDatabaseSnapshot, inspectExistingDatabase, type DatabaseSnapshot } from './database-inspection.js';
 import { initializeSchema, inspectHistory, loadSchemaRecognitionResources, upgradeRecognizedSchema, type DatabaseRecognition } from './migrations.js';
@@ -61,8 +61,8 @@ import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSe
 import { latestIssueAttempt, latestProjectIssueAttempt, openQueueCycle, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
 import { saveEsteiraChange, type EsteiraChange } from './esteira.js';
-import { assertIssueExecuteRegistered, finishIssueExecute, readIssueExecuteState, registerIssueExecute, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
-export { derivedOperationId, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
+import { assertIssueExecuteRegistered, finishIssueExecute, readIssueExecuteState, registerIssueExecute, type IssueCommandResult, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
+export { derivedOperationId, type IssueCommandResult, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
 import { changeIssueSettings, listAdjustedIssues, readIssueHistory, readIssueSettings, readProfileStates, type IssueHistory, type IssueSettingsCommand, type ProfileState, type StoredIssueSettings } from './issue-settings.js';
 export type { IssueHistory, IssueSettingsCommand, ProfileState, StoredIssueSettings } from './issue-settings.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
@@ -259,8 +259,8 @@ export interface Storage {
   saveEsteiraChange(command: EsteiraChange): StoredOperation;
   /** Operator command Executar: registered before any GitHub write, concluded with its result (migration-free: the result is the event type). */
   registerIssueExecute(command: IssueExecuteCommand): { replayed: boolean; state: IssueCommandState };
-  assertIssueExecuteRegistered(operationId: string, projectId: string): void;
-  finishIssueExecute(operationId: string, projectId: string, result: IssueExecuteResult): void;
+  assertIssueExecuteRegistered(operationId: string, projectId: string, kind?: 'execute' | 'status'): void;
+  finishIssueExecute(operationId: string, projectId: string, result: IssueCommandResult, kind?: 'execute' | 'status'): void;
   getIssueExecuteState(operationId: string): IssueCommandState;
   /** Puts the issue in the Fila Ready as an operation (Reexecutar with the esteira busy). */
   openQueueCycle(accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number };
@@ -530,8 +530,8 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
       saveEsteiraChange: command => saveEsteiraChange(connection, command),
       registerIssueExecute: command => registerIssueExecute(connection, command),
-      assertIssueExecuteRegistered: (operationId, projectId) => guarded(() => assertIssueExecuteRegistered(connection, operationId, projectId)),
-      finishIssueExecute: (operationId, projectId, result) => finishIssueExecute(connection, operationId, projectId, result),
+      assertIssueExecuteRegistered: (operationId, projectId, kind) => guarded(() => assertIssueExecuteRegistered(connection, operationId, projectId, kind)),
+      finishIssueExecute: (operationId, projectId, result, kind) => finishIssueExecute(connection, operationId, projectId, result, kind),
       getIssueExecuteState: operationId => guarded(() => readIssueExecuteState(connection, operationId)),
       openQueueCycle: (accountId, projectId, issueId) => guarded(() => openQueueCycle(connection, accountId, projectId, issueId)),
       getIssueSettings: (projectId, issueId) => readIssueSettings(connection, projectId, issueId),

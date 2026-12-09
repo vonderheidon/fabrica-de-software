@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
-import { BoardQuery, BoardRefreshed, BoardView, EmptyBody, EmptyQuery, ErrorResponse, EsteiraCommand, EsteiraSaved, IssueExecute, IssueExecuteAccepted, IssueParams, IssueSettingsInput, IssueSettingsSaved, IssueView, ProjectParams } from '#contracts';
+import { BoardQuery, BoardRefreshed, BoardView, EmptyBody, EmptyQuery, ErrorResponse, EsteiraCommand, EsteiraSaved, IssueExecute, IssueExecuteAccepted, IssueParams, IssueSettingsInput, IssueSettingsSaved, IssueStatus, IssueStatusAccepted, IssueView, ProjectParams } from '#contracts';
 import type { Board } from '../../modules/board/index.js';
 import { commandHeaders } from '../security/index.js';
 import { HttpError } from '../errors.js';
@@ -42,6 +42,16 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
     return reply.code(202).header('Location', statusUrl).send({ operation_id: operationId, resource: operation.resource, status_url: statusUrl, receipt: operation.receipt, request_id: request.id,
       result: outcome.result, ...(outcome.attemptId ? { attempt_id: outcome.attemptId } : {}), ...(outcome.alreadyQueued ? { already_queued: true } : {}), ...(outcome.esteiraPausada ? { esteira_pausada: true } : {}),
       ...(outcome.teammate ? { teammate: outcome.teammate } : {}), ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
+  });
+  // Backlog ↔ Ready by dragging: the same operator command pipeline as Executar. `moved` only after GitHub confirmed the new Status.
+  app.post('/api/v1/projects/:projectId/issues/:issueId/status', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueStatus, response: { 202: IssueStatusAccepted, ...errors } } }, async (request, reply) => {
+    const { operationId } = commandHeaders(request);
+    const outcome = await board.move(request.params.projectId, request.params.issueId, request.body.to, request.body.issue_version, operationId);
+    const operation = storage.getOperation(operationId);
+    if (!operation?.receipt) throw new HttpError(503, 'OPERATION_NOT_DURABLE', 'Operation acceptance could not be confirmed.');
+    const statusUrl = `/api/v1/operations/${operationId}`;
+    return reply.code(202).header('Location', statusUrl).send({ operation_id: operationId, resource: operation.resource, status_url: statusUrl, receipt: operation.receipt, request_id: request.id,
+      result: outcome.result, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Back to the project default. Idempotent: removing settings that do not exist succeeds.
   app.delete('/api/v1/projects/:projectId/issues/:issueId/settings', { schema: { params: IssueParams, querystring: EmptyQuery, body: EmptyBody, response: { 200: IssueSettingsSaved, ...errors } } }, async (request, reply) => {

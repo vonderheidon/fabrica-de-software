@@ -12,6 +12,8 @@ export type BoardGitHub = Pick<GitHub, 'getProject' | 'listBoardItems' | 'invali
 /** Starts the attempt of an issue the operator executed (the pipeline's `startIssue`). The Board is created before the pipeline, so the composition binds it late. */
 export type IssueStarter = (request: { projectId: string; issueId: string; operationId: string; previousAttemptId: string | null }) => Promise<{ resource: { id: string } }>;
 /** What an Executar concluded: the result of the command and what the operator needs to know about it. */
+/** What a move between Backlog and Ready concluded: `moved` only after the Status was read back from GitHub. */
+export interface MoveOutcome { result: 'moved' | 'failed'; operationId: string; code?: string; message?: string }
 export interface ExecuteOutcome { result: IssueExecuteResult; operationId: string; attemptId?: string; alreadyQueued?: boolean; esteiraPausada?: boolean; teammate?: string; code?: string; message?: string }
 export interface BoardDependencies {
   storage: Storage;
@@ -304,8 +306,8 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     return { operationId: operation.operation_id, receipt: operation.receipt!, settings: settingsSection(storage, projectId, issueId, lockFor(projectId, issueId, cardFor(projectId, itemOf(projectId, issueId)))) };
   }
 
-  const executions = new Map<string, Promise<ExecuteOutcome>>();
-  const concluded = new Map<string, ExecuteOutcome>();
+  const executions = new Map<string, Promise<ExecuteOutcome | MoveOutcome>>();
+  const concluded = new Map<string, ExecuteOutcome | MoveOutcome>();
   let commands: Promise<unknown> = Promise.resolve();
   const staleMessage = 'A issue mudou, confira antes de executar.';
 
@@ -313,14 +315,14 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     return new OperationError(status, code, message, recovery ? { recovery } : undefined);
   }
   /** Why the card of the Quadro cannot be executed, before anything is registered or written. */
-  function assertExecutable(projectId: string, issueId: string, mapping: Mapping, version: string): BoardItem {
+  function assertExecutable(projectId: string, issueId: string, mapping: Mapping, version: string, action: 'executado' | 'movido' = 'executado'): BoardItem {
     const snapshot = snapshots.get(projectId);
     if (!snapshot?.mappingValid) throw refuse(409, 'BOARD_NOT_SYNCED', 'O Quadro deste projeto ainda não foi sincronizado.', 'Sincronize o Quadro e tente de novo.');
     const item = snapshot.items.find(candidate => candidate.contentId === issueId);
     if (!item) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'A issue não está nas colunas abertas do Quadro.', 'Sincronize o Quadro e confira a issue.');
     const lock = lockFor(projectId, issueId, cardFor(projectId, item));
     if (lock === 'attempt_active') throw refuse(409, 'ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.');
-    if (lock !== null) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'Este card não pode ser executado: confira o selo de situação.', 'Sincronize o Quadro e confira a issue.');
+    if (lock !== null) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', `Este card não pode ser ${action}: confira o selo de situação.`, 'Sincronize o Quadro e confira a issue.');
     if (versionOfItem(item, mapping) !== version) throw refuse(409, 'ISSUE_CHANGED', staleMessage, 'Reabra a issue, confira as mudanças e execute de novo.');
     return item;
   }
@@ -329,8 +331,8 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
   const interrupted = (operationId: string): ExecuteOutcome => ({ result: 'failed', operationId, code: 'EXECUTE_INTERRUPTED',
     message: 'O comando foi interrompido antes de terminar. Confira a issue no GitHub e execute de novo se for o caso.' });
   const outcomeOfState = (operationId: string, state: ReturnType<Storage['getIssueExecuteState']>): ExecuteOutcome => {
-    if (!state.finished) return concluded.get(operationId) ?? interrupted(operationId);
-    return concluded.get(operationId) ?? { result: state.result, operationId, ...(state.attemptId ? { attemptId: state.attemptId } : {}) };
+    if (!state.finished) return (concluded.get(operationId) as ExecuteOutcome | undefined) ?? interrupted(operationId);
+    return (concluded.get(operationId) as ExecuteOutcome | undefined) ?? { result: state.result as IssueExecuteResult, operationId, ...(state.attemptId ? { attemptId: state.attemptId } : {}) };
   };
 
   async function perform(projectId: string, issueId: string, issueVersion: string, operationId: string): Promise<ExecuteOutcome> {
@@ -425,7 +427,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       const wasReady = status === mapping.status_option_ids.ready;
       if (!wasReady) {
         if (!membership) return failed('PROJECT_MEMBERSHIP_MISSING', 'A issue não está mais no GitHub Project deste projeto.');
-        const moved = await ports.mutate({ command: { kind: 'set_status', projectId: mapping.id, itemId: membership.itemId, fieldId: mapping.status_field_id, optionId: mapping.status_option_ids.ready, to: 'ready' },
+        const moved = await ports.mutate({ command: { kind: 'set_status', projectId: mapping.id, itemId: membership.itemId, fieldId: mapping.status_field_id, optionId: mapping.status_option_ids.ready, to: 'ready', statusOptions: { backlog: mapping.status_option_ids.backlog, ready: mapping.status_option_ids.ready } },
           operationId, accountId, authorize: own(null) });
         if (!moved.sent) return failed(moved.reason ?? 'STATUS_NOT_SENT', 'A issue ficou atribuída a você, mas não foi possível movê-la para Ready.');
         const confirmed = await ports.readObservation(issueId, mapping.id);
@@ -445,15 +447,96 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     }
   }
 
-  /** `POST …/execute`: Executar / Reexecutar. One command at a time; a repeated Idempotency-Key shares or replays the first one. */
-  function execute(projectId: string, issueId: string, issueVersion: string, operationId: string): Promise<ExecuteOutcome> {
+  /** One operator command at a time; a repeated Idempotency-Key shares the one in flight or replays what it concluded. */
+  function serial<T extends ExecuteOutcome | MoveOutcome>(operationId: string, task: () => Promise<T>): Promise<T> {
     const running = executions.get(operationId);
-    if (running) return running;
-    const run = commands.then(() => perform(projectId, issueId, issueVersion, operationId));
+    if (running) return running as Promise<T>;
+    const run = commands.then(task);
     commands = run.catch(() => undefined);
     executions.set(operationId, run);
     void run.then(() => executions.delete(operationId), () => executions.delete(operationId));
     return run;
+  }
+  /** `POST …/execute`: Executar / Reexecutar. */
+  function execute(projectId: string, issueId: string, issueVersion: string, operationId: string): Promise<ExecuteOutcome> {
+    return serial(operationId, () => perform(projectId, issueId, issueVersion, operationId));
+  }
+
+  const movedMessage = 'Não foi possível mover a issue no GitHub.';
+  /** `POST …/status`: Backlog ↔ Ready by dragging. Same rules as Executar before anything is written (free or the account's card, no active attempt, issue as seen, outside the rate limit), and `moved` only after the readback. */
+  function move(projectId: string, issueId: string, to: 'Backlog' | 'Ready', issueVersion: string, operationId: string): Promise<MoveOutcome> {
+    return serial(operationId, () => performMove(projectId, issueId, to, issueVersion, operationId));
+  }
+  async function performMove(projectId: string, issueId: string, to: 'Backlog' | 'Ready', issueVersion: string, operationId: string): Promise<MoveOutcome> {
+    if (closed) throw refuse(503, 'BOARD_CLOSED', 'O controlador está encerrando.');
+    if (!github.getIssueObservation || !github.mutateOperatorCommand) throw refuse(503, 'MOVE_UNAVAILABLE', 'Mover cards não está disponível neste ambiente.');
+    const readObservation = github.getIssueObservation.bind(github); const mutate = github.mutateOperatorCommand.bind(github);
+    const command = { operationId, projectId, issueId, issueVersion, to };
+    if (storage.getOperation(operationId)) {
+      const replay = storage.registerIssueExecute(command);
+      if (replay.replayed) {
+        const known = concluded.get(operationId) as MoveOutcome | undefined;
+        const outcome: MoveOutcome = known ?? (replay.state.finished ? { result: replay.state.result === 'moved' ? 'moved' : 'failed', operationId }
+          : { result: 'failed', operationId, code: 'MOVE_INTERRUPTED', message: 'O movimento foi interrompido antes de terminar. Confira a issue no GitHub e arraste de novo se for o caso.' });
+        if (!replay.state.finished) storage.finishIssueExecute(operationId, projectId, outcome.result, 'status');
+        return outcome;
+      }
+    }
+    if (now() < blockedUntilMs) throw refuse(503, 'GITHUB_RATE_LIMITED', 'O GitHub limitou as consultas. Tente mover o card depois que o limite passar.', 'Aguarde o desbloqueio.');
+    const configuration = storage.getConfiguration(projectId).view.configuration;
+    const mapping = configuration.github_project;
+    const accountId = storage.getSettings().account_id;
+    const repositoryId = configuration.source.repository_id;
+    if (!mapping || !accountId || !repositoryId) throw refuse(409, 'PROJECT_REQUIRED', 'O projeto não tem um quadro GitHub e uma conta configurados.', 'Configure o projeto e a conta do GitHub.');
+    const item = assertExecutable(projectId, issueId, mapping, issueVersion, 'movido');
+    const targetKey = to === 'Ready' ? 'ready' : 'backlog';
+    if (item.status?.optionId === mapping.status_option_ids[targetKey]) throw refuse(409, 'STATUS_UNCHANGED', `A issue já está em ${to}.`, 'Sincronize o Quadro.');
+    storage.registerIssueExecute(command);
+    const outcome = await concludeMove(command, item, mapping, accountId, repositoryId, { readObservation, mutate });
+    storage.finishIssueExecute(operationId, projectId, outcome.result, 'status');
+    concluded.set(operationId, outcome);
+    if (concluded.size > 200) concluded.delete(concluded.keys().next().value!);
+    if (now() >= blockedUntilMs) await sync(projectId, { queue: true, done: snapshots.get(projectId)?.doneExpanded ?? false }).catch(() => logFailure('BOARD_SYNC_FAILED'));
+    return outcome;
+  }
+  async function concludeMove(command: { operationId: string; projectId: string; issueId: string; issueVersion: string; to: 'Backlog' | 'Ready' }, item: BoardItem, mapping: Mapping, accountId: string, repositoryId: string,
+    ports: { readObservation: NonNullable<BoardGitHub['getIssueObservation']>; mutate: NonNullable<BoardGitHub['mutateOperatorCommand']> }): Promise<MoveOutcome> {
+    const { operationId, projectId, issueId, issueVersion } = command;
+    const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
+    const key = command.to === 'Ready' ? 'ready' : 'backlog';
+    const target = mapping.status_option_ids[key];
+    const statusOf = (data: { issue: { memberships: readonly { projectId: string; archived: boolean; statusValues: readonly { fieldId: string; optionId: string | null }[] }[] } } | null | undefined): string | null | undefined =>
+      data?.issue.memberships.find(entry => entry.projectId === mapping.id && !entry.archived)?.statusValues.find(value => value.fieldId === mapping.status_field_id)?.optionId;
+    let refusal: OperationError | null = null;
+    // The same `beforeSend` of Executar: the operation is registered, the account and the issue are the ones the operator saw, and no attempt of the issue is active.
+    const authorize = async (context: { assertActive(): void }): Promise<void> => {
+      try {
+        context.assertActive();
+        storage.assertIssueExecuteRegistered(operationId, projectId, 'status');
+        if (storage.getIssueHistory(projectId, issueId)?.active === true) throw refuse(409, 'ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.');
+        const fresh = await ports.readObservation(issueId, mapping.id);
+        if (fresh.state !== 'complete' || !fresh.data) throw refuse(503, 'GITHUB_READ_INCOMPLETE', 'Não foi possível confirmar o estado da issue no GitHub.', 'Tente de novo em instantes.');
+        const { identity, issue } = fresh.data;
+        if (identity.id !== accountId) throw refuse(409, 'ACCOUNT_CHANGED', 'A conta do GitHub mudou. Confira a conta antes de mover o card.');
+        if (issue.id !== issueId || issue.repository.id !== repositoryId || issue.state !== 'OPEN') throw refuse(409, 'ISSUE_CHANGED', staleMessage);
+        if (versionOfObservation(fresh.data, mapping) !== issueVersion) throw refuse(409, 'ISSUE_CHANGED', staleMessage, 'Reabra a issue, confira as mudanças e arraste de novo.');
+      } catch (error) { if (error instanceof OperationError) refusal = error; throw error; }
+    };
+    try {
+      const sent = await ports.mutate({ command: { kind: 'set_status', projectId: mapping.id, itemId: item.id, fieldId: mapping.status_field_id, optionId: target, to: key,
+        statusOptions: { backlog: mapping.status_option_ids.backlog, ready: mapping.status_option_ids.ready } }, operationId, accountId, authorize });
+      if (!sent.sent) {
+        const stopped = refusal as OperationError | null;
+        return failed(stopped?.code ?? sent.reason ?? 'STATUS_NOT_SENT', stopped?.message ?? movedMessage);
+      }
+      const confirmed = await ports.readObservation(issueId, mapping.id);
+      if (confirmed.state !== 'complete' || statusOf(confirmed.data) !== target) return failed('STATUS_NOT_CONFIRMED', `O GitHub não confirmou o Status ${command.to}. Sincronize o Quadro e confira a issue.`);
+      return { result: 'moved', operationId };
+    } catch (error) {
+      if (error instanceof OperationError) return failed(error.code, error.message);
+      logFailure('BOARD_MOVE_FAILED');
+      return failed('MOVE_FAILED', movedMessage);
+    }
   }
 
   /** `Sincronizar`: drops the cached project, reads again and answers from the fresh snapshot. Refused while GitHub is rate limiting. */
@@ -531,6 +614,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     issue,
     changeIssueSettings,
     execute,
+    move,
     sync: synchronize,
     syncAutomated: synchronizeAutomated,
     tick,

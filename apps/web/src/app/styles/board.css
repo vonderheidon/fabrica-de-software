@@ -27,6 +27,14 @@
 .board-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }
 .board-card-title { font-weight: 650; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .board-k-teammate, .board-k-co_assigned, .board-k-blocked, .board-k-missing_criteria, .board-k-draft, .board-k-pull_request, .board-k-unreadable, .board-k-unavailable { opacity: .72; }
+.board-column { transition: opacity .15s, background .15s, outline-color .15s; outline: 2px dashed transparent; outline-offset: -2px; }
+.board-draggable { cursor: grab; }
+.board-draggable:active { cursor: grabbing; }
+.board-dragged { opacity: .4; }
+.board-drop-no { opacity: .3; filter: grayscale(1); }
+.board-drop-ok { outline-color: #c9a07a; background: #fbf3ec; }
+.board-drop-over { outline-color: var(--accent); background: #fff2e7; }
+.board-card-checking { color: var(--accent); font-weight: 600; }
 .board-k-queued { border-left: 3px solid #1f5596; }
 .board-link { border: 0; background: transparent; color: var(--accent); padding: 4px 2px; font-size: 11.5px; }
 .board-link:disabled { color: var(--muted); cursor: default; }

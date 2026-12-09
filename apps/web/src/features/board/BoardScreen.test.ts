@@ -201,3 +201,80 @@ it('a refused Executar shows the controller message and starts nothing else', as
   expect(container.textContent).toContain('A issue mudou, confira antes de executar.');
   expect(requestJsonWithMetadata).toHaveBeenCalledOnce();
 });
+
+const fire = (target: Element, type: string, extra: Record<string, unknown> = {}) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: { setData: () => undefined, effectAllowed: '', dropEffect: '' } });
+  Object.assign(event, extra);
+  act(() => { target.dispatchEvent(event); });
+};
+const cardOf = (title: string) => [...container.querySelectorAll('article')].find(item => item.textContent?.includes(title)) as HTMLElement;
+const column = (title: string) => container.querySelector(`section[aria-label="${title}"]`) as HTMLElement;
+
+it('drags only free or own cards: the teammate card and cards of other columns are not draggable, and nothing is while GitHub rate limits', async () => {
+  requestJson.mockResolvedValue(view());
+  await render();
+  expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('true');
+  expect(cardOf('Primeira da fila').getAttribute('draggable')).toBe('true');
+  expect(cardOf('Do colega').getAttribute('draggable')).toBe('false');
+  expect(container.querySelector('.board-card-move')).toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  requestJson.mockResolvedValue(view({ sync: { state: 'rate_limited', synced_at_ms: 1, retry_at_ms: Date.now() + 600_000 } }));
+  await render();
+  expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('false');
+});
+
+it('while dragging, the other of Backlog/Ready is outlined and highlighted on hover and every other column is dimmed', async () => {
+  requestJson.mockResolvedValue(view());
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  expect(column('Ready').className).toContain('board-drop-ok');
+  expect(column('Backlog').className).not.toContain('board-drop');
+  for (const title of ['In Progress', 'In Review', 'Done recolhida']) expect(column(title).className).toContain('board-drop-no');
+  fire(column('Ready'), 'dragover');
+  expect(column('Ready').className).toContain('board-drop-over');
+  fire(cardOf('Livre no backlog'), 'dragend');
+  expect(container.querySelector('.board-drop-ok, .board-drop-no')).toBeNull();
+});
+
+it('dropping shows "Conferindo no GitHub…" in place and the card changes column only when the controller confirmed', async () => {
+  let answer: (value: unknown) => void = () => undefined;
+  requestJsonWithMetadata.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+  let moved = false;
+  requestJson.mockImplementation(async () => moved
+    ? view({ columns: { backlog: [], ready: [card(5, 'ready', 'Livre no backlog')], in_progress: [], in_review: [] } }) : view());
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_5/status');
+  expect(JSON.parse(String(init.body))).toEqual({ to: 'Ready', issue_version: 'a'.repeat(64) });
+  expect(init.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(cardOf('Livre no backlog').textContent).toContain('Conferindo no GitHub…');
+  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('false');
+  moved = true;
+  await act(async () => answer({ data: { result: 'moved', operation_id: 'op' }, etag: null }));
+  await settle();
+  expect(column('Ready').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(container.textContent).toContain('#5 movida para Ready');
+});
+
+it('a failed move keeps the card and shows why; dropping on a forbidden column sends nothing', async () => {
+  requestJson.mockResolvedValue(view());
+  requestJsonWithMetadata.mockResolvedValue({ data: { result: 'failed', code: 'STATUS_NOT_CONFIRMED', message: 'O GitHub não confirmou o Status Ready.', operation_id: 'op' }, etag: null });
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('In Progress'), 'drop');
+  fire(column('Backlog'), 'drop');
+  await settle();
+  expect(requestJsonWithMetadata).not.toHaveBeenCalled();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  expect(requestJsonWithMetadata).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain('Não foi possível mover #5');
+  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+});
