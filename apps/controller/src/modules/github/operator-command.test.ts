@@ -50,8 +50,12 @@ it('only ever assigns or unassigns the own account', async () => {
 it('moves a card between Backlog and Ready only', async () => {
   const f = fixture();
   const granted = createOperatorCommandWriter(f.reader, { kind: 'operator_command' });
-  const move = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', optionId: 'READY', to: 'ready' } as const;
+  const move = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', optionId: 'READY', to: 'ready', statusOptions: { backlog: 'BACKLOG', ready: 'READY' } } as const;
   expect(await granted({ command: { ...move, to: 'done' as never }, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
+  // An option that is not the one of the target column (Done, In Progress, the other column) never reaches GitHub.
+  for (const optionId of ['DONE', 'BACKLOG']) expect(await granted({ command: { ...move, optionId }, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
+  expect(await granted({ command: { ...move, statusOptions: { backlog: 'READY', ready: 'READY' } }, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
+  expect(f.run).not.toHaveBeenCalled();
   expect(await granted({ command: move, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true });
   expect(JSON.parse(f.run.mock.calls[0]![0])).toMatchObject({ variables: { input: { projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', value: { singleSelectOptionId: 'READY' } } } });
 });

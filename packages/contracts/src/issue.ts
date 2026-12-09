@@ -121,3 +121,17 @@ export const IssueExecuteAccepted = Type.Object({
   message: Type.Optional(text(512)),
 }, closed);
 export type IssueExecuteAccepted = Static<typeof IssueExecuteAccepted>;
+
+/** `POST …/status`: the operator dragged the card between Backlog and Ready, as it was when they saw it. */
+export const IssueStatusTarget = Type.Union([Type.Literal('Backlog'), Type.Literal('Ready')]);
+export type IssueStatusTarget = Static<typeof IssueStatusTarget>;
+export const IssueStatus = Type.Object({ to: IssueStatusTarget, issue_version: IssueVersion }, closed);
+export type IssueStatus = Static<typeof IssueStatus>;
+/** `moved`: GitHub confirmed the new Status by readback. `failed`: nothing was confirmed; `code` and `message` say why. */
+export const IssueStatusAccepted = Type.Object({
+  ...OperationAccepted.properties,
+  result: Type.Union([Type.Literal('moved'), Type.Literal('failed')]),
+  code: Type.Optional(text(128)),
+  message: Type.Optional(text(512)),
+}, closed);
+export type IssueStatusAccepted = Static<typeof IssueStatusAccepted>;

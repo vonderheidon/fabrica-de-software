@@ -1,4 +1,4 @@
-import type { IssueExecuteAccepted, IssueSettingsInput, IssueSettingsSaved, IssueView } from '#contracts';
+import type { IssueExecuteAccepted, IssueSettingsInput, IssueSettingsSaved, IssueStatusAccepted, IssueStatusTarget, IssueView } from '#contracts';
 import { requestJsonWithMetadata } from './http.js';
 
 const base = (projectId: string, issueId: string): `/api/v1/${string}` => `/api/v1/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`;
@@ -27,4 +27,10 @@ export async function resetIssueSettings(projectId: string, issueId: string, eta
 export async function executeIssue(projectId: string, issueId: string, issueVersion: string, operationId: string): Promise<IssueExecuteAccepted> {
   return (await requestJsonWithMetadata<IssueExecuteAccepted>(`${base(projectId, issueId)}/execute`,
     { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ issue_version: issueVersion }) })).data;
+}
+
+/** `POST …/status`: the card dragged between Backlog and Ready. Answers `moved` only after the controller read the new Status back from GitHub. */
+export async function moveIssue(projectId: string, issueId: string, to: IssueStatusTarget, issueVersion: string, operationId: string): Promise<IssueStatusAccepted> {
+  return (await requestJsonWithMetadata<IssueStatusAccepted>(`${base(projectId, issueId)}/status`,
+    { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ to, issue_version: issueVersion }) })).data;
 }

@@ -20,7 +20,7 @@ export interface OperatorCommandAuthorization { kind: 'operator_command' }
  */
 export type OperatorCommand =
   | { kind: 'add_assignee' | 'remove_assignee'; issueId: string; assigneeId: string }
-  | { kind: 'set_status'; projectId: string; itemId: string; fieldId: string; optionId: string; to: 'backlog' | 'ready' };
+  | { kind: 'set_status'; projectId: string; itemId: string; fieldId: string; optionId: string; to: 'backlog' | 'ready'; statusOptions: { backlog: string; ready: string } };
 export interface OperatorCommandRequest {
   command: OperatorCommand;
   /** The Idempotency-Key of the registered operation; also the `clientMutationId`. */
@@ -47,7 +47,9 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
       if (command.assigneeId !== accountId || !Value.Check(GitHubId, command.issueId)) return refused('COMMAND_INPUT_INVALID');
       query = command.kind === 'add_assignee' ? assignMutation : unassignMutation;
       input = { assignableId: command.issueId, assigneeIds: [accountId], clientMutationId: operationId };
-    } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready') && command.projectId && command.itemId && command.fieldId && command.optionId) {
+    } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready') && command.projectId && command.itemId && command.fieldId && command.optionId &&
+      // The option written is the one of the target column and the two columns are distinct: no other Status (Done, In Progress...) can be written.
+      command.statusOptions?.backlog && command.statusOptions.ready && command.statusOptions.backlog !== command.statusOptions.ready && command.optionId === command.statusOptions[command.to]) {
       query = statusMutation;
       input = { projectId: command.projectId, itemId: command.itemId, fieldId: command.fieldId, value: { singleSelectOptionId: command.optionId }, clientMutationId: operationId };
     } else return refused('COMMAND_INPUT_INVALID');
