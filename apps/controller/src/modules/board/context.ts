@@ -13,7 +13,6 @@ export interface Snapshot {
   fingerprint: string;
   items: BoardItem[];
   done: BoardItem[] | null;
-  doneExpanded: boolean;
   syncedAtMs: number | null;
   state: 'synced' | 'partial' | 'rate_limited' | 'unavailable';
   retryAtMs: number | null;
@@ -34,7 +33,11 @@ export interface BoardContext {
 }
 
 const QUOTA_SLOWDOWN = 4;
+/** Identifiers: a stable ordinal order. */
 export const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+const NAME_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base' });
+/** Names as the operator reads them (A–Z): ignores case and accents, so "água" and "Alpha" sort together and "beta" comes before "Zeta". */
+export const compareNames = (a: string, b: string): number => NAME_COLLATOR.compare(a, b);
 export const fingerprintOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export function projectList(storage: Storage): { id: string; name: string }[] {

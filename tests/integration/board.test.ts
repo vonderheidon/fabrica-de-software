@@ -19,13 +19,13 @@ const STATUS = { fieldId: 'FIELD_test', ready: 'READY', backlog: 'BACKLOG', done
 interface Seed { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string }
 
 /** Two projects with automation on — "Project" (the fixture's) and "Alpha", registered later but first in the rotation — and the issues each Board shows. */
-async function world(options: { automation?: boolean; seeds?: Seed[] } = {}) {
+async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?: string } = {}) {
   const f = await attemptFixture(); fixtures.push(f); await f.pipeline.close();
   const automation = options.automation ?? true;
   if (automation) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
   const mapping = (id: string) => ({ id, owner_id: 'OWNER_test', status_field_id: STATUS.fieldId, status_option_ids: { backlog: 'BACKLOG', ready: 'READY', in_progress: 'PROGRESS', in_review: 'REVIEW', delivered: 'DELIVERED' } });
   const source = { kind: 'local' as const, location: `${f.directory}-origin-alpha` };
-  const alphaId = f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined, body: { name: 'Alpha', source, base_branch: 'main' },
+  const alphaId = f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined, body: { name: options.alphaName ?? 'Alpha', source, base_branch: 'main' },
     source: { ...source, repository_id: f.issue.repository.id, repository_url: f.issue.repository.url }, originNotes: [] }).resource.id;
   const previous = f.storage.getConfiguration(alphaId);
   const { id: _i, project_id: _p, revision: _r, created_at_ms: _c, ...configuration } = previous.view.configuration;
@@ -104,6 +104,16 @@ describe('sync policy', () => {
     clock.t += 2; expect(board.presence.visibleCount()).toBe(1);
   });
 
+  it('rotates by name as the operator reads it: ignoring case and accents, with the project id breaking ties', async () => {
+    const { f, alphaId } = await world({ alphaName: 'água' });
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    const order = board.candidateSummary().nextCandidates.map(entry => entry.projectId === alphaId ? 'água' : 'Project');
+    // "água" sorts before "Project" by the alphabet; by code point it would come last.
+    expect(order).toEqual(['água', 'Project', 'água', 'Project']);
+    board.close();
+  });
+
   it('slows down to a quarter of the rate while the GitHub quota is low', async () => {
     const { f } = await world();
     const board = dispatchBoard(f, { now });
@@ -120,13 +130,12 @@ describe('sync policy', () => {
     f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { time_defaults: times } }, changes: { time_defaults: times } });
     const board = dispatchBoard(f, { now });
     board.github.isQuotaLow = () => low;
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
     await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
     expect(f.storage.listAttempts({ result: 'active', limit: '1' }).items).toHaveLength(1);
     const scopeReads = vi.spyOn(f.storage, 'getScopeCandidates');
-    // 60 ms later: past one interval (40 ms), short of four (160 ms).
-    const later = Date.now() + 60;
-    vi.spyOn(Date, 'now').mockImplementation(() => later);
+    // 60 ms later on the controlled clock: past one interval (40 ms), short of four (160 ms).
+    clock.t += 60;
     await f.pipeline.tick(); await f.pipeline.drain();
     expect(scopeReads).toHaveBeenCalledTimes(low ? 0 : 1);
   });
@@ -134,7 +143,7 @@ describe('sync policy', () => {
   it('does not scan the queue during an attempt and refreshes it before the next automatic start once the attempt ends', async () => {
     const { f } = await world();
     const board = dispatchBoard(f, { now });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
     await board.tick(); expect(reads(board)).toBe(2);
     await f.pipeline.tick(); await f.pipeline.drain();
     const active = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
@@ -146,6 +155,40 @@ describe('sync policy', () => {
     expect(board.nextCandidate()).toBeNull();
     await board.tick(); expect(reads(board)).toBe(4);
     expect(board.nextCandidate()).not.toBeNull();
+  });
+
+  it('reads at once when the esteira is turned on, even right after a read of the paused cadence', async () => {
+    const { f } = await world({ automation: false });
+    const board = dispatchBoard(f, { now });
+    const stream = board.presence.open({ view: 'board', projectId: f.projectId, visible: true });
+    await board.tick();
+    expect(reads(board)).toBe(1);
+    // Five seconds later the next paused read is a minute away; the operator turns the esteira on and the Quadro must not wait for it.
+    await step(board, 5_000); expect(reads(board)).toBe(1);
+    board.setPipelineEnabled(true, randomUUID());
+    await vi.waitFor(() => expect(reads(board)).toBeGreaterThanOrEqual(2));
+    stream.close(); board.close();
+  });
+
+  it('keeps reading Done while any request wants it: a tab that does not show Done never withdraws it, and it lapses when nobody asks', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    expect(reads(board, true)).toBe(0);
+    board.view(f.projectId, { done: '20' });
+    await vi.waitFor(() => expect(reads(board, true)).toBe(1));
+    // Another tab, with Done collapsed, asks for the Board: the regular reads still carry Done.
+    board.view(f.projectId);
+    await step(board, 120_000);
+    expect(reads(board, true)).toBe(2);
+    board.view(f.projectId);
+    await step(board, 120_000);
+    expect(reads(board, true)).toBe(3);
+    // Nobody asked for Done for longer than the interest: it is not read any more.
+    await step(board, 11 * 60_000);
+    expect(reads(board, true)).toBe(3);
+    expect(reads(board)).toBeGreaterThan(6);
+    board.close();
   });
 
   it('Sincronizar invalidates the cached project, reads at once and is refused with retryAtMs while GitHub rate limits', async () => {
@@ -211,6 +254,12 @@ describe('snapshot', () => {
     await board.sync(f.projectId);
     expect(updates()).toHaveLength(2);
     expect(updates()[1]).toMatchObject({ entity_revision: 2 });
+    // Every update of a project shares one system operation: the storage grows by events, not by operations.
+    issues.get('I_test')!.assignees = [{ id: 'ACCOUNT_test', login: 'test-user' }];
+    await board.sync(f.projectId);
+    expect(updates()).toHaveLength(3);
+    expect(f.db.prepare("SELECT count(*) AS n FROM operation_requests WHERE operation_kind='board.update' AND resource_id=?").get(f.projectId)).toEqual({ n: 1 });
+    expect(f.db.prepare("SELECT count(DISTINCT operation_id) AS n FROM events WHERE event_type='board.updated' AND project_id=?").get(f.projectId)).toEqual({ n: 1 });
   });
 });
 
@@ -218,7 +267,7 @@ describe('round-robin', () => {
   it('alternates projects by name and consumes one attempt per cycle', async () => {
     const { f, alphaId } = await world();
     const board = dispatchBoard(f, { now });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
     await board.tick();
     expect(board.candidateSummary().nextCandidates.map(entry => `${entry.projectId === alphaId ? 'Alpha' : 'Project'}:${entry.issueId}`)).toEqual(['Alpha:I_a1', 'Project:I_test', 'Alpha:I_a2', 'Project:I_p2']);
     const started: string[] = [];
@@ -266,7 +315,7 @@ describe('round-robin', () => {
   it('does not ask GitHub for the account every second while the dispatch cannot confirm it', async () => {
     const { f } = await world();
     const board = dispatchBoard(f, { now });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
     await board.tick();
     vi.mocked(f.github.getIdentity).mockImplementation(async () => complete({ id: 'ACCOUNT_other', login: 'other' }));
     const asked = () => vi.mocked(f.github.getIdentity).mock.calls.length;
@@ -282,7 +331,7 @@ describe('round-robin', () => {
   it('does not block the other projects while one project cannot be read after an attempt', async () => {
     const { f, alphaId } = await world();
     const board = dispatchBoard(f, { now });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
     await board.tick();
     await f.pipeline.tick(); await f.pipeline.drain();
     const active = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
@@ -533,7 +582,7 @@ describe('Ajustes da issue', () => {
   it('keeps the settings read-only while an attempt of the issue runs', async () => {
     const { f } = await world();
     const board = dispatchBoard(f, { now });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
     await board.tick();
     await step(board, 16_000);
     await f.pipeline.tick(); await f.pipeline.drain();

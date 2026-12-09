@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { attemptSessionDirectoryReference, managedWorkspaceReference, ReviewerResult, type ImplementerResult, type ReviewerResult as ReviewerResultType } from '#contracts';
 import { Value } from '@sinclair/typebox/value';
-import { attemptFixture, confirmTerminalStops, leaveReviewerStopUnconfirmed, type AttemptFixture } from '../fixtures/attempt.js';
+import { attemptFixture, complete, confirmTerminalStops, leaveReviewerStopUnconfirmed, type AttemptFixture } from '../fixtures/attempt.js';
+import { dispatchBoard } from '../fixtures/board.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
@@ -907,6 +908,15 @@ it('Trocar perfil saves the profile in the Ajustes da issue and ends the attempt
   expect(() => f.storage.validatePreviousAttempt(f.attemptId, f.projectId, f.issue.id)).not.toThrow();
   expect(f.preparations.choicesFor(f.projectId, f.issue.id, f.attemptId)).toMatchObject({ previous_attempt_id: f.attemptId,
     overrides: { implementer_profile: { kind: 'reference', id: successorProfile.id, revision: successorProfile.revision } } });
+  // The card is back in the Quadro with Reexecutar: its last outcome is the cancelled attempt, and it is not waiting in the Fila Ready.
+  vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([{ id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true }]));
+  const board = dispatchBoard(f);
+  try {
+    await board.sync(f.projectId);
+    const card = board.view(f.projectId).columns.ready[0]!;
+    expect(card).toMatchObject({ issue_id: f.issue.id, situation: { code: 'last_outcome', outcome: 'cancelled' } });
+    expect(card.issue_version).not.toBeNull();
+  } finally { board.close(); }
 });
 
 

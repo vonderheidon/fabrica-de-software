@@ -11,9 +11,10 @@ import { assertProjectAvailable } from './project-deletion-barrier.js';
 import { nextEventSeq } from './event-sequence.js';
 
 export type IssueCommandKind = 'execute' | 'status';
-interface IssueCommandBase { operationId: string; projectId: string; issueId: string; issueVersion: string }
+/** The issue and the version of it the operator saw: what every command on an issue names. */
+export interface IssueCommandTarget { operationId: string; projectId: string; issueId: string; issueVersion: string }
 /** An operator command on one issue: Executar, or the move between Backlog and Ready by dragging. */
-export type IssueCommand = (IssueCommandBase & { kind: 'execute' }) | (IssueCommandBase & { kind: 'status'; to: 'Backlog' | 'Ready' });
+export type IssueCommand = (IssueCommandTarget & { kind: 'execute' }) | (IssueCommandTarget & { kind: 'status'; to: 'Backlog' | 'Ready' });
 /** `moved` and `failed` are the results of a move. */
 export type IssueCommandResult = IssueExecuteResult | 'moved';
 export type IssueCommandState = { finished: false } | { finished: true; result: IssueCommandResult; attemptId: string | null };

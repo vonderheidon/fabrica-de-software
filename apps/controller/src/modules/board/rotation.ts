@@ -1,18 +1,21 @@
 import type { DeliveryMode, ProjectConfiguration } from '#contracts';
 import { assess, orderWithinProject } from './situation.js';
-import { compareText, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
+import { compareNames, compareText, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
 
 /** The first card of the Fila Ready that the automatic dispatch may start. The pipeline prepares it and consumes the cycle. */
 export interface DispatchCandidate {
   projectId: string; projectName: string; itemId: string; issueId: string; number: number | null; title: string | null;
   mode: DeliveryMode; accountId: string; cycleNumber: number; syncedAtMs: number;
 }
+type ProjectKey = { name: string; id: string };
+/** Projects A–Z by name; the project id breaks ties between names that read the same. */
+const compareProjects = (a: ProjectKey, b: ProjectKey): number => compareNames(a.name, b.name) || compareText(a.id, b.id);
 interface RotationProject { id: string; name: string; candidates: DispatchCandidate[] }
 
 /** The round-robin between projects: who goes next, and in which order the Fila Ready will be consumed. */
 export function createRotation(ctx: BoardContext) {
   const { storage } = ctx;
-  let pointer: { name: string; id: string } | null = null;
+  let pointer: ProjectKey | null = null;
 
   /** The cards of the project that the automatic dispatch may take, in dispatch order: Ready, eligible, with an open and unconsumed cycle. */
   function candidatesOf(project: { id: string; name: string }, configuration: ProjectConfiguration, snapshot: Snapshot | undefined): DispatchCandidate[] {
@@ -34,12 +37,12 @@ export function createRotation(ctx: BoardContext) {
 
   /** Projects with automation on, A–Z by name (projectId breaks ties), starting after the last project consumed by the automatic dispatch. */
   function projects(): RotationProject[] {
-    const ordered = projectList(storage).sort((a, b) => compareText(a.name, b.name) || compareText(a.id, b.id)).flatMap(project => {
+    const ordered = projectList(storage).sort(compareProjects).flatMap(project => {
       const view = storage.getConfiguration(project.id).view;
       if (!view.configuration.automation_enabled || view.prerequisites.some(item => item.code === 'PROJECT_DELETION_PENDING')) return [];
       return [{ ...project, candidates: candidatesOf(project, view.configuration, ctx.snapshots.get(project.id)) }];
     });
-    const start = pointer ? ordered.findIndex(project => compareText(project.name, pointer!.name) > 0 || (project.name === pointer!.name && compareText(project.id, pointer!.id) > 0)) : 0;
+    const start = pointer ? ordered.findIndex(project => compareProjects(project, pointer!) > 0) : 0;
     return start <= 0 ? ordered : [...ordered.slice(start), ...ordered.slice(0, start)];
   }
   /** One card per project per round: the order in which consecutive automatic starts will consume them. */

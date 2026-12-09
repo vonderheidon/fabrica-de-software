@@ -121,6 +121,13 @@ export function openQueueCycle(db: Database.Database, accountId: string, project
   }).immediate();
 }
 
+/** The card left the Fila Ready by the operator's hand (Ready → Backlog): its open cycle ends now, so the automatic dispatch cannot take it. A later return to Ready reopens it. */
+export function closeQueueCycle(db: Database.Database, accountId: string, projectId: string, issueId: string): void {
+  const now = Date.now();
+  db.prepare(`UPDATE queue_cycles SET last_ready=0,updated_at_ms=?,ready_exit_observed_at_ms=? WHERE account_id=? AND project_id=? AND issue_id=? AND last_ready=1`)
+    .run(now, now, accountId, projectId, issueId);
+}
+
 /** Any start of an issue (manual or automatic) consumes its open cycle, so the Fila Ready does not run it again. */
 export function consumeOpenQueueCycle(db: Database.Database, accountId: string, projectId: string, issueId: string, attemptId: string): void {
   const cycle = readQueueCycle(db, accountId, projectId, issueId);

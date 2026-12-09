@@ -61,9 +61,9 @@ async function setup(seeds: Seed[], options: { automation?: boolean } = {}) {
     return [...view.columns.backlog, ...view.columns.ready, ...view.columns.in_progress].find(entry => entry.issue_id === id)!;
   };
   /** Executar as the operator does: the version the Quadro shows, a fresh Idempotency-Key. */
-  const run = (id: string, operationId = randomUUID(), version = card(id).issue_version!) => board.execute(f.projectId, id, version, operationId);
+  const run = (id: string, operationId = randomUUID(), version = card(id).issue_version!) => board.execute({ projectId: f.projectId, issueId: id, issueVersion: version, operationId });
   /** Arrastar: the version the Quadro shows, a fresh Idempotency-Key. */
-  const move = (id: string, to: 'Backlog' | 'Ready', operationId = randomUUID(), version = card(id).issue_version!) => board.move(f.projectId, id, to, version, operationId);
+  const move = (id: string, to: 'Backlog' | 'Ready', operationId = randomUUID(), version = card(id).issue_version!) => board.move({ projectId: f.projectId, issueId: id, issueVersion: version, operationId }, to);
   const finish = (attemptId: string) => { f.storage.interruptAttempts(); confirmTerminalStops(f, attemptId); };
   return { f, board, pipeline, issues, mutate, writes, hooks, github, card, run, move, finish };
 }
@@ -82,8 +82,8 @@ describe('Executar', () => {
     expect(w.f.execution.startPassage).toHaveBeenCalledOnce();
   });
 
-  it('starts from Backlog without passing through Ready: assigns, leaves the Status alone, registers the operation first', async () => {
-    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+  it.each([{ automation: false, label: 'paused' }, { automation: true, label: 'on' }])('starts from Backlog without passing through Ready, with the esteira $label: assigns, leaves the Status alone, registers the operation first', async ({ automation }) => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }], { automation });
     const operationId = randomUUID();
     const outcome = await w.run('I_test', operationId);
     await w.pipeline.drain();
@@ -320,20 +320,66 @@ describe('Mover entre Backlog e Ready', () => {
     expect(w.mutate).not.toHaveBeenCalled();
   });
 
-  it('never speaks of executing when it refuses a move', async () => {
+  /** Everything the operator reads of a refusal: its message and its recovery. */
+  const said = (error: unknown): string => { const { message, details } = error as { message: string; details?: { recovery?: string } }; return `${message} ${details?.recovery ?? ''}`; };
+
+  it('never speaks of executing when it refuses a move: a teammate, an active attempt and the rate limit', async () => {
+    const w = await setup([
+      { id: 'I_mate', number: 17, item: 'ITEM_mate', status: STATUS.backlog, assignees: ['OTHER'] },
+      { id: 'I_run', number: 18, item: 'ITEM_run', status: STATUS.ready, assignees: [ME] },
+    ]);
+    const teammate = await w.move('I_mate', 'Ready').catch((error: unknown) => error);
+    expect(teammate).toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    expect(said(teammate)).toContain('movido');
+    expect(said(teammate)).not.toMatch(/execut/i);
+    expect((await w.run('I_run')).result).toBe('started'); await w.pipeline.drain();
+    const active = await w.move('I_run', 'Backlog', randomUUID(), 'c'.repeat(64)).catch((error: unknown) => error);
+    expect(active).toMatchObject({ code: 'ATTEMPT_ACTIVE' });
+    expect(said(active)).not.toMatch(/execut/i);
+    w.github.listBoardItems.mockResolvedValueOnce({ state: 'rate_limited', data: null, diagnostics: [], retryAtMs: Date.now() + 600_000 });
+    await w.board.sync(w.f.projectId);
+    const limited = await w.move('I_mate', 'Ready').catch((error: unknown) => error);
+    expect(limited).toMatchObject({ code: 'GITHUB_RATE_LIMITED' });
+    expect(said(limited)).toContain('mover');
+    expect(said(limited)).not.toMatch(/execut/i);
+  });
+
+  it('never speaks of executing when it refuses a move: the issue changed', async () => {
     const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
     const seen = w.card('I_test').issue_version!;
     w.issues.get('I_test')!.body += '\n- Um critério novo';
     await w.board.sync(w.f.projectId);
-    const refusal = await w.move('I_test', 'Ready', randomUUID(), seen).catch((error: unknown) => error as { code: string; message: string; details?: { recovery?: string } });
+    const refusal = await w.move('I_test', 'Ready', randomUUID(), seen).catch((error: unknown) => error);
     expect(refusal).toMatchObject({ code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' });
-    expect(JSON.stringify(refusal)).not.toMatch(/execut/i);
+    expect(said(refusal)).not.toMatch(/execut/i);
     // A change that only GitHub knows is found by beforeSend, with the same wording.
     const fresh = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
     const version = fresh.card('I_test').issue_version!;
     fresh.issues.get('I_test')!.body += '\n- Outro critério';
     const late = await fresh.move('I_test', 'Ready', randomUUID(), version);
     expect(late).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' });
+  });
+
+  it('a queued card dragged back to Backlog leaves the Fila Ready at once, even when the Board cannot read GitHub afterwards, and returns when dragged to Ready', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
+    ], { automation: true });
+    expect((await w.run('I_test')).result).toBe('started'); await w.pipeline.drain();
+    expect(await w.run('I_p2')).toMatchObject({ result: 'queued' });
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: true, consumedAttemptId: null });
+    // The read after the move fails: only the move itself can take the card out of the queue.
+    w.github.listBoardItems.mockRejectedValueOnce(new Error('GitHub unreachable'));
+    expect((await w.move('I_p2', 'Backlog')).result).toBe('moved');
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: false, consumedAttemptId: null });
+    expect(w.board.candidateSummary().nextCandidates.map(entry => entry.issueId)).not.toContain('I_p2');
+    w.finish(attemptsOf(w.f)[0]!.id); await w.board.sync(w.f.projectId);
+    expect(w.board.nextCandidate()).toBeNull();
+    expect(w.card('I_p2')).toMatchObject({ column: 'backlog', situation: { code: 'mine_available' } });
+    // Dragged back to Ready it is queued again, as the same cycle: it never ran.
+    expect((await w.move('I_p2', 'Ready')).result).toBe('moved');
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: true, consumedAttemptId: null });
+    expect(w.board.nextCandidate()).toMatchObject({ issueId: 'I_p2' });
   });
 
   it('refuses an issue with an active attempt, with zero writes', async () => {

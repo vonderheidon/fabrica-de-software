@@ -15,7 +15,7 @@ function directory(): string {
   mkdirSync(join(value, 'var', 'factory'), { recursive: true });
   return value;
 }
-function seedDirect(db: Database.Database, version: 64 | 65): void {
+function seedDirect(db: Database.Database, version: 63 | 64 | 65): void {
   db.pragma('foreign_keys = ON');
   db.exec(readFileSync(resolve(`resources/storage/initial-schema.v${version}.sql`), 'utf8'));
   db.pragma(`application_id = ${applicationId}`);
@@ -29,6 +29,30 @@ afterEach(() => {
 });
 
 const pollingInterval = (db: Database.Database) => JSON.parse(db.prepare<[], { time_defaults_json: string }>('SELECT time_defaults_json FROM factory_settings').get()!.time_defaults_json) as Record<string, unknown>;
+/** The migration script itself, on a direct schema 63 install: older schemas are not upgraded in place, so the rule is proved on the script. */
+const migrate063 = (db: Database.Database) => db.exec(readFileSync(resolve('resources/storage/063_default_polling_interval.sql'), 'utf8'));
+const setPolling = (db: Database.Database, value: number) => db.prepare("UPDATE factory_settings SET time_defaults_json=json_set(time_defaults_json,'$.pollingIntervalMs',?)").run(value);
+
+describe('migration 063 default polling interval', () => {
+  it('migrates an install holding the old default of 15000 to 30000, keeping the other time defaults', () => {
+    const db = new Database(':memory:');
+    try {
+      seedDirect(db, 63); setPolling(db, 15_000);
+      const before = pollingInterval(db);
+      migrate063(db);
+      expect(pollingInterval(db)).toEqual({ ...before, pollingIntervalMs: 30_000 });
+    } finally { db.close(); }
+  });
+
+  it('keeps a customized polling interval', () => {
+    const db = new Database(':memory:');
+    try {
+      seedDirect(db, 63); setPolling(db, 20_000);
+      migrate063(db);
+      expect(pollingInterval(db).pollingIntervalMs).toBe(20_000);
+    } finally { db.close(); }
+  });
+});
 
 const decisionInsert = `INSERT INTO attempt_decisions(id,operation_id,attempt_id,delivery_id,block_id,block_revision,block_reason,action,authorization_json,guidance_json,
   successor_preparation_id,successor_preparation_revision,created_at_ms) VALUES (?,?,'attempt','delivery','block',1,'no_progress','change_profile','{}',NULL,?,?,1)`;

@@ -28,6 +28,8 @@ export interface PipelineDependencies {
   publication?: Pick<PublicationDependencies, 'github' | 'workspaces'>;
   hostName?: string;
   logFailure: (code: string) => void;
+  /** Clock of the watch cadence and of the retry of failed starts. Tests drive it. */
+  now?: () => number;
 }
 function profile(value: ExecutionProfileValue): ExecutionProfileValue {
   const { name, executor, provider, model, effort, guidance } = value;
@@ -120,6 +122,7 @@ async function authorityReady(observation: Promise<boolean>): Promise<boolean> {
 
 export function createPipeline(deps: PipelineDependencies) {
   const { storage, execution, preparations, workspaces } = deps;
+  const now = deps.now ?? (() => Date.now());
   const pending = new Set<Promise<void>>(); const abort = new AbortController(); let closed = false;
   let queueDispatching = false;
   /** Projects whose automatic start just failed, retried after the polling interval so the round-robin does not stall on them. */
@@ -351,7 +354,7 @@ export function createPipeline(deps: PipelineDependencies) {
   }
   async function dispatchQueueCandidate(): Promise<void> {
     if (!deps.board || queueDispatching || closed) return;
-    const t = Date.now();
+    const t = now();
     for (const [projectId, until] of failedStarts) if (until <= t) failedStarts.delete(projectId);
     // The Board answers from its snapshot: no GitHub read here. Paused, busy or refreshing after an attempt, it answers nothing.
     const candidate = deps.board.nextCandidate(new Set(failedStarts.keys()));
@@ -360,7 +363,7 @@ export function createPipeline(deps: PipelineDependencies) {
     try {
       if (publication && !await publication.observeControllerAccount()) {
         // An unconfirmed account must not become a GitHub read every second: the project waits one polling interval like any other failed start.
-        failedStarts.set(candidate.projectId, Date.now() + pollingIntervalMs());
+        failedStarts.set(candidate.projectId, now() + pollingIntervalMs());
         return;
       }
       const project = storage.getConfiguration(candidate.projectId).view.configuration;
@@ -376,7 +379,7 @@ export function createPipeline(deps: PipelineDependencies) {
         { queueCycle: { accountId: candidate.accountId, projectId: candidate.projectId, issueId: candidate.issueId, cycleNumber: candidate.cycleNumber }, automaticProjectId: candidate.projectId });
       deps.board.consumed(candidate.projectId);
     } catch (error) {
-      failedStarts.set(candidate.projectId, Date.now() + pollingIntervalMs());
+      failedStarts.set(candidate.projectId, now() + pollingIntervalMs());
       deps.logFailure(error instanceof OperationError ? error.code : 'QUEUE_DISPATCH_FAILED');
     } finally {
       queueDispatching = false;
@@ -391,8 +394,8 @@ export function createPipeline(deps: PipelineDependencies) {
     // A Limpeza do ambiente interrupted by a restart, or a delivery completed by reconciliation, still runs once.
     if (publication) for (const attemptId of storage.getWorkspaceCleanupCandidates()) enqueue(() => recovery.cleanupAfterDelivery(attemptId));
     if (scopePolling) return;
-    if (deps.github && Date.now() - lastScopePoll >= pollingIntervalMs()) {
-      scopePolling = true; lastScopePoll = Date.now();
+    if (deps.github && now() - lastScopePoll >= pollingIntervalMs()) {
+      scopePolling = true; lastScopePoll = now();
       // One GraphQL read per issue serves the authority and the scope observation of this cycle.
       const cycle = createObservationCycle(deps.github);
       try {

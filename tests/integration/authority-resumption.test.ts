@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { publicationFixture } from '../fixtures/publication.js';
+import { createClient } from '../../apps/controller/src/modules/github/client.js';
+import { GraphQLReader, type GhRunner } from '../../apps/controller/src/modules/github/transport.js';
 
 for (const point of ['review-stage', 'review-launch'] as const) for (const invalidations of [1, 2]) {
   it(`resumes ${point} after ${invalidations} stale observations without duplicate work`, async () => {
@@ -175,5 +177,46 @@ it('observes the authority and the scope of an active attempt with one GitHub re
     clock.mockReturnValue(Date.now() + 16000);
     await f.pipeline.tick(); await f.pipeline.drain();
     expect(f.issueReader.mock.calls.map(([, purpose]) => purpose)).toEqual(['observation', 'observation']);
+  } finally { await f.close(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+it('costs one GraphQL request per watch cycle of an active attempt, counted at the GitHub client end to end', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const f = await publicationFixture();
+  try {
+    const { repository, memberships, assignees } = f.issue; const mapping = memberships[0]!;
+    const account = assignees[0]!;
+    const page = (nodes: unknown[]) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
+    const wireRepository = { id: repository.id, name: repository.name, url: repository.url, isArchived: repository.isArchived, isPrivate: repository.isPrivate, owner: repository.owner, defaultBranchRef: { name: repository.defaultBranch } };
+    const answer = { data: {
+      viewer: account,
+      node: { __typename: 'Issue', id: f.issue.id, number: f.issue.number, title: f.issue.title, body: f.issue.body, state: f.issue.state, url: f.issue.url, repository: wireRepository,
+        assignees: page(assignees), blockedBy: page([]),
+        projectItems: page([{ id: mapping.itemId, isArchived: false, project: { id: mapping.projectId }, fieldValues: page(mapping.statusValues.map(value => ({ id: `VALUE_${value.optionId}`,
+          __typename: 'ProjectV2ItemFieldSingleSelectValue', field: { id: value.fieldId }, optionId: value.optionId, name: value.name }))) }]) },
+      project: { __typename: 'ProjectV2', id: f.project.project.id, number: f.project.project.number, title: f.project.project.title, url: f.project.project.url, closed: false,
+        owner: { __typename: 'Organization', ...f.project.project.owner },
+        fields: page(f.project.singleSelectFields.map(field => ({ __typename: 'ProjectV2SingleSelectField', ...field }))) },
+    } };
+    const requests: { query: string; variables: Record<string, unknown> }[] = [];
+    const runner: GhRunner = async input => {
+      requests.push(JSON.parse(input) as { query: string; variables: Record<string, unknown> });
+      return { exitCode: 0, stdout: `HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n${JSON.stringify(answer)}` };
+    };
+    // The pipeline of the composition reads the issue through the real GitHub client, over a GraphQL runner that counts every request.
+    f.github.getIssueObservation = createClient(new GraphQLReader(runner)).getIssueObservation;
+    expect(f.storage.getAuthorityCandidates()).toEqual([f.attemptId]);
+    expect(f.storage.getScopeCandidates()).toHaveLength(1);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16000);
+
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.query).toContain('query FactoryIssueObservation');
+    expect(f.status().suspension).toBeNull();
+
+    // The next cycle asks again, once: the shared read never outlives its cycle.
+    clock.mockReturnValue(Date.now() + 16000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    expect(requests).toHaveLength(2);
   } finally { await f.close(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });
