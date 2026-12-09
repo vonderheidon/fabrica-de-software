@@ -12,6 +12,7 @@ import * as storageModule from '../apps/controller/src/modules/storage/index.js'
 import type { Storage } from '../apps/controller/src/modules/storage/index.js';
 import * as pipelines from '../apps/controller/src/modules/pipeline/index.js';
 import * as diagnostics from '../apps/controller/src/modules/diagnostics/index.js';
+import * as boardModule from '../apps/controller/src/modules/board/index.js';
 import * as projects from '../apps/controller/src/modules/projects/index.js';
 import * as workspacesModule from '../apps/controller/src/modules/workspaces/index.js';
 import * as githubModule from '../apps/controller/src/modules/github/index.js';
@@ -193,6 +194,7 @@ describe('composeController', () => {
         vi.spyOn(projects, 'createPreparations'),
         vi.spyOn(projects, 'createProjectsFolder'),
         vi.spyOn(projects, 'createQueue'),
+        vi.spyOn(boardModule, 'createBoard'),
         vi.spyOn(projects, 'createProjects'),
         vi.spyOn(projects, 'createDeletionCoordinator'),
         vi.spyOn(projects, 'createProjectDeletions'),
@@ -470,19 +472,32 @@ describe('composition contract', () => {
       execution: { maestriExecutable: '/usr/local/bin/maestri', ompExecutable: '/data/omp/bin/omp', inheritedEnvironment: {} }, ...extra };
   }
 
-  describe('one Queue (T-Q1)', () => {
-    it('calls createQueue once and hands the same instance to createProjects and createPipeline', async () => {
+  describe('one Board (T-Q1)', () => {
+    it('calls createBoard once and hands the same instance to createPipeline and the modules', async () => {
+      const createBoard = vi.spyOn(boardModule, 'createBoard');
       const createQueue = vi.spyOn(projects, 'createQueue');
       const createProjects = vi.spyOn(projects, 'createProjects');
       const createPipeline = vi.spyOn(pipelines, 'createPipeline');
 
       const composition = await compose();
 
+      expect(createBoard).toHaveBeenCalledOnce();
+      const board = createBoard.mock.results[0]!.value;
+      expect(createPipeline.mock.calls[0]![0].board).toBe(board);
+      expect(composition.modules.board).toBe(board);
+      // The queue survives only to serve GET/PUT /api/v1/queue: one instance, for the projects module alone.
       expect(createQueue).toHaveBeenCalledOnce();
-      const queue = createQueue.mock.results[0]!.value;
-      expect(createProjects.mock.calls[0]![0].queue).toBe(queue);
-      expect(createPipeline.mock.calls[0]![0].queue).toBe(queue);
-      expect(composition.modules.queue).toBe(queue);
+      expect(createProjects.mock.calls[0]![0].queue).toBe(createQueue.mock.results[0]!.value);
+      expect(composition.modules.queue).toBe(createQueue.mock.results[0]!.value);
+    });
+
+    it('closes the board in revoke(), as any Closable, and stops its timer', async () => {
+      const createBoard = vi.spyOn(boardModule, 'createBoard');
+      const composition = await compose();
+      const close = vi.spyOn(createBoard.mock.results[0]!.value, 'close');
+      await composition.revoke();
+      expect(close).toHaveBeenCalledOnce();
+      expect(composition.modules.board.nextCandidate()).toBeNull();
     });
   });
 
@@ -666,6 +681,7 @@ describe('composition contract', () => {
       const createGitHub = vi.spyOn(githubModule, 'createGitHub');
       const createWorkspaces = vi.spyOn(workspacesModule, 'createWorkspaces');
       const createQueue = vi.spyOn(projects, 'createQueue');
+      const createBoard = vi.spyOn(boardModule, 'createBoard');
       const createPreparations = vi.spyOn(projects, 'createPreparations');
       const createProjects = vi.spyOn(projects, 'createProjects');
       const createPipeline = vi.spyOn(pipelines, 'createPipeline');
@@ -695,8 +711,12 @@ describe('composition contract', () => {
       expect(workspaceOptions.scaffoldAuthorization).toBe(host.scaffoldAuthorization);
       expect(workspaceOptions.deletionRoots).toEqual([configuration.projectsDirectory, join(configuration.dataDirectory, 'projects'), join(configuration.dataDirectory, 'runtime', 'bootstrap')]);
 
-      // One Queue and one Preparations (I-1, I-6), the same instance in the pipeline and in the routes.
+      // One Queue, one Board and one Preparations (I-1, I-6), the same Board in the pipeline and in the routes.
       expect(createQueue).toHaveBeenCalledOnce();
+      expect(createBoard).toHaveBeenCalledOnce();
+      expect(keys(createBoard.mock.calls[0]![0])).toEqual(['github', 'logFailure', 'storage']);
+      expect(createBoard.mock.calls[0]![0].github).toBe(github);
+      expect(createBoard.mock.calls[0]![0].storage).toBe(storage);
       expect(createPreparations).toHaveBeenCalledOnce();
       const preparations = createPreparations.mock.results[0]!.value;
       expect(composition.modules.preparations).toBe(preparations);
@@ -723,7 +743,8 @@ describe('composition contract', () => {
 
       // Pipeline, deletion and diagnostics.
       const pipelineOptions = createPipeline.mock.calls[0]![0];
-      expect(keys(pipelineOptions)).toEqual(['execution', 'github', 'logFailure', 'observeTools', 'preparations', 'publication', 'queue', 'storage', 'workspaces']);
+      expect(keys(pipelineOptions)).toEqual(['board', 'execution', 'github', 'logFailure', 'observeTools', 'preparations', 'publication', 'storage', 'workspaces']);
+      expect(pipelineOptions.board).toBe(createBoard.mock.results[0]!.value);
       expect(pipelineOptions.execution).toBe(composition.modules.execution);
       expect(pipelineOptions.github).toBe(github);
       expect(pipelineOptions.workspaces).toBe(workspaces);

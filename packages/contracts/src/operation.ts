@@ -68,7 +68,7 @@ export const OperationSummary = Type.Object({
   activeAttempt: Type.Union([AttemptSummary, Type.Null()]),
   activeAttemptCount: Type.Integer({ minimum: 0 }),
   nextCandidates: Type.Array(Type.Object({ projectId: OperationId, issueId: text(256), observedAtMs: time }, closed), { maxItems: 5 }),
-  candidateObservation: Type.Object({ state: Type.Union([Type.Literal('recorded'), Type.Literal('not_observed')]),
+  candidateObservation: Type.Object({ state: Type.Union([Type.Literal('recorded'), Type.Literal('not_observed'), Type.Literal('no_snapshot')]),
     requiresRevalidation: Type.Literal(true), order: Type.Literal('observed_queue_order'), hasMore: Type.Boolean() }, closed),
   recentResults: Type.Array(AttemptSummary, { maxItems: 5 }),
   impediments: Type.Array(ContextDiagnostic, { maxItems: 100 }),

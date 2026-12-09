@@ -1,0 +1,329 @@
+import { randomUUID } from 'node:crypto';
+import Fastify from 'fastify';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BoardView, GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
+import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
+import { PRESENCE_GRACE_MS } from '../../apps/controller/src/modules/board/index.js';
+import { createApp } from '../../apps/controller/src/http/app.js';
+import { loadConfiguration } from '../../apps/controller/src/config.js';
+import { installEventRoutes } from '../../apps/controller/src/http/routes/events.js';
+import { httpLimits, installSecurity } from '../../apps/controller/src/http/security/index.js';
+import { attemptFixture, complete, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
+import { boardGitHub, dispatchBoard } from '../fixtures/board.js';
+
+const fixtures: AttemptFixture[] = [];
+afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)) { await f.pipeline.close(); await f.close(); } });
+
+const STATUS = { fieldId: 'FIELD_test', ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' };
+interface Seed { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string }
+
+/** Two projects with automation on — "Project" (the fixture's) and "Alpha", registered later but first in the rotation — and the issues each Board shows. */
+async function world(options: { esteira?: boolean; seeds?: Seed[] } = {}) {
+  const f = await attemptFixture(); fixtures.push(f); await f.pipeline.close();
+  const esteira = options.esteira ?? true;
+  if (esteira) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
+  const mapping = (id: string) => ({ id, owner_id: 'OWNER_test', status_field_id: STATUS.fieldId, status_option_ids: { backlog: 'BACKLOG', ready: 'READY', in_progress: 'PROGRESS', in_review: 'REVIEW', delivered: 'DELIVERED' } });
+  const source = { kind: 'local' as const, location: `${f.directory}-origin-alpha` };
+  const alphaId = f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined, body: { name: 'Alpha', source, base_branch: 'main' },
+    source: { ...source, repository_id: f.issue.repository.id, repository_url: f.issue.repository.url }, originNotes: [] }).resource.id;
+  const previous = f.storage.getConfiguration(alphaId);
+  const { id: _i, project_id: _p, revision: _r, created_at_ms: _c, ...configuration } = previous.view.configuration;
+  const changes = { github_project: mapping('PVT_alpha'), implementer_profile_id: f.profile.id, reviewer_profile_id: f.reviewerProfile.id, automation_enabled: true };
+  f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: previous.etag, projectId: alphaId, body: { project_changes: changes }, configuration: { ...configuration, ...changes }, globalChanges: {} });
+  const own = f.storage.getConfiguration(f.projectId);
+  if (!own.view.configuration.automation_enabled) {
+    const { id: _a, project_id: _b, revision: _d, created_at_ms: _e, ...rest } = own.view.configuration;
+    f.storage.saveConfiguration({ operationId: randomUUID(), expectedRevision: own.etag, projectId: f.projectId, body: { project_changes: { automation_enabled: true } }, configuration: { ...rest, automation_enabled: true }, globalChanges: {} });
+  }
+  const seeds: Seed[] = options.seeds ?? [
+    { id: 'I_test', number: 17, item: 'ITEM_test', project: 'PVT_test' }, { id: 'I_p2', number: 18, item: 'ITEM_p2', project: 'PVT_test' },
+    { id: 'I_a1', number: 31, item: 'ITEM_a1', project: 'PVT_alpha' }, { id: 'I_a2', number: 32, item: 'ITEM_a2', project: 'PVT_alpha' },
+  ];
+  const issues = new Map<string, IssueContext>();
+  const items = new Map<string, ProjectItem[]>();
+  function seed(entry: Seed): void {
+    issues.set(entry.id, { ...structuredClone(f.issue), id: entry.id, number: entry.number, url: `${f.issue.repository.url}/issues/${entry.number}`, title: `Issue ${entry.number}`,
+      ...(entry.body ? { body: entry.body } : {}),
+      assignees: (entry.assignees ?? ['ACCOUNT_test']).map(id => ({ id, login: id === 'ACCOUNT_test' ? 'test-user' : id.toLowerCase() })), blockers: entry.blockers ?? [],
+      memberships: [{ itemId: entry.item, projectId: entry.project, archived: false, statusValues: [{ fieldId: STATUS.fieldId, optionId: entry.status ?? STATUS.ready, name: 'x' }] }] });
+    const list = items.get(entry.project) ?? [];
+    list.push({ id: entry.item, archived: false, kind: 'issue', contentId: entry.id, title: `Issue ${entry.number}`, url: `${f.issue.repository.url}/issues/${entry.number}`, executable: true });
+    items.set(entry.project, list);
+  }
+  seeds.forEach(seed);
+  vi.mocked(f.github.getIssueContextById).mockImplementation((async (id: string) => complete(structuredClone(issues.get(id)!))) as never);
+  vi.mocked(f.github.getProject).mockImplementation(async (id: string) => complete({ ...structuredClone(f.project), project: { ...f.project.project, id } }));
+  vi.mocked(f.github.listProjectItems).mockImplementation(async (id: string) => complete(structuredClone(items.get(id) ?? [])));
+  return { f, alphaId, issues, items, seed };
+}
+
+const clock = { t: 10_000_000 };
+const now = () => clock.t;
+const step = async (board: { tick(): Promise<void> }, ms: number) => { clock.t += ms; await board.tick(); };
+const reads = (board: { github: { listBoardItems: ReturnType<typeof vi.fn> } }, done?: boolean) =>
+  board.github.listBoardItems.mock.calls.filter(call => Boolean((call[1] as { done?: boolean } | undefined)?.done) === Boolean(done)).length;
+
+describe('sync policy', () => {
+  it('makes no GitHub call in 5 simulated minutes while the esteira is paused and no stream is visible', async () => {
+    const { f } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    const getProject = vi.mocked(f.github.getProject);
+    for (let second = 0; second < 300; second++) await step(board, 1000);
+    expect(board.github.listBoardItems).not.toHaveBeenCalled();
+    expect(getProject).not.toHaveBeenCalled();
+    expect(f.github.getIdentity).not.toHaveBeenCalled();
+  });
+
+  it('reads on open and then every 2x the interval (minimum 60 s) while paused with a visible screen; two tabs do not double the reads', async () => {
+    const { f } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    const first = board.presence.open({ view: 'board', projectId: f.projectId, visible: true });
+    await board.tick();
+    expect(reads(board)).toBe(1);
+    const second = board.presence.open({ view: 'board', projectId: f.projectId, visible: true });
+    await board.tick();
+    expect(board.presence.visibleCount()).toBe(2);
+    await step(board, 30_000); expect(reads(board)).toBe(1);
+    await step(board, 31_000); expect(reads(board)).toBe(2);
+    first.close(); second.close();
+  });
+
+  it('does not count hidden streams or screens other than the Quadro and the Principal, and keeps a closed stream for the renewal grace', async () => {
+    const { f } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    board.presence.open({ view: 'board', projectId: f.projectId, visible: false });
+    board.presence.open({ view: 'other', projectId: null, visible: true });
+    await board.tick(); await step(board, 120_000);
+    expect(board.github.listBoardItems).not.toHaveBeenCalled();
+    expect(board.presence.visibleCount()).toBe(1);
+    const stream = board.presence.open({ view: 'main', projectId: null, visible: true });
+    expect(board.presence.visibleCount()).toBe(2);
+    stream.close();
+    clock.t += PRESENCE_GRACE_MS - 1; expect(board.presence.visibleCount()).toBe(2);
+    clock.t += 2; expect(board.presence.visibleCount()).toBe(1);
+  });
+
+  it('slows down to a quarter of the rate while the GitHub quota is low', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    board.github.isQuotaLow = () => true;
+    await board.tick(); expect(reads(board)).toBe(2);
+    await step(board, 16_000); expect(reads(board)).toBe(2);
+    await step(board, 40_000); expect(reads(board)).toBe(2);
+    await step(board, 5_000); expect(reads(board)).toBe(4);
+  });
+
+  it('does not scan the queue during an attempt and refreshes it before the next automatic start once the attempt ends', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    await board.tick(); expect(reads(board)).toBe(2);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    const active = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
+    expect(board.nextCandidate()).toBeNull();
+    for (let i = 0; i < 8; i++) await step(board, 16_000);
+    expect(reads(board)).toBe(2);
+    f.storage.interruptAttempts(); confirmTerminalStops(f, active.id);
+    // Ended, but the snapshot is older than the attempt: nothing starts until the queue is read again.
+    expect(board.nextCandidate()).toBeNull();
+    await board.tick(); expect(reads(board)).toBe(4);
+    expect(board.nextCandidate()).not.toBeNull();
+  });
+
+  it('Sincronizar invalidates the cached project, reads at once and is refused with retryAtMs while GitHub rate limits', async () => {
+    const { f } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    await board.sync(f.projectId);
+    expect(vi.mocked(board.github.invalidateProject)).toHaveBeenCalledWith('PVT_test');
+    expect(reads(board)).toBe(1);
+    await board.sync(f.projectId); expect(reads(board)).toBe(2);
+    board.github.listBoardItems.mockResolvedValueOnce({ state: 'rate_limited', data: null, diagnostics: [], retryAtMs: clock.t + 90_000 } satisfies GitHubQueryResult<null>);
+    expect((await board.sync(f.projectId)).sync).toMatchObject({ state: 'rate_limited', retry_at_ms: clock.t + 90_000 });
+    await expect(board.sync(f.projectId)).rejects.toMatchObject({ code: 'GITHUB_RATE_LIMITED', details: { facts: { retry_at_ms: clock.t + 90_000 } } });
+    expect(reads(board)).toBe(3);
+    // The last cards stay visible and no automatic read happens before the unlock time.
+    expect(board.view(f.projectId).columns.ready).toHaveLength(2);
+    await step(board, 60_000); expect(reads(board)).toBe(3);
+    await step(board, 31_000); await board.sync(f.projectId); expect(reads(board)).toBe(4);
+  });
+});
+
+describe('snapshot', () => {
+  it('serves the cards with their seal from memory, never from GitHub, and loads Done only when expanded', async () => {
+    const { f, seed, items } = await world({ esteira: false, seeds: [
+      { id: 'I_test', number: 17, item: 'ITEM_test', project: 'PVT_test' },
+      { id: 'I_blocked', number: 20, item: 'ITEM_blocked', project: 'PVT_test', status: STATUS.backlog, blockers: [{ id: 'B', number: 3, url: 'https://x/3', title: 't', state: 'OPEN' }] },
+      { id: 'I_mate', number: 21, item: 'ITEM_mate', project: 'PVT_test', status: STATUS.backlog, assignees: ['COLEGA'] },
+      { id: 'I_pair', number: 22, item: 'ITEM_pair', project: 'PVT_test', status: STATUS.backlog, assignees: ['ACCOUNT_test', 'COLEGA'] },
+      { id: 'I_free', number: 23, item: 'ITEM_free', project: 'PVT_test', status: STATUS.backlog, assignees: [] },
+      { id: 'I_mine', number: 24, item: 'ITEM_mine', project: 'PVT_test', status: STATUS.backlog },
+      { id: 'I_bare', number: 25, item: 'ITEM_bare', project: 'PVT_test', status: STATUS.backlog, body: 'Just a title' },
+      { id: 'I_done', number: 26, item: 'ITEM_done', project: 'PVT_test', status: STATUS.done },
+    ] });
+    items.get('PVT_test')!.push({ id: 'ITEM_draft', archived: false, kind: 'draft', contentId: null, title: 'Draft', url: null, executable: false, status: { fieldId: STATUS.fieldId, optionId: STATUS.backlog } });
+    void seed;
+    const board = dispatchBoard(f, { now });
+    expect(board.view(f.projectId)).toMatchObject({ revision: 0, sync: { state: 'never', synced_at_ms: null } });
+    await board.sync(f.projectId);
+    const calls = board.github.listBoardItems.mock.calls.length;
+    const view = board.view(f.projectId);
+    const seals = Object.fromEntries([...view.columns.backlog, ...view.columns.ready].map(card => [card.number ?? card.kind, card.situation]));
+    expect(seals).toMatchObject({
+      17: { code: 'queued', queue_position: 1 }, 20: { code: 'blocked', blocked_by: [3] }, 21: { code: 'teammate', login: 'colega' }, 22: { code: 'co_assigned' },
+      23: { code: 'available' }, 24: { code: 'mine_available' }, 25: { code: 'missing_criteria' }, draft: { code: 'draft' },
+    });
+    expect(view.revision).toBe(1);
+    expect(view.done).toEqual({ expanded: false, loaded: false, cards: [] });
+    expect(board.github.listBoardItems).toHaveBeenCalledTimes(calls);
+    const expanded = board.view(f.projectId, { done: '20' });
+    expect(expanded.done).toMatchObject({ expanded: true, loaded: false });
+    await vi.waitFor(() => expect(reads(board, true)).toBe(1));
+    await vi.waitFor(() => expect(board.view(f.projectId, { done: '20' }).done.cards.map(card => card.number)).toEqual([26]));
+    expect(reads(board, true)).toBe(1);
+    expect(board.view(f.projectId, { done: '20' }).revision).toBe(2);
+  });
+
+  it('records board.updated with the project and the revision only when the snapshot changes', async () => {
+    const { f, issues } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    const updates = () => f.db.prepare("SELECT entity_id, project_id, entity_revision, facts_json FROM events WHERE event_type='board.updated' ORDER BY seq").all();
+    await board.sync(f.projectId); await board.sync(f.projectId);
+    expect(updates()).toEqual([{ entity_id: f.projectId, project_id: f.projectId, entity_revision: 1, facts_json: '{}' }]);
+    issues.get('I_test')!.assignees = [];
+    await board.sync(f.projectId);
+    expect(updates()).toHaveLength(2);
+    expect(updates()[1]).toMatchObject({ entity_revision: 2 });
+  });
+});
+
+describe('round-robin', () => {
+  it('alternates projects by name and consumes one attempt per cycle', async () => {
+    const { f, alphaId } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    await board.tick();
+    expect(board.candidateSummary().nextCandidates.map(entry => `${entry.projectId === alphaId ? 'Alpha' : 'Project'}:${entry.issueId}`)).toEqual(['Alpha:I_a1', 'Project:I_test', 'Alpha:I_a2', 'Project:I_p2']);
+    const started: string[] = [];
+    for (let round = 0; round < 4; round++) {
+      await step(board, 16_000);
+      await f.pipeline.tick(); await f.pipeline.drain();
+      // A second tick while the attempt runs consumes nothing.
+      await f.pipeline.tick(); await f.pipeline.drain();
+      const active = f.storage.listAttempts({ result: 'active', limit: '10' }).items;
+      expect(active).toHaveLength(1);
+      started.push(`${active[0]!.projectId === alphaId ? 'Alpha' : 'Project'}:${active[0]!.issueId}`);
+      f.storage.interruptAttempts(); confirmTerminalStops(f, active[0]!.id);
+    }
+    expect(started).toEqual(['Alpha:I_a1', 'Project:I_test', 'Alpha:I_a2', 'Project:I_p2']);
+    await step(board, 16_000); await f.pipeline.tick(); await f.pipeline.drain();
+    expect(f.storage.listAttempts({ limit: '10' }).items).toHaveLength(4);
+    expect(f.logFailure.mock.calls).toEqual([]);
+  });
+
+  it('advances the pointer only when an automatic start consumes a card, and skips a project that failed to start', async () => {
+    const { f, alphaId } = await world();
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    expect(board.nextCandidate()?.projectId).toBe(alphaId);
+    expect(board.nextCandidate()?.projectId).toBe(alphaId);
+    expect(board.nextCandidate(new Set([alphaId]))?.projectId).toBe(f.projectId);
+    expect(board.nextCandidate()?.projectId).toBe(alphaId);
+    board.consumed(alphaId);
+    expect(board.nextCandidate()?.projectId).toBe(f.projectId);
+  });
+
+  it('orders a project by Board position, then issue number, then ID', async () => {
+    const { f, items } = await world({ seeds: [
+      { id: 'I_test', number: 17, item: 'ITEM_test', project: 'PVT_test' }, { id: 'I_p2', number: 18, item: 'ITEM_p2', project: 'PVT_test' }, { id: 'I_p3', number: 19, item: 'ITEM_p3', project: 'PVT_test' } ] });
+    const board = dispatchBoard(f, { now });
+    const rows = items.get('PVT_test')!;
+    const order = async () => { await step(board, 16_000); return board.candidateSummary(f.projectId).nextCandidates.map(entry => entry.issueId); };
+    expect(await order()).toEqual(['I_test', 'I_p2', 'I_p3']);
+    rows[0]!.position = 3; rows[1]!.position = 1; rows[2]!.position = 2;
+    expect(await order()).toEqual(['I_p2', 'I_p3', 'I_test']);
+    rows[0]!.position = 1; rows[1]!.position = 1; rows[2]!.position = 1;
+    expect(await order()).toEqual(['I_test', 'I_p2', 'I_p3']);
+  });
+
+  it('starts nothing while the esteira is paused, but keeps the candidates for the summary', async () => {
+    const { f, alphaId } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    expect(board.candidateSummary().candidateObservation.state).toBe('no_snapshot');
+    await board.sync(alphaId); await board.sync(f.projectId);
+    expect(board.nextCandidate()).toBeNull();
+    expect(board.candidateSummary()).toMatchObject({ candidateObservation: { state: 'recorded' }, nextCandidates: expect.arrayContaining([expect.objectContaining({ issueId: 'I_a1' })]) });
+  });
+});
+
+describe('HTTP', () => {
+  async function server(options: Parameters<typeof world>[0] = {}) {
+    const w = await world(options);
+    const { getProject: _p, ...reader } = boardGitHub({ getProject: w.f.github.getProject, listProjectItems: w.f.github.listProjectItems, getIssueContextById: w.f.github.getIssueContextById });
+    Object.assign(w.f.github, reader);
+    const app = createApp(w.f.composition);
+    const base = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
+    const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
+    const headers = { ...base, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };
+    return { ...w, app, headers, board: w.f.composition.modules.board, listBoardItems: vi.mocked((w.f.github as unknown as { listBoardItems: ReturnType<typeof vi.fn> }).listBoardItems) };
+  }
+
+  it('serves GET board from memory, syncs on demand and shows candidates only after a snapshot', async () => {
+    const s = await server({ esteira: false });
+    const url = `/api/v1/projects/${s.f.projectId}/board`;
+    const summary = async () => (await s.app.inject({ url: '/api/v1/operation', headers: s.headers })).json<{ candidate_observation: { state: string }; next_candidates: { issue_id: string }[] }>();
+    expect((await summary()).candidate_observation.state).toBe('no_snapshot');
+    const empty = await s.app.inject({ url, headers: s.headers });
+    expect(empty.statusCode).toBe(200); expect(empty.json<BoardView>().sync.state).toBe('never');
+    expect(s.listBoardItems).not.toHaveBeenCalled();
+    const synced = await s.app.inject({ method: 'POST', url: `${url}/sync`, headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: {} });
+    expect(synced.statusCode).toBe(200);
+    const calls = s.listBoardItems.mock.calls.length;
+    const view = (await s.app.inject({ url, headers: s.headers })).json<BoardView>();
+    expect(view.columns.ready.map(card => card.number)).toEqual([17, 18]);
+    expect(view.esteira).toMatchObject({ ligada: false, ocupada: false, project_automation: true });
+    expect(s.listBoardItems).toHaveBeenCalledTimes(calls);
+    await s.app.inject({ method: 'POST', url: `/api/v1/projects/${s.alphaId}/board/sync`, headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: {} });
+    expect((await summary()).next_candidates.map(entry => entry.issue_id)).toEqual(['I_a1', 'I_test', 'I_a2', 'I_p2']);
+  });
+
+  it('refuses Sincronizar during the rate limit with the unlock time', async () => {
+    const s = await server({ esteira: false });
+    s.listBoardItems.mockResolvedValueOnce({ state: 'rate_limited', data: null, diagnostics: [], retryAtMs: Date.now() + 600_000 });
+    const sync = () => s.app.inject({ method: 'POST', url: `/api/v1/projects/${s.f.projectId}/board/sync`, headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: {} });
+    expect((await sync()).statusCode).toBe(200);
+    const refused = await sync();
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toMatchObject({ code: 'GITHUB_RATE_LIMITED', facts: { retry_at_ms: expect.any(Number) } });
+  });
+
+  it('turns the esteira on and off without a dialog', async () => {
+    const s = await server({ esteira: false });
+    const put = (ligada: boolean) => s.app.inject({ method: 'PUT', url: '/api/v1/esteira', headers: { ...s.headers, 'idempotency-key': randomUUID() }, payload: { ligada } });
+    const on = await put(true);
+    expect(on.statusCode).toBe(200); expect(on.json()).toMatchObject({ ligada: true });
+    expect(s.f.storage.getSettings().automation_enabled).toBe(true);
+    expect((await put(false)).statusCode).toBe(200);
+    expect(s.f.storage.getSettings().automation_enabled).toBe(false);
+  });
+
+  it('delivers board.updated through the SSE stream after syncing and counts the visible stream', async () => {
+    const { f } = await world({ esteira: false });
+    const board = dispatchBoard(f, { now });
+    const app = Fastify();
+    const security = installSecurity(app, loadConfiguration({}, f.directory), f.storage.getSettings().installation_id);
+    installEventRoutes(app, f.storage, security, board, { ...httpLimits, streamLifetimeMs: 400, streamPollMs: 10, handlerTimeoutMs: 2000, streamBufferBytes: 1 << 16 });
+    const headers = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
+    const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers, payload: {} });
+    const cookie = String(session.headers['set-cookie']).split(';')[0]!;
+    const cursor = f.storage.getGlobalConfiguration().view.event_cursor;
+    const stream = app.inject({ url: `/api/v1/events/stream?cursor=${cursor}&view=board&project_id=${f.projectId}&visible=true`, headers: { ...headers, cookie } });
+    await vi.waitFor(() => expect(board.presence.visibleCount()).toBe(1));
+    await vi.waitFor(() => expect(reads(board)).toBe(1));
+    await board.sync(f.projectId);
+    const body = (await stream).body;
+    expect(body).toContain('event: controller-event');
+    expect(body).toContain('"event_type":"board.updated"');
+    expect(body).toContain(`"project_id":"${f.projectId}"`);
+    await app.close();
+  });
+});

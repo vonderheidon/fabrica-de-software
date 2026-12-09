@@ -7,6 +7,7 @@ import { createDeletionCoordinator, createPreparations, createProjectDeletions, 
   type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Queue, type Scaffold } from './modules/projects/index.js';
 import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import * as pipelines from './modules/pipeline/index.js';
+import { createBoard, type Board } from './modules/board/index.js';
 import type { Pipeline } from './modules/pipeline/index.js';
 import { createDiagnostics, type Diagnostics } from './modules/diagnostics/index.js';
 import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
@@ -39,13 +40,14 @@ export interface CompositionPorts {
 export interface CompositionOverrides {
   workspaces?: Workspaces;
   queue?: Queue;
+  board?: Board;
   preparations?: Preparations;
   pipeline?: Pipeline;
   projectsFolder?: ProjectsFolder;
   deletionCoordinator?: DeletionCoordinator;
 }
 
-export type FailureScope = 'pipeline' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check';
+export type FailureScope = 'pipeline' | 'board' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check';
 
 export interface CompositionInput {
   configuration: ControllerConfiguration;
@@ -67,7 +69,7 @@ export interface Composition {
   readonly configuration: ControllerConfiguration;
   readonly storage: Storage;
   readonly modules: {
-    projects: Projects; preparations: Preparations; queue: Queue; pipeline: Pipeline; scaffold: Scaffold;
+    projects: Projects; preparations: Preparations; queue: Queue; board: Board; pipeline: Pipeline; scaffold: Scaffold;
     diagnostics: Diagnostics; projectImports: ProjectImports; projectDeletions: ProjectDeletions;
     deletionCoordinator: DeletionCoordinator; projectsFolder: ProjectsFolder; execution: Execution;
     panelPortal?: PanelPortal; githubLogin?: GitHubLogin; aiLogin?: AiLogin; updates?: Updates;
@@ -83,7 +85,7 @@ interface Closable { close(): Promise<unknown> | unknown }
 
 /**
  * The single module graph of the controller. Order (SPEC §4.3): validation, `interrupt*` bootstrap, external ports,
- * workspaces, execution, projects, queue, deletion, pipeline, diagnostics, portal/logins/updates and, last, `recover()`.
+ * workspaces, execution, projects, queue, board, deletion, pipeline, diagnostics, portal/logins/updates and, last, `recover()`.
  * Atomic: it returns a `Composition` or closes what already exists and rethrows the original error.
  */
 export async function composeController(input: CompositionInput): Promise<Composition> {
@@ -178,6 +180,9 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const projectsFolder: ProjectsFolder = overrides.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory, hostPath: configuration.projectsHostPath });
     const queue: Queue = overrides.queue ?? createQueue({ storage, github, workspaces, ...(ports.hostName ? { hostName: ports.hostName } : {}) });
 
+    // The Board is the only reader of the GitHub Project for the Quadro and the automatic dispatch: one instance, closed with the composition.
+    const board: Board = register(overrides.board ?? createBoard({ storage, github, logFailure: code => logFailure(code, 'board') }));
+
     // 9. Explicit dependencies: nothing is left to a default of the module.
     const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, queue, toolObserver });
 
@@ -197,7 +202,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
     let pipeline: Pipeline;
     if (overrides.pipeline) pipeline = register(overrides.pipeline);
     else {
-      pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, queue, publication: { github, workspaces },
+      pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, board, publication: { github, workspaces },
         observeTools: async () => {
           const [tools, preflight] = await Promise.all([observeToolsForCapture(toolObserver), execution.preflight()]);
           if (!preflight.ready) throw new OperationError(503, preflight.code ?? 'MAESTRI_CONNECTION_UNAVAILABLE',
@@ -247,7 +252,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
 
     return {
       configuration, storage,
-      modules: { projects, preparations, queue, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
+      modules: { projects, preparations, queue, board, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
         ...(panelPortal ? { panelPortal } : {}), ...(githubLogin ? { githubLogin } : {}), ...(aiLogin ? { aiLogin } : {}), ...(updates ? { updates } : {}) },
       revoke, close,
     };

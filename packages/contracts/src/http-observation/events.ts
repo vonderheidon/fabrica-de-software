@@ -34,6 +34,9 @@ export const EventListQuery = Type.Object({
 export const EventStreamQuery = Type.Object({
     cursor: Type.Optional(Type.String({ maxLength: 256 })),
     project_id: Type.Optional(OperationId), attempt_id: Type.Optional(OperationId), operation_id: Type.Optional(OperationId),
+    // Presence: the screen of this tab and whether it is visible. Only visible `board` and `main` screens keep the Board in sync.
+    view: Type.Optional(Type.Union([Type.Literal('board'), Type.Literal('main'), Type.Literal('other')])),
+    visible: Type.Optional(Type.Union([Type.Literal('true'), Type.Literal('false')])),
 }, { additionalProperties: false });
 export const EventPage = Page(ControllerEvent);
 export type EventPage = Static<typeof EventPage>;

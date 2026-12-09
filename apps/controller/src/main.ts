@@ -21,6 +21,7 @@ export function imageHostContext(): ControllerHostContext {
 /** Stable, neutral text per scope: only `pipeline` speaks of the pipeline. Never carries provider text, paths or tokens. */
 const failureMessages: Readonly<Record<FailureScope, string>> = {
   'pipeline': 'Pipeline operation failed.',
+  'board': 'Board synchronization failed.',
   'project-deletion': 'Project deletion stopped.',
   'scaffold': 'Project creation stopped.',
   'project-import': 'Project import stopped.',

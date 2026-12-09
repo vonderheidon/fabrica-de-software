@@ -81,7 +81,7 @@ it('ends at the bounded stream deadline with expected EOF over real HTTP', async
     reply.raw.end();
   });
   const security = installSecurity(app, loadConfiguration({ FACTORY_PORT: String(port), FACTORY_BROWSER_ORIGIN: origin }, directory), storage.getSettings().installation_id);
-  installEventRoutes(app, storage, security, testStreamLimits);
+  installEventRoutes(app, storage, security, { presence: { open: () => ({ close() {} }) } }, testStreamLimits);
   try {
     const headers = { host: new URL(origin).host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' };
     const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers, payload: {} });

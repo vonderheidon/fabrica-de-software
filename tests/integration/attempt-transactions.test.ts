@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectItem } from '#contracts';
-import { createQueue } from '../../apps/controller/src/modules/projects/queue.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { applyHistoricalSchemaFixture, loadHistoricalSchemaFixtures } from '../fixtures/historical-schema.js';
 import { seedLegacySettings as seedSettings } from '../fixtures/legacy-settings.js';
+import { dispatchBoard } from '../fixtures/board.js';
 import { attemptFixture, complete, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
 
 const fixtures: AttemptFixture[] = [];
@@ -73,33 +73,33 @@ describe('atomic attempt acceptance', () => {
       body: { project_changes: { automation_enabled: true } }, configuration: { ...configuration, automation_enabled: true }, globalChanges: {} });
     const item: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true };
     vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([item]));
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue: { observe: queue.observe, revalidateForDispatch: queue.revalidateForDispatch } });
+    const board = dispatchBoard(f);
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
     const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
     try {
-      await f.pipeline.tick(); await f.pipeline.drain();
+      await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
       expect(f.logFailure.mock.calls).toEqual([]);
       let page = f.storage.listAttempts({ projectId: f.projectId, limit: '10' });
       expect(page.items).toHaveLength(1);
       const first = page.items[0]!;
       expect(f.storage.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)).toMatchObject({ cycleNumber: 1, ready: true, consumedAttemptId: first.id });
 
-      clock.mockReturnValue(base + 15_001); await f.pipeline.tick(); await f.pipeline.drain();
+      clock.mockReturnValue(base + 15_001); await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
       expect(f.storage.listAttempts({ projectId: f.projectId, limit: '10' }).items).toHaveLength(1);
 
       f.storage.interruptAttempts();
       confirmTerminalStops(f, first.id);
       f.issue.memberships[0]!.statusValues[0]!.optionId = 'BACKLOG';
-      clock.mockReturnValue(base + 30_002); await f.pipeline.tick();
+      clock.mockReturnValue(base + 30_002); await board.tick(); await f.pipeline.tick();
       expect(f.storage.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)).toMatchObject({ cycleNumber: 1, ready: false, consumedAttemptId: first.id });
       f.issue.memberships[0]!.statusValues[0]!.optionId = 'READY';
-      clock.mockReturnValue(base + 45_003); await f.pipeline.tick(); await f.pipeline.drain();
+      clock.mockReturnValue(base + 45_003); await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
       page = f.storage.listAttempts({ projectId: f.projectId, limit: '10' });
       expect(page.items).toHaveLength(2);
       const second = page.items.find(attempt => attempt.id !== first.id && attempt.issueId === f.issue.id);
       expect(second).toBeDefined();
       expect(f.storage.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)).toMatchObject({ cycleNumber: 2, ready: true, consumedAttemptId: second!.id });
-      clock.mockReturnValue(base + 60_004); await f.pipeline.tick(); await f.pipeline.drain();
+      clock.mockReturnValue(base + 60_004); await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
       expect(f.storage.listAttempts({ projectId: f.projectId, limit: '10' }).items).toHaveLength(2);
       expect(f.storage.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)?.cycleNumber).toBe(2);
     } finally { clock.mockRestore(); }
@@ -129,15 +129,13 @@ describe('atomic attempt acceptance', () => {
       { id: 'ITEM_second', archived: false, kind: 'issue', contentId: secondIssueId, title: secondIssue.title, url: secondIssue.url, executable: true },
     ]));
 
-      const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    const dispatchPipeline = createPipeline({ ...f.dependencies, github: f.github, queue: { observe: queue.observe, revalidateForDispatch: queue.revalidateForDispatch } });
+    const board = dispatchBoard(f);
+    const dispatchPipeline = createPipeline({ ...f.dependencies, github: f.github, board });
     try {
-      const observed = await queue.observe({ limit: '100' });
-      expect(observed.observation.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'QUEUE_OCCUPIED' })]));
-      expect(observed.items).toEqual(expect.arrayContaining([expect.objectContaining({
-        issueId: secondIssueId, eligible: false, reasons: expect.arrayContaining(['ATTEMPT_ACTIVE']),
-      })]));
-
+      await board.tick();
+      // Busy: the Board does not scan the queue and offers no candidate, so the second issue waits.
+      expect(board.github.listBoardItems).not.toHaveBeenCalled();
+      expect(board.nextCandidate()).toBeNull();
       await dispatchPipeline.tick();
       await dispatchPipeline.drain();
       expect(f.storage.listAttempts({ projectId: f.projectId, limit: '10' }).items).toHaveLength(1);
@@ -145,7 +143,7 @@ describe('atomic attempt acceptance', () => {
       expect(f.logFailure).not.toHaveBeenCalled();
     } finally { await dispatchPipeline.close(); }
   });
-  it('does not dispatch from a rate-limited and incomplete queue observation', async () => {
+  it('does not dispatch from a rate-limited and incomplete board read', async () => {
     const f = await fixture();
     const global = f.storage.getGlobalConfiguration();
     f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: global.etag,
@@ -158,12 +156,12 @@ describe('atomic attempt acceptance', () => {
       diagnostics: [{ code: 'RATE_LIMITED', message: 'GitHub query rate limit reached.', recovery: 'Retry after the supplied reset time.' }],
       retryAtMs: Date.now() + 60_000 });
 
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    const dispatchPipeline = createPipeline({ ...f.dependencies, github: f.github, queue: { observe: queue.observe, revalidateForDispatch: queue.revalidateForDispatch } });
+    const board = dispatchBoard(f);
+    const dispatchPipeline = createPipeline({ ...f.dependencies, github: f.github, board });
     try {
-      const observed = await queue.observe({ limit: '100' });
-      expect(observed.observation).toMatchObject({ complete: false, eligibleTotal: null,
-        diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'RATE_LIMITED' })]) });
+      await board.tick();
+      expect(board.view(f.projectId).sync).toMatchObject({ state: 'rate_limited', retry_at_ms: expect.any(Number) });
+      expect(board.nextCandidate()).toBeNull();
       await dispatchPipeline.tick();
       await dispatchPipeline.drain();
       expect(f.storage.listAttempts({ projectId: f.projectId, limit: '10' }).items).toHaveLength(0);

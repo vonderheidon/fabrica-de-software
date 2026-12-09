@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HttpQueueObservation, ProjectConfiguration, ProjectItem, QueueCommand, QueueObservation } from '#contracts';
 import { createQueue } from '../../apps/controller/src/modules/projects/index.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
+import { createBoard } from '../../apps/controller/src/modules/board/index.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createWorkspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { attemptFixture, complete, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
+import { boardGitHub, dispatchBoard } from '../fixtures/board.js';
 import { toHttpQueueObservation } from '../../apps/controller/src/http/observation-views.js';
 import { QueuePanel } from '../../apps/web/src/features/queue/QueuePanel.js';
-import { observationWire } from '../fixtures/observation-wire.js';
-import { BackendMeasurement } from '../fixtures/backend-measurement.js';
 import { createInspector } from '../../apps/controller/src/modules/workspaces/inspect.js';
 import { withPublicationIssueProjections } from '../fixtures/publication.js';
 
@@ -33,8 +33,14 @@ async function fixture(enabled = true, sourceKind: 'local' | 'github' = 'local')
   automation(f.projectId, true);
   vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([{ id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true }]));
   const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-  f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue });
-  return { f, queue, automation };
+  const board = dispatchBoard(f);
+  f.pipeline = dispatching(f, board);
+  return { f, queue, board, automation };
+}
+/** The pipeline over the Board; its tick first lets the Board evaluate its sync policy, as the Board's own timer does in production. */
+function dispatching(f: AttemptFixture, board: ReturnType<typeof dispatchBoard>, extra: Partial<Parameters<typeof createPipeline>[0]> = {}) {
+  const pipeline = createPipeline({ ...f.dependencies, github: f.github, ...extra, board });
+  return { ...pipeline, async tick() { await board.tick(); await pipeline.tick(); } };
 }
 function saveProjectConfiguration(f: AttemptFixture, changes: Partial<ProjectConfiguration>): void {
   const current = f.storage.getConfiguration(f.projectId);
@@ -58,14 +64,14 @@ it('slows automatic queue polling as the reported GitHub quota approaches its re
   expect(aboveReserve.observation.polling.intervalMs).toBe(interval);
 });
 
-it('shows invalid ticket content in the queue and avoids repeated automatic preparations', async () => {
-  const { f, queue } = await fixture();
-  const observe = vi.spyOn(queue, 'observe');
+it('shows invalid ticket content in the queue and the Board and avoids repeated automatic preparations', async () => {
+  const { f, queue, board } = await fixture();
   f.issue.body = '## Parent\n#23\n## Acceptance criteria\n- Observable result';
   const observed = await queue.read({});
   expect(observed.items[0]).toMatchObject({ ready: true, eligible: false, reasons: ['ISSUE_OBJECTIVE_REQUIRED'] });
   await f.pipeline.tick(); await f.pipeline.drain();
-  expect(observe).toHaveBeenCalledOnce();
+  expect(board.github.listBoardItems).toHaveBeenCalledOnce();
+  expect(board.view(f.projectId).columns.ready[0]?.situation).toEqual({ code: 'missing_criteria' });
   expect(f.db.prepare('SELECT count(*) AS n FROM preparations').get()).toEqual({ n: 0 });
   expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
   f.issue.body = '## Parent\n#23\n## What to build\nConfigure installation.\n## Acceptance criteria\n- Settings persist.';
@@ -89,25 +95,12 @@ it('observes an enabled registered source using the real origin request validato
 });
 
 describe('authorized queue changes', () => {
-  it.each(['none', 'account', 'assignee', 'status', 'blockers', 'criteria', 'configuration'] as const)(
-    'revalidates the ordered candidate prefix after grouped display and blocks %s before effects', async change => {
+  it.each(['none', 'assignee', 'status', 'blockers', 'criteria', 'configuration'] as const)(
+    'revalidates the candidate after preparation and blocks %s before effects', async change => {
       const { f, automation } = await fixture(); await f.pipeline.close();
-      f.issue.memberships.push(...['extra-a', 'extra-b'].map(itemId => ({ ...structuredClone(f.issue.memberships[0]!), itemId, projectId: itemId })));
-      const meter = new BackendMeasurement();
-      const remote = observationWire({ issues: new Map([[f.issue.id, f.issue]]), projects: new Map([[f.project.project.id, f.project]]),
-        items: new Map([[f.project.project.id, (await f.github.listProjectItems(f.project.project.id)).data!]]), pages: 1,
-        account: () => 'ACCOUNT_test' }, meter);
-      const queue = createQueue({ storage: f.storage, github: remote, workspaces: f.workspaces, hostName: 'test-host' });
-      const warm = await queue.read({}); expect(warm.items[0]?.eligible).toBe(true);
-      const trace: string[] = [];
-      const record = f.storage.recordQueueObservations.bind(f.storage);
-      vi.spyOn(f.storage, 'recordQueueObservations').mockImplementation(input => { trace.push('record'); return record(input); });
-      const observe = vi.fn(async (query: Parameters<typeof queue.observe>[0]) => { trace.push('observe'); return queue.observe(query); });
-      const revalidateForDispatch = vi.fn(async (...args: Parameters<typeof queue.revalidateForDispatch>) => {
-        trace.push('revalidate'); return queue.revalidateForDispatch(...args);
-      });
+      const board = dispatchBoard(f);
+      await board.tick();
       const mutate = () => {
-        if (change === 'account') vi.mocked(f.github.getIdentity).mockResolvedValue(complete({ id: 'OTHER', login: 'other' }));
         if (change === 'assignee') f.issue.assignees = [];
         if (change === 'status') f.issue.memberships[0]!.statusValues[0]!.optionId = 'BACKLOG';
         if (change === 'blockers') f.issue.blockers = [{ id: 'I_blocker', number: 1, url: `${f.issue.repository.url}/issues/1`, title: 'Open blocker', state: 'OPEN' }];
@@ -117,11 +110,8 @@ describe('authorized queue changes', () => {
       const preparations = { ...f.preparations, prepareReadyStart: async (...args: Parameters<typeof f.preparations.prepareReadyStart>) => {
         const prepared = await f.preparations.prepareReadyStart(...args); mutate(); return prepared;
       } };
-      f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, queue: { observe, revalidateForDispatch } });
+      f.pipeline = dispatching(f, board, { preparations });
       await f.pipeline.tick(); await f.pipeline.drain();
-      expect(trace.slice(0, 4)).toEqual(['observe', 'record', 'revalidate', 'record']);
-      expect(observe).toHaveBeenCalledOnce();
-      expect(revalidateForDispatch).toHaveBeenCalledTimes(change === 'none' ? 2 : 1);
       expect(f.workspaces.prepareAttempt).toHaveBeenCalledTimes(change === 'none' ? 1 : 0);
       expect(f.execution.startPassage).toHaveBeenCalledTimes(change === 'none' ? 1 : 0);
       expect(f.storage.listAttempts({}).items).toHaveLength(change === 'none' ? 1 : 0);
@@ -131,7 +121,7 @@ describe('authorized queue changes', () => {
   it.each(['base_sha', 'base_branch', 'project_mapping', 'profile_guidance', 'global_pause', 'project_pause', 'preparation_revision',
     'delivery_mode', 'repository_identity'] as const)(
     'rejects a %s change made after the Ready envelope and before acceptance', async change => {
-      const { f, queue, automation } = await fixture(); await f.pipeline.close();
+      const { f, board, automation } = await fixture(); await f.pipeline.close();
       let envelope: Awaited<ReturnType<typeof f.preparations.prepareReadyStart>> | undefined;
       const mutate = async () => {
         if (change === 'base_sha') {
@@ -170,7 +160,7 @@ describe('authorized queue changes', () => {
         await mutate();
         return envelope;
       } };
-      f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, queue });
+      f.pipeline = dispatching(f, board, { preparations });
       await f.pipeline.tick(); await f.pipeline.drain();
       expect(envelope).toBeDefined();
       expect(f.storage.getOperation(envelope!.operationId)).toMatchObject({ kind: 'preparation.create', state: 'succeeded', resource: { id: envelope!.body.preparationId } });
@@ -184,7 +174,7 @@ describe('authorized queue changes', () => {
     },
   );
   it('rejects a preparation ETag change after renewal and before transactional acceptance', async () => {
-    const { f, queue } = await fixture(); await f.pipeline.close();
+    const { f, board } = await fixture(); await f.pipeline.close();
     let envelope: Awaited<ReturnType<typeof f.preparations.prepareReadyStart>> | undefined;
     const originalPrepare = f.preparations.prepareReadyStart.bind(f.preparations);
     const preparations = { ...f.preparations, prepareReadyStart: async (...args: Parameters<typeof f.preparations.prepareReadyStart>) => {
@@ -198,7 +188,7 @@ describe('authorized queue changes', () => {
         { operationId: randomUUID(), expectedRevision: current.etag });
       return originalObserveTools();
     });
-    f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, queue });
+    f.pipeline = dispatching(f, board, { preparations });
     await f.pipeline.tick(); await f.pipeline.drain();
     expect(envelope).toBeDefined();
     expect(f.logFailure).toHaveBeenCalledWith('REVISION_CONFLICT');
@@ -209,7 +199,7 @@ describe('authorized queue changes', () => {
   });
 
   it('abandons a durable Ready preparation when the controller closes during preparation I/O', async () => {
-    const { f, queue } = await fixture(); await f.pipeline.close();
+    const { f, board } = await fixture(); await f.pipeline.close();
     const originalPrepare = f.preparations.prepareReadyStart.bind(f.preparations);
     let entered!: () => void;
     const preparationEntered = new Promise<void>(resolve => { entered = resolve; });
@@ -219,7 +209,7 @@ describe('authorized queue changes', () => {
     const preparations = { ...f.preparations, prepareReadyStart: async (...args: Parameters<typeof f.preparations.prepareReadyStart>) => {
       envelope = await originalPrepare(...args); entered(); await hold; return envelope;
     } };
-    f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, queue });
+    f.pipeline = dispatching(f, board, { preparations });
     const tick = f.pipeline.tick();
     await preparationEntered;
     await f.pipeline.close();
@@ -236,7 +226,7 @@ describe('authorized queue changes', () => {
   });
 
   it('blocks overlapping Ready ticks while dispatching and allows a later tick after failure', async () => {
-    const { f, queue } = await fixture(); await f.pipeline.close();
+    const { f, board } = await fixture(); await f.pipeline.close();
     const interval = f.storage.getSettings().time_defaults.polling_interval_ms;
     const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
     const originalPrepare = f.preparations.prepareReadyStart.bind(f.preparations);
@@ -250,27 +240,26 @@ describe('authorized queue changes', () => {
       if (preparationCalls === 1) { entered(); await firstFailure; }
       return originalPrepare(...args);
     } };
-    const observe = vi.spyOn(queue, 'observe');
-    f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, queue });
+    const nextCandidate = vi.spyOn(board, 'nextCandidate');
+    f.pipeline = dispatching(f, board, { preparations });
     try {
       const firstTick = f.pipeline.tick();
       await firstEntered;
       await f.pipeline.tick();
       expect(preparationCalls).toBe(1);
-      expect(observe).toHaveBeenCalledOnce();
+      expect(nextCandidate).toHaveBeenCalledOnce();
       rejectFirst();
       await firstTick; await f.pipeline.drain();
       expect(f.logFailure).toHaveBeenCalledWith('QUEUE_DISPATCH_FAILED');
       clock.mockReturnValue(base + interval + 1);
       await f.pipeline.tick(); await f.pipeline.drain();
       expect(preparationCalls).toBe(2);
-      expect(observe).toHaveBeenCalledTimes(2);
       expect(f.storage.listAttempts({}).items).toHaveLength(1);
       expect(f.db.prepare('SELECT count(*) AS n FROM queue_consumptions').get()).toEqual({ n: 1 });
     } finally { await f.pipeline.close(); clock.mockRestore(); }
   });
   it('preserves the automatic delivery mode and predecessor choice through the Ready envelope', async () => {
-    const { f, queue } = await fixture();
+    const { f, board } = await fixture();
     const interval = f.storage.getSettings().time_defaults.polling_interval_ms;
     const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
     try {
@@ -285,7 +274,7 @@ describe('authorized queue changes', () => {
         choices = structuredClone(args[1]);
         return originalPrepare(...args);
       } };
-      f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, queue });
+      f.pipeline = dispatching(f, board, { preparations });
       f.issue.memberships[0]!.statusValues[0]!.optionId = 'BACKLOG';
       clock.mockReturnValue(base + interval + 1);
       await f.pipeline.tick(); await f.pipeline.drain();
@@ -300,17 +289,17 @@ describe('authorized queue changes', () => {
       expect(f.db.prepare('SELECT count(*) AS n FROM queue_consumptions').get()).toEqual({ n: 2 });
     } finally { await f.pipeline.close(); clock.mockRestore(); }
   });
-  it('accepts only the first consumer when another scheduler consumes the cycle during final revalidation', async () => {
-    const { f, queue } = await fixture(); await f.pipeline.close();
-    const competitor = createPipeline({ ...f.dependencies, github: f.github, queue });
-    const originalRevalidate = queue.revalidateForDispatch.bind(queue);
-    let revalidations = 0;
-    const revalidateForDispatch = async (...args: Parameters<typeof queue.revalidateForDispatch>) => {
-      const current = await originalRevalidate(...args);
-      if (++revalidations === 2) { await competitor.tick(); await competitor.drain(); }
-      return current;
-    };
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue: { observe: queue.observe, revalidateForDispatch } });
+  it('accepts only the first consumer when another scheduler consumes the cycle during preparation', async () => {
+    const { f, board } = await fixture(); await f.pipeline.close();
+    await board.tick();
+    const competitor = createPipeline({ ...f.dependencies, github: f.github, board });
+    let prepared = 0;
+    const preparations = { ...f.preparations, prepareReadyStart: async (...args: Parameters<typeof f.preparations.prepareReadyStart>) => {
+      const envelope = await f.preparations.prepareReadyStart(...args);
+      if (++prepared === 1) { await competitor.tick(); await competitor.drain(); }
+      return envelope;
+    } };
+    f.pipeline = createPipeline({ ...f.dependencies, preparations, github: f.github, board });
     try {
       await f.pipeline.tick(); await f.pipeline.drain();
       expect(f.storage.listAttempts({}).items).toHaveLength(1);
@@ -318,60 +307,8 @@ describe('authorized queue changes', () => {
       expect(f.db.prepare('SELECT count(*) AS n FROM queue_consumptions').get()).toEqual({ n: 1 });
       expect(f.workspaces.prepareAttempt).toHaveBeenCalledOnce();
       expect(f.execution.startPassage).toHaveBeenCalledOnce();
-      expect(f.logFailure).not.toHaveBeenCalled();
     } finally { await competitor.close(); }
   });
-  it('revalidates only the ordered prefix through the first candidate', async () => {
-    const { f } = await fixture(); await f.pipeline.close();
-    const items: ProjectItem[] = Array.from({ length: 20 }, (_, index) => ({
-      id: index === 0 ? 'ITEM_test' : `ITEM_${index}`,
-      archived: false,
-      kind: 'issue' as const,
-      contentId: index === 0 ? f.issue.id : `I_${index}`,
-      title: `Issue ${index + 1}`,
-      url: `${f.issue.repository.url}/issues/${index + 1}`,
-      executable: true,
-      position: index + 1,
-    }));
-    vi.mocked(f.github.listProjectItems).mockResolvedValue(complete(items));
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    const observe = vi.spyOn(queue, 'observe');
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue });
-    await f.pipeline.tick(); await f.pipeline.drain();
-    const queueReads = vi.mocked(f.github.getIssueContextById).mock.calls.filter((call) => call[1]?.purpose === 'queue');
-    expect(observe).toHaveBeenCalledOnce();
-    expect(queueReads).toHaveLength(items.length + 2);
-    expect(f.storage.listAttempts({}).items.map(item => item.issueId)).toEqual([f.issue.id]);
-  });
-  it('reselects according to current board positions from the fresh prefix', async () => {
-    const { f } = await fixture(); await f.pipeline.close();
-    const secondId = 'I_second';
-    const secondIssue = structuredClone(f.issue);
-    secondIssue.id = secondId; secondIssue.number = 18; secondIssue.url = `${f.issue.repository.url}/issues/18`;
-    secondIssue.title = 'Second eligible issue';
-    secondIssue.memberships = secondIssue.memberships.map((membership) => ({ ...membership, itemId: 'ITEM_second' }));
-    vi.mocked(f.github.getIssueContextById).mockImplementation(async id => complete(structuredClone(id === secondId ? secondIssue : f.issue)));
-    const firstItem: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title,
-      url: f.issue.url, executable: true, position: 2, status: { fieldId: 'FIELD_test', optionId: 'READY' } };
-    const secondItem: ProjectItem = { id: 'ITEM_second', archived: false, kind: 'issue', contentId: secondId, title: secondIssue.title,
-      url: secondIssue.url, executable: true, position: 1, status: { fieldId: 'FIELD_test', optionId: 'READY' } };
-    expect(f.storage.getConfiguration(f.projectId).view.configuration.queue_order.use_board_position).toBe(true);
-    vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([secondItem, firstItem]));
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    let moved = false;
-    const record = f.storage.recordQueueObservations.bind(f.storage);
-    vi.spyOn(f.storage, 'recordQueueObservations').mockImplementation(input => {
-      record(input);
-      if (!moved) { moved = true; vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([
-        { ...firstItem, position: 1 }, { ...secondItem, position: 2 },
-      ])); }
-    });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue });
-    await f.pipeline.tick(); await f.pipeline.drain();
-    expect(f.storage.listAttempts({}).items.map(item => item.issueId)).toEqual([f.issue.id]);
-    expect(f.workspaces.prepareAttempt).toHaveBeenCalledOnce();
-  });
-
   it('does not read issue context for board items whose Status is not Ready', async () => {
     const { f } = await fixture(); await f.pipeline.close();
     const readyItem: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title,
@@ -388,7 +325,7 @@ describe('authorized queue changes', () => {
     expect(done.reasons).toContain('STATUS_MISMATCH');
   });
 
-  it('reuses issue context across observations until updatedAt or Status changes, and never for the dispatch candidate', async () => {
+  it('reuses issue context across observations until updatedAt or Status changes', async () => {
     const { f } = await fixture(); await f.pipeline.close();
     const item: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title,
       url: f.issue.url, executable: true, position: 1, status: { fieldId: 'FIELD_test', optionId: 'READY' }, updatedAt: '2026-11-17T20:00:00Z' };
@@ -397,7 +334,7 @@ describe('authorized queue changes', () => {
     const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
     const reads = () => vi.mocked(f.github.getIssueContextById).mock.calls.length;
 
-    const first = await queue.observe({});
+    await queue.observe({});
     await queue.observe({});
     expect(reads()).toBe(1);
 
@@ -408,30 +345,6 @@ describe('authorized queue changes', () => {
     vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([{ ...item, updatedAt: '2026-11-17T20:05:00Z', status: { fieldId: 'FIELD_test', optionId: 'READY2' } }]));
     await queue.observe({});
     expect(reads()).toBe(2);
-
-    vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([{ ...item, updatedAt: '2026-11-17T20:05:00Z' }]));
-    const candidate = first.items.find((row) => row.itemId === item.id)!;
-    await queue.revalidateForDispatch(first, candidate);
-    expect(reads()).toBe(3);
-  });
-
-  it('revalidates for dispatch by rereading only the candidate while earlier items reuse recent context', async () => {
-    const { f } = await fixture(); await f.pipeline.close();
-    const secondIssue = structuredClone(f.issue);
-    secondIssue.id = 'I_second'; secondIssue.number = 18; secondIssue.url = `${f.issue.repository.url}/issues/18`;
-    secondIssue.memberships = secondIssue.memberships.map((membership) => ({ ...membership, itemId: 'ITEM_second' }));
-    vi.mocked(f.github.getIssueContextById).mockImplementation(async id => complete(structuredClone(id === 'I_second' ? secondIssue : f.issue)));
-    const firstItem: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title,
-      url: f.issue.url, executable: true, position: 1, status: { fieldId: 'FIELD_test', optionId: 'READY' }, updatedAt: '2026-11-17T20:00:00Z' };
-    const secondItem: ProjectItem = { id: 'ITEM_second', archived: false, kind: 'issue', contentId: 'I_second', title: secondIssue.title,
-      url: secondIssue.url, executable: true, position: 2, status: { fieldId: 'FIELD_test', optionId: 'READY' }, updatedAt: '2026-11-17T20:00:00Z' };
-    vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([firstItem, secondItem]));
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    const scan = await queue.observe({});
-    vi.mocked(f.github.getIssueContextById).mockClear();
-    const candidate = scan.items.find((row) => row.itemId === 'ITEM_second')!;
-    await queue.revalidateForDispatch(scan, candidate);
-    expect(vi.mocked(f.github.getIssueContextById).mock.calls.map(([id]) => id)).toEqual(['I_second']);
   });
 
   it('does not reuse issue context for items without updatedAt or after the cache expires', async () => {
@@ -457,73 +370,6 @@ describe('authorized queue changes', () => {
     clock.mockRestore();
   });
 
-  it('defers when the queue order changes during preparation and selects the new first item on the next poll', async () => {
-    const { f } = await fixture(); await f.pipeline.close();
-    const secondId = 'I_second';
-    const secondIssue = structuredClone(f.issue);
-    secondIssue.id = secondId; secondIssue.number = 18; secondIssue.url = `${f.issue.repository.url}/issues/18`;
-    secondIssue.title = 'Second eligible issue';
-    secondIssue.memberships = secondIssue.memberships.map((membership) => ({ ...membership, itemId: 'ITEM_second' }));
-    vi.mocked(f.github.getIssueContextById).mockImplementation(async id => complete(structuredClone(id === secondId ? secondIssue : f.issue)));
-    const firstItem: ProjectItem = { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title,
-      url: f.issue.url, executable: true, position: 1, status: { fieldId: 'FIELD_test', optionId: 'READY' } };
-    const secondItem: ProjectItem = { id: 'ITEM_second', archived: false, kind: 'issue', contentId: secondId, title: secondIssue.title,
-      url: secondIssue.url, executable: true, position: 2, status: { fieldId: 'FIELD_test', optionId: 'READY' } };
-    vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([firstItem, secondItem]));
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    let preparations = 0;
-    const wrappedPreparations = { ...f.preparations, prepareReadyStart: async (...args: Parameters<typeof f.preparations.prepareReadyStart>) => {
-      const result = await f.preparations.prepareReadyStart(...args);
-      if (++preparations === 1) vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([
-        { ...secondItem, position: 1 }, { ...firstItem, position: 2 },
-      ]));
-      return result;
-    } };
-    const interval = f.storage.getSettings().time_defaults.polling_interval_ms;
-    const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
-    f.pipeline = createPipeline({ ...f.dependencies, preparations: wrappedPreparations, github: f.github, queue });
-    try {
-      await f.pipeline.tick(); await f.pipeline.drain();
-      expect(f.storage.listAttempts({}).items).toHaveLength(0);
-      expect(f.db.prepare('SELECT count(*) AS n FROM queue_consumptions').get()).toEqual({ n: 0 });
-      expect(f.logFailure).not.toHaveBeenCalled();
-      clock.mockReturnValue(base + interval + 1);
-      await f.pipeline.tick(); await f.pipeline.drain();
-      expect(f.storage.listAttempts({}).items.map(item => item.issueId)).toEqual([secondId]);
-    } finally { await f.pipeline.close(); clock.mockRestore(); }
-  });
-
-  it('waits for the next queue poll when the selected candidate loses Ready, then starts the next eligible item in order', async () => {
-    const { f } = await fixture(); await f.pipeline.close();
-    const secondId = 'I_second';
-    const secondIssue = structuredClone(f.issue);
-    secondIssue.id = secondId; secondIssue.number = 18; secondIssue.url = `${f.issue.repository.url}/issues/18`;
-    secondIssue.title = 'Second eligible issue';
-    secondIssue.memberships = secondIssue.memberships.map((membership) => ({ ...membership, itemId: 'ITEM_second' }));
-    vi.mocked(f.github.getIssueContextById).mockImplementation(async id => complete(structuredClone(id === secondId ? secondIssue : f.issue)));
-    const items: ProjectItem[] = [
-      { id: 'ITEM_test', archived: false, kind: 'issue', contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true },
-      { id: 'ITEM_second', archived: false, kind: 'issue', contentId: secondId, title: secondIssue.title, url: secondIssue.url, executable: true },
-    ];
-    vi.mocked(f.github.listProjectItems).mockResolvedValue(complete(items));
-    const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-    const interval = f.storage.getSettings().time_defaults.polling_interval_ms;
-    const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
-    let changed = false;
-    const record = f.storage.recordQueueObservations.bind(f.storage);
-    vi.spyOn(f.storage, 'recordQueueObservations').mockImplementation(input => {
-      record(input);
-      if (!changed) { changed = true; f.issue.memberships[0]!.statusValues[0]!.optionId = 'BACKLOG'; }
-    });
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue });
-    try {
-      await f.pipeline.tick(); await f.pipeline.drain();
-      expect(f.storage.listAttempts({}).items).toHaveLength(0);
-      clock.mockReturnValue(base + interval + 1);
-      await f.pipeline.tick(); await f.pipeline.drain();
-      expect(f.storage.listAttempts({}).items.map(item => item.issueId)).toEqual([secondId]);
-    } finally { await f.pipeline.close(); clock.mockRestore(); }
-  });
   it('explains a global pause and authorizes only confirmed projects while another enabled project is incomplete', async () => {
     const { f, queue, automation } = await fixture(false);
     const other = f.storage.registerProject({ operationId: randomUUID(), expectedRevision: undefined,
@@ -806,12 +652,12 @@ describe('durable scheduler', () => {
   });
 
   it.each(['account', 'assignee', 'status'])('applies existing authority governance to an automatic attempt after %s changes', async kind => {
-    const { f, queue } = await fixture(); await f.pipeline.close();
+    const { f, board } = await fixture(); await f.pipeline.close();
     const github = { ...createGitHub(), ...f.github, getRepository: vi.fn(async () => complete(structuredClone(f.issue.repository))),
       mutateEffect: vi.fn(async () => ({ state: 'failed_known' as const, receipt: null, reason: 'TEST_PROJECTION_FAILED', retryAtMs: null })) };
     const workspaces = { ...createWorkspaces({ github }), ...f.workspaces };
     const { github: publicationGithub } = withPublicationIssueProjections(github);
-    f.pipeline = createPipeline({ ...f.dependencies, github, queue, workspaces, publication: { github: publicationGithub, workspaces } });
+    f.pipeline = dispatching(f, board, { github, workspaces, publication: { github: publicationGithub, workspaces } });
     const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
     await f.pipeline.tick(); await f.pipeline.drain(); const first = f.storage.listAttempts({}).items[0]!;
     expect(first).toBeDefined(); expect(f.execution.startPassage).toHaveBeenCalledOnce();
@@ -888,52 +734,27 @@ describe('durable scheduler', () => {
     expect(f.storage.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)?.consumedAttemptId).toBeNull();
   });
 
-  it('rejects a degraded queue observation and honors the supplied backoff deadline', async () => {
-    const { f, queue } = await fixture(); await f.pipeline.close(); const observe = vi.fn(queue.observe);
-    const first = await queue.observe({}); const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
-    observe.mockResolvedValue({ ...first, observation: { ...first.observation, complete: false, valid: false, polling: { ...first.observation.polling, nextPollAtMs: base + 120_000 } } });
-    const revalidateForDispatch = vi.fn(queue.revalidateForDispatch);
-    f.pipeline = createPipeline({ ...f.dependencies, queue: { observe, revalidateForDispatch } });
-    await f.pipeline.tick(); await f.pipeline.drain(); expect(observe).toHaveBeenCalledOnce();
-    expect(revalidateForDispatch).not.toHaveBeenCalled();
-    clock.mockReturnValue(base + 60_000); await f.pipeline.tick(); expect(observe).toHaveBeenCalledOnce();
-    expect(f.storage.listAttempts({}).items).toHaveLength(0); expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
-  });
-
-  it('keeps a consumed residual Ready cycle after cancellation, response loss and reopening, then records only an observed eligible return', async () => {
+  it('keeps a consumed residual Ready cycle after cancellation and reopening, then records only an observed eligible return', async () => {
     const { f } = await fixture(); const base = Date.now(); const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
-    await f.pipeline.close();
-    f.issue.memberships.push(...['extra-a', 'extra-b'].map(itemId => ({ ...structuredClone(f.issue.memberships[0]!), itemId, projectId: itemId })));
-    let grouped = 0;
-    const remote = observationWire({ issues: new Map([[f.issue.id, f.issue]]), projects: new Map([[f.project.project.id, f.project]]),
-      items: new Map([[f.project.project.id, (await f.github.listProjectItems(f.project.project.id)).data!]]), pages: 1,
-      account: () => 'ACCOUNT_test' }, new BackendMeasurement(), { afterSend: async operation => { if (operation === 'GroupedValues') grouped++; } });
-    const displayQueue = createQueue({ storage: f.storage, github: remote, workspaces: f.workspaces, hostName: 'test-host' });
-    await displayQueue.read({}); expect(grouped).toBe(1);
-    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, queue: displayQueue });
     await f.pipeline.tick(); await f.pipeline.drain(); const first = f.storage.listAttempts({}).items[0]!;
-    const commandsBefore = { workspace: f.workspaces.prepareAttempt.mock.calls.length, passage: vi.mocked(f.execution.startPassage).mock.calls.length };
-    expect(commandsBefore).toEqual({ workspace: 1, passage: 1 });
+    expect(f.workspaces.prepareAttempt).toHaveBeenCalledOnce(); expect(f.execution.startPassage).toHaveBeenCalledOnce();
     expect(f.storage.getOperation(f.storage.getAttempt(first.id).operationId)?.resource.id).toBe(first.id);
     f.persistence.recordCancellation(first.id, randomUUID()); await f.pipeline.close(); f.storage.close();
     const reopened = openStorage({ dataDirectory: f.directory });
-    const queue = createQueue({ storage: reopened, github: remote, workspaces: f.workspaces, hostName: 'test-host' });
-    const pipeline = createPipeline({ ...f.dependencies, storage: reopened, queue });
+    const board = createBoard({ storage: reopened, github: boardGitHub(f.github), tickMs: 2_147_483_647 });
+    const pipeline = createPipeline({ ...f.dependencies, storage: reopened, board });
     try {
-      const beforeReads = grouped;
-      await pipeline.tick(); expect(reopened.listAttempts({}).items).toHaveLength(1);
-      expect(grouped).toBeGreaterThan(beforeReads);
-      expect(f.workspaces.prepareAttempt).toHaveBeenCalledTimes(commandsBefore.workspace);
-      expect(f.execution.startPassage).toHaveBeenCalledTimes(commandsBefore.passage);
-      f.issue.memberships[0]!.statusValues[0]!.optionId = 'BACKLOG'; clock.mockReturnValue(base + 15_001); await pipeline.tick();
-      f.issue.memberships[0]!.statusValues[0]!.optionId = 'READY'; f.issue.assignees = []; clock.mockReturnValue(base + 30_002); await pipeline.tick();
+      // After the restart the snapshot is empty: nothing starts until the Board reads, and then the consumed cycle keeps it from starting again.
+      expect(board.nextCandidate()).toBeNull();
+      await board.tick(); await pipeline.tick(); expect(reopened.listAttempts({}).items).toHaveLength(1);
+      expect(f.workspaces.prepareAttempt).toHaveBeenCalledOnce(); expect(f.execution.startPassage).toHaveBeenCalledOnce();
+      f.issue.memberships[0]!.statusValues[0]!.optionId = 'BACKLOG'; clock.mockReturnValue(base + 15_001); await board.tick();
+      f.issue.memberships[0]!.statusValues[0]!.optionId = 'READY'; f.issue.assignees = []; clock.mockReturnValue(base + 30_002); await board.tick();
       expect(reopened.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)?.cycleNumber).toBe(1);
-      f.issue.assignees = [{ id: 'ACCOUNT_test', login: 'test-user' }]; clock.mockReturnValue(base + 45_003);
-      // Observe rearm without borrowing the old fixture's closed storage for a new start.
-      const observed = await queue.observe({}); reopened.recordQueueObservations(observed.items.map(item => ({ accountId: 'ACCOUNT_test', projectId: item.projectId, issueId: item.issueId!, ready: item.ready, eligible: item.readyEligible, existingAttemptId: item.attemptId })));
+      f.issue.assignees = [{ id: 'ACCOUNT_test', login: 'test-user' }]; clock.mockReturnValue(base + 45_003); await board.tick();
       expect(reopened.getQueueCycle('ACCOUNT_test', f.projectId, f.issue.id)).toMatchObject({ cycleNumber: 2, consumedAttemptId: null });
       expect(f.db.prepare('SELECT count(*) AS n FROM queue_consumptions').get()).toEqual({ n: 1 });
-    } finally { await pipeline.close(); reopened.close(); }
+    } finally { board.close(); await pipeline.close(); reopened.close(); }
   });
 
   it('preserves queue receipts and history when reopening the current schema', async () => {

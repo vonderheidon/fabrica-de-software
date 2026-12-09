@@ -17,6 +17,7 @@ import { installProjectImportRoutes } from './routes/project-imports.js';
 import { installPreparationRoutes } from './routes/preparations.js';
 import { installAttemptRoutes } from './routes/attempts.js';
 import { installQueueRoutes } from './routes/queue.js';
+import { installBoardRoutes } from './routes/board.js';
 import { installDeliveryRoutes } from './routes/deliveries.js';
 import { installScaffoldRoutes } from './routes/scaffold.js';
 import { installOperationRoutes } from './routes/operation.js';
@@ -85,7 +86,7 @@ export function createApp(composition: Composition, options: { logDestination?: 
   app.server.headersTimeout = httpLimits.headersTimeoutMs;
   installErrors(app);
   const security = installSecurity(app, configuration, storage.getSettings().installation_id, storage.controllerInstanceId);
-  installEventRoutes(app, storage, security);
+  installEventRoutes(app, storage, security, modules.board);
   installNotificationRoutes(app, storage);
   installShutdownRoutes(app);
   if (modules.panelPortal) installPortalRoutes(app, modules.panelPortal);
@@ -98,9 +99,10 @@ export function createApp(composition: Composition, options: { logDestination?: 
   installProjectImportRoutes(app, modules.projectImports, storage);
   installProjectDeletionRoutes(app, storage, modules.projectDeletions, modules.deletionCoordinator);
   installQueueRoutes(app, modules.projects);
+  installBoardRoutes(app, modules.board);
   installPreparationRoutes(app, modules.preparations);
   installScaffoldRoutes(app, modules.scaffold, storage);
-  installOperationRoutes(app, storage, modules.diagnostics);
+  installOperationRoutes(app, storage, modules.diagnostics, modules.board);
   installAttemptRoutes(app, modules.pipeline, storage);
   installDeliveryRoutes(app, modules.pipeline, storage);
 

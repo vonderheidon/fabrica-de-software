@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
-import { PreparedWorkspace, RoleResourceReference, StartAttempt, type AttemptCapture, type AttemptWorkspaceBinding, type AttemptWorkspaceSnapshot, type ExecutionProfileValue, type PassageRequest, type ToolObservation, type PassageBinding, type QueueItem } from '#contracts';
+import { PreparedWorkspace, RoleResourceReference, StartAttempt, type AttemptCapture, type AttemptWorkspaceBinding, type AttemptWorkspaceSnapshot, type ExecutionProfileValue, type PassageRequest, type ToolObservation, type PassageBinding } from '#contracts';
 import { OperationError, type AttemptCommand, type AnswerCommand, type CaptureClaim, type RetryCaptureCommand, type Storage } from '../storage/index.js';
 import { createObservationCycle, type GitHub, type ObservationCycle } from '../github/index.js';
 import { interpretIssue, preparationDigest } from './criteria.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
-import type { Preparations, Queue } from '../projects/index.js';
+import type { Preparations } from '../projects/index.js';
+import type { Board } from '../board/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import { CaptureError, ProjectStorageError } from '../workspaces/index.js';
 import type { DeliveryDiffQuery } from '#contracts';
@@ -20,7 +21,8 @@ import type { AuthorizeUpgrade, CompletePublication, ReconcilePublication, MakeA
 export interface PipelineDependencies {
   github?: Pick<GitHub, 'getIssueObservation'>;
   storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareReadyStart' | 'prepareDecisionSuccessor'>; execution: Execution;
-  queue?: Pick<Queue, 'observe' | 'revalidateForDispatch'>;
+  /** Source of the next Fila Ready card; absent, nothing is dispatched automatically. */
+  board?: Pick<Board, 'nextCandidate' | 'consumed'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
   observeTools: () => Promise<ToolObservation[]>;
   publication?: Pick<PublicationDependencies, 'github' | 'workspaces'>;
@@ -119,7 +121,9 @@ async function authorityReady(observation: Promise<boolean>): Promise<boolean> {
 export function createPipeline(deps: PipelineDependencies) {
   const { storage, execution, preparations, workspaces } = deps;
   const pending = new Set<Promise<void>>(); const abort = new AbortController(); let closed = false;
-  let queueDispatching = false; let nextQueuePollAt = 0;
+  let queueDispatching = false;
+  /** Projects whose automatic start just failed, retried after the polling interval so the round-robin does not stall on them. */
+  const failedStarts = new Map<string, number>();
   const attemptSignals = new Map<string, AbortController>();
   async function updateIssueProgress(attemptId: string, milestone: IssueProgressMilestone): Promise<void> {
     if (!workspaces.resolveAttemptProgressFile) return;
@@ -252,7 +256,7 @@ export function createPipeline(deps: PipelineDependencies) {
   }
   async function startAttempt(body: StartAttempt, context: Omit<AttemptCommand, 'body'>,
     queueCycle?: { accountId: string; projectId: string; issueId: string; cycleNumber: number },
-    queueSelection?: { scan: Awaited<ReturnType<Queue['observe']>>; candidate: QueueItem }) {
+    automaticProjectId?: string) {
     if (!Value.Check(StartAttempt, body)) throw new OperationError(400, 'START_INVALID', 'The start request is invalid.');
     const command = { ...context, body };
     const recovered = storage.recoverAttempt(command); if (recovered) return recovered;
@@ -322,18 +326,8 @@ export function createPipeline(deps: PipelineDependencies) {
       }
       storage.reconcileTerminalAvailability(candidate, observation);
     }
-    if (queueSelection) {
-      if (!storage.getSettings().automation_enabled || !storage.getConfiguration(queueSelection.candidate.projectId).view.configuration.automation_enabled) {
-        throw new OperationError(409, 'QUEUE_PAUSED', 'The queue was paused before the new attempt could be accepted.');
-      }
-      const queue = deps.queue;
-      const latest = queue && await queue.revalidateForDispatch(queueSelection.scan, queueSelection.candidate, storage.getGlobalConfiguration().view.event_cursor);
-      if (latest) nextQueuePollAt = Math.max(nextQueuePollAt, latest.observation.polling.nextPollAtMs);
-      const first = latest ? firstDispatchCandidate(latest) : undefined;
-      if (!latest?.observation.valid || !latest.observation.enabled || latest.observation.account.id !== queueSelection.scan.observation.account.id ||
-          !first || first.projectId !== queueSelection.candidate.projectId || first.itemId !== queueSelection.candidate.itemId || first.issueId !== queueSelection.candidate.issueId) {
-        throw new OperationError(409, 'QUEUE_SELECTION_CHANGED', 'The first eligible queue item changed before attempt acceptance.');
-      }
+    if (automaticProjectId !== undefined && (!storage.getSettings().automation_enabled || !storage.getConfiguration(automaticProjectId).view.configuration.automation_enabled)) {
+      throw new OperationError(409, 'QUEUE_PAUSED', 'The queue was paused before the new attempt could be accepted.');
     }
     // A removed environment (Limpeza do ambiente or Remover ambiente) is recreated from the base chosen in the Preparar, not inherited.
     // A predecessor that stopped before its managed root existed (for example, suspended while preparing) also has no workspace to inherit.
@@ -349,60 +343,30 @@ export function createPipeline(deps: PipelineDependencies) {
     if (accepted.created) schedule(accepted.operation.resource.id);
     return accepted.operation;
   }
-  function firstDispatchCandidate(result: Awaited<ReturnType<Queue['observe']>>) {
-    const accountId = result.observation.account.id;
-    if (!accountId) return undefined;
-    return result.items.find(item => {
-      if (!item.issueId || !item.readyEligible || item.reasons.includes('ATTEMPT_ACTIVE') || item.reasons.includes('AUTOMATION_DISABLED')) return false;
-      const cycle = storage.getQueueCycle(accountId, item.projectId, item.issueId);
-      return cycle?.ready === true && cycle.consumedAttemptId === null;
-    });
-  }
   async function dispatchQueueCandidate(): Promise<void> {
-    if (!deps.queue || queueDispatching || closed) return;
-    if (Date.now() < nextQueuePollAt) return;
+    if (!deps.board || queueDispatching || closed) return;
+    const t = Date.now();
+    for (const [projectId, until] of failedStarts) if (until <= t) failedStarts.delete(projectId);
+    // The Board answers from its snapshot: no GitHub read here. Paused, busy or refreshing after an attempt, it answers nothing.
+    const candidate = deps.board.nextCandidate(new Set(failedStarts.keys()));
+    if (!candidate) return;
     queueDispatching = true;
-    nextQueuePollAt = Date.now() + storage.getSettings().time_defaults.polling_interval_ms;
     try {
       if (publication && !await publication.observeControllerAccount()) return;
-      const scan = await deps.queue.observe({ limit: '100' });
-      nextQueuePollAt = Math.max(nextQueuePollAt, scan.observation.polling.nextPollAtMs);
-      if (closed || !scan.observation.valid || !scan.observation.account.id) return;
-      storage.recordQueueObservations(scan.items.filter(item => item.kind === 'issue' && item.issueId !== null && !item.reasons.includes('PROJECT_MEMBERSHIP_MISSING') && !item.reasons.includes('READ_INCOMPLETE')).map(item => ({
-        accountId: scan.observation.account.id!, projectId: item.projectId, issueId: item.issueId!, ready: item.ready, eligible: item.readyEligible, existingAttemptId: item.attemptId,
-      })));
-      if (!scan.observation.enabled) return;
-      const observedCandidate = firstDispatchCandidate(scan);
-      if (!observedCandidate) return;
-      const current = await deps.queue.revalidateForDispatch(scan, observedCandidate);
-      if (!current) return;
-      nextQueuePollAt = Math.max(nextQueuePollAt, current.observation.polling.nextPollAtMs);
-      if (closed || !current.observation.enabled || !current.observation.valid || current.observation.account.id !== scan.observation.account.id) return;
-      storage.recordQueueObservations(current.items.filter(item => item.kind === 'issue' && item.issueId !== null && !item.reasons.includes('PROJECT_MEMBERSHIP_MISSING') && !item.reasons.includes('READ_INCOMPLETE')).map(item => ({
-        accountId: current.observation.account.id!, projectId: item.projectId, issueId: item.issueId!, ready: item.ready, eligible: item.readyEligible, existingAttemptId: item.attemptId,
-      })));
-      const candidate = firstDispatchCandidate(current);
-      if (!candidate?.issueId) return;
-      const cycle = storage.getQueueCycle(current.observation.account.id, candidate.projectId, candidate.issueId);
-      if (!cycle || cycle.consumedAttemptId !== null || !cycle.ready) return;
-      const mode = current.observation.modesByProject.find(item => item.projectId === candidate.projectId)?.mode;
-      if (!mode) return;
       const project = storage.getConfiguration(candidate.projectId).view.configuration;
-      if (project.source.kind === 'github' && mode !== 'icr') return;
-      if (!project.source.repository_id) return;
-      const predecessor = storage.getLatestProjectIssueAttempt(candidate.projectId, project.source.repository_id, candidate.issueId);
+      const predecessor = project.source.repository_id ? storage.getLatestProjectIssueAttempt(candidate.projectId, project.source.repository_id, candidate.issueId) : null;
       if (predecessor?.active) return;
-      const prepared = await preparations.prepareReadyStart(candidate.projectId, { issue_id: candidate.issueId, delivery_mode: mode, guidance: '', overrides: {},
+      const prepared = await preparations.prepareReadyStart(candidate.projectId, { issue_id: candidate.issueId, delivery_mode: candidate.mode, guidance: '', overrides: {},
         ...(predecessor ? { previous_attempt_id: predecessor.id } : {}) },
         { operationId: randomUUID(), expectedRevision: undefined });
       if (closed || !storage.getSettings().automation_enabled || !storage.getConfiguration(candidate.projectId).view.configuration.automation_enabled) return;
       let attemptOperationId = randomUUID();
       while (attemptOperationId === prepared.operationId) attemptOperationId = randomUUID();
       await startAttempt(prepared.body, { operationId: attemptOperationId, expectedRevision: prepared.expectedRevision },
-        { accountId: current.observation.account.id!, projectId: candidate.projectId, issueId: candidate.issueId, cycleNumber: cycle.cycleNumber },
-        { scan, candidate });
+        { accountId: candidate.accountId, projectId: candidate.projectId, issueId: candidate.issueId, cycleNumber: candidate.cycleNumber }, candidate.projectId);
+      deps.board.consumed(candidate.projectId);
     } catch (error) {
-      if (error instanceof OperationError && error.code === 'QUEUE_SELECTION_CHANGED') return;
+      failedStarts.set(candidate.projectId, Date.now() + storage.getSettings().time_defaults.polling_interval_ms);
       deps.logFailure(error instanceof OperationError ? error.code : 'QUEUE_DISPATCH_FAILED');
     } finally {
       queueDispatching = false;

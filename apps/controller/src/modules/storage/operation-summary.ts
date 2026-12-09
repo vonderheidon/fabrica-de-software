@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
+import { Type } from '@sinclair/typebox';
 import { ContextDiagnostic, OperationSummary, OperationSummaryQuery } from '#contracts';
 import { readSettings } from './settings.js';
 import { eventCursor, readProject } from './configuration-reads.js';
@@ -11,7 +12,10 @@ import { OperationError } from './operations.js';
 import { StorageError } from './errors.js';
 
 /** Scalar/summary projections only. Caller owns the read snapshot, including eventCursor. */
-export function readOperationSummary(db: Database.Database, query: OperationSummaryQuery): OperationSummary {
+const StoredSummarySchema = Type.Omit(OperationSummary, ['nextCandidates', 'candidateObservation']);
+/** The candidates are not stored: the Board computes `nextCandidates` and `candidateObservation` from its snapshots. */
+export type StoredOperationSummary = Omit<OperationSummary, 'nextCandidates' | 'candidateObservation'>;
+export function readOperationSummary(db: Database.Database, query: OperationSummaryQuery): StoredOperationSummary {
   if (!Value.Check(OperationSummaryQuery, query)) throw new OperationError(400, 'OPERATION_QUERY_INVALID', 'Select a valid project.');
   const s = readSettings(db); if (query.projectId) readProject(db, query.projectId);
   const currentHost = hostname();
@@ -36,10 +40,6 @@ export function readOperationSummary(db: Database.Database, query: OperationSumm
         AND (newer.updated_at_ms>a.updated_at_ms OR (newer.updated_at_ms=a.updated_at_ms AND newer.id>a.id)))
     ORDER BY updated_at_ms DESC,id DESC LIMIT 5`)
     .all(s.account_id, query.projectId ?? null, query.projectId ?? null);
-  const observed = db.prepare<[string | null, string | null, string | null], OperationSummary['nextCandidates'][number]>(`SELECT c.project_id AS projectId,c.issue_id AS issueId,c.updated_at_ms AS observedAtMs
-    FROM queue_cycles c JOIN projects p ON p.id=c.project_id JOIN project_revisions r ON r.id=p.current_revision_id
-    WHERE c.account_id IS ? AND c.last_ready=1 AND c.last_eligible=1 AND c.observed_ordinal IS NOT NULL AND c.consumed_attempt_id IS NULL AND r.automation_enabled=1
-      AND (? IS NULL OR c.project_id=?) ORDER BY c.updated_at_ms DESC,c.observed_ordinal,c.project_id,c.issue_id LIMIT 6`).all(s.account_id, query.projectId ?? null, query.projectId ?? null);
   const impediments = configurationDiagnostics(db, query.projectId ? { scope: 'project', id: query.projectId } : { scope: 'host' });
   if (currentAuthority?.dispatch_paused) impediments.push(diagnostic('github_identity', 'ACCOUNT_CHANGED', 'A observação de conta impede novos despachos.', 'Confira a conta no host autorizado e revalide explicitamente.', { expectedAccountId: s.account_id, observedAccountId: currentAuthority.observed_account_id }));
   if (identity && identity.state !== 'passed') impediments.push(identity);
@@ -57,11 +57,10 @@ export function readOperationSummary(db: Database.Database, query: OperationSumm
     host: { designated: s.designated_host, current: currentHost, matches: s.designated_host === currentHost },
     automation: { enabled: s.automation_enabled, dispatchPaused: Boolean(currentAuthority?.dispatch_paused) || !s.account_id, projectEnabled },
     stageActivity: active ? readStageActivity(db, active.id) : null,
-    activeAttempt: active, activeAttemptCount, nextCandidates: observed.slice(0, 5),
-    candidateObservation: { state: observed.length ? 'recorded' : 'not_observed', requiresRevalidation: true, order: 'observed_queue_order', hasMore: observed.length > 5 },
+    activeAttempt: active, activeAttemptCount,
     recentResults, impediments: impediments.slice(0, 100),
     integrationStatus: { kind: 'maestri_native', observation: integrationObservation, state: integration ? 'observed' : 'not_checked', provesProviderExecution: false },
     eventCursor: eventCursor(db) };
-  if (!Value.Check(OperationSummary, value)) throw new StorageError('OPERATION_DATA_INVALID');
+  if (!Value.Check(StoredSummarySchema, value)) throw new StorageError('OPERATION_DATA_INVALID');
   return value;
 }
