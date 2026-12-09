@@ -8,7 +8,7 @@ import { composeController, type Composition, type CompositionInput, type Compos
 import type { ControllerConfiguration } from '../../apps/controller/src/config.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import type { Storage } from '../../apps/controller/src/modules/storage/index.js';
-import { createGitHub, type GitHub, type GitHubClient, type IssueAuthorityContext, type IssueCommentConfirmationContext, type IssueQueueContext, type IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
+import { createGitHub, type GitHub, type GitHubClient, type IssueCommentConfirmationContext, type IssueQueueContext, type IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
 import { createWorkspaces, type WorkspaceOptions, type Workspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { createExecution, type Execution } from '../../apps/controller/src/modules/execution/index.js';
 import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
@@ -79,16 +79,32 @@ export function withGitHub(partial: Partial<GitHubClient>): GitHubClient {
  * publication of the pipeline needs. Queue reads keep their options; the other purposes get the complete context, a superset of every projection.
  */
 export function purposeIssueReader(source: Pick<GitHub, 'getIssueContextById'>): GitHubClient['getIssueContextById'] {
-  function getIssueContextById(id: string, options: { purpose: 'authority' }): Promise<GitHubQueryResult<IssueAuthorityContext>>;
   function getIssueContextById(id: string, options: { purpose: 'comment_confirmation' }): Promise<GitHubQueryResult<IssueCommentConfirmationContext>>;
   function getIssueContextById(id: string, options: { purpose: 'status_confirmation' }): Promise<GitHubQueryResult<IssueStatusConfirmationContext>>;
   function getIssueContextById(id: string, options: { purpose: 'queue' }): Promise<GitHubQueryResult<IssueQueueContext | ProjectItem>>;
   function getIssueContextById(id: string, options?: { purpose?: undefined }): Promise<GitHubQueryResult<IssueContext | ProjectItem>>;
-  function getIssueContextById(id: string, options?: { purpose?: 'queue' | 'authority' | 'comment_confirmation' | 'status_confirmation' | undefined }): Promise<GitHubQueryResult<unknown>> {
+  function getIssueContextById(id: string, options?: { purpose?: 'queue' | 'comment_confirmation' | 'status_confirmation' | undefined }): Promise<GitHubQueryResult<unknown>> {
     // Read from `source` at every call: a test may replace `getIssueContextById` of the double after composing.
     return options?.purpose === 'queue' ? source.getIssueContextById(id, { purpose: 'queue' }) : source.getIssueContextById(id);
   }
   return getIssueContextById;
+}
+
+/**
+ * `getIssueObservation` of a `GitHub` double: the account, the complete issue and the project read through the double's own
+ * `getIdentity`, `getIssueContextById` and `getProject` at every call, so a test that replaces one of them still steers the observation.
+ */
+export function observationFrom(source: Pick<GitHub, 'getIdentity' | 'getIssueContextById' | 'getProject'>): GitHubClient['getIssueObservation'] {
+  return async (id, projectId) => {
+    const [identity, issue, project] = await Promise.all([source.getIdentity(), source.getIssueContextById(id), projectId === null ? null : source.getProject(projectId)]);
+    const parts = [identity, issue, ...(project ? [project] : [])];
+    const state = parts.find(part => part.state !== 'complete')?.state ?? 'complete';
+    const retryAtMs = Math.max(0, ...parts.map(part => part.retryAtMs ?? 0)) || null;
+    const full = issue.data && 'body' in issue.data ? issue.data : null;
+    if (!identity.data || !full) return { state: state === 'complete' ? 'unavailable' : state, data: null, diagnostics: [], retryAtMs };
+    const { comments: _comments, references: _references, ...queue } = full;
+    return { state, data: { identity: identity.data, issue: queue, project: project?.data ?? null }, diagnostics: [], retryAtMs };
+  };
 }
 
 /** An `executionFactory` for `ports.executionFactory`: the real `createExecution(options)` with the methods of `partial` on top. */

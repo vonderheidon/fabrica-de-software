@@ -14,7 +14,7 @@ export function seedSettings(db: Database.Database): void {
     artifact_policy_json, created_at_ms, updated_at_ms, revision
   ) VALUES ('local', ?, NULL, ?, NULL, 0, ?, ?, ?, ?, 1)`).run(
     randomUUID(), hostname(),
-    JSON.stringify({ formatVersion: 1, pollingIntervalMs: 15_000, passageActiveTimeMs: 1_800_000, questionTtl: { state: 'not_configured' } }),
+    JSON.stringify({ formatVersion: 1, pollingIntervalMs: 30_000, passageActiveTimeMs: 1_800_000, questionTtl: { state: 'not_configured' } }),
     JSON.stringify({ formatVersion: 1, automaticDeletion: false }),
     now, now,
   );

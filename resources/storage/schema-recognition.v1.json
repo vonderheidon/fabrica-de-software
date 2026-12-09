@@ -1,11 +1,11 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 63,
-  "previous_direct_install_user_version": 62,
-  "current_ledger_user_version": 62,
+  "direct_install_user_version": 64,
+  "previous_direct_install_user_version": 63,
+  "current_ledger_user_version": 63,
   "current_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
-  "previous_schema_sha256": "1b1fb5a9b20b452e7f4112e65d2ad4bc7f1167e89ced5f694e4d48e86df9a017",
+  "previous_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
     {
       "version": 1,
@@ -316,6 +316,11 @@
       "version": 62,
       "name": "062_remove_tool_preferences.sql",
       "checksum": "d356fabe41e54183a04aaf0241604c90f33cae77cf26762c65104b856b9c2e46"
+    },
+    {
+      "version": 63,
+      "name": "063_default_polling_interval.sql",
+      "checksum": "5d98fd8467c69534320271b4cf0ef2e6b3c5781bf056335cc6282829a3aadda4"
     }
   ],
   "schema_sql_sha256": "35c3a5f9c4b07ec194a2758317c9aeb67562e8501bcce20d2b6ecf46d865c14a"

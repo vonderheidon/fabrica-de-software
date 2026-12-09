@@ -13,7 +13,7 @@ import type { PipelineDependencies } from '../../apps/controller/src/modules/pip
 import type { CompositionOverrides, CompositionPorts } from '../../apps/controller/src/composition.js';
 import type { Execution, PassageRequest } from '../../apps/controller/src/modules/execution/index.js';
 import { digest, loadRoleResources } from '../../apps/controller/src/modules/execution/roles.js';
-import { composeForTest, fixtureTool, layered, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
+import { composeForTest, fixtureTool, layered, observationFrom, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
 
 export const complete = <T>(data: T): GitHubQueryResult<T> => ({ state: 'complete', data, diagnostics: [], retryAtMs: null });
 /**
@@ -27,6 +27,8 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
   const storageOptions = { dataDirectory: directory, busyTimeoutMs: 10 };
   const storage = openStorage(storageOptions);
   const db = new Database(join(directory, 'factory.sqlite')); db.pragma('foreign_keys = ON');
+  // The product default interval is 30 s; these fixtures step the clock by 16 s per watch cycle.
+  db.prepare("UPDATE factory_settings SET time_defaults_json=json_set(time_defaults_json,'$.pollingIntervalMs',15000)").run();
   const cleanInitialization = recordInitialStorage ? {
     schemaVersion: storage.getDiagnostics().schemaVersion,
     integrityCheck: db.pragma('integrity_check', { simple: true }),
@@ -88,11 +90,13 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
   const observation: OriginInspection = { state: 'identified', source: storage.getConfiguration(projectId).view.configuration.source,
     local: null, base: { branch: 'main', sha: baseSha, observedFrom: 'github' },
     remote: { name: null, url: repository.url, confirmed: true, repository, branch: { repositoryId: repository.id, name: 'main', sha: baseSha } }, diagnostics: [], githubDiagnostics: [], retryAtMs: null, executionReady: false };
-  const github: PreparationDependencies['github'] & Pick<GitHub, 'getRateLimitSnapshot' | 'getRepository'> = {
+  const github: PreparationDependencies['github'] & Pick<GitHub, 'getRateLimitSnapshot' | 'getRepository' | 'getIssueObservation'> = {
     getIdentity: vi.fn(async () => complete({ id: 'ACCOUNT_test', login: 'test-user' })),
     getIssueContextById: vi.fn(async () => complete(structuredClone(issue))),
     getProject: vi.fn(async () => complete(structuredClone(project))), listProjectItems: vi.fn(async () => complete([])),
     getRateLimitSnapshot: vi.fn(() => null),
+    /** The single read of the authority and scope observation of an active attempt, built from the other reads of this double. */
+    getIssueObservation: (id, projectId) => observationFrom(github)(id, projectId),
     /** Read by the authority observation of the publication, which the pipeline of the composition always has. */
     getRepository: vi.fn(async () => complete(structuredClone(issue.repository))),
   };

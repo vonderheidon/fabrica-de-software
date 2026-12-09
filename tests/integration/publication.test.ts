@@ -65,7 +65,7 @@ it('completes ICR from the approved version with durable comment/status intentio
   expect(f.issue.comments[0]!.body).toContain('sem commit de entrega ou push');
   expect(f.storage.getEffects(f.attemptId).map(e => e.state)).toEqual(['confirmed','confirmed','confirmed','confirmed']);
   expect(f.mutateEffect.mock.calls.map(([input]) => input.effect.kind)).toEqual(['project_status','project_status','issue_comment','project_status']);
-  expect(f.issueReader.mock.calls.some(([, purpose]) => purpose === 'authority')).toBe(true);
+  expect(f.issueReader.mock.calls.some(([, purpose]) => purpose === 'observation')).toBe(true);
   expect(f.issueReader.mock.calls.some(([, purpose]) => purpose === 'comment_confirmation')).toBe(true);
   expect(f.issueReader.mock.calls.some(([, purpose]) => purpose === 'status_confirmation')).toBe(true);
   for (const [input] of f.mutateEffect.mock.calls) {
@@ -247,7 +247,7 @@ it.each(['closed_issue','missing_project','owner_changed','field_option_removed'
   if (scenario === 'missing_project') f.issue.memberships = [];
   if (scenario === 'owner_changed') f.project.project.owner.id = 'OTHER';
   if (scenario === 'field_option_removed') f.project.singleSelectFields[0]!.options.pop();
-  if (scenario === 'remote_changed') f.github.getRepository.mockResolvedValue(complete({ ...f.issue.repository,id: 'OTHER' }));
+  if (scenario === 'remote_changed') f.issue.repository = { ...f.issue.repository, id: 'OTHER' };
   if (scenario === 'partial_read') f.issueReader.mockResolvedValue({ state: 'partial',data: f.issue,diagnostics: [],retryAtMs: null });
   if (scenario === 'account') vi.mocked(f.github.getIdentity).mockResolvedValue(complete({ id: 'OTHER', login: 'other' }));
   if (scenario === 'assignee') f.issue.assignees = [];

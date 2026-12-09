@@ -88,7 +88,7 @@ describe('complete Ready observations without dispatch', () => {
     expect(first.statusCode).toBe(200);
     const observation = first.json<QueueObservation>();
     expect(Value.Check(QueueObservation, observation)).toBe(true);
-    expect(observation).toMatchObject({ complete: true, valid: true, enabled: false, eligible_total: 3, polling: { interval_ms: 15000 } });
+    expect(observation).toMatchObject({ complete: true, valid: true, enabled: false, eligible_total: 3, polling: { interval_ms: 30000 } });
     expect(observation.page.items).toHaveLength(1);
     const second = await f.app.inject({ method: 'GET', url: `/api/v1/queue?limit=2&cursor=${observation.page.next_cursor}`, headers: f.headers });
     expect(second.json<QueueObservation>()).toMatchObject({ eligible_total: 3, summary_hash: observation.summary_hash, page: { has_more: false } });

@@ -90,8 +90,6 @@ runtime = { createClient, GraphQLReader }) {
     else if (request.query.includes('query FactoryProjectItems(')) data = { node: { items: page((input.items.get(id) ?? []).map(item => ({
       id: item.id, isArchived: item.archived, content: { __typename: 'Issue', id: item.contentId, title: item.title, url: item.url },
     })), cursor, !controls.faultProjectId || controls.faultProjectId === id) } };
-    else if (request.query.includes('query FactoryIssueAuthority(') && issue) data = { node: { __typename: 'Issue', id: issue.id, state: issue.state,
-      repository: { ...issue.repository, defaultBranchRef: { name: issue.repository.defaultBranch } } } };
     else if (request.query.includes('query FactoryIssueCommentConfirmation(') && issue) {
       const expected = { id: 'COMMENT_confirmation', url: `${issue.url}#issuecomment-1`, body: 'C12-MARKER\nExpected confirmation',
         author: { id: input.account(), login: 'synthetic-user' }, updatedAt: '2026-10-29T00:00:00Z' };
@@ -183,7 +181,8 @@ runtime = { createClient, GraphQLReader }) {
   let client: ReturnType<typeof createClient>;
   if (path === 'composed') {
     const context = { kind: 'gh_config' as const, cwd: 'C:\\synthetic', executable: '/synthetic/gh' };
-    client = createGitHub({ context,
+    // These measurements compare whole cycles, so every cycle reads the project instead of serving it from memory.
+    client = createGitHub({ context, projectCacheTtlMs: 0,
       runnerFactory: () => measuredRunner, observeAdmissionWaitMs: durationMs => meter.noteAdmissionWaitMs(durationMs) });
   } else {
     const reader = new runtime.GraphQLReader(measuredRunner, Date.now, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
@@ -205,7 +204,7 @@ runtime = { createClient, GraphQLReader }) {
         return scoped;
       };
     }
-    client = runtime.createClient(reader);
+    client = runtime.createClient(reader, { projectCacheTtlMs: 0 });
   }
   return client;
 }

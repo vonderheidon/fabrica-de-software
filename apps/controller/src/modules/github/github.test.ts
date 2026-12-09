@@ -3,7 +3,7 @@ import { Value } from '@sinclair/typebox/value';
 import { GitHubQueryResult, IssueContext, type GitHubAccount, type GitHubProjectDetails, type GitHubQueryResult as GitHubQueryResultType, type ProjectItem } from '#contracts';
 import { assessIssueReadiness, createClient } from './client.js';
 import { createGitHub } from './index.js';
-import type { GitHubClient, IssueAuthorityContext, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './index.js';
+import type { GitHubClient, IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './index.js';
 import { GraphQLReader, collect, result, type CommandResponse, type GhRunner } from './transport.js';
 
 const account = { id: 'U_900719925474099312345', login: 'operator' };
@@ -25,19 +25,26 @@ function fixture(responses: CommandResponse[]) {
   return { client: createClient(new GraphQLReader(run)), calls };
 }
 
-function assertIssueProjectionTypes(client: Pick<GitHubClient, 'getIssueContextById'>): void {
+/** The response of the single observation request for the issue `I_observed`; `issue` overrides connections of the issue. */
+function observationData(issue: Record<string, unknown>) {
+  return { viewer: account, node: { __typename: 'Issue', id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', url: 'https://github.com/operator/actual-repo/issues/7',
+    repository: wireRepository, assignees: page([account]), blockedBy: page([]), projectItems: page([]), ...issue },
+    project: { ...wireProject, __typename: 'ProjectV2', fields: page([{ __typename: 'ProjectV2SingleSelectField', id: 'FIELD_status', name: 'Status', options: [{ id: 'OPTION_READY', name: 'Ready' }] }]) } };
+}
+
+function assertIssueProjectionTypes(client: Pick<GitHubClient, 'getIssueContextById' | 'getIssueObservation'>): void {
   const complete = client.getIssueContextById('I_exact');
   const queue = client.getIssueContextById('I_exact', { purpose: 'queue' });
-  const authority = client.getIssueContextById('I_exact', { purpose: 'authority' });
+  const observation = client.getIssueObservation('I_exact', 'PVT_1');
   const comment = client.getIssueContextById('I_exact', { purpose: 'comment_confirmation' });
   const status = client.getIssueContextById('I_exact', { purpose: 'status_confirmation' });
   expectTypeOf(complete).toEqualTypeOf<Promise<GitHubQueryResultType<IssueContext | ProjectItem>>>();
   expectTypeOf(queue).toEqualTypeOf<Promise<GitHubQueryResultType<IssueQueueContext | ProjectItem>>>();
   expectTypeOf<IssueQueueContext>().not.toMatchTypeOf<IssueContext>();
-  expectTypeOf(authority).toEqualTypeOf<Promise<GitHubQueryResultType<IssueAuthorityContext>>>();
+  expectTypeOf(observation).toEqualTypeOf<Promise<GitHubQueryResultType<IssueObservation>>>();
   expectTypeOf(comment).toEqualTypeOf<Promise<GitHubQueryResultType<IssueCommentConfirmationContext>>>();
   expectTypeOf(status).toEqualTypeOf<Promise<GitHubQueryResultType<IssueStatusConfirmationContext>>>();
-  expectTypeOf<IssueAuthorityContext>().not.toMatchTypeOf<IssueContext>();
+  expectTypeOf<IssueObservation['issue']>().toEqualTypeOf<IssueQueueContext>();
   expectTypeOf<IssueCommentConfirmationContext>().not.toMatchTypeOf<IssueContext>();
   expectTypeOf<IssueStatusConfirmationContext>().not.toMatchTypeOf<IssueContext>();
 }
@@ -48,45 +55,50 @@ describe('issue context projections by purpose', () => {
     expectTypeOf(assertIssueProjectionTypes).toBeFunction();
   });
 
-  it('reads only authority fields and completes all required paginated connections', async () => {
-    const otherAccount = { id: 'U_other', login: 'other' };
-    const blockerA = { id: 'I_blocker_a', number: 2, title: 'Dependency A', url: 'https://github.com/operator/actual-repo/issues/2', state: 'OPEN' };
-    const blockerB = { id: 'I_blocker_b', number: 3, title: 'Dependency B', url: 'https://github.com/operator/actual-repo/issues/3', state: 'CLOSED' };
-    const membershipA = { id: 'ITEM_A', isArchived: false, project: { id: 'PVT_A' } };
-    const membershipB = { id: 'ITEM_B', isArchived: true, project: { id: 'PVT_B' } };
-    const statusValue = (id: string, optionId: string, name: string) => ({ id, __typename: 'ProjectV2ItemFieldSingleSelectValue', field: { id: 'FIELD_status' }, optionId, name });
-    const numberValue = { id: 'VALUE_number', __typename: 'ProjectV2ItemFieldNumberValue' };
-    const { client, calls } = fixture([
-      http({ data: { node: { __typename: 'Issue', id: 'I_authority', state: 'OPEN', repository: wireRepository } } }),
-      http({ data: { node: { assignees: page([account], 'assignee-next') } } }),
-      http({ data: { node: { assignees: page([otherAccount]) } } }),
-      http({ data: { node: { blockedBy: page([blockerA], 'blocker-next') } } }),
-      http({ data: { node: { blockedBy: page([blockerB]) } } }),
-      http({ data: { node: { projectItems: page([membershipA], 'membership-next') } } }),
-      http({ data: { node: { projectItems: page([membershipB]) } } }),
-      http({ data: { node: { fieldValues: page([statusValue('VALUE_status_a', 'OPTION_A', 'Ready'), numberValue], 'value-next') } } }),
-      http({ data: { node: { fieldValues: page([statusValue('VALUE_status_b', 'OPTION_B', 'Blocked')]) } } }),
-      http({ data: { node: { fieldValues: page([]) } } }),
-    ]);
+  it('reads the account, the issue, its memberships and the project in a single request', async () => {
+    const statusValue = { id: 'VALUE_status', __typename: 'ProjectV2ItemFieldSingleSelectValue', field: { id: 'FIELD_status' }, optionId: 'OPTION_READY', name: 'Ready' };
+    const { client, calls } = fixture([http({ data: observationData({ projectItems: page([{ id: 'ITEM_A', isArchived: false, project: { id: 'PVT_1' }, fieldValues: page([statusValue, { id: 'VALUE_number', __typename: 'ProjectV2ItemFieldNumberValue' }]) }]) }) })]);
 
-    const response = await client.getIssueContextById('I_authority', { purpose: 'authority' });
+    const response = await client.getIssueObservation('I_observed', 'PVT_1');
+
     expect(response).toMatchObject({ state: 'complete', data: {
-      id: 'I_authority', state: 'OPEN', repository: { id: 'R_1' }, assignees: [account, otherAccount],
-      blockers: [blockerA, blockerB], memberships: [
-        { itemId: 'ITEM_A', projectId: 'PVT_A', archived: false, statusValues: [
-          { fieldId: 'FIELD_status', optionId: 'OPTION_A', name: 'Ready' },
-          { fieldId: 'FIELD_status', optionId: 'OPTION_B', name: 'Blocked' },
-        ] },
-        { itemId: 'ITEM_B', projectId: 'PVT_B', archived: true, statusValues: [] },
-      ],
+      identity: account,
+      issue: { id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', repository: { id: 'R_1' }, assignees: [account], blockers: [],
+        memberships: [{ itemId: 'ITEM_A', projectId: 'PVT_1', archived: false, statusValues: [{ fieldId: 'FIELD_status', optionId: 'OPTION_READY', name: 'Ready' }] }] },
+      project: { project: { id: 'PVT_1' }, singleSelectFields: [{ id: 'FIELD_status', name: 'Status', options: [{ id: 'OPTION_READY', name: 'Ready' }] }] },
     } });
-    expect(calls.map((call) => call.query.match(/query Factory(\w+)/)?.[1])).toEqual([
-      'IssueAuthority', 'Assignees', 'Assignees', 'Blockers', 'Blockers', 'Memberships', 'Memberships', 'ItemValues', 'ItemValues', 'ItemValues',
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.query).toContain('query FactoryIssueObservation');
+    expect(calls[0]?.variables).toEqual({ id: 'I_observed', projectId: 'PVT_1', withProject: true });
+    expect(calls[0]?.query).not.toMatch(/comments|references/i);
+  });
+
+  it('asks for no project when none is mapped and keeps the cost of the single request', async () => {
+    const { client, calls } = fixture([http({ data: observationData({}) })]);
+    const response = await client.getIssueObservation('I_observed', null);
+    expect(response).toMatchObject({ state: 'complete', data: { project: null } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.variables).toEqual({ id: 'I_observed', projectId: 'I_observed', withProject: false });
+  });
+
+  it('completes only the connections the first page did not exhaust', async () => {
+    const otherAccount = { id: 'U_other', login: 'other' };
+    const status = (id: string) => ({ id, __typename: 'ProjectV2ItemFieldSingleSelectValue', field: { id: 'FIELD_status' }, optionId: id, name: id });
+    const { client, calls } = fixture([
+      http({ data: observationData({
+        assignees: page([account], 'assignee-next'), blockedBy: page([], null),
+        projectItems: page([{ id: 'ITEM_A', isArchived: false, project: { id: 'PVT_1' }, fieldValues: page([status('A')], 'value-next') }], 'membership-next'),
+      }) }),
+      http({ data: { node: { assignees: page([otherAccount]) } } }),
+      http({ data: { node: { projectItems: page([{ id: 'ITEM_B', isArchived: true, project: { id: 'PVT_2' } }]) } } }),
+      http({ data: { node: { fieldValues: page([status('A2')]) } } }),
+      http({ data: { node: { fieldValues: page([status('B')]) } } }),
     ]);
-    expect(calls[0]?.query).not.toMatch(/title|body|comments|blockedBy|projectItems|references/i);
-    expect(calls.every((call) => !call.query.includes('FactoryComments'))).toBe(true);
-    expect(calls.every((call) => !call.query.includes('FactoryGroupedValues'))).toBe(true);
-    expect(calls[8]?.variables).toEqual({ id: 'ITEM_A', cursor: 'value-next' });
+    const response = await client.getIssueObservation('I_observed', 'PVT_1');
+    expect(response.state).toBe('complete');
+    expect(response.data?.issue.assignees).toEqual([account, otherAccount]);
+    expect(response.data?.issue.memberships.map(m => [m.itemId, m.statusValues.map(v => v.optionId)])).toEqual([['ITEM_A', ['A', 'A2']], ['ITEM_B', ['B']]]);
+    expect(calls.map(call => call.query.match(/query Factory(\w+)/)?.[1])).toEqual(['IssueObservation', 'Assignees', 'Memberships', 'ItemValues', 'ItemValues']);
   });
 
   it('loads the full comment confirmation projection and no unrelated issue connections', async () => {
@@ -130,17 +142,13 @@ describe('issue context projections by purpose', () => {
   });
 
   it('keeps missing, malformed, duplicate, and inaccessible required connections incomplete', async () => {
-    const header = http({ data: { node: { __typename: 'Issue', id: 'I_partial', state: 'OPEN', repository: wireRepository } } });
-    const authority = fixture([
-      header,
-      http({ data: { node: { assignees: page([account, account]) } } }),
-      http({ data: { node: { blockedBy: page([null]) } } }),
-      http({ data: { node: { projectItems: page([{ id: 'ITEM_A', isArchived: false, project: { id: 'PVT_A' } }]) } } }),
-      http({ data: { node: { fieldValues: page([{ id: 'VALUE_A', __typename: 'ProjectV2ItemFieldSingleSelectValue', field: null, optionId: 'OPTION_A', name: 'Ready' }]) } } }),
-    ]);
-    const response = await authority.client.getIssueContextById('I_partial', { purpose: 'authority' });
+    const observed = fixture([http({ data: observationData({
+      assignees: page([account, account]), blockedBy: page([null]),
+      projectItems: page([{ id: 'ITEM_A', isArchived: false, project: { id: 'PVT_A' }, fieldValues: page([{ id: 'VALUE_A', __typename: 'ProjectV2ItemFieldSingleSelectValue', field: null, optionId: 'OPTION_A', name: 'Ready' }]) }]),
+    }) })]);
+    const response = await observed.client.getIssueObservation('I_observed', null);
     expect(response.state).toBe('unavailable');
-    expect(response.data?.id).toBe('I_partial');
+    expect(response.data?.issue.id).toBe('I_observed');
     expect(response.diagnostics.map(({ code }) => code)).toEqual(expect.arrayContaining(['PAGINATION_INVALID', 'REFERENCE_INACCESSIBLE', 'RESPONSE_INVALID']));
 
     const missingComment = fixture([http({ data: { node: { __typename: 'Issue', id: 'I_comment', repository: { id: 'R_1' }, comments: null } } })]);
@@ -157,18 +165,21 @@ describe('issue context projections by purpose', () => {
     expect(await authentication.client.getIssueContextById('I_auth', { purpose: 'comment_confirmation' })).toMatchObject({ state: 'authentication_invalid', data: null, diagnostics: [{ code: 'AUTHENTICATION_INVALID' }] });
 
     const rateLimited = fixture([
-      http({ data: { node: { __typename: 'Issue', id: 'I_rate', state: 'OPEN', repository: wireRepository } } }),
+      http({ data: observationData({ assignees: page([account], 'assignee-next') }) }),
       http({}, 429, { 'retry-after': '45' }),
     ]);
-    expect(await rateLimited.client.getIssueContextById('I_rate', { purpose: 'authority' })).toMatchObject({ state: 'rate_limited', retryAtMs: expect.any(Number), diagnostics: [{ code: 'RATE_LIMITED' }] });
+    expect(await rateLimited.client.getIssueObservation('I_observed', null)).toMatchObject({ state: 'rate_limited', retryAtMs: expect.any(Number), diagnostics: [{ code: 'RATE_LIMITED' }] });
     expect(rateLimited.calls).toHaveLength(2);
+    const whole = fixture([http({}, 429, { 'retry-after': '45' })]);
+    expect(await whole.client.getIssueObservation('I_observed', null)).toMatchObject({ state: 'rate_limited', data: null, retryAtMs: expect.any(Number) });
+    expect(whole.calls).toHaveLength(1);
   });
 
   it('validates textual input, Issue typename, and exact returned ID for every purpose', async () => {
     const requests = [
       (client: ReturnType<typeof createClient>, id: string) => client.getIssueContextById(id),
       (client: ReturnType<typeof createClient>, id: string) => client.getIssueContextById(id, { purpose: 'queue' }),
-      (client: ReturnType<typeof createClient>, id: string) => client.getIssueContextById(id, { purpose: 'authority' }),
+      (client: ReturnType<typeof createClient>, id: string) => client.getIssueObservation(id, null),
       (client: ReturnType<typeof createClient>, id: string) => client.getIssueContextById(id, { purpose: 'comment_confirmation' }),
       (client: ReturnType<typeof createClient>, id: string) => client.getIssueContextById(id, { purpose: 'status_confirmation' }),
     ];

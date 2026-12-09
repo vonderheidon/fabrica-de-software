@@ -3,25 +3,23 @@ import { join } from 'node:path';
 import { vi, type Mock } from 'vitest';
 import type { GitHubMutationResult, GitHubQueryResult, ImplementerResult, IssueContext, ProjectItem, ReviewerResult, ProjectConfiguration, PreparationChoices } from '#contracts';
 import { attemptBase, attemptWorkspaces, complete, composeAttemptFixture, confirmTerminalStops } from './attempt.js';
-import { withGitHub } from './composition.js';
+import { observationFrom, withGitHub } from './composition.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { createPreparations } from '../../apps/controller/src/modules/projects/index.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
-import type { GitHub, GitHubBeforeSendContext, GitHubEffectRequest, IssueAuthorityContext, IssueCommentConfirmationContext, IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
+import type { GitHub, GitHubBeforeSendContext, GitHubEffectRequest, IssueCommentConfirmationContext, IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
 import type { Workspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 
-type PurposeIssueContext = IssueAuthorityContext | IssueCommentConfirmationContext | IssueStatusConfirmationContext | IssueContext | ProjectItem;
-type Purpose = 'queue' | 'authority' | 'comment_confirmation' | 'status_confirmation';
+type PurposeIssueContext = IssueCommentConfirmationContext | IssueStatusConfirmationContext | IssueContext | ProjectItem;
+/** `observation` is the read of the authority and scope observation; the complete issue is a superset of what it needs. */
+type Purpose = 'queue' | 'observation' | 'comment_confirmation' | 'status_confirmation';
 type PurposeIssueReader = Mock<(id: string, purpose: Purpose) => Promise<GitHubQueryResult<PurposeIssueContext>>>;
 
-export function withPublicationIssueProjections<T extends Pick<GitHub, 'getIssueContextById'>>(github: T) {
+export function withPublicationIssueProjections<T extends Pick<GitHub, 'getIssueContextById' | 'getIdentity' | 'getProject'>>(github: T) {
   const issueReader: PurposeIssueReader = vi.fn(async (id: string, purpose: Purpose): Promise<GitHubQueryResult<PurposeIssueContext>> => {
     const response = await github.getIssueContextById(id);
     const issue = response.state === 'complete' && response.data && 'body' in response.data ? response.data : null;
     if (!issue) return { ...response, data: null };
-    if (purpose === 'authority') {
-      return { ...response, data: { id: issue.id, state: issue.state, repository: issue.repository, assignees: issue.assignees, blockers: issue.blockers, memberships: issue.memberships } };
-    }
     if (purpose === 'comment_confirmation') {
       return { ...response, data: { id: issue.id, repository: { id: issue.repository.id }, comments: issue.comments } };
     }
@@ -30,14 +28,15 @@ export function withPublicationIssueProjections<T extends Pick<GitHub, 'getIssue
     }
     return response;
   });
-  function getIssueContextById(id: string, options: { purpose: 'authority' }): Promise<GitHubQueryResult<IssueAuthorityContext>>;
   function getIssueContextById(id: string, options: { purpose: 'comment_confirmation' }): Promise<GitHubQueryResult<IssueCommentConfirmationContext>>;
   function getIssueContextById(id: string, options: { purpose: 'status_confirmation' }): Promise<GitHubQueryResult<IssueStatusConfirmationContext>>;
   function getIssueContextById(id: string, options?: { purpose?: 'queue' }): Promise<GitHubQueryResult<IssueContext | ProjectItem>>;
-  function getIssueContextById(id: string, options?: { purpose?: 'queue' | 'authority' | 'comment_confirmation' | 'status_confirmation' }): Promise<GitHubQueryResult<PurposeIssueContext>> {
+  function getIssueContextById(id: string, options?: { purpose?: 'queue' | 'comment_confirmation' | 'status_confirmation' }): Promise<GitHubQueryResult<PurposeIssueContext>> {
     return issueReader(id, options?.purpose ?? 'queue');
   }
-  return { github: { ...github, getIssueContextById }, issueReader };
+  // The observation of the authority reads the issue through `issueReader` like every other purpose.
+  const getIssueObservation = observationFrom({ getIdentity: () => github.getIdentity(), getProject: id => github.getProject(id), getIssueContextById: (id: string) => issueReader(id, 'observation') as ReturnType<GitHub['getIssueContextById']> });
+  return { github: { ...github, getIssueContextById, getIssueObservation }, issueReader };
 }
 
 export async function publicationFixture(composed = true, mode: 'icr' | 'commit' | 'pr' = 'icr', hasDelta = true,

@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import { Type } from '@sinclair/typebox';
 import type { Static, TSchema } from '@sinclair/typebox';
 import {
-  GitHubAccount, GitHubBranch, GitHubProject, GitHubProjectDetails, GitHubRepository,
+  BoardItem, GitHubAccount, GitHubBranch, GitHubProject, GitHubProjectDetails, GitHubRepository,
   GitHubId, GitHubIssueReference, GitHubProjectOwner, GitHubProjectSelection,
   IssueBlocker, IssueComment, IssueContext, IssueMembership, ProjectItem, RepositoryReference, StatusField,
   V3StatusMapping, type GitHubQueryResult,
@@ -51,9 +51,14 @@ function mapResponse<T>(response: GitHubQueryResult<Record<string, unknown>>, se
 export type ProjectSelection = GitHubProjectSelection;
 export type IssueReference = GitHubIssueReference;
 
-export type IssueAuthorityContext = Pick<IssueContext, 'id' | 'state' | 'repository' | 'assignees' | 'blockers' | 'memberships'>;
 const QueueIssueContext = Type.Omit(IssueContext, ['comments', 'references']);
 export type IssueQueueContext = Static<typeof QueueIssueContext>;
+/** Everything the authority check and the scope check of an attempt need, from a single GraphQL read. `project` is null when none was asked for or it is inaccessible. */
+export interface IssueObservation { identity: GitHubAccount; issue: IssueQueueContext; project: GitHubProjectDetails | null }
+/** GitHub refreshes the budget hourly; below this share of it the controller slows its own reads. */
+export const lowQuotaShare = 0.25;
+/** The project of a selection rarely changes: it is read once per this long, unless a mutation, a mapping error or a synchronization drops it. */
+export const projectCacheTtlMs = 15 * 60_000;
 export interface IssueCommentConfirmationContext {
   id: IssueContext['id'];
   repository: Pick<GitHubRepository, 'id'>;
@@ -102,6 +107,13 @@ async function readMembershipsWithValues(reader: GraphQLReader, id: string,
   }), undefined, firstPage);
   const parts: GitHubQueryResult<unknown>[] = [memberships];
   const populated: IssueMembership[] = [];
+  // A first page that already carries `fieldValues` spares one query per membership.
+  const valuePages = new Map<string, GitHubQueryResult<Record<string, unknown>>>();
+  if (firstPage?.data) {
+    for (const raw of connectionNodes(firstPage.data, 'node', 'projectItems')) {
+      if (raw.fieldValues !== undefined && typeof raw.id === 'string') valuePages.set(raw.id, { ...firstPage, data: { node: raw } });
+    }
+  }
   if (hasGlobalFailure(memberships)) {
     return { memberships: (memberships.data ?? []).map((membership) => ({ ...membership, statusValues: [] })), parts };
   }
@@ -111,7 +123,7 @@ async function readMembershipsWithValues(reader: GraphQLReader, id: string,
       return { kind: 'select' as const, field: checked(IssueMembership.properties.statusValues.items, {
         fieldId: object(node.field).id, optionId: node.optionId, name: node.name,
       }) };
-    }, (node) => ['ProjectV2ItemFieldSingleSelectValue', 'ProjectV2ItemFieldNumberValue'].includes(String(node.__typename)) ? string(node.id) : null);
+    }, (node) => ['ProjectV2ItemFieldSingleSelectValue', 'ProjectV2ItemFieldNumberValue'].includes(String(node.__typename)) ? string(node.id) : null, valuePages.get(membership.itemId));
     parts.push(fields);
     populated.push({ ...membership, statusValues: (fields.data ?? []).flatMap((entry) => entry?.kind === 'select' ? [entry.field] : []) });
     if (hasGlobalFailure(fields)) break;
@@ -119,35 +131,54 @@ async function readMembershipsWithValues(reader: GraphQLReader, id: string,
   return { memberships: populated, parts };
 }
 
-async function readIssueAuthority(reader: GraphQLReader, id: string): Promise<GitHubQueryResult<IssueAuthorityContext>> {
-  const response = await reader.query(queries.issueAuthorityQuery, { id });
+/** The nodes of a connection already read in `data[parent][key]`; none when it is absent or malformed. */
+function connectionNodes(data: Record<string, unknown>, parent: string, key: string): Record<string, unknown>[] {
+  try {
+    const connection = child(data, parent, key);
+    if (connection === null || connection === undefined) return [];
+    const nodes = object(connection).nodes;
+    return Array.isArray(nodes) ? nodes.filter((node): node is Record<string, unknown> => typeof node === 'object' && node !== null) : [];
+  } catch { return []; }
+}
+
+/**
+ * The account, the issue and, when `projectId` is given, its project in one request. Connections the first page did not exhaust are completed
+ * with their own queries, so the common case is one call and a large issue is still read whole.
+ */
+async function readIssueObservation(reader: GraphQLReader, id: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> {
+  const response = await reader.query(queries.issueObservationQuery, { id, projectId: projectId ?? id, withProject: projectId !== null });
   const header = issueNodeById(response, id);
   if (!header.data) return { ...header, data: null };
-  let data: IssueAuthorityContext;
+  let identity: GitHubAccount; let issue: IssueQueueContext; let projectNode: Record<string, unknown> | null = null; let projectHeader: GitHubProject | null = null;
   try {
-    data = {
-      id: checked(IssueContext.properties.id, header.data.id),
-      state: checked(IssueContext.properties.state, header.data.state),
-      repository: repository(header.data.repository), assignees: [], blockers: [], memberships: [],
-    };
+    identity = checked(GitHubAccount, response.data?.viewer);
+    issue = checked(QueueIssueContext, { ...baseIssue(header.data), assignees: [], blockers: [], memberships: [] });
+    if (projectId !== null && response.data?.project !== null && response.data?.project !== undefined) {
+      projectNode = object(response.data.project);
+      if (projectNode.__typename !== 'ProjectV2') throw new Error('RESPONSE_INVALID');
+      projectHeader = project(projectNode);
+    }
   } catch { return result('unavailable', null, ['RESPONSE_INVALID'], response.retryAtMs); }
+  const connectionHeader = { ...header, data: { node: header.data } };
   const parts: GitHubQueryResult<unknown>[] = [header];
-  if (hasGlobalFailure(header)) return projectionResult(data, parts);
-
-  const assignees = await collect(reader, queries.assigneesQuery, { id }, (value) => child(value, 'node', 'assignees'), (node) => checked(GitHubAccount, node));
+  const assignees = await collect(reader, queries.assigneesQuery, { id }, (value) => child(value, 'node', 'assignees'), (node) => checked(GitHubAccount, node), undefined, connectionHeader);
   parts.push(assignees);
-  data.assignees = assignees.data ?? [];
-  if (hasGlobalFailure(assignees)) return projectionResult(data, parts);
-
-  const blockers = await collect(reader, queries.blockersQuery, { id }, (value) => child(value, 'node', 'blockedBy'), (node) => checked(IssueBlocker, node));
+  issue.assignees = assignees.data ?? [];
+  if (hasGlobalFailure(assignees)) return projectionResult({ identity, issue, project: null }, parts);
+  const blockers = await collect(reader, queries.blockersQuery, { id }, (value) => child(value, 'node', 'blockedBy'), (node) => checked(IssueBlocker, node), undefined, connectionHeader);
   parts.push(blockers);
-  data.blockers = blockers.data ?? [];
-  if (hasGlobalFailure(blockers)) return projectionResult(data, parts);
-
-  const membershipResult = await readMembershipsWithValues(reader, id);
-  parts.push(...membershipResult.parts);
-  data.memberships = membershipResult.memberships;
-  return projectionResult(data, parts);
+  issue.blockers = blockers.data ?? [];
+  if (hasGlobalFailure(blockers)) return projectionResult({ identity, issue, project: null }, parts);
+  const memberships = await readMembershipsWithValues(reader, id, connectionHeader);
+  parts.push(...memberships.parts);
+  issue.memberships = memberships.memberships;
+  let details: GitHubProjectDetails | null = null;
+  if (projectHeader && projectNode && !memberships.parts.some(hasGlobalFailure)) {
+    const fields = await collect(reader, queries.fieldsQuery, { id: projectHeader.id }, (value) => child(value, 'node', 'fields'), projectFieldDecoder, undefined, { ...response, data: { node: projectNode } });
+    parts.push(fields);
+    details = checked(GitHubProjectDetails, { project: projectHeader, singleSelectFields: (fields.data ?? []).flatMap((entry) => entry?.kind === 'select' ? [entry.field] : []) });
+  }
+  return projectionResult({ identity, issue, project: details }, parts);
 }
 
 async function readIssueCommentConfirmation(reader: GraphQLReader, id: string): Promise<GitHubQueryResult<IssueCommentConfirmationContext>> {
@@ -185,7 +216,56 @@ async function readIssueStatusConfirmation(reader: GraphQLReader, id: string): P
   return projectionResult(data, [header, ...memberships.parts]);
 }
 
-export function createClient(rootReader: GraphQLReader) {
+function projectFieldDecoder(node: Record<string, unknown>) {
+  if (node.__typename === 'ProjectV2SingleSelectField') return { kind: 'select' as const, field: checked(StatusField, { id: node.id, name: node.name, options: node.options }) };
+  if (!['ProjectV2Field', 'ProjectV2IterationField', 'ProjectV2MultiSelectField'].includes(String(node.__typename))) throw new Error('RESPONSE_INVALID');
+  return null;
+}
+/** The shared part of every project item read; `content` is null when the card has none. */
+function decodeProjectItem(node: Record<string, unknown>) {
+  const content = node.content === null ? null : object(node.content);
+  const kind = content?.__typename === 'Issue' ? 'issue' as const : content?.__typename === 'PullRequest' ? 'pull_request' as const : content?.__typename === 'DraftIssue' ? 'draft' as const : 'inaccessible' as const;
+  const status = node.status ? object(node.status) : null;
+  const item = checked(ProjectItem, { id: node.id, archived: node.isArchived, kind, contentId: content?.id ?? null,
+    ...(status?.field ? { status: { fieldId: object(status.field).id, optionId: status.optionId ?? null } } : {}),
+    ...(kind === 'issue' && typeof content?.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
+    title: content?.title ?? null, url: content?.url ?? null, executable: kind === 'issue' && node.isArchived === false });
+  return { item, content, kind };
+}
+/** A capped connection of an issue read inline: its nodes and whether GitHub has more. */
+function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T): { nodes: T[]; complete: boolean } {
+  const raw = object(connection);
+  if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
+  return { nodes: raw.nodes.map(decode), complete: object(raw.pageInfo).hasNextPage === false };
+}
+function boardItem(node: Record<string, unknown>): BoardItem {
+  const { item, content, kind } = decodeProjectItem(node);
+  if (kind !== 'issue' || !content) return checked(BoardItem, item);
+  const assignees = cappedConnection(content.assignees, (value) => checked(GitHubAccount, value));
+  const blockers = cappedConnection(content.blockedBy, (value) => checked(IssueBlocker, value));
+  return checked(BoardItem, { ...item, issue: { number: content.number, body: content.body, state: content.state, repository: repository(content.repository),
+    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete } });
+}
+
+export interface ClientOptions {
+  /** Wall clock for the project cache. */
+  now?: () => number;
+  projectCacheTtlMs?: number | undefined;
+}
+
+export function createClient(rootReader: GraphQLReader, options: ClientOptions = {}) {
+  const now = options.now ?? Date.now;
+  const cacheTtlMs = options.projectCacheTtlMs ?? projectCacheTtlMs;
+  const projectCache = new Map<string, { expiresAtMs: number; response: GitHubQueryResult<GitHubProjectDetails> }>();
+  /** Drops the cached project, or every cached project when none is named. */
+  function invalidateProject(id?: string): void {
+    if (id === undefined) projectCache.clear(); else projectCache.delete(id);
+  }
+  /** True when the remaining budget is under the share at which the controller reads less often; false while unobserved. */
+  function isQuotaLow(): boolean {
+    const snapshot = rootReader.getRateLimitSnapshot();
+    return snapshot !== null && snapshot.remaining < snapshot.limit * lowQuotaShare;
+  }
   async function getProjectOwner(id: string): Promise<GitHubQueryResult<GitHubProject['owner']>> {
     if (!Value.Check(GitHubProject.properties.owner.properties.id, id)) return invalid();
     return mapResponse(await rootReader.scope().query(queries.projectOwnerQuery, { id }), (data) => data.node, (value) => {
@@ -237,24 +317,30 @@ export function createClient(rootReader: GraphQLReader) {
     if (!Value.Check(GitHubProjectOwner, owner)) return invalid();
     return collect(reader, queries.projectsQuery(owner.kind), { login: owner.login }, (data) => child(data, owner.kind, 'projectsV2'), project);
   }
-  async function getProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>> {
+  async function fetchProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>> {
     const reader = rootReader.scope();
-    if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
     const header = mapResponse(await reader.query(queries.projectQuery, { id }), (data) => data.node, project);
     if (!header.data) return { ...header, data: null };
-    const fields = await collect(reader, queries.fieldsQuery, { id }, (data) => child(data, 'node', 'fields'), (node) => {
-      if (node.__typename === 'ProjectV2SingleSelectField') return { kind: 'select' as const, field: checked(StatusField, { id: node.id, name: node.name, options: node.options }) };
-      if (!['ProjectV2Field', 'ProjectV2IterationField', 'ProjectV2MultiSelectField'].includes(String(node.__typename))) throw new Error('RESPONSE_INVALID');
-      return null;
-    });
+    const fields = await collect(reader, queries.fieldsQuery, { id }, (data) => child(data, 'node', 'fields'), projectFieldDecoder);
     const notes = [...header.diagnostics, ...fields.diagnostics].map((entry) => entry.code);
-    return result(header.state === 'complete' && fields.state === 'complete' ? 'complete' : 'partial',
+    const response = result(header.state === 'complete' && fields.state === 'complete' ? 'complete' : 'partial',
       checked(GitHubProjectDetails, { project: header.data,
         singleSelectFields: (fields.data ?? []).flatMap((entry) => entry?.kind === 'select' ? [entry.field] : []) }), notes, fields.retryAtMs);
+    if (response.state === 'complete') projectCache.set(id, { expiresAtMs: now() + cacheTtlMs, response: structuredClone(response) });
+    else projectCache.delete(id);
+    return response;
+  }
+  /** Served from memory for the TTL; only a complete read is kept. */
+  async function getProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>> {
+    if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
+    const cached = projectCache.get(id);
+    if (cached && cached.expiresAtMs > now()) return structuredClone(cached.response);
+    return fetchProject(id);
   }
   async function validateProjectSelection(selection: ProjectSelection): Promise<GitHubQueryResult<GitHubProjectDetails>> {
     if (!Value.Check(GitHubProjectSelection, selection)) return invalid();
-    const response = await getProject(selection.id);
+    // A configuration change always reads fresh, and the answer replaces the cached project.
+    const response = await fetchProject(selection.id);
     if (!response.data) return response;
     const field = response.data.singleSelectFields.find((candidate) => candidate.id === selection.statusFieldId);
     const missingOption = field && selection.statusOptionIds.some((id) => !field.options.some((option) => option.id === id));
@@ -262,23 +348,46 @@ export function createClient(rootReader: GraphQLReader) {
       field.options.length === V3StatusMapping.length && V3StatusMapping.every(({ name }, index) =>
         field.options[index]?.id === selection.statusOptionIds[index] && field.options[index]?.name === name);
     const code = !field ? 'STATUS_FIELD_INACCESSIBLE' : missingOption ? 'STATUS_OPTION_INACCESSIBLE' : !compatible ? 'STATUS_MAPPING_INCOMPATIBLE' : null;
+    if (code) invalidateProject(selection.id);
     return code ? result('partial', response.data, [...response.diagnostics.map((entry) => entry.code), code], response.retryAtMs) : response;
   }
   async function listProjectItems(id: string): Promise<GitHubQueryResult<ProjectItem[]>> {
     const reader = rootReader.scope();
     if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
-    const response = await collect(reader, queries.itemsQuery, { id }, (data) => child(data, 'node', 'items'), (node) => {
-      const content = node.content === null ? null : object(node.content);
-      const kind = content?.__typename === 'Issue' ? 'issue' : content?.__typename === 'PullRequest' ? 'pull_request' : content?.__typename === 'DraftIssue' ? 'draft' : 'inaccessible';
-      const status = node.status ? object(node.status) : null;
-      return checked(ProjectItem, { id: node.id, archived: node.isArchived, kind, contentId: content?.id ?? null,
-        ...(status?.field ? { status: { fieldId: object(status.field).id, optionId: status.optionId ?? null } } : {}),
-        ...(kind === 'issue' && typeof content?.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
-        title: content?.title ?? null, url: content?.url ?? null, executable: kind === 'issue' && node.isArchived === false });
-    });
+    const response = await collect(reader, queries.itemsQuery, { id }, (data) => child(data, 'node', 'items'), (node) => decodeProjectItem(node).item);
     if (response.data?.some((item) => item.kind === 'inaccessible')) return result('partial', response.data, [...response.diagnostics.map((entry) => entry.code), 'REFERENCE_INACCESSIBLE'], response.retryAtMs);
     // The query explicitly requests POSITION ASC; pagination preserves that documented order.
     return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
+  }
+  /**
+   * The cards of the board: everything but `Done` with 2 points per page of 100, or, with `done`, only the 20 most recent `Done` cards
+   * for 1 point. Assignees, blockers and body come with each issue card, so the board needs no per-issue read.
+   */
+  async function listBoardItems(id: string, options: { done?: boolean } = {}): Promise<GitHubQueryResult<BoardItem[]>> {
+    if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
+    const reader = rootReader.scope();
+    let response: GitHubQueryResult<BoardItem[]>;
+    if (options.done) {
+      // One page by design: `Done` is loaded on demand and never walked to its end.
+      const page = await reader.query(queries.boardDoneItemsQuery, { id });
+      if (!page.data) return { ...page, data: null };
+      try {
+        const connection = child(page.data, 'node', 'items');
+        if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
+        const nodes = object(connection).nodes;
+        if (!Array.isArray(nodes)) throw new Error('RESPONSE_INVALID');
+        response = { ...page, data: nodes.filter((node) => node !== null).map((node) => boardItem(object(node))) };
+      } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
+    } else {
+      response = await collect(reader, queries.boardItemsQuery, { id }, (data) => child(data, 'node', 'items'), (node) => boardItem(node));
+    }
+    if (response.data?.some((item) => item.kind === 'inaccessible')) return result('partial', response.data, [...response.diagnostics.map((entry) => entry.code), 'REFERENCE_INACCESSIBLE'], response.retryAtMs);
+    return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
+  }
+  /** One request for the authority and the scope of the issue `id`, with the project `projectId` when given. */
+  async function getIssueObservation(id: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> {
+    if (!Value.Check(GitHubId, id) || (projectId !== null && !Value.Check(GitHubProject.properties.id, projectId))) return invalid();
+    return readIssueObservation(rootReader.scope(), id, projectId);
   }
   async function getIssueContext(reference: IssueReference): Promise<GitHubQueryResult<IssueContext | ProjectItem>> {
     return readIssueContext(reference, rootReader.scope());
@@ -345,15 +454,13 @@ export function createClient(rootReader: GraphQLReader) {
     return result(parts.every((part) => part.state === 'complete') ? 'complete' : 'partial', data,
       parts.flatMap((part) => part.diagnostics.map((entry) => entry.code)), Math.max(0, ...parts.map((part) => part.retryAtMs ?? 0)) || null);
   }
-  function getIssueContextById(id: string, options: { purpose: 'authority' }): Promise<GitHubQueryResult<IssueAuthorityContext>>;
   function getIssueContextById(id: string, options: { purpose: 'comment_confirmation' }): Promise<GitHubQueryResult<IssueCommentConfirmationContext>>;
   function getIssueContextById(id: string, options: { purpose: 'status_confirmation' }): Promise<GitHubQueryResult<IssueStatusConfirmationContext>>;
   function getIssueContextById(id: string, options: { purpose: 'queue' }): Promise<GitHubQueryResult<IssueQueueContext | ProjectItem>>;
   function getIssueContextById(id: string, options?: { purpose?: undefined }): Promise<GitHubQueryResult<IssueContext | ProjectItem>>;
-  async function getIssueContextById(id: string, options?: { purpose?: 'queue' | 'authority' | 'comment_confirmation' | 'status_confirmation' | undefined }): Promise<GitHubQueryResult<unknown>> {
+  async function getIssueContextById(id: string, options?: { purpose?: 'queue' | 'comment_confirmation' | 'status_confirmation' | undefined }): Promise<GitHubQueryResult<unknown>> {
     if (!Value.Check(GitHubId, id)) return invalid();
     const reader = rootReader.scope();
-    if (options?.purpose === 'authority') return readIssueAuthority(reader, id);
     if (options?.purpose === 'comment_confirmation') return readIssueCommentConfirmation(reader, id);
     if (options?.purpose === 'status_confirmation') return readIssueStatusConfirmation(reader, id);
     const header = await reader.query(options?.purpose === 'queue' ? queries.queueIssueQuery : queries.issueReferenceQuery, { id });
@@ -371,7 +478,7 @@ export function createClient(rootReader: GraphQLReader) {
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository) };

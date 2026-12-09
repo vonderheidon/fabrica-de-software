@@ -1,6 +1,6 @@
 import { createClient } from './client.js';
-import type { IssueQueueContext } from './client.js';
-import { createEffectWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization } from './effects.js';
+import type { IssueObservation, IssueQueueContext } from './client.js';
+import { createEffectWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization, type GitHubEffectRequest } from './effects.js';
 export type { GitHubMutationAuthorization, GitHubEffectRequest } from './effects.js';
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
@@ -18,11 +18,26 @@ export type { ScaffoldAuthorization } from './scaffold.js';
 export { assessIssueReadiness } from './client.js';
 ;
 export type { GitHubRateLimitSnapshot } from './transport.js';
-export type { IssueAuthorityContext, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './client.js';
+export type { IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './client.js';
 export type { GitHubContext, GitHubHostAccess } from './transport.js';
 export type { GitHubBeforeSendContext } from './transport.js';
 import type { GitHubProviderErrorObservation } from './transport.js';
 ;
+
+/**
+ * The observation of one watch cycle: the first reader of an issue pays the GraphQL request and every other reader of the same
+ * issue in the cycle shares its answer. A new cycle reads again.
+ */
+export interface ObservationCycle { read(issueId: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> }
+export function createObservationCycle(source: { getIssueObservation(issueId: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> }): ObservationCycle {
+  const reads = new Map<string, Promise<GitHubQueryResult<IssueObservation>>>();
+  return { read(issueId, projectId) {
+    const key = `${issueId}\u0000${projectId ?? ''}`;
+    let reading = reads.get(key);
+    if (!reading) { reading = source.getIssueObservation(issueId, projectId); reads.set(key, reading); }
+    return reading;
+  } };
+}
 
 const tokenVariables = ['GH_TOKEN', 'GITHUB_TOKEN'] as const;
 /** A token variable overrides the credentials of the volume, so the account the panel connects would never be the one gh uses. */
@@ -46,6 +61,8 @@ export interface GitHubOptions {
   mutationAuthorization?: GitHubMutationAuthorization;
   attemptEffectAuthorization?: AttemptEffectAuthorization;
   scaffoldAuthorization?: ScaffoldAuthorization;
+  /** How long a read project stays in memory; 15 minutes by default. 0 reads the project every time. */
+  projectCacheTtlMs?: number;
 }
 /** No GitHub access is inferred from PATH, environment flags or the presence of a CLI binary. */
 export function createGitHub(options: GitHubOptions = {}) {
@@ -75,10 +92,16 @@ export function createGitHub(options: GitHubOptions = {}) {
   };
   const reader = new GraphQLReader(undefined, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now(), undefined, prepareRunner,
     undefined, options.observeAdmissionWaitMs, options.observeProviderError);
+  const client = createClient(reader, { projectCacheTtlMs: options.projectCacheTtlMs });
+  const writeEffect = createEffectWriter(reader, options.mutationAuthorization, options.attemptEffectAuthorization);
   return {
-    ...createClient(reader), ...createRemoteScaffolder(reader, options.scaffoldAuthorization),
+    ...client, ...createRemoteScaffolder(reader, options.scaffoldAuthorization),
     ...createBoardOperations(reader, options.scaffoldAuthorization),
-    mutateEffect: createEffectWriter(reader, options.mutationAuthorization, options.attemptEffectAuthorization),
+    /** A Status mutation changes the project, so its cached copy is dropped whatever the outcome. */
+    mutateEffect: async (request: GitHubEffectRequest) => {
+      try { return await writeEffect(request); }
+      finally { if (request.effect.kind === 'project_status') client.invalidateProject(request.effect.expectedIdentity.projectId ?? undefined); }
+    },
     reconcilePullRequest: (effect: import('#contracts').EffectView, accountId: string) => inspectPullRequest(reader, effect, accountId),
     observeExecutable: () => observeGitHubCli(options.context),
     getAuthenticationAccounts: async () => {

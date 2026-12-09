@@ -6,7 +6,6 @@ export const identityQuery = `query FactoryIdentity { viewer { ${accountFields} 
 export const commitIdentityQuery = `query FactoryCommitIdentity { viewer { ${accountFields} databaseId } }`;
 export const issueReferenceQuery = 'query FactoryIssueReference($id:ID!) { node(id:$id) { __typename ... on Issue { id number repository { name owner { login } } } } }';
 export const queueIssueQuery = `query FactoryQueueIssue($id:ID!) { node(id:$id) { __typename ... on Issue { id number title body state url repository { ${repositoryFields} } assignees(first:100) { nodes { ${accountFields} } ${page} } blockedBy(first:100) { nodes { id number title url state } ${page} } projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } } ${page} } } } }`;
-export const issueAuthorityQuery = `query FactoryIssueAuthority($id:ID!) { node(id:$id) { __typename ... on Issue { id state repository { ${repositoryFields} } } } }`;
 export const issueCommentConfirmationQuery = `query FactoryIssueCommentConfirmation($id:ID!) { node(id:$id) { __typename ... on Issue { id repository { id } comments(first:100) { nodes { id body url author { login ... on User { id } ... on Bot { id } } updatedAt } ${page} } } } }`;
 export const issueStatusConfirmationQuery = `query FactoryIssueStatusConfirmation($id:ID!) { node(id:$id) { __typename ... on Issue { id repository { id } projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } } ${page} } } } }`;
 export const projectOwnerQuery = 'query FactoryProjectOwner($id:ID!) { node(id:$id) { __typename ... on User { id login } ... on Organization { id login } } }';
@@ -33,3 +32,25 @@ export const groupedValuesQuery = valuesQuery
   .replace('node(id:$id)', 'nodes(ids:$ids)')
   .replace('... on ProjectV2Item {', 'id __typename ... on ProjectV2Item {')
   .replace('first:100,after:$cursor', 'first:100');
+const statusValueFields = 'nodes { __typename ... on ProjectV2ItemFieldSingleSelectValue { id name optionId field { ... on ProjectV2SingleSelectField { id } } } ... on ProjectV2ItemFieldNumberValue { id } }';
+const fieldNodes = 'nodes { __typename ... on ProjectV2Field { id } ... on ProjectV2IterationField { id } ... on ProjectV2MultiSelectField { id } ... on ProjectV2SingleSelectField { id name options { id name } } }';
+/**
+ * One request for the whole authority and scope observation of an issue: the account, the issue with its assignees, blockers, memberships and
+ * Status values, and, when `$withProject` is true, the project with its fields. GitHub charges one point for the connections of this tree.
+ */
+export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$projectId:ID!,$withProject:Boolean!) {
+  viewer { ${accountFields} }
+  node(id:$id) { __typename ... on Issue { id number title body state url repository { ${repositoryFields} }
+    assignees(first:100) { nodes { ${accountFields} } ${page} }
+    blockedBy(first:100) { nodes { id number title url state } ${page} }
+    projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
+  project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
+}`;
+const boardItemFields = `id isArchived status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } }
+  content { __typename
+    ... on Issue { id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } }
+    ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
+/** The board without `Done`: 100 cards per page with their assignees, blockers and body, 2 points per page. */
+export const boardItemsQuery = `query FactoryBoardItems($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardItemFields} } ${page} } } } }`;
+/** The most recent `Done` cards by board position, a single page of 20, 1 point. */
+export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardItemFields} } ${page} } } } }`;

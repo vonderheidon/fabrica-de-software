@@ -36,7 +36,7 @@ describe('initial storage', () => {
     expect(settings).toMatchObject({
       id: 'local', account_id: null, designated_host: hostname(), projects_root: null,
       automation_enabled: false, revision: 1,
-      time_defaults: { format_version: 1, polling_interval_ms: 15_000, passage_active_time_ms: 1_800_000, question_ttl: { state: 'not_configured' } },
+      time_defaults: { format_version: 1, polling_interval_ms: 30_000, passage_active_time_ms: 1_800_000, question_ttl: { state: 'not_configured' } },
       artifact_policy: { format_version: 1, automatic_deletion: false },
     });
     expect(settings.installation_id).toMatch(/^[0-9a-f-]{36}$/);

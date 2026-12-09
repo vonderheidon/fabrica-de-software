@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canAdaptLocalCommitIntegration, canFinishLocalCommit, isLocalCommitFolderBlockReason, nextFreeBranch, suggestDeliveryBranch, type AttemptCapture, type AuthorizeUpgrade, type CompletePublication, type DeliveryBranchChoice, type DeliveryMode, type EffectIdentity, type EffectView, type GitHubMutationResult, type ReconcilePublication } from '#contracts';
-import type { GitHub, GitHubBeforeSendContext, GitHubClient, GitHubEffectRequest } from '../github/index.js';
+import { createObservationCycle, type GitHub, type GitHubBeforeSendContext, type GitHubClient, type GitHubEffectRequest, type ObservationCycle } from '../github/index.js';
 import { OperationError, type AuthorityObservation, type PublicationCommand, type Storage } from '../storage/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import type { DeliveryTargetPlan } from '../storage/index.js';
@@ -27,7 +27,7 @@ type Stage = 'inProgress' | 'inReview' | 'delivered';
 const writeSettleMs = 5 * 60_000;
 const statusKey = (stage: Stage) => stage === 'inProgress' ? 'in_progress' : stage === 'inReview' ? 'in_review' : 'delivered';
 type Snapshot = ReturnType<Storage['getPublicationSnapshot']>;
-type PublicationGitHub = Pick<GitHubClient, 'getIdentity' | 'getIssueContextById' | 'getProject' | 'getRepository'> &
+type PublicationGitHub = Pick<GitHubClient, 'getIdentity' | 'getIssueContextById' | 'getIssueObservation'> &
   Partial<Pick<GitHub, 'reconcilePullRequest'>> & { mutateEffect: (input: GitHubEffectRequest) => Promise<GitHubMutationResult> };
 export interface PublicationDependencies {
   reconcileResources?: (attemptId: string) => Promise<void>;
@@ -58,9 +58,10 @@ export function createPublication(deps: PublicationDependencies) {
   const { storage, github } = deps;
   const active = new Set<string>();
   function supported() { if (deps.isClosed()) throw new OperationError(503, 'PUBLICATION_CLOSED', 'The controller is shutting down.'); }
-  async function observeAuthority(id: string, desired?: Stage, context?: GitHubBeforeSendContext): Promise<boolean> {
+  /** `cycle` shares one GraphQL read with the other observers of the same watch cycle; without it the observation reads on its own. */
+  async function observeAuthority(id: string, desired?: Stage, context?: GitHubBeforeSendContext, cycle?: ObservationCycle): Promise<boolean> {
     context?.assertActive();
-    try { return await observeCurrentAuthority(id, desired, context); }
+    try { return await observeCurrentAuthority(id, desired, context, cycle); }
     catch (error) {
       if (!(error instanceof OperationError) || error.code !== 'AUTHORITY_OBSERVATION_STALE') throw error;
       // Only repeat reads: the discarded observation must never authorize a remote effect.
@@ -68,7 +69,7 @@ export function createPublication(deps: PublicationDependencies) {
       return observeCurrentAuthority(id, desired, context);
     }
   }
-  async function observeCurrentAuthority(id: string, desired?: Stage, context?: GitHubBeforeSendContext): Promise<boolean> {
+  async function observeCurrentAuthority(id: string, desired?: Stage, context?: GitHubBeforeSendContext, cycle?: ObservationCycle): Promise<boolean> {
     context?.assertActive();
     supported(); const snapshot = storage.getPublicationSnapshot(id); const capture = snapshot.capture;
     const mapping = capture.configuration.configuration.github_project;
@@ -84,34 +85,29 @@ export function createPublication(deps: PublicationDependencies) {
       effect.kind === 'project_status' && effect.state === 'confirmed' && effect.expectedIdentity.optionId === mapping?.status_option_ids.delivered);
     let observation: AuthorityObservation = { reason: null, observedAccountId: null, expectedStatusId, observedStatusId: null };
     context?.assertActive();
-    const identity = await github.getIdentity();
+    const observed = await (cycle ?? createObservationCycle(github)).read(capture.issue.id, mapping?.id ?? null);
     context?.assertActive();
-    if (identity.state !== 'complete' || !identity.data) observation.reason = 'AUTHORITY_UNAVAILABLE';
+    const identity = observed.data?.identity;
+    if (!identity) observation.reason = 'AUTHORITY_UNAVAILABLE';
     else {
-      observation.observedAccountId = identity.data.id;
-      if (identity.data.id !== capture.accountId || identity.data.id !== snapshot.settings.account_id) observation.reason = 'ACCOUNT_CHANGED';
+      observation.observedAccountId = identity.id;
+      if (identity.id !== capture.accountId || identity.id !== snapshot.settings.account_id) observation.reason = 'ACCOUNT_CHANGED';
     }
     if (!observation.reason) {
-      context?.assertActive();
-      const issueResult = await github.getIssueContextById(capture.issue.id, { purpose: 'authority' });
-      context?.assertActive();
-      const issue = issueResult.data;
-      if (issueResult.state !== 'complete' || !issue) observation.reason = 'AUTHORITY_UNAVAILABLE';
+      const issue = observed.data?.issue;
+      if (observed.state !== 'complete' || !issue) observation.reason = 'AUTHORITY_UNAVAILABLE';
       else if (issue.id !== capture.issue.id || issue.repository.id !== capture.issue.repository.id ||
         (issue.state !== 'OPEN' && !(issue.state === 'CLOSED' && deliveredBefore)) ||
         issue.repository.isArchived || issue.blockers.some(b => b.state === 'OPEN')) observation.reason = 'ISSUE_INELIGIBLE';
       else if (issue.assignees.length !== 1 || issue.assignees[0]?.id !== capture.accountId) observation.reason = 'ASSIGNEE_CHANGED';
       else if (!mapping || !mappingMatches || snapshot.configuration.configuration.source.repository_id !== capture.issue.repository.id) observation.reason = 'PUBLICATION_CONFIGURATION_CHANGED';
       else {
-        context?.assertActive();
-        const [projectResult, repositoryResult] = await Promise.all([github.getProject(mapping.id), github.getRepository({ owner: capture.issue.repository.owner.login, name: capture.issue.repository.name })]);
-        context?.assertActive();
-        const project = projectResult.data;
+        const project = observed.data?.project;
         const membership = issue.memberships.filter(m => m.projectId === mapping.id);
         const values = membership[0]?.statusValues.filter(v => v.fieldId === mapping.status_field_id) ?? [];
         observation.observedStatusId = values[0]?.optionId ?? null;
-        if (projectResult.state !== 'complete' || repositoryResult.state !== 'complete' || !project || !repositoryResult.data) observation.reason = 'AUTHORITY_UNAVAILABLE';
-        else if (project.project.id !== mapping.id || project.project.owner.id !== mapping.owner_id || project.project.closed || repositoryResult.data.id !== capture.issue.repository.id || repositoryResult.data.isArchived ||
+        if (!project) observation.reason = 'AUTHORITY_UNAVAILABLE';
+        else if (project.project.id !== mapping.id || project.project.owner.id !== mapping.owner_id || project.project.closed ||
           membership.length !== 1 || membership[0]!.archived || membership[0]!.itemId !== capture.issue.memberships.find(m => m.projectId === mapping.id)?.itemId || values.length !== 1 ||
           (capture.configuration.origins.base_branch === 'project' && snapshot.configuration.configuration.base_branch !== capture.configuration.configuration.base_branch) ||
           !Object.values(mapping.status_option_ids).every(option => project.singleSelectFields.find(f => f.id === mapping.status_field_id)?.options.some(o => o.id === option))) observation.reason = 'PUBLICATION_CONFIGURATION_CHANGED';
