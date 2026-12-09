@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HttpOperationSummary, HttpQueueObservation, HttpAttemptSummary, ProjectPage } from '#contracts';
 import type { OnboardingController } from '../onboarding/useOnboarding.js';
 import { PrincipalScreen } from '../../app/PrincipalScreen.js';
+import { ToastProvider } from '../../app/Toast.js';
 import { parseHash } from '../../app/hash-route.js';
 import { requestJson } from '../../api/http.js';
 
@@ -84,8 +85,8 @@ async function render(tab: string, params = ''): Promise<void> {
   screen = tab; trigger = 'mount';
   const hash = `#principal/${tab}${params ? `?${params}` : ''}`;
   window.history.replaceState(null, '', hash);
-  await act(async () => root.render(createElement(PrincipalScreen, { route: parseHash(hash), onboarding,
-    onOpenDialog: openDialog, onOpenProfileDialog: vi.fn(), onOpenInitialSetup: vi.fn(), onActionError: vi.fn() })));
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(PrincipalScreen, { route: parseHash(hash), onboarding,
+    onOpenDialog: openDialog, onOpenProfileDialog: vi.fn(), onOpenInitialSetup: vi.fn(), onActionError: vi.fn() }))));
 }
 async function event(kind: string, projectId = projectA): Promise<void> {
   trigger = kind;
