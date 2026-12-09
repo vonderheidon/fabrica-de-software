@@ -50,7 +50,7 @@ export const BoardView = Type.Object({
   project_id: OperationId,
   revision: Type.Integer({ minimum: 0 }),
   sync: BoardSync,
-  esteira: Type.Object({ ligada: Type.Boolean(), ocupada: Type.Boolean(), project_automation: Type.Boolean(), queue_size: Type.Integer({ minimum: 0 }) }, closed),
+  pipeline: Type.Object({ enabled: Type.Boolean(), busy: Type.Boolean(), project_automation: Type.Boolean(), queue_size: Type.Integer({ minimum: 0 }) }, closed),
   columns: Type.Object({
     backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
   }, closed),
@@ -66,7 +66,7 @@ export type BoardQuery = Static<typeof BoardQuery>;
 export const BoardRefreshed = Type.Object({ synced: Type.Integer({ minimum: 0 }) }, closed);
 export type BoardRefreshed = Static<typeof BoardRefreshed>;
 
-export const EsteiraCommand = Type.Object({ ligada: Type.Boolean() }, closed);
-export type EsteiraCommand = Static<typeof EsteiraCommand>;
-export const EsteiraSaved = Type.Object({ ligada: Type.Boolean(), operation_id: OperationId, receipt: OperationReceipt }, closed);
-export type EsteiraSaved = Static<typeof EsteiraSaved>;
+export const PipelineCommand = Type.Object({ enabled: Type.Boolean() }, closed);
+export type PipelineCommand = Static<typeof PipelineCommand>;
+export const PipelineSaved = Type.Object({ enabled: Type.Boolean(), operation_id: OperationId, receipt: OperationReceipt }, closed);
+export type PipelineSaved = Static<typeof PipelineSaved>;

@@ -1,6 +1,6 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
-import { BoardQuery, BoardRefreshed, BoardView, EmptyBody, EmptyQuery, ErrorResponse, EsteiraCommand, EsteiraSaved, IssueExecute, IssueExecuteAccepted, IssueParams, IssueSettingsInput, IssueSettingsSaved, IssueStatus, IssueStatusAccepted, IssueView, ProjectParams } from '#contracts';
+import { BoardQuery, BoardRefreshed, BoardView, EmptyBody, EmptyQuery, ErrorResponse, PipelineCommand, PipelineSaved, IssueExecute, IssueExecuteAccepted, IssueParams, IssueSettingsInput, IssueSettingsSaved, IssueStatus, IssueStatusAccepted, IssueView, ProjectParams } from '#contracts';
 import type { Board } from '../../modules/board/index.js';
 import { commandHeaders } from '../security/index.js';
 import { HttpError } from '../errors.js';
@@ -9,6 +9,13 @@ import type { Storage } from '../../modules/storage/index.js';
 export function installBoardRoutes(instance: FastifyInstance, board: Board, storage: Storage): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>();
   const errors = { '4xx': ErrorResponse, '5xx': ErrorResponse };
+  /** The 202 of an operator command: its registered operation and receipt (read back, never assumed), and what the command concluded. */
+  const accepted = (request: FastifyRequest, reply: FastifyReply, operationId: string, concluded: Record<string, unknown>) => {
+    const operation = storage.getOperation(operationId);
+    if (!operation?.receipt) throw new HttpError(503, 'OPERATION_NOT_DURABLE', 'Operation acceptance could not be confirmed.');
+    const statusUrl = `/api/v1/operations/${operationId}`;
+    return reply.code(202).header('Location', statusUrl).send({ operation_id: operationId, resource: operation.resource, status_url: statusUrl, receipt: operation.receipt, request_id: request.id, ...concluded });
+  };
   // Served from the snapshot in memory: never a GitHub call. `?done=N` expands Done, which the Board loads in the background.
   app.get('/api/v1/projects/:projectId/board', { schema: { params: ProjectParams, querystring: BoardQuery, response: { 200: BoardView, ...errors } } },
     async request => board.view(request.params.projectId, request.query));
@@ -18,9 +25,9 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
   // `Atualizar painel` of the Principal: the same sync, for every project with automation on.
   app.post('/api/v1/board/sync', { schema: { querystring: EmptyQuery, response: { 200: BoardRefreshed, ...errors } } },
     async () => ({ synced: await board.syncAutomated() }));
-  app.put('/api/v1/esteira', { schema: { querystring: EmptyQuery, body: EsteiraCommand, response: { 200: EsteiraSaved, ...errors } } }, async request => {
-    const saved = board.setEsteira(request.body.ligada, commandHeaders(request).operationId);
-    return { ligada: saved.ligada, operation_id: saved.operationId, receipt: saved.receipt };
+  app.put('/api/v1/esteira', { schema: { querystring: EmptyQuery, body: PipelineCommand, response: { 200: PipelineSaved, ...errors } } }, async request => {
+    const saved = board.setPipelineEnabled(request.body.enabled, commandHeaders(request).operationId);
+    return { enabled: saved.enabled, operation_id: saved.operationId, receipt: saved.receipt };
   });
   // The modal of the issue: served from the snapshot in memory and the Fábrica's records. The ETag is the one `If-Match` of the settings expects.
   app.get('/api/v1/projects/:projectId/issues/:issueId', { schema: { params: IssueParams, querystring: EmptyQuery, response: { 200: IssueView, ...errors } } }, async (request, reply) => {
@@ -36,22 +43,14 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
   app.post('/api/v1/projects/:projectId/issues/:issueId/execute', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueExecute, response: { 202: IssueExecuteAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
     const outcome = await board.execute(request.params.projectId, request.params.issueId, request.body.issue_version, operationId);
-    const operation = storage.getOperation(operationId);
-    if (!operation?.receipt) throw new HttpError(503, 'OPERATION_NOT_DURABLE', 'Operation acceptance could not be confirmed.');
-    const statusUrl = `/api/v1/operations/${operationId}`;
-    return reply.code(202).header('Location', statusUrl).send({ operation_id: operationId, resource: operation.resource, status_url: statusUrl, receipt: operation.receipt, request_id: request.id,
-      result: outcome.result, ...(outcome.attemptId ? { attempt_id: outcome.attemptId } : {}), ...(outcome.alreadyQueued ? { already_queued: true } : {}), ...(outcome.esteiraPausada ? { esteira_pausada: true } : {}),
+    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.attemptId ? { attempt_id: outcome.attemptId } : {}), ...(outcome.alreadyQueued ? { already_queued: true } : {}), ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}),
       ...(outcome.teammate ? { teammate: outcome.teammate } : {}), ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Backlog ↔ Ready by dragging: the same operator command pipeline as Executar. `moved` only after GitHub confirmed the new Status.
   app.post('/api/v1/projects/:projectId/issues/:issueId/status', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueStatus, response: { 202: IssueStatusAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
     const outcome = await board.move(request.params.projectId, request.params.issueId, request.body.to, request.body.issue_version, operationId);
-    const operation = storage.getOperation(operationId);
-    if (!operation?.receipt) throw new HttpError(503, 'OPERATION_NOT_DURABLE', 'Operation acceptance could not be confirmed.');
-    const statusUrl = `/api/v1/operations/${operationId}`;
-    return reply.code(202).header('Location', statusUrl).send({ operation_id: operationId, resource: operation.resource, status_url: statusUrl, receipt: operation.receipt, request_id: request.id,
-      result: outcome.result, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
+    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Back to the project default. Idempotent: removing settings that do not exist succeeds.
   app.delete('/api/v1/projects/:projectId/issues/:issueId/settings', { schema: { params: IssueParams, querystring: EmptyQuery, body: EmptyBody, response: { 200: IssueSettingsSaved, ...errors } } }, async (request, reply) => {

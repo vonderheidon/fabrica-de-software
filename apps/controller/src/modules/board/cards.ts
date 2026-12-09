@@ -1,0 +1,48 @@
+import type { BoardCard, BoardItem, IssueSettingsSection, ProjectConfiguration } from '#contracts';
+import { assess, situationOf } from './situation.js';
+import { versionOfItem } from './issue-version.js';
+import { lockOf } from './issue-view.js';
+import { ruleOf, type BoardContext } from './context.js';
+import type { Rotation } from './rotation.js';
+
+/** The cards of the Board as the operator sees them: situation, queue position, seal and lock, all from the snapshot and the Fábrica's records. */
+export function createCards(ctx: BoardContext, rotation: Rotation) {
+  const { storage } = ctx;
+
+  function cards(items: readonly BoardItem[], configuration: ProjectConfiguration, projectId: string, queue: ReadonlyMap<string, number>, adjusted: ReadonlySet<string> = new Set(), skipLast = false): BoardCard[] {
+    const mapping = configuration.github_project;
+    if (!mapping) return [];
+    const rule = ruleOf(ctx, configuration, mapping);
+    const repositoryId = rule.repositoryId;
+    return items.map((item): BoardCard => {
+      const card = assess(item, rule);
+      const position = queue.get(`${projectId}/${card.itemId}`) ?? null;
+      let lastOutcome: NonNullable<BoardCard['situation']['outcome']> | null = null;
+      if (!skipLast && card.kind === 'issue' && card.issueId && repositoryId && position === null) {
+        const latest = storage.getLatestProjectIssueAttempt(projectId, repositoryId, card.issueId);
+        if (latest && !latest.active) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
+      }
+      const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome });
+      return { item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
+        assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId), issue_version: versionOfItem(item, mapping) };
+    });
+  }
+
+  /** The Board knows an issue by its content id; the snapshot holds the open columns and, once expanded, Done. */
+  function itemOf(projectId: string, issueId: string): BoardItem | undefined {
+    const snapshot = ctx.snapshots.get(projectId);
+    return snapshot?.items.find(item => item.contentId === issueId) ?? snapshot?.done?.find(item => item.contentId === issueId);
+  }
+  function cardFor(projectId: string, item: BoardItem | undefined): BoardCard | null {
+    if (!item) return null;
+    const configuration = storage.getConfiguration(projectId).view.configuration;
+    return cards([item], configuration, projectId, rotation.positionsOf(rotation.order()), storage.listAdjustedIssues(projectId))[0] ?? null;
+  }
+  /** Why the card of the issue cannot be executed or have its settings changed now, or null. `card` is the one already built, when the caller has it. */
+  function lockFor(projectId: string, issueId: string, card: BoardCard | null = cardFor(projectId, itemOf(projectId, issueId))): IssueSettingsSection['locked_reason'] {
+    return lockOf(card, storage.getIssueHistory(projectId, issueId)?.active === true);
+  }
+
+  return { cards, itemOf, cardFor, lockFor };
+}
+export type Cards = ReturnType<typeof createCards>;

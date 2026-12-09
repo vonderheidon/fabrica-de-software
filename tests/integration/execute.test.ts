@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import { BoardView, IssueExecuteAccepted, IssueStatusAccepted, type IssueContext, type ProjectItem, type SessionResponse } from '#contracts';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
-import { createBoard, type Board, type BoardGitHub } from '../../apps/controller/src/modules/board/index.js';
+import { createBoard, createOperatorCommandRegistry, type Board, type BoardGitHub } from '../../apps/controller/src/modules/board/index.js';
 import { createPipeline, type Pipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { attemptBase, attemptFixture, complete, composeAttemptFixture, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
 import { boardGitHub } from '../fixtures/board.js';
@@ -19,10 +19,10 @@ interface Seed { id: string; number: number; item: string; status: string; assig
 type Mutation = Parameters<NonNullable<BoardGitHub['mutateOperatorCommand']>>[0];
 
 /** The Quadro of the fixture's project over a GitHub double that executes the operator commands on the issues it serves. */
-async function setup(seeds: Seed[], options: { esteira?: boolean } = {}) {
+async function setup(seeds: Seed[], options: { automation?: boolean } = {}) {
   const f = await attemptFixture(); resources.push(f);
   f.composition.modules.board.close(); await f.pipeline.close();
-  if (options.esteira) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
+  if (options.automation) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
   const issues = new Map<string, IssueContext>();
   const items: ProjectItem[] = [];
   for (const seed of seeds) {
@@ -33,14 +33,15 @@ async function setup(seeds: Seed[], options: { esteira?: boolean } = {}) {
   }
   vi.mocked(f.github.getIssueContextById).mockImplementation((async (id: string) => complete(structuredClone(issues.get(id)!))) as never);
   vi.mocked(f.github.listProjectItems).mockImplementation(async () => complete(structuredClone(items)));
-  const hooks: { afterAssign?: (issue: IssueContext) => void } = {};
+  const hooks: { afterAssign?: (issue: IssueContext) => void; failUndo?: boolean } = {};
   const writes: { kind: string; registered: boolean }[] = [];
   const mutate = vi.fn(async ({ command, authorize, accountId, operationId }: Mutation) => {
     // The operation exists before the write: what the `beforeSend` of the real writer asserts.
     writes.push({ kind: command.kind, registered: ['issue.execute', 'issue.status'].includes(f.storage.getOperation(operationId)?.kind ?? '') });
     try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); }
     catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
-    if (command.kind === 'set_status') issues.forEach(issue => { const membership = issue.memberships.find(entry => entry.itemId === command.itemId); if (membership) membership.statusValues[0]!.optionId = command.optionId; });
+    if (command.kind === 'remove_assignee' && hooks.failUndo) return { sent: false, reason: 'COMMAND_NOT_SENT', retryAtMs: null };
+    if (command.kind === 'set_status') issues.forEach(issue => { const membership = issue.memberships.find(entry => entry.itemId === command.itemId); if (membership) membership.statusValues[0]!.optionId = STATUS[command.to]; });
     else {
       const issue = issues.get(command.issueId)!;
       if (command.kind === 'add_assignee') { issue.assignees.push({ id: accountId, login: 'test-user' }); hooks.afterAssign?.(issue); }
@@ -64,14 +65,14 @@ async function setup(seeds: Seed[], options: { esteira?: boolean } = {}) {
   /** Arrastar: the version the Quadro shows, a fresh Idempotency-Key. */
   const move = (id: string, to: 'Backlog' | 'Ready', operationId = randomUUID(), version = card(id).issue_version!) => board.move(f.projectId, id, to, version, operationId);
   const finish = (attemptId: string) => { f.storage.interruptAttempts(); confirmTerminalStops(f, attemptId); };
-  return { f, board, pipeline, issues, mutate, writes, hooks, card, run, move, finish };
+  return { f, board, pipeline, issues, mutate, writes, hooks, github, card, run, move, finish };
 }
 
 const attemptsOf = (f: AttemptFixture) => f.storage.listAttempts({ limit: '20' }).items;
 
 describe('Executar', () => {
-  it.each([{ esteira: false, label: 'paused' }, { esteira: true, label: 'on' }])('starts at once from Ready with the esteira $label and free', async ({ esteira }) => {
-    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }], { esteira });
+  it.each([{ automation: false, label: 'paused' }, { automation: true, label: 'on' }])('starts at once from Ready with the esteira $label and free', async ({ automation }) => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }], { automation });
     const outcome = await w.run('I_test');
     await w.pipeline.drain();
     expect(outcome).toMatchObject({ result: 'started', attemptId: expect.any(String) });
@@ -102,7 +103,7 @@ describe('Executar', () => {
     expect((await w.run('I_test')).result).toBe('started');
     await w.pipeline.drain();
     const outcome = await w.run('I_p2');
-    expect(outcome).toMatchObject({ result: 'queued', esteiraPausada: true });
+    expect(outcome).toMatchObject({ result: 'queued', pipelinePaused: true });
     expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status']);
     const issue = w.issues.get('I_p2')!;
     expect(issue.assignees.map(person => person.id)).toEqual([ME]);
@@ -150,6 +151,47 @@ describe('Executar', () => {
     expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual(['OTHER']);
     expect(w.issues.get('I_test')!.memberships[0]!.statusValues[0]!.optionId).toBe(STATUS.backlog);
     expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('says so when the undo of a lost race fails: the account stays assigned, which is not a clean loss', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    w.hooks.afterAssign = issue => { issue.assignees.push({ id: 'OTHER', login: 'colega' }); };
+    w.hooks.failUndo = true;
+    const outcome = await w.run('I_test');
+    expect(outcome).toMatchObject({ result: 'failed', code: 'LOST_RACE_UNDO_FAILED', message: expect.stringContaining('colega') });
+    expect(outcome.teammate).toBeUndefined();
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME, 'OTHER']);
+    expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('refuses to start during the GitHub rate limit, before registering anything or writing', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    w.github.listBoardItems.mockResolvedValueOnce({ state: 'rate_limited', data: null, diagnostics: [], retryAtMs: Date.now() + 600_000 });
+    await w.board.sync(w.f.projectId);
+    const operationId = randomUUID();
+    await expect(w.run('I_test', operationId)).rejects.toMatchObject({ code: 'GITHUB_RATE_LIMITED', statusCode: 503 });
+    expect(w.f.storage.getOperation(operationId)).toBeNull();
+    expect(w.mutate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'moved to In Progress', change: (issue: IssueContext) => { issue.memberships[0]!.statusValues[0]!.optionId = 'PROGRESS'; }, after: 'PROGRESS' },
+    { label: 'moved to Done', change: (issue: IssueContext) => { issue.memberships[0]!.statusValues[0]!.optionId = 'DELIVERED'; }, after: 'DELIVERED' },
+    { label: 'blocked', change: (issue: IssueContext) => { issue.blockers = [{ id: 'B', number: 3, url: 'https://x/3', title: 't', state: 'OPEN' }]; }, after: STATUS.backlog },
+    { label: 'left without criteria', change: (issue: IssueContext) => { issue.body = 'Sem critérios.'; }, after: STATUS.backlog },
+  ])('does not queue a card a human $label after the assignment: the Status write is stopped in beforeSend', async ({ change, after }) => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
+    ]);
+    expect((await w.run('I_test')).result).toBe('started');
+    await w.pipeline.drain();
+    w.hooks.afterAssign = change;
+    const outcome = await w.run('I_p2');
+    expect(outcome).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED' });
+    expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status']);
+    expect(w.issues.get('I_p2')!.memberships[0]!.statusValues[0]!.optionId).toBe(after);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')?.ready ?? false).toBe(false);
   });
 
   it('refuses an issue_version that no longer matches, before and after the snapshot, without writing to GitHub', async () => {
@@ -219,6 +261,24 @@ describe('Executar', () => {
   });
 });
 
+describe('the trusted registry of the GitHub writer', () => {
+  it('reads the configured account, project mapping and registered operations from persisted state', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const registry = createOperatorCommandRegistry(w.f.storage);
+    expect(registry.accountId()).toBe(ME);
+    expect(registry.statusTarget('PVT_test')).toEqual({ fieldId: 'FIELD_test', backlog: STATUS.backlog, ready: STATUS.ready });
+    expect(registry.statusTarget('PVT_unknown')).toBeNull();
+    const operationId = randomUUID();
+    expect(registry.isRegistered(operationId, ['execute', 'status'])).toBe(false);
+    await w.run('I_test', operationId);
+    expect(registry.isRegistered(operationId, ['execute'])).toBe(true);
+    expect(registry.isRegistered(operationId, ['status'])).toBe(false);
+    const dragged = randomUUID();
+    await w.move('I_test', 'Ready', dragged).catch(() => undefined);
+    expect(registry.isRegistered(dragged, ['execute'])).toBe(false);
+  });
+});
+
 describe('Mover entre Backlog e Ready', () => {
   const statusOf = (w: Awaited<ReturnType<typeof setup>>, id: string) => w.issues.get(id)!.memberships[0]!.statusValues[0]!.optionId;
 
@@ -227,7 +287,7 @@ describe('Mover entre Backlog e Ready', () => {
     const operationId = randomUUID();
     expect(await w.move('I_test', 'Ready', operationId)).toEqual({ result: 'moved', operationId });
     expect(w.writes).toEqual([{ kind: 'set_status', registered: true }]);
-    expect(w.mutate.mock.calls[0]![0].command).toMatchObject({ kind: 'set_status', to: 'ready', optionId: STATUS.ready, itemId: 'ITEM_test' });
+    expect(w.mutate.mock.calls[0]![0].command).toMatchObject({ kind: 'set_status', to: 'ready', itemId: 'ITEM_test' });
     expect(statusOf(w, 'I_test')).toBe(STATUS.ready);
     expect(w.card('I_test').column).toBe('ready');
     expect(w.f.storage.getOperation(operationId)).toMatchObject({ kind: 'issue.status', state: 'succeeded' });
@@ -258,6 +318,22 @@ describe('Mover entre Backlog e Ready', () => {
     await expect(w.move('I_free', 'Backlog')).rejects.toMatchObject({ code: 'STATUS_UNCHANGED' });
     expect(w.f.storage.getOperation(operationId)).toBeNull();
     expect(w.mutate).not.toHaveBeenCalled();
+  });
+
+  it('never speaks of executing when it refuses a move', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const seen = w.card('I_test').issue_version!;
+    w.issues.get('I_test')!.body += '\n- Um critério novo';
+    await w.board.sync(w.f.projectId);
+    const refusal = await w.move('I_test', 'Ready', randomUUID(), seen).catch((error: unknown) => error as { code: string; message: string; details?: { recovery?: string } });
+    expect(refusal).toMatchObject({ code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' });
+    expect(JSON.stringify(refusal)).not.toMatch(/execut/i);
+    // A change that only GitHub knows is found by beforeSend, with the same wording.
+    const fresh = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const version = fresh.card('I_test').issue_version!;
+    fresh.issues.get('I_test')!.body += '\n- Outro critério';
+    const late = await fresh.move('I_test', 'Ready', randomUUID(), version);
+    expect(late).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' });
   });
 
   it('refuses an issue with an active attempt, with zero writes', async () => {
@@ -299,7 +375,7 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     const mutate = vi.fn(async ({ command, authorize, accountId }: Mutation) => {
       try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); } catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
       if (command.kind === 'add_assignee') base.issue.assignees.push({ id: accountId, login: 'test-user' });
-      if (command.kind === 'set_status') base.issue.memberships[0]!.statusValues[0]!.optionId = command.optionId;
+      if (command.kind === 'set_status') base.issue.memberships[0]!.statusValues[0]!.optionId = STATUS[command.to];
       return { sent: true, reason: null, retryAtMs: null };
     });
     const github = layered(createGitHub(), { listBoardItems: boardGitHub(base.github).listBoardItems, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },

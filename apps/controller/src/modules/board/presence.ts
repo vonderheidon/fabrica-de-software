@@ -5,11 +5,11 @@ export interface PresenceAnnouncement { view: PresenceView; projectId: string | 
 export const PRESENCE_GRACE_MS = 10_000;
 
 /** The visible event streams, as the Board counts them. Memory only: after a restart the tabs reconnect and announce themselves again. */
-export function createPresence(now: () => number, graceMs = PRESENCE_GRACE_MS) {
+export function createPresence(now: () => number) {
   const streams = new Set<{ announcement: PresenceAnnouncement; closedAtMs: number | null }>();
   function counted(): PresenceAnnouncement[] {
     const t = now();
-    for (const stream of streams) if (stream.closedAtMs !== null && t - stream.closedAtMs > graceMs) streams.delete(stream);
+    for (const stream of streams) if (stream.closedAtMs !== null && t - stream.closedAtMs > PRESENCE_GRACE_MS) streams.delete(stream);
     return [...streams].filter(stream => stream.announcement.visible).map(stream => stream.announcement);
   }
   return {

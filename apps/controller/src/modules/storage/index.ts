@@ -60,9 +60,9 @@ import { configurationETag, digest, guarded, readConfiguration, readProject, rea
 import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSettings, type ConfigurationCommand, type RegisterProject, type SaveConfiguration, type SaveSettings } from './configuration-writes.js';
 import { latestIssueAttempt, latestProjectIssueAttempt, openQueueCycle, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
-import { saveEsteiraChange, type EsteiraChange } from './esteira.js';
-import { assertIssueExecuteRegistered, finishIssueExecute, readIssueExecuteState, registerIssueExecute, type IssueCommandResult, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
-export { derivedOperationId, type IssueCommandResult, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
+import { savePipelineChange, type PipelineChange } from './pipeline-switch.js';
+import { assertIssueCommandRegistered, finishIssueCommand, isIssueCommandRegistered, registerIssueCommand, type IssueCommand, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
+export { derivedOperationId, type IssueCommand, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
 import { changeIssueSettings, listAdjustedIssues, readIssueHistory, readIssueSettings, readProfileStates, type IssueHistory, type IssueSettingsCommand, type ProfileState, type StoredIssueSettings } from './issue-settings.js';
 export type { IssueHistory, IssueSettingsCommand, ProfileState, StoredIssueSettings } from './issue-settings.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
@@ -256,12 +256,13 @@ export interface Storage {
   getQueueCycle(accountId: string, projectId: string, issueId: string): QueueCycle | null;
   getLatestIssueAttempt(repositoryId: string, issueId: string): { id: string; active: boolean } | null;
   getLatestProjectIssueAttempt(projectId: string, repositoryId: string, issueId: string): { id: string; active: boolean } | null;
-  saveEsteiraChange(command: EsteiraChange): StoredOperation;
-  /** Operator command Executar: registered before any GitHub write, concluded with its result (migration-free: the result is the event type). */
-  registerIssueExecute(command: IssueExecuteCommand): { replayed: boolean; state: IssueCommandState };
-  assertIssueExecuteRegistered(operationId: string, projectId: string, kind?: 'execute' | 'status'): void;
-  finishIssueExecute(operationId: string, projectId: string, result: IssueCommandResult, kind?: 'execute' | 'status'): void;
-  getIssueExecuteState(operationId: string): IssueCommandState;
+  savePipelineChange(command: PipelineChange): StoredOperation;
+  /** An operator command (Executar, or a move between Backlog and Ready): registered before any GitHub write, concluded with its result (migration-free: the result is the event type). */
+  registerIssueCommand(command: IssueCommand): { replayed: boolean; state: IssueCommandState };
+  assertIssueCommandRegistered(operationId: string, projectId: string, kind: IssueCommandKind): void;
+  /** The operation exists for this installation and account as one of these kinds: what the GitHub writer checks by itself. */
+  isIssueCommandRegistered(operationId: string, kinds: readonly IssueCommandKind[]): boolean;
+  finishIssueCommand(operationId: string, projectId: string, kind: IssueCommandKind, result: IssueCommandResult): void;
   /** Puts the issue in the Fila Ready as an operation (Reexecutar with the esteira busy). */
   openQueueCycle(accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number };
   /** Ajustes da issue (migração 064). */
@@ -528,11 +529,11 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       getLatestProjectIssueAttempt: (projectId, repositoryId, issueId) => guarded(() => connection.transaction(() => latestProjectIssueAttempt(connection, projectId, repositoryId, issueId))()),
       recordQueueObservations: observations => recordQueueObservations(connection, observations),
       recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
-      saveEsteiraChange: command => saveEsteiraChange(connection, command),
-      registerIssueExecute: command => registerIssueExecute(connection, command),
-      assertIssueExecuteRegistered: (operationId, projectId, kind) => guarded(() => assertIssueExecuteRegistered(connection, operationId, projectId, kind)),
-      finishIssueExecute: (operationId, projectId, result, kind) => finishIssueExecute(connection, operationId, projectId, result, kind),
-      getIssueExecuteState: operationId => guarded(() => readIssueExecuteState(connection, operationId)),
+      savePipelineChange: command => savePipelineChange(connection, command),
+      registerIssueCommand: command => registerIssueCommand(connection, command),
+      assertIssueCommandRegistered: (operationId, projectId, kind) => guarded(() => assertIssueCommandRegistered(connection, operationId, projectId, kind)),
+      isIssueCommandRegistered: (operationId, kinds) => guarded(() => isIssueCommandRegistered(connection, operationId, kinds)),
+      finishIssueCommand: (operationId, projectId, kind, result) => finishIssueCommand(connection, operationId, projectId, kind, result),
       openQueueCycle: (accountId, projectId, issueId) => guarded(() => openQueueCycle(connection, accountId, projectId, issueId)),
       getIssueSettings: (projectId, issueId) => readIssueSettings(connection, projectId, issueId),
       changeIssueSettings: command => changeIssueSettings(connection, command),

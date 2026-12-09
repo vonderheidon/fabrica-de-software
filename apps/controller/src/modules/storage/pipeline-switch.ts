@@ -6,6 +6,7 @@ import { digest, guarded } from './configuration-reads.js';
 import { readSettings } from './settings.js';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { StorageError } from './errors.js';
+import { nextEventSeq } from './event-sequence.js';
 
 export interface PipelineChange { enabled: boolean; operationId: string }
 
@@ -35,7 +36,7 @@ export function savePipelineChange(db: Database.Database, command: PipelineChang
     const changed = db.prepare("UPDATE factory_settings SET automation_enabled=?,revision=revision+1,updated_at_ms=? WHERE id='local' AND revision=?")
       .run(Number(command.enabled), Date.now(), settings.revision);
     if (changed.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Queue settings changed.');
-    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
+    const seq = nextEventSeq(db);
     const receipt = { revision: readSettings(db).revision, event_cursor: String(seq) };
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
       VALUES (?,?,?,'queue.update','queue','local',?,NULL,?)`).run(command.operationId, settings.installation_id, settings.account_id, hash, serializeOperationReceipt(receipt));

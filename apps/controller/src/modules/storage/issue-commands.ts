@@ -8,9 +8,12 @@ import { OperationError } from './operations.js';
 import { StorageError } from './errors.js';
 import { readSettings } from './settings.js';
 import { assertProjectAvailable } from './project-deletion-barrier.js';
+import { nextEventSeq } from './event-sequence.js';
 
-/** An operator command on one issue: Executar, or (with `to`) the move between Backlog and Ready. */
-export interface IssueExecuteCommand { operationId: string; projectId: string; issueId: string; issueVersion: string; to?: 'Backlog' | 'Ready' }
+export type IssueCommandKind = 'execute' | 'status';
+interface IssueCommandBase { operationId: string; projectId: string; issueId: string; issueVersion: string }
+/** An operator command on one issue: Executar, or the move between Backlog and Ready by dragging. */
+export type IssueCommand = (IssueCommandBase & { kind: 'execute' }) | (IssueCommandBase & { kind: 'status'; to: 'Backlog' | 'Ready' });
 /** `moved` and `failed` are the results of a move. */
 export type IssueCommandResult = IssueExecuteResult | 'moved';
 export type IssueCommandState = { finished: false } | { finished: true; result: IssueCommandResult; attemptId: string | null };
@@ -23,15 +26,14 @@ export function derivedOperationId(operationId: string, purpose: string): string
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 const kinds = { execute: 'issue.execute', status: 'issue.status' } as const;
-const kindOf = (command: Pick<IssueExecuteCommand, 'to'>) => command.to ? kinds.status : kinds.execute;
 
-function commandHash(command: IssueExecuteCommand): string {
+function commandHash(command: IssueCommand): string {
   if (!Value.Check(OperationId, command.operationId) || !Value.Check(OperationId, command.projectId) || !Value.Check(GitHubId, command.issueId) || !Value.Check(IssueVersion, command.issueVersion)) {
     throw new OperationError(400, 'COMMAND_INVALID', 'O comando da issue é inválido.');
   }
-  if (command.to !== undefined && command.to !== 'Backlog' && command.to !== 'Ready') throw new OperationError(400, 'COMMAND_INVALID', 'O destino do movimento é inválido.');
-  const route = `/api/v1/projects/${command.projectId}/issues/${command.issueId}/${command.to ? 'status' : 'execute'}`;
-  return digest({ method: 'POST', route, issue_version: command.issueVersion, ...(command.to ? { to: command.to } : {}) });
+  if (command.kind === 'status' && command.to !== 'Backlog' && command.to !== 'Ready') throw new OperationError(400, 'COMMAND_INVALID', 'O destino do movimento é inválido.');
+  const route = `/api/v1/projects/${command.projectId}/issues/${command.issueId}/${command.kind}`;
+  return digest({ method: 'POST', route, issue_version: command.issueVersion, ...(command.kind === 'status' ? { to: command.to } : {}) });
 }
 
 function stateOf(db: Database.Database, operationId: string): IssueCommandState {
@@ -49,7 +51,7 @@ function stateOf(db: Database.Database, operationId: string): IssueCommandState 
  * Registers the operator command in `operation_requests` before any GitHub write. A repeated Idempotency-Key returns what the first call concluded
  * (`finished: false` while it has not concluded). The same key with another issue, version or project is a conflict.
  */
-export function registerIssueExecute(db: Database.Database, command: IssueExecuteCommand): { replayed: boolean; state: IssueCommandState } {
+export function registerIssueCommand(db: Database.Database, command: IssueCommand): { replayed: boolean; state: IssueCommandState } {
   return guarded(() => db.transaction(() => {
     const hash = commandHash(command);
     const settings = readSettings(db);
@@ -57,20 +59,20 @@ export function registerIssueExecute(db: Database.Database, command: IssueExecut
       'SELECT request_hash,installation_id,account_id,operation_kind,resource_id FROM operation_requests WHERE operation_id=?').get(command.operationId);
     if (existing) {
       if (existing.request_hash !== hash || existing.installation_id !== settings.installation_id || existing.account_id !== settings.account_id ||
-          existing.operation_kind !== kindOf(command) || existing.resource_id !== command.projectId) {
+          existing.operation_kind !== kinds[command.kind] || existing.resource_id !== command.projectId) {
         throw new OperationError(409, 'IDEMPOTENCY_CONFLICT', 'The operation conflicts with an accepted command.');
       }
       return { replayed: true, state: stateOf(db, command.operationId) };
     }
     assertProjectAvailable(db, command.projectId);
     db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
-      VALUES (?,?,?,?,'project',?,?,NULL,NULL)`).run(command.operationId, settings.installation_id, settings.account_id, kindOf(command), command.projectId, hash);
+      VALUES (?,?,?,?,'project',?,?,NULL,NULL)`).run(command.operationId, settings.installation_id, settings.account_id, kinds[command.kind], command.projectId, hash);
     return { replayed: false, state: { finished: false } as IssueCommandState };
   }).immediate());
 }
 
-/** The operator command is registered for this account: the `beforeSend` of every GitHub write of Executar asserts it. */
-export function assertIssueExecuteRegistered(db: Database.Database, operationId: string, projectId: string, kind: 'execute' | 'status' = 'execute'): void {
+/** The operator command is registered for this account: the `beforeSend` of every GitHub write of the command asserts it. */
+export function assertIssueCommandRegistered(db: Database.Database, operationId: string, projectId: string, kind: IssueCommandKind): void {
   const settings = readSettings(db);
   const row = db.prepare<[string], { installation_id: string; account_id: string | null; operation_kind: string; resource_id: string }>(
     'SELECT installation_id,account_id,operation_kind,resource_id FROM operation_requests WHERE operation_id=?').get(operationId);
@@ -80,10 +82,10 @@ export function assertIssueExecuteRegistered(db: Database.Database, operationId:
 }
 
 /** Concludes the command: the event carries the result (its type) and the receipt closes the operation. Idempotent. */
-export function finishIssueExecute(db: Database.Database, operationId: string, projectId: string, result: IssueCommandResult, kind: 'execute' | 'status' = 'execute'): void {
+export function finishIssueCommand(db: Database.Database, operationId: string, projectId: string, kind: IssueCommandKind, result: IssueCommandResult): void {
   guarded(() => db.transaction(() => {
     if (stateOf(db, operationId).finished) return;
-    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
+    const seq = nextEventSeq(db);
     db.prepare(`INSERT INTO events(seq,entity_type,entity_id,project_id,operation_id,event_type,entity_revision,facts_json,occurred_at_ms)
       VALUES (?,'project',?,?,?,?,1,'{}',?)`).run(seq, projectId, projectId, operationId, `${kinds[kind]}.${result}`, Date.now());
     db.prepare('UPDATE operation_requests SET receipt_json=? WHERE operation_id=?').run(serializeOperationReceipt({ revision: 1, event_cursor: String(seq) }), operationId);
@@ -91,9 +93,18 @@ export function finishIssueExecute(db: Database.Database, operationId: string, p
 }
 
 /** `readOperation` projection of an `issue.execute` or `issue.status` operation. */
-export function readIssueExecuteOperation(db: Database.Database, operationId: string, kind: string, resourceId: string, receipt: { revision?: number; event_cursor?: string } | undefined) {
+export function readIssueCommandOperation(db: Database.Database, operationId: string, kind: string, resourceId: string, receipt: { revision?: number; event_cursor?: string } | undefined) {
   const state = stateOf(db, operationId);
   if (state.finished && !receipt) throw new StorageError('OPERATION_DATA_INVALID');
   return { operation_id: operationId, kind, resource: { type: 'project', id: resourceId }, state: state.finished ? 'succeeded' as const : 'running' as const, ...(receipt ? { receipt } : {}) };
 }
-export { stateOf as readIssueExecuteState };
+/**
+ * The writer's own check, from persisted state: the operation exists for this installation and account as one of these command kinds, whatever project it targets.
+ */
+export function isIssueCommandRegistered(db: Database.Database, operationId: string, wanted: readonly IssueCommandKind[]): boolean {
+  const settings = readSettings(db);
+  const row = db.prepare<[string], { installation_id: string; account_id: string | null; operation_kind: string }>(
+    'SELECT installation_id,account_id,operation_kind FROM operation_requests WHERE operation_id=?').get(operationId);
+  return row !== undefined && row.installation_id === settings.installation_id && row.account_id === settings.account_id && wanted.some(kind => kinds[kind] === row.operation_kind);
+}
+export { stateOf as readIssueCommandState };

@@ -167,8 +167,7 @@ function toHttpFindingDispute(value: import('#contracts').FindingDispute): impor
 function toHttpAttemptDecisionView(value: Static<typeof AttemptDecisionView>): Static<typeof HttpAttemptDecisionView> {
   return { id: value.id, operation_id: value.operationId, attempt_id: value.attemptId, delivery_id: value.deliveryId,
     block_id: value.blockId, block_revision: value.blockRevision, block_reason: value.blockReason, action: value.action,
-    guidance: value.guidance, successor_preparation_id: value.successorPreparationId,
-    successor_preparation_revision: value.successorPreparationRevision, created_at_ms: value.createdAtMs };
+    guidance: value.guidance, created_at_ms: value.createdAtMs };
 }
 function toHttpDetailItem(value: Static<typeof DetailItem>): Static<typeof HttpDetailItem> {
   if ('responseReviewId' in value) return toHttpFindingDispute(value);

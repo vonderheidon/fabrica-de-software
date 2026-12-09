@@ -122,7 +122,7 @@ function effective(view: ConfigurationView, choices: PreparationChoices): { conf
     cleanup_workspace: choices.delivery_mode !== 'icr' && (overrides.cleanup_workspace ?? project.cleanup_workspace ?? false),
   } };
 }
-/** Branch de entrega kind of the attempt: none in ICR, always a branch nova in PR, else the Preparar choice or the project default. */
+/** Branch de entrega kind of the attempt: none in ICR, always a branch nova in PR, else the choice of the Ajustes da issue or the project default. */
 function deliveryKind(choices: PreparationChoices, config: EffectiveConfiguration['configuration']): DeliveryBranchChoice['kind'] | null {
   if (choices.delivery_mode === 'icr') return null;
   return choices.delivery_mode === 'pr' ? 'new' : choices.overrides.delivery_branch?.kind ?? config.delivery_branch?.kind ?? 'new';
