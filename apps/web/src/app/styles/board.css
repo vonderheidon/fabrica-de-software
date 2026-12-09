@@ -42,6 +42,6 @@
   .board-columns, .board-columns.board-columns-done-open { grid-template-columns: repeat(5, minmax(220px, 1fr)); }
 }
 
-.dashboard-esteira { margin-left: 10px; min-height: 30px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; }
+.dashboard-pipeline-switch { margin-left: 10px; min-height: 30px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; }
 .dashboard-candidates li { justify-content: flex-start; }
 .dashboard-candidate-position { display: grid; place-items: center; flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%; background: #e7f0fb; color: #1f5596; font-weight: 700; font-size: 12px; }

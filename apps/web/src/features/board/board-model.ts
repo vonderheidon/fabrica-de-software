@@ -41,8 +41,8 @@ export function assigneesLabel(card: Pick<BoardCard, 'assignees'>): string {
   return card.assignees.length ? card.assignees.map(person => `@${person.login}`).join(', ') : 'Sem responsável';
 }
 
-export function esteiraLabel(esteira: BoardView['esteira']): string {
-  return esteira.ocupada ? 'Ocupada' : esteira.ligada ? 'Ligada · livre' : 'Pausada · livre';
+export function pipelineLabel(pipeline: BoardView['pipeline']): string {
+  return pipeline.busy ? 'Ocupada' : pipeline.enabled ? 'Ligada · livre' : 'Pausada · livre';
 }
 
 /** The exact moment GitHub unblocks the reads; the date appears only when it is not today. */

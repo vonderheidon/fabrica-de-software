@@ -13,7 +13,7 @@ const detail = { id: 'attempt-1', project_id: 'p1', phase: 'implementing', expec
   authority: null, capabilities: { revalidate: { available: false }, cancel: { available: false } } };
 const card = { item_id: 'ITEM_9', kind: 'issue', issue_id: 'I_9', number: 9, title: 'Issue da tentativa', url: null, column: 'in_progress', assignees: [{ id: 'acc', login: 'vonderheidon' }], situation: { code: 'available' } };
 const board = (sync: string, columns: Record<string, unknown[]>) => ({ project_id: 'p1', revision: 1, sync: { state: sync, synced_at_ms: 1, retry_at_ms: null },
-  esteira: { ligada: true, ocupada: true, project_automation: true, queue_size: 0 }, columns: { backlog: [], ready: [], in_progress: [], in_review: [], ...columns }, done: { expanded: false, loaded: false, cards: [] }, event_cursor: '1' });
+  pipeline: { enabled: true, busy: true, project_automation: true, queue_size: 0 }, columns: { backlog: [], ready: [], in_progress: [], in_review: [], ...columns }, done: { expanded: false, loaded: false, cards: [] }, event_cursor: '1' });
 
 let container: HTMLDivElement;
 let root: Root;
