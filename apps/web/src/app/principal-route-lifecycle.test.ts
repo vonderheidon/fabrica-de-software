@@ -8,6 +8,7 @@ vi.mock('../features/projects/useProjects.js', () => ({ useProjects: () => ({ pa
 vi.mock('../features/queue/useQueue.js', () => ({ useQueue: () => ({ load: { observation: null } }) }));
 vi.mock('../features/records/RecordsPanel.js', () => ({ RecordsPanel: () => createElement('p', null, 'Registros disponíveis') }));
 import { PrincipalScreen } from './PrincipalScreen.js';
+import { ToastProvider } from './Toast.js';
 import { parseHash } from './hash-route.js';
 
 it('keeps the mounted screen usable when an invalid route is entered and corrected', async () => {
@@ -22,10 +23,10 @@ it('keeps the mounted screen usable when an invalid route is entered and correct
     suppress: async () => {}, recover: async () => {},
   };
   const render = async (hash: string) => {
-    await act(async () => root.render(createElement(PrincipalScreen, {
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(PrincipalScreen, {
       route: parseHash(hash), onboarding, onOpenDialog: vi.fn(), onOpenProfileDialog: vi.fn(),
       onOpenInitialSetup: vi.fn(), onActionError: vi.fn(),
-    })));
+    }))));
   };
   try {
     await render('#principal/registros');
