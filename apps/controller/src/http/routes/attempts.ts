@@ -1,7 +1,7 @@
-import { toHttpAttemptMeasurements, toHttpQuestion, toHttpRoundHistory, toHttpAttemptPage, toHttpAttemptDetail, fromHttpAnswerQuestion, fromHttpStartAttempt, fromHttpAttemptListQuery, fromHttpAttemptDetailQuery, fromHttpMakeAttemptDecision } from '../execution-views.js';
+import { toHttpAttemptMeasurements, toHttpQuestion, toHttpRoundHistory, toHttpAttemptPage, toHttpAttemptDetail, fromHttpAnswerQuestion, fromHttpAttemptListQuery, fromHttpAttemptDetailQuery, fromHttpMakeAttemptDecision } from '../execution-views.js';
 import type { FastifyInstance } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
-import { HttpAnswerQuestion as AnswerQuestion, QuestionParams, HttpQuestion as Question, HttpAttemptMeasurements as AttemptMeasurements, AttemptParams, EmptyQuery, ErrorResponse, OperationAccepted, HttpStartAttempt as StartAttempt, HttpRoundHistory as RoundHistory } from '#contracts';
+import { HttpAnswerQuestion as AnswerQuestion, QuestionParams, HttpQuestion as Question, HttpAttemptMeasurements as AttemptMeasurements, AttemptParams, EmptyQuery, ErrorResponse, OperationAccepted, HttpRoundHistory as RoundHistory } from '#contracts';
 import type { Pipeline } from '../../modules/pipeline/index.js';
 import type { Storage } from '../../modules/storage/index.js';
 import { commandHeaders, sendOperationAccepted } from '../security/index.js';
@@ -31,10 +31,6 @@ export function installAttemptRoutes(instance: FastifyInstance, pipeline: Pipeli
     return sendOperationAccepted(reply, request.id, storage, operation.operation_id);
   });
   app.get('/api/v1/attempts/:attemptId/rounds', { schema: { params: AttemptParams, querystring: EmptyQuery, response: { 200: RoundHistory, ...errors } } }, async request => toHttpRoundHistory(storage.getRounds(request.params.attemptId)));
-  app.post('/api/v1/attempts', { schema: { querystring: EmptyQuery, body: StartAttempt, response: { 202: OperationAccepted, ...errors } } }, async (request, reply) => {
-    const operation = await pipeline.startAttempt(fromHttpStartAttempt(request.body), commandHeaders(request));
-    return sendOperationAccepted(reply, request.id, storage, operation.operation_id);
-  });
   app.get('/api/v1/attempts', { schema: { querystring: AttemptListQuery, response: { 200: AttemptPage, ...errors } } }, async request => toHttpAttemptPage(queries.listAttempts(fromHttpAttemptListQuery(request.query))));
   app.get('/api/v1/attempts/:attemptId', { schema: { params: AttemptParams, querystring: AttemptDetailQuery, response: { 200: AttemptDetail, ...errors } } }, async (request, reply) => {
     const status = queries.getAttempt(request.params.attemptId, fromHttpAttemptDetailQuery(request.query));

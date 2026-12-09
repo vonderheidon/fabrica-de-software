@@ -32,12 +32,6 @@ async (page) => {
   let creationState = 'completed', creationMode = 'remote_push', currentPlan;
   let failCreationRead = false, unknownEffect = false, creationSends = 0, reconcileSends = 0, optionsReads = 0;
   const unexpected = [], errors = [], warnings = [], passed = [];
-  let issueSelectionScenario = false;
-  let recoverStartScenario = false;
-  let hideSecondIssue = false;
-  const preparedIssues = [];
-  const prepared = new Map();
-  const issueChoices = [1, 2].map(number => ({ id: `ITEM_${number}`, content_id: `ISSUE_${number}`, kind: 'issue', executable: true, title: `Trabalho ${number}`, archived: false, url: null, reasons: ['ISSUE_REVALIDATION_REQUIRED'] }));
   const pageError = error => errors.push(error.message);
   const consoleMessage = message => { if (message.type() === 'warning' || message.type() === 'error') warnings.push(message.text()); };
   page.on('pageerror', pageError); page.on('console', consoleMessage);
@@ -53,38 +47,18 @@ async (page) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
     const reply = (json, status = 200) => route.fulfill({ status, json, headers: { etag: '"fixture"' } });
     if (path === '/api/v1/session') return reply({ csrf_token: 'c'.repeat(43), instance_id: id(40) });
-    if (issueSelectionScenario && method === 'POST' && path.endsWith('/preparations')) {
-      const choices = request.postDataJSON();
-      preparedIssues.push(choices.issue_id);
-      const preparation = { ...choices, id: id(50 + preparedIssues.length), project_id: projectId, project_revision_id: id(4), revision: 1, prerequisites: [],
-        effective_configuration: { configuration: configuration.configuration, implementer_profile: profiles[0], reviewer_profile: profiles[1], time_defaults: settings.settings.time_defaults, artifact_policy: settings.settings.artifact_policy, origins: {} },
-        issue: { id: choices.issue_id, number: choices.issue_id === 'ISSUE_1' ? 1 : 2, title: choices.issue_id === 'ISSUE_1' ? 'Trabalho 1' : 'Trabalho 2', state: 'OPEN', assignees: [] },
-        criteria_preview: { executable: true, criteria: [], reasons: [] }, effects_preview: [], base_sha: 'b'.repeat(40), summary_hash: hash, can_start: false };
-      prepared.set(preparation.id, preparation);
-      return reply({ preparation, event_cursor: '10' }, 201);
-    }
-    if (issueSelectionScenario && method === 'PUT' && path.startsWith('/api/v1/preparations/')) {
-      const preparationId = path.split('/').at(-1);
-      const current = prepared.get(preparationId);
-      const preparation = { ...current, ...request.postDataJSON().changes, revision: current.revision + 1, summary_hash: 'd'.repeat(64) };
-      prepared.set(preparationId, preparation);
-      return reply({ preparation, event_cursor: '10' });
-    }
     if (method === 'POST' && path === '/api/v1/scaffold/plans') { const input = request.postDataJSON(); creationMode = input.creation_mode; currentPlan = planFor(input); return reply({ plan_hash: hash, plan: currentPlan, prerequisites: [] }); }
     if (method === 'POST' && path === '/api/v1/scaffold/creations') { creationSends++; return reply({ operation_id: request.headers()['idempotency-key'], resource: { type: 'creation', id: creationId }, status_url: '/fixture', request_id: 'fixture' }, 202); }
     if (method === 'POST' && path.endsWith('/reconcile')) { reconcileSends++; return reply({ operation_id: request.headers()['idempotency-key'], resource: { type: 'creation', id: creationId }, status_url: '/fixture', request_id: 'fixture' }, 202); }
     if (method !== 'GET') { unexpected.push(`${method} ${path}`); return route.abort(); }
-    if (issueSelectionScenario && path.startsWith('/api/v1/preparations/')) return reply({ preparation: prepared.get(path.split('/').at(-1)), event_cursor: '10' });
-    if (issueSelectionScenario && path.endsWith('/issues')) return reply({ items: hideSecondIssue ? issueChoices.slice(0, 1) : issueChoices, has_more: hideSecondIssue, next_cursor: hideSecondIssue ? 'more' : null, completeness: 'complete', diagnostics: [], prerequisites: [], retry_at_ms: null, event_cursor: '10' });
     if (path === '/api/v1/settings') return reply(settings);
     if (path === '/api/v1/projects') return reply({ items: [project], has_more: false, next_cursor: null, event_cursor: '10' });
     if (path === `/api/v1/projects/${projectId}`) return reply({ project, prerequisites, event_cursor: '10' });
     if (path.endsWith('/configuration')) return reply(configuration);
     if (path.endsWith('/configuration-options')) { optionsReads++; return reply({ account: { id: 'ACCOUNT_fixture', login: 'fixture' }, projects: { items: boards, has_more: false, next_cursor: null }, status_fields: url.searchParams.has('github_project_id') ? [{ id: 'STATUS_fixture', name: 'Status', options: ['Ready', 'In progress', 'In review', 'Done'].map((name, index) => ({ id: `OPTION_${index}`, name })) }] : [], completeness: 'complete', diagnostics: [], retry_at_ms: null, event_cursor: '10' }); }
-    if (path.endsWith('/issues')) return reply({ items: [], has_more: false, next_cursor: null, event_cursor: '10', completeness: 'unavailable', diagnostics: [], retry_at_ms: null, prerequisites: [prerequisites[0]] });
     if (path === '/api/v1/scaffold/options') return reply(scaffoldOptions);
     if (path === `/api/v1/scaffold/creations/${creationId}`) return failCreationRead ? reply({ code: 'STORAGE_UNAVAILABLE', message: 'Storage unavailable' }, 503) : reply(creationView());
-    if (path.startsWith('/api/v1/operations/')) return reply({ operation_id: path.split('/').at(-1), state: recoverStartScenario ? 'accepted' : 'succeeded', resource: recoverStartScenario ? { type: 'attempt', id: attemptId } : { type: 'creation', id: creationId }, error: null, receipt: { revision: 1, event_cursor: '10' } });
+    if (path.startsWith('/api/v1/operations/')) return reply({ operation_id: path.split('/').at(-1), state: 'succeeded', resource: { type: 'creation', id: creationId }, error: null, receipt: { revision: 1, event_cursor: '10' } });
     if (path === '/api/v1/events') return reply({ items: events, has_more: false, next_cursor: null, event_cursor: '10' });
     if (path === '/api/v1/attempts') return reply({ items: [{ id: attemptId, project_id: projectId, issue_id: 'ISSUE_fixture', issue_number: 7, phase: 'finished', result: 'delivered', suspension: null, revision: 1, created_at_ms: now, updated_at_ms: now }], has_more: false, next_cursor: null, event_cursor: '10' });
     if (path === '/api/v1/diagnostics') return reply({ context: url.searchParams.get('scope') === 'project' ? { scope: 'project', id: projectId } : { scope: 'host' }, facts: {}, diagnostics: prerequisites.slice(0, 2).map(item => ({ check: 'configuration', code: item.code, state: 'blocked', cause: item.message, recovery: item.recovery, facts: {}, affected_requirements: [], observed_at_ms: now })), reports: [], supported_checks: ['configuration'], event_cursor: '10' });
@@ -104,17 +78,7 @@ async (page) => {
     assert((await page.locator('.configuration-guidance').last().innerText()).includes('qualquer modo'), 'V2-09: guidance must require mapping for all modes');
     await screenshot('configuration'); passed.push('V2-01, V2-09: quadro vazio carrega, dependências atualizam e edição fica preservada');
 
-    await navigate(`#principal/projetos?projectId=${projectId}&dialog=preparation`);
     const dialog = page.getByRole('dialog');
-    await page.waitForFunction(() => document.querySelector('#preparation-project')?.value === 'teste667');
-    await dialog.getByRole('link', { name: 'Configurar este projeto', exact: true }).waitFor();
-    assert((await dialog.innerText()).includes('quadro GitHub'), 'V2-07: missing mapping must explain its cause');
-    await dialog.getByRole('button', { name: 'Consultar issues novamente', exact: true }).click();
-    await screenshot('preparation');
-    await dialog.getByRole('link', { name: 'Configurar este projeto', exact: true }).click();
-    await page.locator('#field-github-project').waitFor();
-    passed.push('V2-07, V2-08: preparação mostra nome, causa, nova consulta e acesso ao mapeamento');
-
     await navigate('#principal/projetos');
     assert(!(await page.locator('.project-catalog').innerText()).includes('Both execution roles'), 'V2-05: legacy English prerequisites must be translated');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -192,50 +156,6 @@ async (page) => {
     assert((await customOptionText(page.locator('#diagnostic-context-choice'), attemptId)).includes('Issue #7'), 'V2-12: attempts must be selectable by issue');
     passed.push('V2-10, V2-12: eventos conhecidos, diagnóstico acionável e seletores por nome/issue');
 
-    issueSelectionScenario = true;
-    await navigate(`#principal/dashboard?projectId=${projectId}`);
-    await page.getByRole('button', { name: 'Preparar issue', exact: true }).click();
-    await customOptionText(dialog.locator('#preparation-issue'), 'ISSUE_1');
-    await selectCustom(dialog.locator('#preparation-issue'), 'ISSUE_1');
-    await dialog.getByRole('heading', { name: 'Escolhas efetivas', exact: true }).waitFor();
-    assert(preparedIssues.at(-1) === 'ISSUE_1', 'Generic preparation must still allow manual selection');
-    await dialog.getByRole('button', { name: 'Revisar e autorizar resumo atual', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Iniciar tentativa', exact: true }).waitFor({ timeout: 3000 });
-    assert(!(await dialog.innerText()).includes('Impedimentos desta issue'), 'A prepared issue must not retain the catalog revalidation notice as a blocker');
-    await dialog.locator('#preparation-guidance').fill('Orientação revisada');
-    await page.waitForFunction(() => document.querySelector('.preparation-actions button')?.textContent === 'Revisar e autorizar resumo atual' && !document.querySelector('.preparation-actions button')?.disabled);
-    await dialog.getByRole('button', { name: 'Revisar e autorizar resumo atual', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Iniciar tentativa', exact: true }).waitFor({ timeout: 3000 });
-    assert([...prepared.values()].some(item => item.guidance === 'Orientação revisada' && item.revision === 2), 'Editing must save, invalidate authorization and allow the new summary to be authorized');
-    passed.push('Resumo sem alterações pode ser autorizado e não exibe a revalidação inicial como impedimento');
-    await dialog.getByRole('button', { name: 'Fechar diálogo', exact: true }).click();
-    for (const number of [2, 1]) {
-      const candidate = page.locator('.dashboard-candidates li').filter({ hasText: `Trabalho ${number}` });
-      await candidate.getByRole('button', { name: 'Preparar', exact: true }).click();
-      await dialog.getByRole('heading', { name: 'Escolhas efetivas', exact: true }).waitFor();
-      assert(await dialog.locator('#preparation-issue').getAttribute('data-value') === `ISSUE_${number}`, 'Clicked issue must be selected without a second choice');
-      assert(preparedIssues.at(-1) === `ISSUE_${number}`, 'Preparation command must use the clicked issue instead of a cached issue from the same project');
-      assert(new URL(page.url()).hash.includes(`issueId=ISSUE_${number}`), 'Issue context must survive navigation');
-      await dialog.getByRole('button', { name: 'Fechar diálogo', exact: true }).click();
-      assert(!page.url().includes('issueId='), 'Closing must clear selected issue context');
-    }
-    await page.locator('.dashboard-candidates li').filter({ hasText: 'Trabalho 2' }).getByRole('button', { name: 'Preparar', exact: true }).click();
-    await page.reload();
-    await dialog.getByRole('heading', { name: 'Escolhas efetivas', exact: true }).waitFor();
-    assert(await dialog.locator('#preparation-issue').getAttribute('data-value') === 'ISSUE_2', 'Reload must retain the issue selected through the dashboard');
-    hideSecondIssue = true;
-    await page.reload();
-    await dialog.getByRole('heading', { name: 'Escolhas efetivas', exact: true }).waitFor();
-    assert(await dialog.locator('#preparation-issue').getAttribute('data-value') === 'ISSUE_2', 'A clicked issue outside the first catalog page must remain selected');
-    assert(await dialog.locator('#preparation-issue').textContent() === 'Trabalho 2', 'The preparation response must supply the selected issue title outside the first page');
-    await screenshot('clicked-issue');
-    passed.push('Preparar leva a issue clicada ao diálogo, isola rascunhos por issue e preserva seleção após recarga');
-    recoverStartScenario = true;
-    await page.evaluate(operationId => sessionStorage.setItem('factory.uncertain-operations.v1', JSON.stringify([{ operationId, kind: 'attempt-start', recordedAt: Date.now() }])), id(90));
-    await page.reload();
-    await page.waitForURL(url => url.hash.includes(attemptId));
-    assert(await page.evaluate(() => sessionStorage.getItem('factory.uncertain-operations.v1')) === null, 'A confirmed start must clear the uncertain operation and open the existing attempt');
-    passed.push('Início com resposta perdida abre a tentativa confirmada sem reenviar o comando');
     assert(errors.length === 0, `Browser errors: ${errors.join('; ')}`);
     assert(!warnings.some(message => /same key|unique.*key/i.test(message)), 'V2-04: no duplicate React keys');
     assert(unexpected.length === 0, `Unexpected mutations: ${unexpected.join('; ')}`);

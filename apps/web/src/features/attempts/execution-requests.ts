@@ -1,8 +1,5 @@
-import type { HttpStartAttempt, HttpAnswerQuestion, HttpCaptureRetry, HttpRemoveResource, HttpCompletePublication, HttpReconcilePublication, HttpAuthorizeUpgrade, DeliveryMode } from '#contracts';
+import type { HttpAnswerQuestion, HttpCaptureRetry, HttpRemoveResource, HttpCompletePublication, HttpReconcilePublication, HttpAuthorizeUpgrade, DeliveryMode } from '#contracts';
 
-export function startAttemptBody(preparationId: string, preparationRevision: number, summaryHash: string): HttpStartAttempt {
-  return { preparation_id: preparationId, preparation_revision: preparationRevision, authorized_summary_hash: summaryHash, authorized: true };
-}
 export function answerQuestionBody(answer: string, scopeChoice?: HttpAnswerQuestion['scope_choice']): HttpAnswerQuestion {
   return { answer, ...(scopeChoice === undefined ? {} : { scope_choice: scopeChoice }) };
 }

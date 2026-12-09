@@ -7,6 +7,60 @@ import { inspectPullRequest, pullRequestMutation } from './pull-requests.js';
 /** Granted only by trusted host composition for known real targets. Never sourced from HTTP or environment. */
 export interface GitHubMutationAuthorization { accountId: string; repositoryIds: readonly string[]; projectIds: readonly string[] }
 export interface AttemptEffectAuthorization { kind: 'confirmed_attempt' }
+/**
+ * Granted only by trusted host composition (never from HTTP or the environment): the operator's own command, registered in
+ * `operation_requests` under an Idempotency-Key. It covers the commands of `OperatorCommand` and nothing else; every attempt
+ * write keeps going through `confirmed_attempt`.
+ */
+export interface OperatorCommandAuthorization { kind: 'operator_command' }
+/**
+ * What an operator command may write. Add a new kind here (and its mutation below) to extend the authorization, never a free-form mutation:
+ * Executar assigns the account to the issue, undoes that assignment in a lost race, and queues a card by moving it between Backlog and Ready.
+ * The Fábrica never assigns anyone else and never removes another assignee.
+ */
+export type OperatorCommand =
+  | { kind: 'add_assignee' | 'remove_assignee'; issueId: string; assigneeId: string }
+  | { kind: 'set_status'; projectId: string; itemId: string; fieldId: string; optionId: string; to: 'backlog' | 'ready' };
+export interface OperatorCommandRequest {
+  command: OperatorCommand;
+  /** The Idempotency-Key of the registered operation; also the `clientMutationId`. */
+  operationId: string;
+  accountId: string;
+  /** Runs in `beforeSend`: asserts the operation is registered and the issue is still the one the operator saw. Throwing stops the write. */
+  authorize: (context: GitHubBeforeSendContext) => Promise<void>;
+}
+export interface OperatorCommandResult { sent: boolean; reason: string | null; retryAtMs: number | null }
+const assignMutation = `mutation FactoryOperatorAssign($input:AddAssigneesToAssignableInput!) {
+  addAssigneesToAssignable(input:$input) { clientMutationId }
+}`;
+const unassignMutation = `mutation FactoryOperatorUnassign($input:RemoveAssigneesFromAssignableInput!) {
+  removeAssigneesFromAssignable(input:$input) { clientMutationId }
+}`;
+export function createOperatorCommandWriter(reader: GraphQLReader, authorization?: OperatorCommandAuthorization) {
+  return async ({ command, operationId, accountId, authorize }: OperatorCommandRequest): Promise<OperatorCommandResult> => {
+    const refused = (reason: string): OperatorCommandResult => ({ sent: false, reason, retryAtMs: null });
+    if (authorization?.kind !== 'operator_command') return refused('MUTATION_NOT_AUTHORIZED');
+    if (!Value.Check(OperationId, operationId) || !Value.Check(GitHubId, accountId) || typeof authorize !== 'function') return refused('COMMAND_INPUT_INVALID');
+    let query: string; let input: Record<string, unknown>;
+    if (command.kind === 'add_assignee' || command.kind === 'remove_assignee') {
+      // Only the account itself, in both directions.
+      if (command.assigneeId !== accountId || !Value.Check(GitHubId, command.issueId)) return refused('COMMAND_INPUT_INVALID');
+      query = command.kind === 'add_assignee' ? assignMutation : unassignMutation;
+      input = { assignableId: command.issueId, assigneeIds: [accountId], clientMutationId: operationId };
+    } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready') && command.projectId && command.itemId && command.fieldId && command.optionId) {
+      query = statusMutation;
+      input = { projectId: command.projectId, itemId: command.itemId, fieldId: command.fieldId, value: { singleSelectOptionId: command.optionId }, clientMutationId: operationId };
+    } else return refused('COMMAND_INPUT_INVALID');
+    let denied = false; let sent = false;
+    const response = await reader.scope().query(query, { input }, () => { sent = true; }, 1, {
+      beforeSend: async context => {
+        try { await authorize(context); }
+        catch (error) { if (!context.signal.aborted) denied = true; throw error; }
+      } });
+    if (!sent) return { sent: false, reason: denied ? 'COMMAND_REFUSED' : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_NOT_SENT', retryAtMs: response.retryAtMs };
+    return { sent: true, reason: response.state === 'complete' ? null : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_UNCONFIRMED', retryAtMs: response.retryAtMs };
+  };
+}
 export interface GitHubEffectRequest { effect: EffectView; accountId: string; body?: string; authorize?: (context: GitHubBeforeSendContext) => Promise<void> }
 const commentMutation = `mutation FactoryComment($input:AddCommentInput!) {
   addComment(input:$input) { clientMutationId commentEdge { node { id url body issue { id } repository { id } } } }

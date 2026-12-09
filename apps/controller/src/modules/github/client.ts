@@ -490,6 +490,8 @@ export function assessIssueReadiness(input: {
   identity: GitHubQueryResult<GitHubAccount>; issue: GitHubQueryResult<IssueQueueContext | ProjectItem>;
   project: GitHubQueryResult<GitHubProjectDetails>; expectedAccountId: string; repositoryId: string;
   projectId: string; statusFieldId: string; readyOptionId: string;
+  /** The operator starts it: Backlog also counts, and the account counts as the only assignee (it may not be assigned yet). */
+  manualStart?: { backlogOptionId: string };
 }): { eligible: boolean; reasons: ReadinessReason[] } {
   const reasons: ReadinessReason[] = [];
   if (input.identity.state !== 'complete' || input.issue.state !== 'complete' || input.project.state !== 'complete' || !input.identity.data || !input.issue.data || !input.project.data) return { eligible: false, reasons: ['READ_INCOMPLETE'] };
@@ -498,11 +500,14 @@ export function assessIssueReadiness(input: {
   if (!('repository' in issue)) return { eligible: false, reasons: [...reasons, 'NOT_AN_ISSUE'] };
   if (issue.state !== 'OPEN') reasons.push('ISSUE_CLOSED');
   if (issue.repository.id !== input.repositoryId) reasons.push('REPOSITORY_MISMATCH');
-  if (issue.assignees.length !== 1 || issue.assignees[0]?.id !== input.identity.data.id) reasons.push('ASSIGNEE_MISMATCH');
+  if (input.manualStart ? issue.assignees.some(assignee => assignee.id !== input.identity.data?.id) : issue.assignees.length !== 1 || issue.assignees[0]?.id !== input.identity.data.id) reasons.push('ASSIGNEE_MISMATCH');
   const memberships = issue.memberships.filter((item) => item.projectId === input.projectId && !item.archived);
   if (memberships.length !== 1 || input.project.data.project.id !== input.projectId || input.project.data.project.closed) reasons.push('PROJECT_MEMBERSHIP_MISSING');
   const field = input.project.data.singleSelectFields.find((candidate) => candidate.id === input.statusFieldId);
-  if (!field?.options.some((option) => option.id === input.readyOptionId) || !memberships[0]?.statusValues.some((value) => value.fieldId === input.statusFieldId && value.optionId === input.readyOptionId)) reasons.push('STATUS_MISMATCH');
+  const statusOptionIds = [input.readyOptionId, ...(input.manualStart ? [input.manualStart.backlogOptionId] : [])];
+  const current = memberships[0]?.statusValues.filter((value) => value.fieldId === input.statusFieldId) ?? [];
+  const statusOk = input.manualStart && current.length === 0 ? memberships.length === 1 : current.some((value) => value.optionId !== null && statusOptionIds.includes(value.optionId));
+  if (!field?.options.some((option) => option.id === input.readyOptionId) || !statusOk) reasons.push('STATUS_MISMATCH');
   if (issue.blockers.some((blocker) => blocker.state === 'OPEN')) reasons.push('OPEN_BLOCKERS');
   return { eligible: reasons.length === 0, reasons };
 }

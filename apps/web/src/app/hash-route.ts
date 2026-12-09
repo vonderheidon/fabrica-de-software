@@ -12,7 +12,7 @@ const tabLabels: Record<PrincipalTab, string> = {
 };
 
 export const dialogIds = [
-  'register', 'create', 'creation-plan', 'partial', 'preparation', 'start-confirmation',
+  'register', 'create', 'creation-plan', 'partial',
   'authority', 'detail', 'decision', 'stop', 'delivery', 'publication',
   'diagnostic', 'interaction', 'profile', 'initial-setup', 'project-configuration', 'shutdown', 'issue',
 ] as const;

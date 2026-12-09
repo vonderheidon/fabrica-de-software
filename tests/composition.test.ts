@@ -705,9 +705,10 @@ describe('composition contract', () => {
 
       // One Queue, one Board and one Preparations (I-1, I-6), the same Board in the pipeline and in the routes.
       expect(createBoard).toHaveBeenCalledOnce();
-      expect(keys(createBoard.mock.calls[0]![0])).toEqual(['github', 'logFailure', 'storage']);
+      expect(keys(createBoard.mock.calls[0]![0])).toEqual(['github', 'logFailure', 'preparations', 'start', 'storage']);
       expect(createBoard.mock.calls[0]![0].github).toBe(github);
       expect(createBoard.mock.calls[0]![0].storage).toBe(storage);
+      expect(createBoard.mock.calls[0]![0].preparations).toBe(composition.modules.preparations);
       expect(createPreparations).toHaveBeenCalledOnce();
       const preparations = createPreparations.mock.results[0]!.value;
       expect(composition.modules.preparations).toBe(preparations);

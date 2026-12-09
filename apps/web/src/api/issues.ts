@@ -1,4 +1,4 @@
-import type { IssueSettingsInput, IssueSettingsSaved, IssueView } from '#contracts';
+import type { IssueExecuteAccepted, IssueSettingsInput, IssueSettingsSaved, IssueView } from '#contracts';
 import { requestJsonWithMetadata } from './http.js';
 
 const base = (projectId: string, issueId: string): `/api/v1/${string}` => `/api/v1/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`;
@@ -18,4 +18,13 @@ export async function saveIssueSettings(projectId: string, issueId: string, etag
 export async function resetIssueSettings(projectId: string, issueId: string, etag: string): Promise<IssueSettingsSaved> {
   return (await requestJsonWithMetadata<IssueSettingsSaved>(`${base(projectId, issueId)}/settings`,
     { method: 'DELETE', headers: { 'Idempotency-Key': crypto.randomUUID(), 'If-Match': etag }, body: '{}' })).data;
+}
+
+/**
+ * `POST …/execute`: Executar / Reexecutar. `operationId` is the Idempotency-Key of this click: repeating the call with it returns the first answer.
+ * `issueVersion` is what the operator saw; the controller refuses when the issue is no longer that.
+ */
+export async function executeIssue(projectId: string, issueId: string, issueVersion: string, operationId: string): Promise<IssueExecuteAccepted> {
+  return (await requestJsonWithMetadata<IssueExecuteAccepted>(`${base(projectId, issueId)}/execute`,
+    { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ issue_version: issueVersion }) })).data;
 }

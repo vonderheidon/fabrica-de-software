@@ -90,7 +90,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
   const observation: OriginInspection = { state: 'identified', source: storage.getConfiguration(projectId).view.configuration.source,
     local: null, base: { branch: 'main', sha: baseSha, observedFrom: 'github' },
     remote: { name: null, url: repository.url, confirmed: true, repository, branch: { repositoryId: repository.id, name: 'main', sha: baseSha } }, diagnostics: [], githubDiagnostics: [], retryAtMs: null, executionReady: false };
-  const github: PreparationDependencies['github'] & Pick<GitHub, 'getRateLimitSnapshot' | 'getRepository' | 'getIssueObservation'> = {
+  const github: PreparationDependencies['github'] & Pick<GitHub, 'getRateLimitSnapshot' | 'getRepository' | 'getIssueObservation' | 'listProjectItems'> = {
     getIdentity: vi.fn(async () => complete({ id: 'ACCOUNT_test', login: 'test-user' })),
     getIssueContextById: vi.fn(async () => complete(structuredClone(issue))),
     getProject: vi.fn(async () => complete(structuredClone(project))), listProjectItems: vi.fn(async () => complete([])),

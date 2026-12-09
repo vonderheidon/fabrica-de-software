@@ -5,13 +5,7 @@ import { OperationId } from "../base.js";
 
 
 const closed = { additionalProperties: false } as const;
-const hash = Type.String({ pattern: '^[a-f0-9]{64}$' });
 const text = (maxLength = 256) => Type.String({ minLength: 1, maxLength });
-export const StartAttempt = Type.Object({
-    preparation_id: OperationId, preparation_revision: Type.Integer({ minimum: 1 }),
-    authorized_summary_hash: hash, authorized: Type.Literal(true),
-}, closed);
-export type StartAttempt = Static<typeof StartAttempt>;
 // Small operational view; the capture and criterion evidence are loaded through storage on demand.
 export const AttemptStatus = Type.Object({
     id: OperationId, project_id: OperationId, operation_id: OperationId, passage_id: OperationId, round: Type.Integer({ minimum: 1, maximum: 6 }),

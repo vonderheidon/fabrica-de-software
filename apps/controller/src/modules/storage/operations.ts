@@ -5,6 +5,7 @@ import { Value } from '@sinclair/typebox/value';
 import { OperationId, OperationProgress, OperationReceipt, TimeDefaults, type OperationView, type ErrorResponse, type DeletionCompleted } from '#contracts';
 import { readSettings } from './settings.js';
 import { StorageError } from './errors.js';
+import { readIssueExecuteOperation } from './issue-commands.js';
 
 export class OperationError extends Error {
   constructor(
@@ -150,6 +151,7 @@ export function readOperation(db: Database.Database, operationId: string): Store
         receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');
     return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project', id: row.resource_id }, state: 'succeeded', receipt };
   }
+  if (row.operation_kind === 'issue.execute' && row.resource_type === 'project') return readIssueExecuteOperation(db, operationId, row.resource_id, receipt);
   if (row.operation_kind === 'scaffold.reconcile' && row.resource_type === 'creation') {
     const request = db.prepare<[string,string],{ state: StoredOperation['state']; diagnostic: string | null }>('SELECT state,diagnostic FROM creation_reconciliations WHERE operation_id=? AND creation_id=?').get(operationId,row.resource_id);
     if (!request || !receipt || !event || event.entity_type !== 'creation' || event.entity_id !== row.resource_id || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');
@@ -209,7 +211,7 @@ export function readOperation(db: Database.Database, operationId: string): Store
     ).get(operationId, row.resource_id);
     const valid = decision && receipt && event?.entity_type === 'attempt' && event.entity_id === row.resource_id &&
       event.event_type === 'attempt.decision.accepted' && receipt.revision === event.entity_revision && receipt.event_cursor === String(event.seq);
-    const cancellation = decision?.action === 'end'
+    const cancellation = decision?.action === 'end' || decision?.action === 'change_profile'
       ? db.prepare('SELECT 1 FROM cancellation_requests WHERE operation_id=? AND attempt_id=?').get(operationId, row.resource_id)
       : true;
     if (!valid || !cancellation) throw new StorageError('OPERATION_DATA_INVALID');
@@ -253,7 +255,7 @@ export function readOperation(db: Database.Database, operationId: string): Store
       state: !accepted ? 'unknown' : attempt?.result === 'delivered' ? 'succeeded' : attempt?.result ? 'failed' : attempt?.phase === 'preparing' ? 'accepted' : 'running', ...(receipt ? { receipt } : {}) };
   }
   const eventKind = db.prepare<[string], { event_type: string }>('SELECT event_type FROM events WHERE operation_id = ?').get(operationId)?.event_type;
-  const kinds: Readonly<Record<string, string>> = { 'preparation.create': 'preparation.created', 'preparation.update': 'preparation.updated', 'settings.time-defaults.update': 'settings.time-defaults.updated', 'settings.update': 'settings.updated', 'settings.onboarding.update': 'settings.onboarding.updated', 'project.register': 'project.registered', 'project.configuration.update': 'project.configuration.updated' };
+  const kinds: Readonly<Record<string, string>> = { 'preparation.create': 'preparation.created', 'settings.time-defaults.update': 'settings.time-defaults.updated', 'settings.update': 'settings.updated', 'settings.onboarding.update': 'settings.onboarding.updated', 'project.register': 'project.registered', 'project.configuration.update': 'project.configuration.updated' };
   const domainExists = row.resource_type === 'project'
     ? Boolean(db.prepare('SELECT id FROM project_revisions WHERE project_id = ? AND revision_number = ?').get(row.resource_id, receipt?.revision ?? 0))
     : row.resource_type === 'preparation'

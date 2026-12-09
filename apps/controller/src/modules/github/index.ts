@@ -1,7 +1,7 @@
 import { createClient } from './client.js';
 import type { IssueObservation, IssueQueueContext } from './client.js';
-import { createEffectWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization, type GitHubEffectRequest } from './effects.js';
-export type { GitHubMutationAuthorization, GitHubEffectRequest } from './effects.js';
+import { createEffectWriter, createOperatorCommandWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization, type OperatorCommandAuthorization, type GitHubEffectRequest } from './effects.js';
+export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandRequest, OperatorCommandResult, OperatorCommandAuthorization } from './effects.js';
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
 import { observeGitHubCli } from './cli.js';
@@ -60,6 +60,8 @@ export interface GitHubOptions {
   environment?: NodeJS.ProcessEnv;
   mutationAuthorization?: GitHubMutationAuthorization;
   attemptEffectAuthorization?: AttemptEffectAuthorization;
+  /** The operator's registered commands (Executar): assign/unassign the account and move a card between Backlog and Ready. */
+  operatorCommandAuthorization?: OperatorCommandAuthorization;
   scaffoldAuthorization?: ScaffoldAuthorization;
   /** How long a read project stays in memory; 15 minutes by default. 0 reads the project every time. */
   projectCacheTtlMs?: number;
@@ -94,6 +96,7 @@ export function createGitHub(options: GitHubOptions = {}) {
     undefined, options.observeAdmissionWaitMs, options.observeProviderError);
   const client = createClient(reader, { projectCacheTtlMs: options.projectCacheTtlMs });
   const writeEffect = createEffectWriter(reader, options.mutationAuthorization, options.attemptEffectAuthorization);
+  const writeOperatorCommand = createOperatorCommandWriter(reader, options.operatorCommandAuthorization);
   return {
     ...client, ...createRemoteScaffolder(reader, options.scaffoldAuthorization),
     ...createBoardOperations(reader, options.scaffoldAuthorization),
@@ -101,6 +104,11 @@ export function createGitHub(options: GitHubOptions = {}) {
     mutateEffect: async (request: GitHubEffectRequest) => {
       try { return await writeEffect(request); }
       finally { if (request.effect.kind === 'project_status') client.invalidateProject(request.effect.expectedIdentity.projectId ?? undefined); }
+    },
+    /** The only write outside an attempt: refused unless the host granted `operator_command` and `authorize` (registered operation, issue version) passes in `beforeSend`. */
+    mutateOperatorCommand: async (request: import('./effects.js').OperatorCommandRequest) => {
+      try { return await writeOperatorCommand(request); }
+      finally { if (request.command.kind === 'set_status') client.invalidateProject(request.command.projectId); }
     },
     reconcilePullRequest: (effect: import('#contracts').EffectView, accountId: string) => inspectPullRequest(reader, effect, accountId),
     observeExecutable: () => observeGitHubCli(options.context),

@@ -33,13 +33,13 @@ import { Value } from '@sinclair/typebox/value';
 ;
 import { resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import type { CatalogQuery, ConfigurationView, EventPage, EventQuery, FactorySettings, ProjectDetail, ProjectPage, SettingsView } from '#contracts';
+import type { IssueExecuteResult, CatalogQuery, ConfigurationView, EventPage, EventQuery, FactorySettings, ProjectDetail, ProjectPage, SettingsView } from '#contracts';
 import { StorageError } from './errors.js';
 import { assertDatabaseSnapshotUnchanged, assertNoOrphanedDatabaseSidecars, captureDatabaseSnapshot, inspectExistingDatabase, type DatabaseSnapshot } from './database-inspection.js';
 import { initializeSchema, inspectHistory, loadSchemaRecognitionResources, upgradeRecognizedSchema, type DatabaseRecognition } from './migrations.js';
 import { captureLocalHost, readLinkedGitHubAccount, readSettings, seedSettings } from './settings.js';
 import { hasUncertainAccountCleanup, OperationError, readOperation, readCompletedProjectDeletion, saveTimeDefaults, settingsETag, type SaveTimeDefaults, type StoredOperation } from './operations.js';
-import { attemptEvent, createAttempt, interruptAttempts, readAttempt, readAttemptProjectId, readAttemptWorkspaceBinding, readAttemptWorkspaceReference, readCapture, readWorkspaceCleanup, recordImplementationBlocked, recordDispatchFailure, recordWorkspace, recordWorkspaceCleanup, recordWorkspaceSnapshot, recoverAttempt, workspaceCleanupCandidates, type AttemptCommand, type CreateAttempt } from './attempts.js';
+import { attemptEvent, createAttempt, interruptAttempts, readAttempt, readAttemptProjectId, readAttemptSource, readAttemptWorkspaceBinding, readAttemptWorkspaceReference, readCapture, readWorkspaceCleanup, recordImplementationBlocked, recordDispatchFailure, recordWorkspace, recordWorkspaceCleanup, recordWorkspaceSnapshot, recoverAttempt, workspaceCleanupCandidates, type AttemptCommand, type CreateAttempt } from './attempts.js';
 import { terminalRecoveryCandidates, reconcileTerminalAvailability, type TerminalRecoveryCandidate } from './terminal-recovery.js';
 import { createExecutionPersistence } from './execution.js';
 import { acceptRecovery, recoverRecovery, finishRecovery, readResources, readOwnedPassage, resourceSnapshot, validatePreviousAttempt, type RecoveryCommand, type ResourceSnapshot } from './recovery.js';
@@ -58,9 +58,11 @@ export type { DiagnosticCommand } from './diagnostics.js';
 import { readPreparation, recoverPreparationCommand, savePreparation, type PreparationCommand, type SavePreparation, type StoredPreparation } from './preparations.js';
 import { configurationETag, digest, guarded, readConfiguration, readProject, readProjects, readSettingsView } from './configuration-reads.js';
 import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSettings, type ConfigurationCommand, type RegisterProject, type SaveConfiguration, type SaveSettings } from './configuration-writes.js';
-import { latestIssueAttempt, latestProjectIssueAttempt, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
+import { latestIssueAttempt, latestProjectIssueAttempt, openQueueCycle, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
 import { saveEsteiraChange, type EsteiraChange } from './esteira.js';
+import { assertIssueExecuteRegistered, finishIssueExecute, readIssueExecuteState, registerIssueExecute, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
+export { derivedOperationId, type IssueCommandState, type IssueExecuteCommand } from './issue-commands.js';
 import { changeIssueSettings, listAdjustedIssues, readIssueHistory, readIssueSettings, readProfileStates, type IssueHistory, type IssueSettingsCommand, type ProfileState, type StoredIssueSettings } from './issue-settings.js';
 export type { IssueHistory, IssueSettingsCommand, ProfileState, StoredIssueSettings } from './issue-settings.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
@@ -250,10 +252,18 @@ export interface Storage {
   registerProject(input: RegisterProject): StoredOperation;
   saveSettings(input: SaveSettings): StoredOperation;
   saveConfiguration(input: SaveConfiguration): StoredOperation;
+  getAttemptSource(id: string): 'automatic' | 'retry' | 'manual';
   getQueueCycle(accountId: string, projectId: string, issueId: string): QueueCycle | null;
   getLatestIssueAttempt(repositoryId: string, issueId: string): { id: string; active: boolean } | null;
   getLatestProjectIssueAttempt(projectId: string, repositoryId: string, issueId: string): { id: string; active: boolean } | null;
   saveEsteiraChange(command: EsteiraChange): StoredOperation;
+  /** Operator command Executar: registered before any GitHub write, concluded with its result (migration-free: the result is the event type). */
+  registerIssueExecute(command: IssueExecuteCommand): { replayed: boolean; state: IssueCommandState };
+  assertIssueExecuteRegistered(operationId: string, projectId: string): void;
+  finishIssueExecute(operationId: string, projectId: string, result: IssueExecuteResult): void;
+  getIssueExecuteState(operationId: string): IssueCommandState;
+  /** Puts the issue in the Fila Ready as an operation (Reexecutar with the esteira busy). */
+  openQueueCycle(accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number };
   /** Ajustes da issue (migração 064). */
   getIssueSettings(projectId: string, issueId: string): StoredIssueSettings;
   changeIssueSettings(command: IssueSettingsCommand): StoredOperation;
@@ -512,12 +522,18 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       registerProject: (input) => registerProject(connection, input),
       saveSettings: (input) => saveSettings(connection, input),
       saveConfiguration: (input) => saveConfiguration(connection, input),
+      getAttemptSource: id => guarded(() => readAttemptSource(connection, id)),
       getQueueCycle: (accountId, projectId, issueId) => guarded(() => connection.transaction(() => readQueueCycle(connection, accountId, projectId, issueId))()),
       getLatestIssueAttempt: (repositoryId, issueId) => guarded(() => connection.transaction(() => latestIssueAttempt(connection, repositoryId, issueId))()),
       getLatestProjectIssueAttempt: (projectId, repositoryId, issueId) => guarded(() => connection.transaction(() => latestProjectIssueAttempt(connection, projectId, repositoryId, issueId))()),
       recordQueueObservations: observations => recordQueueObservations(connection, observations),
       recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
       saveEsteiraChange: command => saveEsteiraChange(connection, command),
+      registerIssueExecute: command => registerIssueExecute(connection, command),
+      assertIssueExecuteRegistered: (operationId, projectId) => guarded(() => assertIssueExecuteRegistered(connection, operationId, projectId)),
+      finishIssueExecute: (operationId, projectId, result) => finishIssueExecute(connection, operationId, projectId, result),
+      getIssueExecuteState: operationId => guarded(() => readIssueExecuteState(connection, operationId)),
+      openQueueCycle: (accountId, projectId, issueId) => guarded(() => openQueueCycle(connection, accountId, projectId, issueId)),
       getIssueSettings: (projectId, issueId) => readIssueSettings(connection, projectId, issueId),
       changeIssueSettings: command => changeIssueSettings(connection, command),
       listAdjustedIssues: projectId => guarded(() => listAdjustedIssues(connection, projectId)),

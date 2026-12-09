@@ -96,3 +96,33 @@ export function consumeQueueCycle(db: Database.Database, accountId: string, proj
       JOIN attempts a ON a.id=? AND a.repository_id=r.repository_id)`)
     .run(attemptId, Date.now(), accountId, issueId, attemptId);
 }
+
+/**
+ * Reexecutar with the esteira busy: puts the issue in the Fila Ready as an operation. An open, unconsumed cycle is left as it is (the issue is
+ * already queued); otherwise a new cycle opens (`cycle_number + 1`, or the first one for an issue that never ran), so the automatic dispatch takes it.
+ */
+export function openQueueCycle(db: Database.Database, accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number } {
+  return db.transaction(() => {
+    assertProjectAvailable(db, projectId);
+    const current = readQueueCycle(db, accountId, projectId, issueId);
+    if (current?.ready && current.consumedAttemptId === null) return { opened: false, cycleNumber: current.cycleNumber };
+    const now = Date.now();
+    const ran = current?.consumedAttemptId != null || db.prepare('SELECT 1 FROM attempts WHERE account_id=? AND project_id=? AND issue_id=? LIMIT 1').get(accountId, projectId, issueId) !== undefined;
+    if (!current) {
+      const cycleNumber = ran ? 2 : 1;
+      db.prepare(`INSERT INTO queue_cycles(account_id,project_id,issue_id,cycle_number,last_ready,consumed_attempt_id,updated_at_ms,last_eligible,observed_ordinal,ready_return_observed_at_ms)
+        VALUES (?,?,?,?,1,NULL,?,1,0,?)`).run(accountId, projectId, issueId, cycleNumber, now, now);
+      return { opened: true, cycleNumber };
+    }
+    const cycleNumber = ran ? current.cycleNumber + 1 : current.cycleNumber;
+    db.prepare(`UPDATE queue_cycles SET cycle_number=?,last_ready=1,consumed_attempt_id=NULL,last_eligible=1,updated_at_ms=?,ready_return_observed_at_ms=? WHERE account_id=? AND project_id=? AND issue_id=?`)
+      .run(cycleNumber, now, now, accountId, projectId, issueId);
+    return { opened: true, cycleNumber };
+  }).immediate();
+}
+
+/** Any start of an issue (manual or automatic) consumes its open cycle, so the Fila Ready does not run it again. */
+export function consumeOpenQueueCycle(db: Database.Database, accountId: string, projectId: string, issueId: string, attemptId: string): void {
+  const cycle = readQueueCycle(db, accountId, projectId, issueId);
+  if (cycle?.ready && cycle.consumedAttemptId === null) consumeQueueCycle(db, accountId, projectId, issueId, cycle.cycleNumber, attemptId);
+}

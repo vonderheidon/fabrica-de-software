@@ -4,7 +4,8 @@ import { HttpError } from '../../api/http.js';
 import { readIssue, resetIssueSettings, saveIssueSettings } from '../../api/issues.js';
 import { deliveryModeLabel } from '../../app/delivery-modes.js';
 import { useToast } from '../../app/Toast.js';
-import { badgeOf, cardReference } from '../board/board-model.js';
+import { badgeOf, cardReference, executeLabel } from '../board/board-model.js';
+import { useExecute } from '../board/useExecute.js';
 import { Markdown } from './Markdown.js';
 import { draftOf, inputOf, isDirty, lastAttemptLabel, lockedMessage, statusLabel, type SettingsDraft } from './issue-model.js';
 
@@ -51,6 +52,10 @@ export function IssueDialog({ projectId, issueId, onOpenAttempt }: { projectId: 
 }
 
 function IssueBody({ view, reload, onOpenAttempt }: { view: IssueView; reload: () => void; onOpenAttempt: (attemptId: string) => void }) {
+  const execution = useExecute(reload);
+  const [dirty, setDirty] = useState(false);
+  const action = view.known_from === 'snapshot' && view.situation ? executeLabel({ kind: view.kind, column: view.column, situation: view.situation, issue_version: view.issue_version }) : null;
+  const running = execution.pending.has(view.issue_id);
   const badge = view.situation ? badgeOf({ column: view.column, situation: view.situation, assignees: view.assignees }) : null;
   const reference = view.number !== null ? `#${view.number}` : cardReference({ kind: view.kind, number: null });
   return <section className="issue-dialog" aria-labelledby="issue-title">
@@ -76,8 +81,11 @@ function IssueBody({ view, reload, onOpenAttempt }: { view: IssueView; reload: (
           : <p className="notice compact-notice">Faltam critérios de aceite em lista Markdown. Edite a issue no GitHub para liberar a execução.</p>}</section>
     </>}
     {view.kind === 'draft' && <p className="notice compact-notice">Rascunho do Project: converta em issue no GitHub para poder executar.</p>}
-    {view.kind === 'issue' && <ExecutionSettings key={view.settings.etag} view={view} onChanged={reload} />}
-    <div className="issue-actions">{view.url && <a className="issue-link" href={view.url} target="_blank" rel="noreferrer">Abrir no GitHub ↗</a>}</div>
+    {view.kind === 'issue' && <ExecutionSettings key={view.settings.etag} view={view} onChanged={reload} onDirty={setDirty} />}
+    <div className="issue-actions">{action && view.issue_version && <button type="button" className="primary issue-execute" disabled={running || dirty}
+      title={dirty ? 'Salve ou descarte os ajustes antes de executar.' : undefined}
+      onClick={() => void execution.run({ projectId: view.project.id, issueId: view.issue_id, issueVersion: view.issue_version!, reference: reference, rerun: action === 'Reexecutar' })}>
+      {running ? 'Executando…' : action}</button>}{view.url && <a className="issue-link" href={view.url} target="_blank" rel="noreferrer">Abrir no GitHub ↗</a>}</div>
   </section>;
 }
 
@@ -86,13 +94,14 @@ function summaryOf(section: IssueSettingsSection): string {
   return `${deliveryModeLabel[d.delivery_mode]} · Implementador: ${d.implementer_profile?.name ?? 'não definido'} · Revisor: ${d.reviewer_profile?.name ?? 'não definido'}`;
 }
 
-function ExecutionSettings({ view, onChanged }: { view: IssueView; onChanged: () => void }) {
+function ExecutionSettings({ view, onChanged, onDirty }: { view: IssueView; onChanged: () => void; onDirty: (dirty: boolean) => void }) {
   const section = view.settings;
   const toast = useToast();
   const [draft, setDraft] = useState<SettingsDraft>(() => draftOf(section));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty = isDirty(section, draft);
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   const set = (change: Partial<SettingsDraft>): void => setDraft(current => ({ ...current, ...change }));
   const label = view.number !== null ? `#${view.number}` : 'a issue';
 

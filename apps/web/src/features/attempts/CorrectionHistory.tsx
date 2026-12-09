@@ -6,7 +6,7 @@ import { setAttemptSelection } from './execution-requests.js';
 type Page = NonNullable<HttpAttemptDetail['v3_details']>;
 const titles = { finding_assessments: 'Progresso dos problemas', finding_disputes: 'Contestações e respostas', decisions: 'Decisões registradas' };
 const progressLabel = (value: string) => ({ proven: 'Progresso comprovado', partial: 'Parcial comprovado', none: 'Sem progresso', not_assessable: 'Não foi possível avaliar' })[value] ?? 'Avaliação indisponível';
-export const decisionLabel = (value: string) => ({ guidance: 'Orientar a mesma tentativa', change_profile: 'Preparar sucessora com outro perfil', end: 'Encerrar tentativa' })[value] ?? 'Decisão indisponível';
+export const decisionLabel = (value: string) => ({ guidance: 'Orientar a mesma tentativa', change_profile: 'Trocar perfil', end: 'Encerrar tentativa' })[value] ?? 'Decisão indisponível';
 export function EvidenceList({ values }: { values: readonly string[] }) {
   return values.length ? <ul>{values.map((value, index) => <li key={index}>{value}</li>)}</ul> : <p className="muted">Evidência não registrada no histórico.</p>;
 }
@@ -46,7 +46,7 @@ function HistorySection({ attemptId, round, deliveryId, section }: { attemptId: 
     {page?.items.map(item => <article className="attempt-record" key={item.id}>
       {'progress' in item && <><h4>{progressLabel(item.progress)} · rodada {item.round}</h4><p>{item.justification}</p><EvidenceList values={item.evidence} /></>}
       {'response_verdict' in item && <><h4>Contestação do Implementador</h4><p>{item.justification}</p><EvidenceList values={item.evidence} /><h4>Resposta do Revisor</h4><p>{item.response_verdict === 'maintained' ? 'Achado mantido' : item.response_verdict === 'resolved' ? 'Achado resolvido' : 'Aguardando resposta'}</p><p>{item.response_justification}</p><EvidenceList values={item.response_evidence ?? []} /><p>{item.response_delivery_id === item.delivery_id ? 'Resposta na mesma versão contestada.' : item.response_delivery_id ? 'Resposta registrada em uma versão posterior, preservando a contestação original.' : 'Versão de resposta ainda não registrada.'}</p></>}
-      {'action' in item && <><h4>{decisionLabel(item.action)}</h4>{item.guidance && <p>{item.guidance}</p>}{item.successor_preparation_id && <p>Sucessora preparada, sem início automático. A tentativa anterior precisa ser encerrada explicitamente antes do início.</p>}</>}
+      {'action' in item && <><h4>{decisionLabel(item.action)}</h4>{item.guidance && <p>{item.guidance}</p>}{item.action === 'change_profile' && <p>Perfil gravado nos ajustes da issue e tentativa encerrada. Use Reexecutar para recomeçar com o novo perfil.</p>}</>}
       <p className="muted">{new Date(item.created_at_ms).toLocaleString('pt-BR')}</p>
       <details><summary>Vínculo do registro</summary><dl><div><dt>Versão</dt><dd>{item.delivery_id}</dd></div>{'finding_id' in item && <div><dt>Achado de origem</dt><dd>{item.finding_id}</dd></div>}</dl></details>
     </article>)}

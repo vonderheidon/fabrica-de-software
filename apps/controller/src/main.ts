@@ -14,7 +14,7 @@ import { resolveToolPaths } from './modules/tools/index.js';
 export function imageHostContext(): ControllerHostContext {
   const installationRoot = fileURLToPath(new URL('../../../../', import.meta.url));
   const toolPaths = resolveToolPaths();
-  return { githubAccess: { kind: 'gh_config', cwd: installationRoot }, scaffoldAuthorization: { kind: 'confirmed_plan' }, toolPaths,
+  return { githubAccess: { kind: 'gh_config', cwd: installationRoot }, scaffoldAuthorization: { kind: 'confirmed_plan' }, operatorCommandAuthorization: { kind: 'operator_command' }, toolPaths,
     execution: { maestriExecutable: toolPaths.maestri, ompExecutable: toolPaths.omp, inheritedEnvironment: process.env } };
 }
 

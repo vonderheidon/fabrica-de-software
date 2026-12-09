@@ -139,12 +139,12 @@ async (page) => {
   await page.getByRole('button', { name: 'Atualizar tentativa', exact: true }).click();
   await panel.getByText(attempt.block.cause, { exact: true }).waitFor();
   lostResponse = false;
-  await panel.getByRole('radio', { name: 'Preparar sucessora com outro perfil' }).check();
+  await panel.getByRole('radio', { name: 'Trocar perfil' }).check();
   await panel.getByRole('button', { name: 'Consultar perfis disponíveis' }).click();
-  await panel.getByRole('combobox', { name: 'Perfil e papel da sucessora' }).click();
+  await panel.getByRole('combobox', { name: 'Perfil e papel' }).click();
   await page.getByRole('button', { name: 'Revisor alternativo · Revisor · revisão 3', exact: true }).click();
   await page.getByRole('button', { name: 'Confirmar decisão' }).click();
-  await panel.getByText('Sucessora preparada, sem iniciar.', { exact: false }).waitFor();
+  await panel.getByText('Perfil gravado nos ajustes da issue.', { exact: false }).waitFor();
   assert(mutations.at(-1).body.action === 'change_profile' && mutations.at(-1).body.profile_revision === 3 && mutations.at(-1).body.role === 'reviewer', 'profile payload incorrect');
   attempt.block = { ...attempt.block, id: id(204), cause: 'Encerramento explícito da tentativa anterior.' };
   await page.getByRole('button', { name: 'Atualizar tentativa', exact: true }).click();

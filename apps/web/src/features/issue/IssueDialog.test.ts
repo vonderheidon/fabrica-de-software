@@ -7,7 +7,8 @@ import type { IssueSettingsSection, IssueView } from '#contracts';
 const readIssue = vi.fn();
 const saveIssueSettings = vi.fn();
 const resetIssueSettings = vi.fn();
-vi.mock('../../api/issues.js', () => ({ readIssue: (...args: unknown[]) => readIssue(...args), saveIssueSettings: (...args: unknown[]) => saveIssueSettings(...args), resetIssueSettings: (...args: unknown[]) => resetIssueSettings(...args) }));
+const executeIssue = vi.fn();
+vi.mock('../../api/issues.js', () => ({ readIssue: (...args: unknown[]) => readIssue(...args), saveIssueSettings: (...args: unknown[]) => saveIssueSettings(...args), resetIssueSettings: (...args: unknown[]) => resetIssueSettings(...args), executeIssue: (...args: unknown[]) => executeIssue(...args) }));
 import { ToastProvider } from '../../app/Toast.js';
 import { HttpError } from '../../api/http.js';
 import { IssueDialog } from './IssueDialog.js';
@@ -20,7 +21,7 @@ const section = (change: Partial<IssueSettingsSection> = {}): IssueSettingsSecti
 });
 const view = (change: Partial<IssueView> = {}): IssueView => ({
   project: { id: 'p1', name: 'Fábrica Web' }, issue_id: 'I_30', known_from: 'snapshot', kind: 'issue', number: 30, title: 'Primeira da fila', url: 'https://github.com/o/r/issues/30',
-  column: 'ready', situation: { code: 'mine_available' }, adjusted: false, assignees: [{ id: 'a', login: 'eu' }], open_blockers: [], last_attempt: null,
+  column: 'ready', situation: { code: 'mine_available' }, adjusted: false, issue_version: 'a'.repeat(64), assignees: [{ id: 'a', login: 'eu' }], open_blockers: [], last_attempt: null,
   objective: 'Fazer **algo** útil.', criteria: [{ id: 'ac-1', text: 'Funciona' }], criteria_valid: true, settings: section(), event_cursor: '1', ...change,
 });
 
@@ -39,7 +40,7 @@ const choose = (element: HTMLSelectElement, value: string) => act(async () => { 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
-  for (const mock of [readIssue, saveIssueSettings, resetIssueSettings, open]) mock.mockReset();
+  for (const mock of [readIssue, saveIssueSettings, resetIssueSettings, executeIssue, open]) mock.mockReset();
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
@@ -53,7 +54,7 @@ it('shows project, number and seal, the facts, Objetivo, Critérios de aceite an
   expect(container.querySelector('#issue-criteria')!.parentElement!.textContent).toContain('ac-1');
   const github = container.querySelector('a.issue-link') as HTMLAnchorElement;
   expect(github.textContent).toBe('Abrir no GitHub ↗'); expect(github.href).toBe('https://github.com/o/r/issues/30');
-  expect(button('Executar')).toBeUndefined();
+  expect(button('Executar')).toBeDefined();
   await act(async () => button('abrir tentativa')!.click());
   expect(open).toHaveBeenCalledWith('att');
 });
@@ -136,4 +137,31 @@ it('offers another try when the issue cannot be read', async () => {
   await act(async () => button('Tentar novamente')!.click());
   await settle();
   expect(container.textContent).toContain('Primeira da fila');
+});
+
+it('Executar sends the version the modal read with one Idempotency-Key per click and says what happened in a toast', async () => {
+  readIssue.mockResolvedValue(view());
+  executeIssue.mockResolvedValue({ result: 'lost_race', teammate: 'ana-dev', operation_id: 'op' });
+  await render();
+  await act(async () => button('Executar')!.click());
+  await settle();
+  expect(executeIssue).toHaveBeenCalledOnce();
+  expect(executeIssue).toHaveBeenCalledWith('p1', 'I_30', 'a'.repeat(64), expect.stringMatching(/^[0-9a-f-]{36}$/));
+  expect(container.textContent).toContain('@ana-dev assumiu #30');
+});
+
+it('Reexecutar is the label when the last attempt ended, and a refused command shows the controller message', async () => {
+  readIssue.mockResolvedValue(view({ situation: { code: 'last_outcome', outcome: 'failed' } }));
+  executeIssue.mockRejectedValue(new HttpError(409, 'ISSUE_CHANGED', 'A issue mudou, confira antes de executar.', null, [], null, null, null, []));
+  await render();
+  expect(button('Executar')).toBeUndefined();
+  await act(async () => button('Reexecutar')!.click());
+  await settle();
+  expect(container.textContent).toContain('A issue mudou, confira antes de executar.');
+});
+
+it('does not offer Executar for a card a teammate holds, nor for an issue only the history knows', async () => {
+  readIssue.mockResolvedValue(view({ situation: { code: 'teammate', login: 'ana-dev' }, assignees: [{ id: 'b', login: 'ana-dev' }] }));
+  await render();
+  expect(button('Executar')).toBeUndefined(); expect(button('Reexecutar')).toBeUndefined();
 });

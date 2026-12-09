@@ -12,6 +12,7 @@ import { digest, guarded } from './configuration-reads.js';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
 import { StorageError } from './errors.js';
 import { createExecutionPersistence } from './execution.js';
+import { chooseIssueProfile } from './issue-settings.js';
 
 export interface AttemptDecisionCommand {
   operationId: string;
@@ -118,7 +119,8 @@ export function acceptAttemptDecision(db: Database.Database, command: AttemptDec
       if (!preparationReceipt || typeof preparationReceipt.revision !== 'number' || prepared.state !== 'succeeded') throw new StorageError('OPERATION_DATA_INVALID');
       successorPreparationId = prepared.resource.id; successorPreparationRevision = preparationReceipt.revision;
     }
-    if (body.action === 'end') db.prepare('INSERT INTO cancellation_requests(operation_id,attempt_id,created_at_ms) VALUES (?,?,?)')
+    // "Trocar perfil" ends the attempt like "Encerrar": the next run is a Reexecutar, with the profile saved in the Ajustes da issue.
+    if (body.action !== 'guidance') db.prepare('INSERT INTO cancellation_requests(operation_id,attempt_id,created_at_ms) VALUES (?,?,?)')
       .run(command.operationId, attempt.id, now);
     const guidanceJson = body.action === 'guidance' ? JSON.stringify({ formatVersion: 1, text: body.guidance }) : null;
     db.prepare(`INSERT INTO attempt_decisions(id,operation_id,attempt_id,delivery_id,block_id,block_revision,block_reason,action,authorization_json,guidance_json,
@@ -126,13 +128,10 @@ export function acceptAttemptDecision(db: Database.Database, command: AttemptDec
       .run(id, command.operationId, attempt.id, body.deliveryId, block.id, block.revision, block.reason, body.action, JSON.stringify(authorization), guidanceJson,
         successorPreparationId, successorPreparationRevision, now);
 
-    if (body.action === 'end') createExecutionPersistence(db).recordCancellation(attempt.id, command.operationId);
-    else if (body.action === 'guidance') {
+    if (body.action === 'change_profile') chooseIssueProfile(db, attempt.projectId, capture.issue.id, body.role, body.profileId);
+    if (body.action !== 'guidance') createExecutionPersistence(db).recordCancellation(attempt.id, command.operationId);
+    else {
       const changed = db.prepare(`UPDATE attempts SET suspension=NULL,diagnostic=NULL,revision=revision+1,updated_at_ms=?
-        WHERE id=? AND revision=? AND result IS NULL AND suspension='CORRECTION_BLOCKED'`).run(Date.now(), attempt.id, attempt.revision);
-      if (changed.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'The attempt changed before the decision was accepted.');
-    } else {
-      const changed = db.prepare(`UPDATE attempts SET revision=revision+1,updated_at_ms=?
         WHERE id=? AND revision=? AND result IS NULL AND suspension='CORRECTION_BLOCKED'`).run(Date.now(), attempt.id, attempt.revision);
       if (changed.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'The attempt changed before the decision was accepted.');
     }
