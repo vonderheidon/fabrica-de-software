@@ -26,7 +26,7 @@ import type { Question, AttemptMeasurements } from '#contracts';
 export type { AnswerCommand } from './questions.js';
 import { readAttemptBlock } from './progress.js';
 import { pendingDisputes } from './disputes.js';
-import { acceptAttemptDecision, recoverAttemptDecision, type AttemptDecisionCommand, type SuccessorPreparationInput } from './decisions.js';
+import { acceptAttemptDecision, recoverAttemptDecision, type AttemptDecisionCommand } from './decisions.js';
 import { beginReview, readReview, readRounds, recordReviewIntegrity, recordReviewWorkspace, beginCorrection, openFindings, type CorrectionPlan } from './reviews.js';
 import { ProducerResult, type RoundHistory, type Review, type Finding } from '#contracts';
 import { Value } from '@sinclair/typebox/value';
@@ -161,7 +161,7 @@ export interface Storage {
   listAttempts(query: AttemptListQuery): ReturnType<typeof readAttemptPage>;
   getAttemptBlock(id: string): ReturnType<typeof readAttemptBlock>;
   recoverAttemptDecision(command: AttemptDecisionCommand): StoredOperation | null;
-  acceptAttemptDecision(command: AttemptDecisionCommand, successor?: SuccessorPreparationInput): ReturnType<typeof acceptAttemptDecision>;
+  acceptAttemptDecision(command: AttemptDecisionCommand): ReturnType<typeof acceptAttemptDecision>;
   getAttemptDetail(id: string, query: AttemptDetailQuery): ReturnType<typeof readAttemptDetail>;
   getDeliveryDetail(id: string, query: DeliveryDetailQuery): ReturnType<typeof readDeliveryDetail>;
   recordEffectIntent(input: EffectIntent): ReturnType<typeof recordEffectIntent>;
@@ -376,7 +376,7 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       assertDeliveryTarget: id => assertDeliveryTarget(connection,id),
       findDeliveryTarget: (attemptId,deliveryId) => findDeliveryTarget(connection,attemptId,deliveryId),
       recoverAttemptDecision: command => guarded(() => connection.transaction(() => recoverAttemptDecision(connection, command))()),
-      acceptAttemptDecision: (command, successor) => acceptAttemptDecision(connection, command, successor),
+      acceptAttemptDecision: command => acceptAttemptDecision(connection, command),
       getAttemptDetail: (id, query) => guarded(() => connection.transaction(() => readAttemptDetail(connection, id, query))()),
       getDeliveryDetail: (id, query) => guarded(() => connection.transaction(() => readDeliveryDetail(connection, id, query))()),
       recordEffectIntent: input => recordEffectIntent(connection, input),

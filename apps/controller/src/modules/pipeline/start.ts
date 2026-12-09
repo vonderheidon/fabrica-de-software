@@ -20,7 +20,7 @@ import type { AuthorizeUpgrade, CompletePublication, ReconcilePublication, MakeA
 
 export interface PipelineDependencies {
   github?: Pick<GitHub, 'getIssueObservation'>;
-  storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareStart' | 'prepareDecisionSuccessor' | 'choicesFor'>; execution: Execution;
+  storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareStart' | 'choicesFor'>; execution: Execution;
   /** Source of the next Fila Ready card; absent, nothing is dispatched automatically. */
   board?: Pick<Board, 'nextCandidate' | 'consumed' | 'pollingIntervalMs'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
@@ -721,10 +721,7 @@ export function createPipeline(deps: PipelineDependencies) {
       const previous = storage.recoverAttemptDecision(command);
       if (previous) return previous;
       if (closed) throw new OperationError(409, 'PIPELINE_CLOSED', 'The controller is shutting down.');
-      const successor = body.action === 'change_profile'
-        ? await deps.preparations.prepareDecisionSuccessor(attemptId, body.role, body.profileId, body.profileRevision)
-        : undefined;
-      const accepted = storage.acceptAttemptDecision(command, successor);
+      const accepted = storage.acceptAttemptDecision(command);
       if (accepted.created) await updateIssueProgress(attemptId, 'human_decision');
       if (accepted.created && body.action === 'guidance') enqueue(() => correct(body.deliveryId));
       if (accepted.created && body.action !== 'guidance') {

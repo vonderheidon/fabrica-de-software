@@ -1,11 +1,11 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 65,
-  "previous_direct_install_user_version": 64,
-  "current_ledger_user_version": 64,
-  "current_schema_sha256": "1e1e750dea3a60f0dd97cc89f71e229ff2b036c1d7c72f0a81b69cf529f6c43e",
-  "previous_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
+  "direct_install_user_version": 66,
+  "previous_direct_install_user_version": 65,
+  "current_ledger_user_version": 65,
+  "current_schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60",
+  "previous_schema_sha256": "1e1e750dea3a60f0dd97cc89f71e229ff2b036c1d7c72f0a81b69cf529f6c43e",
   "historical_ledger": [
     {
       "version": 1,
@@ -326,7 +326,12 @@
       "version": 64,
       "name": "064_issue_settings.sql",
       "checksum": "832f2e3dda99a03fa42c6b399abf40c0798d4e5b7c6dfaf4d74ca704bb20adaf"
+    },
+    {
+      "version": 65,
+      "name": "065_change_profile_without_successor.sql",
+      "checksum": "eb12180609309c195b98dc4789e79e7cbe7d56c4599af08e3659cd00422f7d59"
     }
   ],
-  "schema_sql_sha256": "920f7ad43af74029c06e6cce546fe8f46b09d99cf3192914ca84554d8ddbab34"
+  "schema_sql_sha256": "634827a57597f36bdb4a2a8b4a100fe64b439d6bfdededebf83bf5c8a8160894"
 }

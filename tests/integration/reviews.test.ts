@@ -877,14 +877,19 @@ it('Trocar perfil saves the profile in the Ajustes da issue and ends the attempt
   await expect(f.pipeline.makeAttemptDecision(f.attemptId, { ...command, profileRevision: successorProfile.revision + 1 },
     { operationId: randomUUID(), expectedRevision: context.expectedRevision })).rejects.toMatchObject({ code: 'PROFILE_REFERENCE_CHANGED' });
   expect(f.db.prepare('SELECT * FROM attempt_decisions').all()).toEqual([]);
+  const preparationCount = () => f.db.prepare<[], { n: number }>('SELECT (SELECT count(*) FROM preparations)+(SELECT count(*) FROM preparation_revisions) AS n').get()!.n;
+  const preparationsBefore = preparationCount();
   const accepted = await f.pipeline.makeAttemptDecision(f.attemptId, command, context);
   expect(accepted).toMatchObject({ kind: 'attempt.decision', state: 'succeeded' });
   expect(await f.pipeline.makeAttemptDecision(f.attemptId, command, context)).toEqual(accepted);
   await f.pipeline.drain();
   const decision = f.storage.getAttemptDetail(f.attemptId, { section: 'decisions' }).v3Details!;
   expect(decision.items[0]).toMatchObject({ action: 'change_profile' });
-  // The successor Preparação is an internal row (schema CHECK): the public decision does not expose it.
+  // "Trocar perfil" creates no Preparação: the decision stores no successor and no preparation row appears.
   expect(Object.keys(decision.items[0]!).filter(key => key.toLowerCase().includes('successor'))).toEqual([]);
+  expect(f.db.prepare('SELECT action,successor_preparation_id,successor_preparation_revision FROM attempt_decisions').all())
+    .toEqual([{ action: 'change_profile', successor_preparation_id: null, successor_preparation_revision: null }]);
+  expect(preparationCount()).toBe(preparationsBefore);
   f.db.function('factory_project_deletion_row_allowed', (_table: string, _keys: string, _context: string) => 0);
   f.db.function('factory_project_deletion_operation', () => null);
   expect(() => f.db.exec("UPDATE attempt_decisions SET action='end'")).toThrow('IMMUTABLE_RECORD');

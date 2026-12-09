@@ -299,37 +299,6 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
   }
   return {
     getPreparation,
-    async prepareDecisionSuccessor(attemptId: string, role: 'implementer' | 'reviewer', profileId: string, profileRevision: number) {
-      const attempt = storage.getAttempt(attemptId); const block = storage.getAttemptBlock(attemptId);
-      if (attempt.result !== null || attempt.suspension !== 'CORRECTION_BLOCKED' || !block || !attempt.deliveryId) {
-        fail(409, 'ATTEMPT_DECISION_NOT_CURRENT', 'The attempt no longer has a current correction block.');
-      }
-      const capture = storage.getAttemptCapture(attemptId); const previous = storage.getPreparation(capture.preparationId).view;
-      const config = storage.getConfiguration(previous.project_id);
-      const choices: PreparationChoices = {
-        issue_id: capture.issue.id, delivery_mode: previous.delivery_mode, guidance: previous.guidance,
-        overrides: { ...previous.overrides, [`${role}_profile`]: { kind: 'reference', id: profileId, revision: profileRevision },
-          correction_limit: capture.configuration.configuration.correction_limit },
-        previous_attempt_id: attemptId,
-      };
-      const selectedProfile = config.view.profiles.find(profile => profile.id === profileId);
-      if (!selectedProfile || selectedProfile.profile_type !== role) fail(409, 'PROFILE_TYPE_MISMATCH', 'O perfil escolhido não corresponde ao papel solicitado.');
-      if (selectedProfile.revision !== profileRevision) fail(409, 'PROFILE_REFERENCE_CHANGED', 'A revisão exata do perfil selecionado não está mais atual.');
-      const resolved = effective(config.view, choices);
-      if (resolved.reasons.includes('PROFILE_REFERENCE_CHANGED')) fail(409, 'PROFILE_REFERENCE_CHANGED', 'A revisão exata do perfil selecionado não está mais atual.');
-      if (resolved.reasons.includes('PROFILE_TYPE_MISMATCH') || resolved.reasons.includes('PROJECT_PROFILE_TYPE_MISMATCH')) {
-        fail(409, 'PROFILE_TYPE_MISMATCH', 'O perfil escolhido não corresponde ao papel solicitado.');
-      }
-      const issue = await github.getIssueContextById(capture.issue.id);
-      if (issue.state === 'invalid_input') fail(400, 'NOT_AN_ISSUE', 'The successor must reference the captured issue.');
-      if (issue.state !== 'complete' || !issue.data) fail(issue.state === 'inaccessible' ? 404 : 503, 'ISSUE_UNAVAILABLE', 'A complete issue observation is required to prepare the successor.');
-      if (!('repository' in issue.data) || issue.data.id !== capture.issue.id || issue.data.repository.id !== config.view.configuration.source.repository_id) {
-        fail(409, 'REPOSITORY_MISMATCH', 'The successor must remain on the captured issue and repository.');
-      }
-      if (storage.getAttempt(attemptId).revision !== attempt.revision || storage.getConfiguration(previous.project_id).etag !== config.etag ||
-        storage.getAttemptBlock(attemptId)?.id !== block.id) fail(412, 'REVISION_CONFLICT', 'The attempt or project changed while preparing its successor.');
-      return { projectId: previous.project_id, configurationETag: config.etag, body: choices };
-    },
     createPreparation,
     /** The internal Preparação of a start (Executar or the automatic dispatch): the project default with the Ajustes da issue, ready for `startAttempt`. */
     async prepareStart(projectId: string, body: PreparationChoices, context: CommandContext, options: StartOptions = {}) {

@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { MakeAttemptDecision, OperationId, type PreparationChoices } from '#contracts';
+import { MakeAttemptDecision, OperationId } from '#contracts';
 import { serializeOperationReceipt } from './common-json.js';
 import { assertProjectAvailable } from './project-deletion-barrier.js';
 import { readAttempt, readCapture } from './attempts.js';
 import { readAttemptBlock } from './progress.js';
-import { savePreparationInTransaction, type PreparationCommand } from './preparations.js';
 import { readSettings } from './settings.js';
 import { digest, guarded } from './configuration-reads.js';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
@@ -19,11 +18,6 @@ export interface AttemptDecisionCommand {
   attemptId: string;
   expectedRevision: string | undefined;
   body: MakeAttemptDecision;
-}
-export interface SuccessorPreparationInput {
-  projectId: string;
-  configurationETag: string;
-  body: PreparationChoices;
 }
 
 function commandHash(command: AttemptDecisionCommand): string {
@@ -52,7 +46,7 @@ export function recoverAttemptDecision(db: Database.Database, command: AttemptDe
   return operation;
 }
 
-export function acceptAttemptDecision(db: Database.Database, command: AttemptDecisionCommand, successor?: SuccessorPreparationInput): { operation: StoredOperation; created: boolean } {
+export function acceptAttemptDecision(db: Database.Database, command: AttemptDecisionCommand): { operation: StoredOperation; created: boolean } {
   const hash = commandHash(command);
   return guarded(() => db.transaction(() => {
     const old = recoverAttemptDecision(db, command);
@@ -82,19 +76,13 @@ export function acceptAttemptDecision(db: Database.Database, command: AttemptDec
       throw new OperationError(409, 'CORRECTION_LIMIT_REACHED', 'Guidance cannot bypass the captured correction limit.');
     }
     if (body.action === 'change_profile') {
-      const profileChoice = successor?.body.overrides[`${body.role}_profile`];
-      if (!successor || successor.projectId !== attempt.projectId || successor.body.issue_id !== capture.issue.id ||
-        successor.body.previous_attempt_id !== attempt.id || profileChoice?.kind !== 'reference' ||
-        profileChoice.id !== body.profileId || profileChoice.revision !== body.profileRevision) {
-        throw new OperationError(409, 'ATTEMPT_DECISION_INVALID', 'The successor preparation does not match the authorized profile choice.');
-      }
       const selectedProfile = db.prepare<[string], { profile_type: string; revision: number; deleted_at_ms: number | null }>(
         'SELECT profile_type,revision,deleted_at_ms FROM execution_profiles WHERE id=?',
       ).get(body.profileId);
       if (!selectedProfile || selectedProfile.deleted_at_ms !== null) throw new OperationError(404, 'PROFILE_NOT_FOUND', 'O perfil de execução selecionado não está mais disponível.');
       if (selectedProfile.profile_type !== body.role) throw new OperationError(409, 'PROFILE_TYPE_MISMATCH', 'O perfil escolhido não corresponde ao papel solicitado.');
       if (selectedProfile.revision !== body.profileRevision) throw new OperationError(409, 'PROFILE_REFERENCE_CHANGED', 'A revisão exata do perfil selecionado não está mais atual.');
-    } else if (successor) throw new OperationError(400, 'ATTEMPT_DECISION_INVALID', 'This decision cannot include a successor preparation.');
+    }
 
     assertProjectAvailable(db, attempt.projectId);
     const settings = readSettings(db); const requestHash = hash; const id = randomUUID(); const now = Date.now();
@@ -109,24 +97,13 @@ export function acceptAttemptDecision(db: Database.Database, command: AttemptDec
       VALUES (?,?,?,'attempt.decision','attempt',?,?,?,NULL)`).run(command.operationId, settings.installation_id, settings.account_id,
       attempt.id, hash, JSON.stringify({ etag: command.expectedRevision }));
 
-    let successorPreparationId: string | null = null; let successorPreparationRevision: number | null = null;
-    if (body.action === 'change_profile') {
-      const preparationCommand: PreparationCommand = { kind: 'preparation.create', projectId: successor!.projectId, body: successor!.body,
-        operationId: randomUUID(), expectedRevision: undefined };
-      const prepared = savePreparationInTransaction(db, { command: preparationCommand, configurationETag: successor!.configurationETag,
-        blockedSuccessorAttemptId: attempt.id });
-      const preparationReceipt = prepared.receipt;
-      if (!preparationReceipt || typeof preparationReceipt.revision !== 'number' || prepared.state !== 'succeeded') throw new StorageError('OPERATION_DATA_INVALID');
-      successorPreparationId = prepared.resource.id; successorPreparationRevision = preparationReceipt.revision;
-    }
     // "Trocar perfil" ends the attempt like "Encerrar": the next run is a Reexecutar, with the profile saved in the Ajustes da issue.
     if (body.action !== 'guidance') db.prepare('INSERT INTO cancellation_requests(operation_id,attempt_id,created_at_ms) VALUES (?,?,?)')
       .run(command.operationId, attempt.id, now);
     const guidanceJson = body.action === 'guidance' ? JSON.stringify({ formatVersion: 1, text: body.guidance }) : null;
     db.prepare(`INSERT INTO attempt_decisions(id,operation_id,attempt_id,delivery_id,block_id,block_revision,block_reason,action,authorization_json,guidance_json,
-      successor_preparation_id,successor_preparation_revision,created_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(id, command.operationId, attempt.id, body.deliveryId, block.id, block.revision, block.reason, body.action, JSON.stringify(authorization), guidanceJson,
-        successorPreparationId, successorPreparationRevision, now);
+      created_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, command.operationId, attempt.id, body.deliveryId, block.id, block.revision, block.reason, body.action, JSON.stringify(authorization), guidanceJson, now);
 
     if (body.action === 'change_profile') chooseIssueProfile(db, attempt.projectId, capture.issue.id, body.role, body.profileId);
     if (body.action !== 'guidance') createExecutionPersistence(db).recordCancellation(attempt.id, command.operationId);
