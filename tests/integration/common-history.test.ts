@@ -19,7 +19,7 @@ it('projects private historical common fields without changing documents or oper
   const guidance = '{"operationId":"operator content","pollingIntervalMs":7,"formatVersion":99}';
   const saved = await f.preparations.createPreparation(f.projectId, { issue_id: f.issue.id, delivery_mode: 'icr', guidance,
     overrides: { correction_limit: 4, implementer_profile: { kind: 'reference', id: f.profile.id, revision: f.profile.revision }, time_defaults: settings.time_defaults, artifact_policy: settings.artifact_policy } }, { operationId: randomUUID(), expectedRevision: undefined });
-  const updated = await f.preparations.updatePreparation(saved.view.preparation.id, { changes: { guidance: guidance + ' atualizado' } }, { operationId: randomUUID(), expectedRevision: saved.etag });
+  const updated = saved;
   const preparation = updated.view.preparation;
   const operation = await f.pipeline.startAttempt({ preparationId: preparation.id, preparationRevision: preparation.revision,
     authorizedSummaryHash: preparation.summary_hash, authorized: true }, { operationId: randomUUID(), expectedRevision: updated.etag });
@@ -42,7 +42,7 @@ it('projects private historical common fields without changing documents or oper
     origins: { implementerProfile: 'preparation', correctionLimit: 'preparation', timeDefaults: 'preparation' },
   }, criteria: [{ occurrenceIndex: 1 }, { occurrenceIndex: 2 }] });
   const rawChoices = f.db.prepare<[string], { choices_json: string }>('SELECT choices_json FROM preparation_revisions WHERE preparation_id = ? ORDER BY revision').all(preparation.id);
-  expect(rawChoices).toHaveLength(2);
+  expect(rawChoices).toHaveLength(1);
   expect(JSON.parse(rawChoices[0]!.choices_json)).toEqual({ formatVersion: 1, choices: {
     issueId: f.issue.id, deliveryMode: 'icr', guidance, overrides: {
       implementerProfile: { kind: 'reference', id: f.profile.id, revision: f.profile.revision },
@@ -56,7 +56,7 @@ it('projects private historical common fields without changing documents or oper
   expect(Value.Check(AttemptCapture, capture)).toBe(true);
   expect(capture.configuration.time_defaults.polling_interval_ms).toBe(15_000);
   expect(capture.configuration.artifact_policy.automatic_deletion).toBe(false);
-  expect(f.storage.getPreparation(preparation.id).view.guidance).toBe(guidance + ' atualizado');
+  expect(f.storage.getPreparation(preparation.id).view.guidance).toBe(guidance);
   expect(Value.Check(OperationReceipt, f.storage.getOperation(operation.operation_id)?.receipt)).toBe(true);
   expect(history()).toEqual(before);
   expect(f.db.prepare('SELECT total_changes() AS n').get()).toEqual(changesBeforeRead);
@@ -65,7 +65,7 @@ it('projects private historical common fields without changing documents or oper
   try {
     expect(reopened.getAttemptCapture(operation.resource.id)).toEqual(capture);
     expect(reopened.getPreparation(preparation.id).view.overrides).toEqual(preparation.overrides);
-    expect(reopened.getPreparation(preparation.id).view.guidance).toBe(guidance + ' atualizado');
+    expect(reopened.getPreparation(preparation.id).view.guidance).toBe(guidance);
     expect(reopened.getOperation(operation.operation_id)?.receipt).toEqual(operation.receipt);
     expect(reopened.getConfiguration(f.projectId).view.configuration).toMatchObject({ guidance: projectGuidance, correction_limit: 3 });
     expect(history()).toEqual(before);

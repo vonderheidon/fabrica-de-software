@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BoardCard, BoardView } from '#contracts';
 
 const requestJson = vi.fn();
+const requestJsonWithMetadata = vi.fn();
 const announceScreen = vi.fn();
 const onOpenIssue = vi.fn();
-vi.mock('../../api/http.js', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/http.js')>()), requestJson: (...args: unknown[]) => requestJson(...args) }));
+vi.mock('../../api/http.js', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/http.js')>()), requestJson: (...args: unknown[]) => requestJson(...args), requestJsonWithMetadata: (...args: unknown[]) => requestJsonWithMetadata(...args) }));
 vi.mock('../../app/presence.js', () => ({ announceScreen: (...args: unknown[]) => announceScreen(...args) }));
 vi.mock('../projects/useProjects.js', () => ({ useProjects: () => ({ page: { items: [{ id: 'p1', name: 'Fábrica Web' }, { id: 'p2', name: 'Loja API' }] }, error: null, loading: false, retry: () => undefined }) }));
 import { ToastProvider } from '../../app/Toast.js';
@@ -15,7 +16,7 @@ import { HttpError } from '../../api/http.js';
 import { BoardScreen } from './BoardScreen.js';
 
 const card = (number: number, column: BoardCard['column'], title: string, situation: BoardCard['situation'] = { code: 'available' }, assignees: BoardCard['assignees'] = []): BoardCard =>
-  ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation, adjusted: false });
+  ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation, adjusted: false, issue_version: 'a'.repeat(64) });
 const view = (change: Partial<BoardView> = {}): BoardView => ({
   project_id: 'p1', revision: 1, sync: { state: 'synced', synced_at_ms: 1, retry_at_ms: null },
   esteira: { ligada: false, ocupada: false, project_automation: true, queue_size: 1 },
@@ -43,6 +44,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   requestJson.mockReset();
+  requestJsonWithMetadata.mockReset();
   announceScreen.mockReset();
   onOpenIssue.mockReset();
 });
@@ -164,4 +166,38 @@ it('does not turn a draft or a pull request into a link to the modal', async () 
   await render();
   expect(container.textContent).toContain('Rascunho do Project');
   expect(container.querySelector('button.board-card-link')).toBeNull();
+});
+
+it('offers Executar on free cards and Reexecutar after a finished attempt, never on a teammate card or Done', async () => {
+  requestJson.mockResolvedValue(view({ columns: { backlog: [card(5, 'backlog', 'Livre no backlog')],
+    ready: [card(10, 'ready', 'Do colega', { code: 'teammate', login: 'ana-dev' }, [{ id: 'b', login: 'ana-dev' }]), card(11, 'ready', 'Rodou antes', { code: 'last_outcome', outcome: 'failed' })], in_progress: [], in_review: [] } }));
+  await render();
+  expect([...container.querySelectorAll('.board-card-action')].map(item => item.getAttribute('aria-label'))).toEqual(['Executar #5', 'Reexecutar #11']);
+});
+
+it('Executar posts the version of the card with an Idempotency-Key, shows the result in a toast and reads the Quadro again', async () => {
+  requestJson.mockResolvedValue(view());
+  requestJsonWithMetadata.mockResolvedValue({ data: { result: 'queued', esteira_pausada: true, operation_id: 'op' }, etag: null });
+  await render();
+  const before = requestJson.mock.calls.length;
+  await act(async () => (container.querySelector('.board-card-action') as HTMLButtonElement).click());
+  await settle();
+  expect(requestJsonWithMetadata).toHaveBeenCalledOnce();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_5/execute');
+  expect(init.method).toBe('POST'); expect(init.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(JSON.parse(String(init.body))).toEqual({ issue_version: 'a'.repeat(64) });
+  expect(container.textContent).toContain('#5 na Fila Ready');
+  expect(container.textContent).toContain('A esteira está pausada');
+  expect(requestJson.mock.calls.length).toBeGreaterThan(before);
+});
+
+it('a refused Executar shows the controller message and starts nothing else', async () => {
+  requestJson.mockResolvedValue(view());
+  requestJsonWithMetadata.mockRejectedValue(new HttpError(409, 'ISSUE_CHANGED', 'A issue mudou, confira antes de executar.', null, [], null, null, null, []));
+  await render();
+  await act(async () => (container.querySelector('.board-card-action') as HTMLButtonElement).click());
+  await settle();
+  expect(container.textContent).toContain('A issue mudou, confira antes de executar.');
+  expect(requestJsonWithMetadata).toHaveBeenCalledOnce();
 });

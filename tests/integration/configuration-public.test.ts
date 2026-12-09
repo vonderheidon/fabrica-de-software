@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
-import { ConfigurationOptions, ConfigurationSaved, PreparationCreated, PreparationView, SettingsSaved, SettingsView } from '#contracts';
+import { ConfigurationOptions, ConfigurationSaved, SettingsSaved, SettingsView } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { attemptBase, composeAttemptFixture, complete, type AttemptFixture } from '../fixtures/attempt.js';
@@ -125,7 +125,7 @@ it('rejects camelCase aliases, forbidden null and query aliases without acceptin
   expect(durableRows(f)).toEqual(before);
 });
 
-it('rejects removed numeric queue fields at direct and nested configuration and preparation paths', async () => {
+it('rejects removed numeric queue fields at direct and nested configuration paths', async () => {
   const f = await fixture(); const before = durableRows(f); const current = f.storage.getConfiguration(f.projectId);
   const configurationBodies = [
     { project_changes: { priority_field_id: 'PRIORITY' } },
@@ -140,47 +140,5 @@ it('rejects removed numeric queue fields at direct and nested configuration and 
       headers: { ...f.headers, 'idempotency-key': randomUUID(), 'if-match': current.etag }, payload });
     expect(response.statusCode, response.body).toBe(400);
   }
-  const preparationBodies = [
-    { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: {}, priority_field_id: 'PRIORITY' },
-    { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: { priority_direction: 'asc' } },
-    { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: { correction_limit: 1, queue_order: { priority_field_id: 'PRIORITY', priority_direction: 'desc' } } },
-  ];
-  for (const payload of preparationBodies) {
-    const response = await f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/preparations`,
-      headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload });
-    expect(response.statusCode, response.body).toBe(400);
-  }
   expect(durableRows(f)).toEqual(before);
-});
-
-it('shares POST GET PUT preparation DTOs including nested issues while leaving external models and operator text intact', async () => {
-  const f = await fixture(); const originalIssue = structuredClone(f.issue);
-  const guidance = '{"issueId":"texto literal","timeDefaults":{"pollingIntervalMs":7}}';
-  const key = randomUUID();
-  const response = await f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/preparations`, headers: { ...f.headers, 'idempotency-key': key },
-    payload: { issue_id: f.issue.id, delivery_mode: 'icr', guidance, overrides: { correction_limit: 0 } } });
-  expect(response.statusCode, response.body).toBe(201);
-  expect(Value.Check(PreparationCreated, response.json())).toBe(true);
-  const created = response.json<PreparationCreated>();
-  expect(f.db.prepare('SELECT request_hash FROM operation_requests WHERE operation_id=?').get(key)).toEqual({ request_hash: digest({
-    method: 'POST', route: `/api/v1/projects/${f.projectId}/preparations`, expectedRevision: null,
-    body: { issueId: f.issue.id, deliveryMode: 'icr', guidance, overrides: { correctionLimit: 0 } },
-  }) });
-  expect(created).toMatchObject({ operation_id: key, preparation: { issue_id: f.issue.id, guidance,
-    issue: { repository: { default_branch: 'main', is_archived: false }, memberships: [{ item_id: 'ITEM_test', project_id: 'PVT_test', status_values: [{ field_id: 'FIELD_test', option_id: 'READY' }] }] },
-    effective_configuration: { configuration: { correction_limit: 0 }, origins: { correction_limit: 'preparation' }, time_defaults: { polling_interval_ms: 15_000 } },
-    criteria_preview: { criteria: [{ occurrence_index: 1 }, { occurrence_index: 2 }] } } });
-  const id = created.preparation.id; const url = `/api/v1/preparations/${id}`;
-  const read = await f.app.inject({ url, headers: f.headers }); expect(Value.Check(PreparationView, read.json())).toBe(true);
-  const before = durableRows(f);
-  for (const changes of [{ deliveryMode: 'pr' }, { delivery_mode: 'pr', deliveryMode: 'pr' }, { overrides: { timeDefaults: {} } }, { overrides: null }]) {
-    const invalid = await f.app.inject({ method: 'PUT', url, headers: { ...f.headers, 'if-match': String(read.headers.etag), 'idempotency-key': randomUUID() }, payload: { changes } });
-    expect(invalid.statusCode, invalid.body).toBe(400);
-  }
-  expect(durableRows(f)).toEqual(before);
-  const updated = await f.app.inject({ method: 'PUT', url, headers: { ...f.headers, 'if-match': String(read.headers.etag), 'idempotency-key': randomUUID() }, payload: { changes: { delivery_mode: 'pr' } } });
-  expect(updated.statusCode, updated.body).toBe(200); expect(Value.Check(PreparationCreated, updated.json())).toBe(true);
-  expect(updated.json<PreparationCreated>().preparation).toMatchObject({ delivery_mode: 'pr', guidance, overrides: { correction_limit: 0 } });
-  expect(f.issue).toEqual(originalIssue);
-  expect(f.storage.getPreparation(id).view.guidance).toBe(guidance);
 });

@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { ArtifactPolicy, DeliveryMode, OperationId, OperationReceipt, Page, TimeDefaults } from './base.js';
-import { GitHubDiagnostic, GitHubId, ConfigurationIssueContext, ConfigurationIssueOption } from './github.js';
+import { ArtifactPolicy, DeliveryMode, OperationId, TimeDefaults } from './base.js';
+import { GitHubDiagnostic, GitHubId, ConfigurationIssueContext } from './github.js';
 import { ComposedExecutionProfileValue, ExecutionProfileValue, Prerequisite, ProjectConfiguration, StoredExecutionProfileValue } from './projects.js';
 import { AttemptWorkspaceSnapshot, WorkspaceIdentity } from './workspaces.js';
 
@@ -41,9 +41,6 @@ export const PreparationChoices = Type.Object({
   previous_attempt_id: Type.Optional(OperationId),
 }, closed);
 export type PreparationChoices = Static<typeof PreparationChoices>;
-export const PreparationChanges = Type.Partial(Type.Omit(PreparationChoices, ['previous_attempt_id']));
-export const PreparationUpdate = Type.Object({ changes: PreparationChanges }, closed);
-export type PreparationUpdate = Static<typeof PreparationUpdate>;
 export const PreparationRecord = Type.Object({
   ...PreparationChoices.properties,
   id: OperationId, project_id: OperationId, project_revision_id: OperationId, revision,
@@ -87,18 +84,6 @@ export const Preparation = Type.Object({
   can_start: Type.Literal(false),
 }, closed);
 export type Preparation = Static<typeof Preparation>;
-export const PreparationParams = Type.Object({ preparationId: OperationId }, closed);
-export const PreparationView = Type.Object({ preparation: Preparation, event_cursor: Type.String({ pattern: '^[0-9]+$' }) }, closed);
-export type PreparationView = Static<typeof PreparationView>;
-export const PreparationCreated = Type.Object({ ...PreparationView.properties, operation_id: OperationId, receipt: OperationReceipt }, closed);
-export type PreparationCreated = Static<typeof PreparationCreated>;
-export const IssueOptions = Type.Object({
-  ...Page(Type.Object({ ...ConfigurationIssueOption.properties, reasons: Type.Array(text(128)) }, closed)).properties,
-  completeness: Type.Union([Type.Literal('complete'), Type.Literal('partial'), Type.Literal('unavailable')]),
-  diagnostics: Type.Array(GitHubDiagnostic), retry_at_ms: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
-  prerequisites: Type.Array(Prerequisite),
-}, closed);
-export type IssueOptions = Static<typeof IssueOptions>;
 export const WorkspacePreparation = Type.Object({
   attemptId: OperationId, workspace: WorkspaceIdentity, issueNumber: Type.Integer({ minimum: 1, maximum: 2_147_483_647 }),
   source: ProjectConfiguration.properties.source, baseSha: sha, predecessorAttemptId: Type.Union([OperationId, Type.Null()]),

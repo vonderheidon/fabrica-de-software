@@ -145,3 +145,15 @@ export function readIssueHistory(db: Database.Database, projectId: string, issue
      WHERE account_id IS ? AND project_id=? AND issue_id=? ORDER BY rowid DESC LIMIT 1`).get(readSettings(db).account_id, projectId, issueId);
   return row ? { id: row.id, active: row.result === null, result: row.result, number: row.issue_number, title: row.issue_title, url: typeof row.url === 'string' ? row.url : null, updatedAtMs: row.updated_at_ms } : null;
 }
+
+/** "Trocar perfil" of a human decision: the chosen profile becomes the issue's setting for that role (the rest of the settings is kept). */
+export function chooseIssueProfile(db: Database.Database, projectId: string, issueId: string, role: 'implementer' | 'reviewer', profileId: string): void {
+  const column = role === 'implementer' ? 'implementer_profile_id' : 'reviewer_profile_id';
+  const now = Date.now();
+  const previous = rowOf(db, projectId, issueId);
+  if (previous) {
+    db.prepare(`UPDATE issue_settings SET ${column}=?,revision=revision+1,updated_at_ms=? WHERE project_id=? AND issue_id=?`).run(profileId, Math.max(now, previous.created_at_ms), projectId, issueId);
+  } else {
+    db.prepare(`INSERT INTO issue_settings(project_id,issue_id,${column},guidance,revision,created_at_ms,updated_at_ms) VALUES (?,?,?,'',1,?,?)`).run(projectId, issueId, profileId, now, now);
+  }
+}

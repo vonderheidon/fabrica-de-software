@@ -4,7 +4,6 @@ export { ExecutionQuestion as HttpExecutionQuestion } from './protocol-views.js'
 export { CriterionOutcome as HttpCriterionOutcome } from './protocol-views.js';
 export { ImplementerResult as HttpImplementerResult } from './protocol-views.js';
 export { ReviewerResult as HttpReviewerResult } from './protocol-views.js';
-export { StartAttempt as HttpStartAttempt } from './attempts.js';
 export { AttemptStatus as HttpAttemptStatus } from './attempts.js';
 export { ScopeChange as HttpScopeChange } from './questions.js';
 export { Question as HttpQuestion } from './questions.js';

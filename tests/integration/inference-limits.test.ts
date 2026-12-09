@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
-import { TimeDefaults, type PreparationCreated, type SessionResponse } from '#contracts';
+import { TimeDefaults, type SessionResponse } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { attemptBase, attemptFixture, complete, composeAttemptFixture } from '../fixtures/attempt.js';
@@ -29,12 +29,7 @@ async function fixture() {
   expect(session.statusCode).toBe(200);
   const headers = { host, origin, 'content-type': 'application/json',
     cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<SessionResponse>().csrf_token };
-  const choices = { issue_id: f.issue.id, delivery_mode: 'icr', guidance: '', overrides: {} };
-  const preparation = await app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/preparations`,
-    headers: { ...headers, 'idempotency-key': randomUUID() }, payload: choices });
-  expect(preparation.statusCode).toBe(201);
-  const preparationId = preparation.json<PreparationCreated>().preparation.id;
-  return { ...f, app, headers, choices, preparationId };
+  return { ...f, app, headers };
 }
 
 describe('exact internal times without inference limits', () => {
@@ -42,7 +37,6 @@ describe('exact internal times without inference limits', () => {
     const f = await fixture();
     const before = f.storage.getGlobalConfiguration();
     const current = f.storage.getConfiguration(f.projectId);
-    const preparation = f.storage.getPreparation(f.preparationId);
     const events = f.storage.getEvents({});
     for (const value of invalidTimes) {
       const timeDefaults = { ...before.view.settings.time_defaults, [field]: value };
@@ -50,8 +44,6 @@ describe('exact internal times without inference limits', () => {
       const requests = [
         { url: '/api/v1/settings', method: 'PUT' as const, etag: before.etag, payload: { changes: { time_defaults: { [field]: value } } } },
         { url: `/api/v1/projects/${f.projectId}/configuration`, method: 'PUT' as const, etag: current.etag, payload: { project_changes: {}, global_changes: { time_defaults: { [field]: value } } } },
-        { url: `/api/v1/projects/${f.projectId}/preparations`, method: 'POST' as const, etag: '', payload: { ...f.choices, overrides: { time_defaults: timeDefaults } } },
-        { url: `/api/v1/preparations/${f.preparationId}`, method: 'PUT' as const, etag: preparation.etag, payload: { changes: { overrides: { time_defaults: timeDefaults } } } },
       ];
       for (const request of requests) {
         const response = await f.app.inject({ ...request, headers: { ...f.headers,
@@ -63,11 +55,10 @@ describe('exact internal times without inference limits', () => {
     }
     expect(f.storage.getGlobalConfiguration()).toEqual(before);
     expect(f.storage.getConfiguration(f.projectId)).toEqual(current);
-    expect(f.storage.getPreparation(f.preparationId)).toEqual(preparation);
     expect(f.storage.getEvents({})).toEqual(events);
   });
 
-  it.each([1, 3, 2_147_483_647])('persists %s ms exactly through settings, project configuration and preparation overrides', async value => {
+  it.each([1, 3, 2_147_483_647])('persists %s ms exactly through settings and project configuration', async value => {
     const f = await fixture();
     const timeDefaults = { ...f.storage.getSettings().time_defaults, polling_interval_ms: value, passage_active_time_ms: value };
     expect(Value.Check(TimeDefaults, timeDefaults)).toBe(true);
@@ -80,11 +71,6 @@ describe('exact internal times without inference limits', () => {
       payload: { project_changes: { guidance: 'Edited another field' }, global_changes: { time_defaults: timeDefaults } } });
     expect(configuration.statusCode, configuration.body).toBe(200);
     expect(f.storage.getSettings().time_defaults).toEqual(timeDefaults);
-    const prepared = await f.app.inject({ method: 'PUT', url: `/api/v1/preparations/${f.preparationId}`,
-      headers: { ...f.headers, 'idempotency-key': randomUUID(), 'if-match': f.storage.getPreparation(f.preparationId).etag },
-      payload: { changes: { overrides: { time_defaults: timeDefaults } } } });
-    expect(prepared.statusCode, prepared.body).toBe(200);
-    expect(prepared.json<PreparationCreated>().preparation.effective_configuration.time_defaults).toEqual(timeDefaults);
     const before = f.storage.getSettings().time_defaults;
     f.storage.saveTimeDefaults({ operationId: randomUUID(), expectedRevision: f.storage.getSettingsETag(), timeDefaults: before });
     expect(f.storage.getSettings().time_defaults).toEqual(timeDefaults);
@@ -97,7 +83,6 @@ describe('exact internal times without inference limits', () => {
       for (const [url, payload, etag] of [
         ['/api/v1/settings', { changes: retired }, before.etag],
         [`/api/v1/projects/${f.projectId}/configuration`, { global_changes: retired }, f.storage.getConfiguration(f.projectId).etag],
-        [`/api/v1/preparations/${f.preparationId}`, { changes: { overrides: retired } }, f.storage.getPreparation(f.preparationId).etag],
       ] as const) {
         const response = await f.app.inject({ method: 'PUT', url, payload,
           headers: { ...f.headers, 'idempotency-key': randomUUID(), 'if-match': etag } });

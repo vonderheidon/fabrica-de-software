@@ -15,13 +15,15 @@ import { assertPreparationProfileRoles, assertProfileTypesAvailable } from './pr
 import { stopQuestions } from './questions.js';
 import { validatePreviousAttempt } from './recovery.js';
 import { effectEvent } from './effects.js';
-import { consumeQueueCycle, latestProjectIssueAttempt } from './queue-cycles.js';
+import { consumeOpenQueueCycle, consumeQueueCycle, latestProjectIssueAttempt } from './queue-cycles.js';
 
 export interface AttemptCommand { operationId: string; expectedRevision: string | undefined; body: StartAttempt }
 export interface CreateAttempt {
   command: AttemptCommand; capture: AttemptCapture; configurationETag: string; preparationETag: string;
   workspaceAvailable?: boolean;
   queueCycle?: { accountId: string; projectId: string; issueId: string; cycleNumber: number };
+  /** Executar: the account must have no other active attempt (the automatic dispatch already checks it through `queueCycle`). */
+  requireFree?: boolean;
 }
 export class AttemptConflict extends OperationError {
   readonly resource: { type: string; id: string };
@@ -32,7 +34,7 @@ function commandHash(command: AttemptCommand): string {
     (command.expectedRevision !== undefined && (typeof command.expectedRevision !== 'string' || command.expectedRevision.length > 256))) {
     throw new OperationError(400, 'START_INVALID', 'The start command is invalid.');
   }
-  return digest({ method: 'POST', route: '/api/v1/attempts', body: command.body, expectedRevision: command.expectedRevision ?? null });
+  return digest({ method: 'POST', route: 'internal:attempt.start', body: command.body, expectedRevision: command.expectedRevision ?? null });
 }
 export function recoverAttempt(db: Database.Database, command: AttemptCommand): StoredOperation | null {
   const hash = commandHash(command); const settings = readSettings(db);
@@ -184,7 +186,7 @@ export function createAttempt(db: Database.Database, input: CreateAttempt): { cr
     assertProfileTypesAvailable(db);
     assertPreparationProfileRoles(db, config.configuration, preparation.view);
     if (input.queueCycle && (!settings.automation_enabled || !config.configuration.automation_enabled)) throw new OperationError(409, 'QUEUE_PAUSED', 'The queue was paused before the new attempt could be accepted.');
-    if (input.queueCycle && db.prepare('SELECT id FROM attempts WHERE account_id=? AND result IS NULL').get(settings.account_id)) {
+    if ((input.queueCycle || input.requireFree) && db.prepare('SELECT id FROM attempts WHERE account_id=? AND result IS NULL').get(settings.account_id)) {
       throw new OperationError(409, 'QUEUE_OCCUPIED', 'An active attempt is still using this account.');
     }
     const authority = db.prepare<[], { configured_account_id: string | null; observed_account_id: string | null; dispatch_paused: number }>(
@@ -284,6 +286,7 @@ export function createAttempt(db: Database.Database, input: CreateAttempt): { cr
       preparation.view.id, preparation.view.revision, capture.accountId, capture.issue.repository.id, capture.issue.id, capture.issue.number, capture.issue.title, serializeCapture(persistedCapture), suspension, suspension, now, now,
       input.queueCycle ? 'automatic' : preparation.view.previous_attempt_id ? 'retry' : 'manual');
     if (input.queueCycle) consumeQueueCycle(db, input.queueCycle.accountId, input.queueCycle.projectId, input.queueCycle.issueId, input.queueCycle.cycleNumber, id);
+    else consumeOpenQueueCycle(db, capture.accountId, preparation.view.project_id, capture.issue.id, id);
     for (const c of capture.criteria) db.prepare('INSERT INTO attempt_criteria(attempt_id,criterion_id,occurrence_index,text) VALUES (?,?,?,?)').run(id, c.id, c.occurrence_index, c.text);
     db.prepare('INSERT INTO rounds(attempt_id,round_number,delivery_version,created_at_ms) VALUES (?,1,?,?)').run(id, deliveryVersion, now);
     const hostName = hostname();
@@ -418,4 +421,11 @@ export function interruptAttempts(db: Database.Database): void {
       attemptEvent(db, id, 'attempt.interrupted');
     }
   }).immediate());
+}
+
+/** How the attempt began: the automatic dispatch of the Fila Ready, a rerun (it inherits a predecessor) or a first manual start. */
+export function readAttemptSource(db: Database.Database, id: string): 'automatic' | 'retry' | 'manual' {
+  const row = db.prepare<[string], { source: 'automatic' | 'retry' | 'manual' }>('SELECT source FROM attempts WHERE id=?').get(id);
+  if (!row) throw new OperationError(404, 'ATTEMPT_NOT_FOUND', 'Attempt not found.');
+  return row.source;
 }

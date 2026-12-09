@@ -103,7 +103,7 @@ try {
   await page.setViewportSize({ width: 390, height: 640 }); await shot('07-mobile-tracking-lost');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await page.locator('.attempt-stage-summary [aria-live], .attempt-stage-summary [role="status"]').count(), 0);
-  assert.deepEqual(errors, []); assert(requests.filter(request => request.method !== 'GET').every(request => request.path === '/api/v1/session'));
+  assert.deepEqual(errors, []); assert(requests.filter(request => request.method !== 'GET').every(request => request.path === '/api/v1/session' || request.path === '/api/v1/board/sync'));
   const result = { passed: true, surface: 'UI compilada, Chrome headless, SSE nativo e HTTP controlado', healthy, failed, reconnecting, captures, errors, requests };
   await writeFile(resolve(output, 'result.json'), JSON.stringify(result, null, 2)); console.log(JSON.stringify({ passed: true, captures, healthy, failed, requests: requests.length }));
 } finally {

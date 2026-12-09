@@ -50,7 +50,7 @@ try {
   await page.getByText('Issue #42 - Fora da primeira página', { exact: true }).waitFor();
   assert(page.url().includes('attemptCursors'));
   assert.equal(await page.getByRole('button', { name: 'Consultar', exact: true }).count(), 1);
-  assert.equal(await page.getByRole('button', { name: 'Nova tentativa', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Abrir issue', exact: true }).count(), 1);
   await page.getByRole('button', { name: 'Anterior', exact: true }).click();
   await page.getByText('Issue #42 - Título histórico', { exact: true }).first().waitFor();
   assert(!page.url().includes('attemptCursors'));

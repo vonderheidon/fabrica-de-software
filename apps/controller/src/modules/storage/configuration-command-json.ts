@@ -1,4 +1,4 @@
-import type { ConfigurationUpdate, PreparationChoices, PreparationUpdate, ProfileChanges, ProjectChanges, ProjectRegistration, SettingsUpdate } from '#contracts';
+import type { ConfigurationUpdate, PreparationChoices, ProfileChanges, ProjectChanges, ProjectRegistration, SettingsUpdate } from '#contracts';
 import { storeMapping } from './configuration-json.js';
 
 // Idempotency hashes retain the immediately preceding public command shape.
@@ -49,7 +49,7 @@ export function configurationCommandJson(value: ConfigurationUpdate) {
     ...(value.profile_changes === undefined ? {} : { profileChanges: profileChangesJson(value.profile_changes) }),
   };
 }
-function preparationChanges(value: PreparationUpdate['changes']) {
+function preparationChanges(value: Partial<PreparationChoices>) {
   const overrides = value.overrides;
   return {
     ...(value.issue_id === undefined ? {} : { issueId: value.issue_id }),
@@ -66,7 +66,6 @@ function preparationChanges(value: PreparationUpdate['changes']) {
     } }),
   };
 }
-export function preparationCommandJson(value: PreparationChoices | PreparationUpdate) {
-  if ('changes' in value) return { changes: preparationChanges(value.changes) };
+export function preparationCommandJson(value: PreparationChoices) {
   return { ...preparationChanges(value), ...(value.previous_attempt_id === undefined ? {} : { previousAttemptId: value.previous_attempt_id }) };
 }

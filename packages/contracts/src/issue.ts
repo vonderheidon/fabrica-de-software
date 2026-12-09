@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { DeliveryMode, OperationId, OperationReceipt } from './base.js';
+import { DeliveryMode, OperationAccepted, OperationId, OperationReceipt } from './base.js';
 import { GitHubId } from './github.js';
-import { BoardColumnKey, BoardSituation } from './board.js';
+import { BoardColumnKey, BoardSituation, IssueVersion } from './board.js';
 import { DeliveryBranchOverride } from './preparations.js';
 
 const closed = { additionalProperties: false } as const;
@@ -80,6 +80,7 @@ export const IssueView = Type.Object({
   column: Type.Union([BoardColumnKey, Type.Null()]),
   situation: Type.Union([BoardSituation, Type.Null()]),
   adjusted: Type.Boolean(),
+  issue_version: Type.Union([IssueVersion, Type.Null()]),
   assignees: Type.Array(Type.Object({ id: text(256), login: text(100) }, closed), { maxItems: 10 }),
   open_blockers: Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 }),
   last_attempt: Type.Union([IssueLastAttempt, Type.Null()]),
@@ -97,3 +98,26 @@ export const IssueSettingsSaved = Type.Object({
   settings: IssueSettingsSection,
 }, closed);
 export type IssueSettingsSaved = Static<typeof IssueSettingsSaved>;
+
+/** `POST …/execute`: the operator ran (or reran) the issue as it was when they saw it. */
+export const IssueExecute = Type.Object({ issue_version: IssueVersion }, closed);
+export type IssueExecute = Static<typeof IssueExecute>;
+export const IssueExecuteResult = Type.Union((['started', 'queued', 'lost_race', 'failed'] as const).map(result => Type.Literal(result)));
+export type IssueExecuteResult = Static<typeof IssueExecuteResult>;
+/**
+ * `started`: the attempt began (`attempt_id`). `queued`: the issue is assigned and waits in the Fila Ready (`already_queued` when it already did).
+ * `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone (`teammate`).
+ * `failed`: nothing was started; `code` and `message` say why, and the issue may be left assigned and stopped.
+ */
+export const IssueExecuteAccepted = Type.Object({
+  ...OperationAccepted.properties,
+  result: IssueExecuteResult,
+  attempt_id: Type.Optional(OperationId),
+  already_queued: Type.Optional(Type.Boolean()),
+  /** With `queued`: the esteira (or the automation of the project) is off, so the Fila Ready waits until it is turned on. */
+  esteira_pausada: Type.Optional(Type.Boolean()),
+  teammate: Type.Optional(text(100)),
+  code: Type.Optional(text(128)),
+  message: Type.Optional(text(512)),
+}, closed);
+export type IssueExecuteAccepted = Static<typeof IssueExecuteAccepted>;

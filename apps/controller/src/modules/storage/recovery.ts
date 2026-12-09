@@ -149,15 +149,10 @@ export function finishRecovery(db: Database.Database, operationId: string, outco
 export function validatePreviousAttempt(db: Database.Database, id: string, projectId: string, issueId: string, successorPreparationId?: string): void {
   const prior = readAttempt(db, id); const capture = readCapture(db, id);
   if (prior.projectId !== projectId || capture.issue.id !== issueId) throw new OperationError(404, 'PREVIOUS_ATTEMPT_NOT_FOUND', 'The previous attempt does not belong to this project and issue.');
-  if (!prior.result) {
-    const linkedSuccessor = successorPreparationId ? db.prepare<[string, string], { action: string }>(
-      'SELECT action FROM attempt_decisions WHERE attempt_id=? AND successor_preparation_id=? ORDER BY created_at_ms DESC LIMIT 1',
-    ).get(id, successorPreparationId) : undefined;
-    if (linkedSuccessor?.action === 'change_profile') return;
-    throw new OperationError(409, 'ATTEMPT_ACTIVE', 'End the previous attempt before preparing a new one.');
-  }
+  if (!prior.result) throw new OperationError(409, 'ATTEMPT_ACTIVE', 'End the previous attempt before preparing a new one.');
   const latest = db.prepare<[string, string, string], { id: string }>(`SELECT id FROM attempts WHERE project_id=? AND repository_id=? AND issue_id=?
     ORDER BY rowid DESC LIMIT 1`).get(projectId, capture.issue.repository.id, issueId);
+  // The attempt that this very Preparação started is the latest one: revalidating it must not read as a stale predecessor.
   const successor = successorPreparationId ? db.prepare<[string, string, string, string], { id: string }>(`SELECT id FROM attempts
     WHERE preparation_id=? AND project_id=? AND repository_id=? AND issue_id=?`).get(successorPreparationId, projectId, capture.issue.repository.id, issueId) : undefined;
   if (latest?.id !== (successor?.id ?? id)) throw new OperationError(409, 'PREVIOUS_ATTEMPT_NOT_LATEST', 'Select the most recent attempt for this issue workspace.', {

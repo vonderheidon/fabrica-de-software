@@ -11,8 +11,8 @@ it('keeps history filters and pagination when opening and closing details', () =
   expect(buildHash(route.tab, route.params)).toBe(original);
 });
 
-it('preserves the clicked GitHub issue in a reloadable preparation route', () => {
-  const route = parseHash('#principal/dashboard?dialog=preparation&projectId=project-1&issueId=I_issue_2');
+it('preserves the clicked GitHub issue in a reloadable issue route', () => {
+  const route = parseHash('#principal/dashboard?dialog=issue&projectId=project-1&issueId=I_issue_2');
   expect(route.error).toBeNull();
   expect(route.params.get('issueId')).toBe('I_issue_2');
   expect(parseHash(buildHash(route.tab, route.params)).params.get('issueId')).toBe('I_issue_2');

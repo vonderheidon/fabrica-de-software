@@ -31,15 +31,6 @@ describe('preparation storage durability', () => {
     expect(f.db.prepare('SELECT count(*) AS n FROM preparations').get()).toEqual({ n: 0 });
     expect(f.db.prepare('SELECT count(*) AS n FROM preparation_revisions').get()).toEqual({ n: 0 });
   });
-  it('preserves the current revision, original receipt and history on a failed update', () => {
-    const f = fixture(); const first = f.storage.savePreparation({ command: f.command, configurationETag: f.configurationETag });
-    const before = f.storage.getPreparation(first.resource.id);
-    f.db.exec("CREATE TRIGGER fail_preparation_update BEFORE INSERT ON events WHEN NEW.entity_type = 'preparation' BEGIN SELECT RAISE(ABORT, 'fixture'); END");
-    const operationId = randomUUID();
-    expect(() => f.storage.savePreparation({ command: { kind: 'preparation.update', preparationId: before.view.id, operationId, expectedRevision: before.etag, body: { changes: { guidance: 'Must roll back' } } }, configurationETag: f.configurationETag })).toThrow();
-    expect(f.storage.getPreparation(first.resource.id)).toEqual(before); expect(f.storage.getOperation(operationId)).toBeNull();
-    expect(f.storage.getOperation(first.operation_id)).toEqual(first);
-  });
   it('fails under a finite write lock without accepting a preparation or operation', () => {
     const f = fixture(); f.db.exec('BEGIN IMMEDIATE');
     try { expect(() => f.storage.savePreparation({ command: f.command, configurationETag: f.configurationETag })).toThrow(); }

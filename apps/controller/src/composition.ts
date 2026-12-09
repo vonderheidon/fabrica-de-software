@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { ControllerConfiguration } from './config.js';
 import { OperationError, type Storage } from './modules/storage/index.js';
-import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
+import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type OperatorCommandAuthorization, type ScaffoldAuthorization } from './modules/github/index.js';
 import { createWorkspaces, type GitContext, type Workspaces } from './modules/workspaces/index.js';
 import { createDeletionCoordinator, createPreparations, createProjectDeletions, createProjectImports, createProjects, createProjectsFolder, createScaffold, validateScaffoldResources,
   type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Scaffold } from './modules/projects/index.js';
@@ -14,7 +14,7 @@ import { createToolObserver, observeToolsForCapture, resolveToolPaths, type Tool
 import { createUpdates, fetchLatestReleaseTag, readInstalledVersion, type Updates } from './modules/updates/index.js';
 
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
-export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
+export interface ControllerHostContext { github?: GitHubContext; githubAccess?: GitHubHostAccess; githubMutationAuthorization?: GitHubMutationAuthorization; operatorCommandAuthorization?: OperatorCommandAuthorization; scaffoldAuthorization?: ScaffoldAuthorization; git?: GitContext; toolPaths?: ToolPaths; execution?: ExecutionHost }
 
 /** Explicit composition seam for local contract tests; the CLI always uses the native factory. */
 export interface ControllerDependencies { executionFactory?: typeof createExecution; dataDirectory?: string; toolObserver?: ToolObserver }
@@ -140,6 +140,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
       },
       ...(host?.githubAccess || host?.github ? { attemptEffectAuthorization: { kind: 'confirmed_attempt' as const } } : {}),
       ...(host?.githubMutationAuthorization ? { mutationAuthorization: host.githubMutationAuthorization } : {}),
+      ...(host?.operatorCommandAuthorization ? { operatorCommandAuthorization: host.operatorCommandAuthorization } : {}),
       ...(host?.scaffoldAuthorization ? { scaffoldAuthorization: host.scaffoldAuthorization } : {}) });
     // Commits of the factory and of the agents carry the linked account: its login and the noreply address with its id.
     const commitIdentity = createCommitIdentity({ linkedAccount: () => storage.getLinkedGitHubAccount(), getCommitIdentity: () => github.getCommitIdentity() });
@@ -179,7 +180,13 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const projectsFolder: ProjectsFolder = overrides.projectsFolder ?? createProjectsFolder({ path: configuration.projectsDirectory, hostPath: configuration.projectsHostPath });
 
     // The Board is the only reader of the GitHub Project for the Quadro and the automatic dispatch: one instance, closed with the composition.
-    const board: Board = register(overrides.board ?? createBoard({ storage, github, logFailure: code => logFailure(code, 'board') }));
+    const board: Board = register(overrides.board ?? createBoard({ storage, github, preparations, logFailure: code => logFailure(code, 'board'),
+      // The pipeline is created after the Board and itself depends on it; Executar reaches it through the reference.
+      start: request => {
+        const pipeline = pipelineRef.current;
+        if (!pipeline) throw new OperationError(503, 'PIPELINE_UNAVAILABLE', 'O controlador ainda está iniciando.');
+        return pipeline.startIssue(request);
+      } }));
 
     // 9. Explicit dependencies: nothing is left to a default of the module.
     const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver });

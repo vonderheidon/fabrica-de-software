@@ -4,7 +4,7 @@ import { preparationCommandJson } from './configuration-command-json.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { OperationId, PreparationChoices, PreparationRecord, PreparationUpdate } from '#contracts';
+import { OperationId, PreparationChoices, PreparationRecord } from '#contracts';
 import { readSettings } from './settings.js';
 import { configurationETag, digest, eventCursor, guarded, readConfiguration } from './configuration-reads.js';
 import { OperationError, readOperation, type StoredOperation } from './operations.js';
@@ -14,10 +14,7 @@ import { validatePreviousAttempt } from './recovery.js';
 import { assertPreparationProfileRoles } from './profile-integrity.js';
 
 interface Identity { operationId: string; expectedRevision: string | undefined }
-export type PreparationCommand = Identity & (
-  { kind: 'preparation.create'; projectId: string; body: PreparationChoices } |
-  { kind: 'preparation.update'; preparationId: string; body: PreparationUpdate }
-);
+export type PreparationCommand = Identity & { kind: 'preparation.create'; projectId: string; body: PreparationChoices };
 export interface SavePreparation { command: PreparationCommand; configurationETag: string; blockedSuccessorAttemptId?: string }
 export interface StoredPreparation { view: PreparationRecord; etag: string; eventCursor: string }
 function preparationETag(db: Database.Database, record: PreparationRecord): string {
@@ -42,15 +39,11 @@ export function readPreparation(db: Database.Database, id: string): StoredPrepar
   return { view: record, etag: preparationETag(db, record), eventCursor: eventCursor(db) };
 }
 function commandHash(command: PreparationCommand): string {
-  const create = command.kind === 'preparation.create';
-  if (!Value.Check(OperationId, command.operationId) ||
-    !Value.Check(create ? PreparationChoices : PreparationUpdate, command.body) ||
-    !Value.Check(OperationId, create ? command.projectId : command.preparationId) ||
+  if (!Value.Check(OperationId, command.operationId) || !Value.Check(PreparationChoices, command.body) || !Value.Check(OperationId, command.projectId) ||
     (command.expectedRevision !== undefined && (typeof command.expectedRevision !== 'string' || command.expectedRevision.length > 256))) {
     throw new OperationError(400, 'COMMAND_INVALID', 'Preparation command is invalid.');
   }
-  return digest({ method: create ? 'POST' : 'PUT',
-    route: create ? `/api/v1/projects/${command.projectId}/preparations` : `/api/v1/preparations/${command.preparationId}`,
+  return digest({ method: 'POST', route: `internal:preparation.create:${command.projectId}`,
     body: preparationCommandJson(command.body), expectedRevision: command.expectedRevision ?? null });
 }
 export function recoverPreparationCommand(db: Database.Database, command: PreparationCommand): StoredOperation | null {
@@ -69,18 +62,11 @@ export function recoverPreparationCommand(db: Database.Database, command: Prepar
 export function savePreparationInTransaction(db: Database.Database, input: SavePreparation): StoredOperation {
     const command = input.command;
     const recovered = recoverPreparationCommand(db, command); if (recovered) return recovered;
-    const previous = command.kind === 'preparation.update' ? readPreparation(db, command.preparationId) : null;
-    if (previous && command.expectedRevision === undefined) throw new OperationError(428, 'PRECONDITION_REQUIRED', 'If-Match is required.');
-    if (previous && command.expectedRevision !== previous.etag) throw new OperationError(412, 'REVISION_CONFLICT', 'Preparation changed. Reload current data.');
-    const projectId = command.kind === 'preparation.create' ? command.projectId : previous!.view.project_id;
+    const projectId = command.projectId;
     assertProjectAvailable(db, projectId);
     const config = readConfiguration(db, projectId);
     if (configurationETag(config) !== input.configurationETag) throw new OperationError(412, 'REVISION_CONFLICT', 'Configuration changed while preparing the issue.');
-    const choices: PreparationChoices = command.kind === 'preparation.create' ? command.body : {
-      issue_id: previous!.view.issue_id, delivery_mode: previous!.view.delivery_mode, guidance: previous!.view.guidance,
-      overrides: previous!.view.overrides, ...command.body.changes,
-      ...(previous!.view.previous_attempt_id ? { previous_attempt_id: previous!.view.previous_attempt_id } : {}),
-    };
+    const choices: PreparationChoices = command.body;
     if (!Value.Check(PreparationChoices, choices)) throw new OperationError(400, 'PREPARATION_INVALID', 'Preparation choices are invalid.');
     assertPreparationProfileRoles(db, config.configuration, choices);
     if (choices.previous_attempt_id) {
@@ -91,24 +77,20 @@ export function savePreparationInTransaction(db: Database.Database, input: SaveP
           !db.prepare('SELECT 1 FROM attempt_blocks WHERE attempt_id=?').get(choices.previous_attempt_id)) {
           throw new OperationError(409, 'ATTEMPT_DECISION_STALE', 'The blocked attempt changed before its successor preparation was saved.');
         }
-      } else validatePreviousAttempt(db, choices.previous_attempt_id, projectId, choices.issue_id, previous?.view.id);
+      } else validatePreviousAttempt(db, choices.previous_attempt_id, projectId, choices.issue_id);
     }
-    const id = previous?.view.id ?? randomUUID(); const revision = (previous?.view.revision ?? 0) + 1;
+    const id = randomUUID();
     const now = Date.now(); const settings = readSettings(db);
-    if (!previous) db.prepare('INSERT INTO preparations(id, project_id, account_id, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, 1, ?, ?)')
+    db.prepare('INSERT INTO preparations(id, project_id, account_id, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, 1, ?, ?)')
       .run(id, projectId, settings.account_id, now, now);
-    db.prepare('INSERT INTO preparation_revisions(preparation_id, revision, project_id, project_revision_id, choices_json, created_at_ms) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, revision, projectId, config.configuration.id, serializePreparationChoices(choices), now);
-    if (previous) {
-      const result = db.prepare('UPDATE preparations SET revision = ?, updated_at_ms = ? WHERE id = ? AND revision = ?').run(revision, now, id, previous.view.revision);
-      if (result.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Preparation changed.');
-    }
+    db.prepare('INSERT INTO preparation_revisions(preparation_id, revision, project_id, project_revision_id, choices_json, created_at_ms) VALUES (?, 1, ?, ?, ?, ?)')
+      .run(id, projectId, config.configuration.id, serializePreparationChoices(choices), now);
     const seq = (db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0)) AS seq`).get()?.seq ?? 0) + 1;
-    const receipt = { revision, event_cursor: String(seq) };
+    const receipt = { revision: 1, event_cursor: String(seq) };
     db.prepare('INSERT INTO operation_requests(operation_id, installation_id, account_id, operation_kind, resource_type, resource_id, request_hash, expected_revision_json, receipt_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(command.operationId, settings.installation_id, settings.account_id, command.kind, 'preparation', id, commandHash(command), JSON.stringify({ etag: command.expectedRevision ?? null }), serializeOperationReceipt(receipt));
     db.prepare('INSERT INTO events(seq, entity_type, entity_id, project_id, operation_id, event_type, entity_revision, facts_json, occurred_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(seq, 'preparation', id, projectId, command.operationId, command.kind === 'preparation.create' ? 'preparation.created' : 'preparation.updated', revision, '{}', now);
+      .run(seq, 'preparation', id, projectId, command.operationId, 'preparation.created', 1, '{}', now);
     return { operation_id: command.operationId, kind: command.kind, resource: { type: 'preparation', id }, state: 'succeeded', receipt };
 }
 

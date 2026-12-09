@@ -863,7 +863,7 @@ it('records guidance immutably, preserves the capture, and resumes the same atte
   });
 });
 
-it('prepares a role-matched successor without ending or starting the blocked attempt, then ends through cancellation', async () => {
+it('Trocar perfil saves the profile in the Ajustes da issue and ends the attempt without starting a successor', async () => {
   const f = await noProgressBlockedFixture(4, true);
   const global = f.storage.getGlobalConfiguration();
   f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: global.etag, changes: {}, body: { changes: {}, profile_changes: [
@@ -882,34 +882,24 @@ it('prepares a role-matched successor without ending or starting the blocked att
   expect(await f.pipeline.makeAttemptDecision(f.attemptId, command, context)).toEqual(accepted);
   await f.pipeline.drain();
   const decision = f.storage.getAttemptDetail(f.attemptId, { section: 'decisions' }).v3Details!;
-  expect(decision.items[0]).toMatchObject({ action: 'change_profile', successorPreparationRevision: 1 });
+  expect(decision.items[0]).toMatchObject({ action: 'change_profile' });
   f.db.function('factory_project_deletion_row_allowed', (_table: string, _keys: string, _context: string) => 0);
   f.db.function('factory_project_deletion_operation', () => null);
   expect(() => f.db.exec("UPDATE attempt_decisions SET action='end'")).toThrow('IMMUTABLE_RECORD');
   expect(() => f.db.exec('DELETE FROM attempt_decisions')).toThrow('IMMUTABLE_RECORD');
-  const successorId = (decision.items[0] as { successorPreparationId: string }).successorPreparationId;
-  const successor = await f.preparations.getPreparation(successorId);
-  expect(successor.view.preparation).toMatchObject({ issue_id: f.issue.id, previous_attempt_id: f.attemptId,
-    overrides: { implementer_profile: { kind: 'reference', id: successorProfile.id, revision: successorProfile.revision }, correction_limit: 4 } });
-  expect(f.status()).toMatchObject({ result: null, suspension: 'CORRECTION_BLOCKED' });
-  expect(vi.mocked(f.execution.startPassage)).toHaveBeenCalledTimes(2);
-  expect(vi.mocked(f.execution.cancelAttempt)).not.toHaveBeenCalled();
-  expect(() => f.storage.validatePreviousAttempt(f.attemptId, f.projectId, f.issue.id)).toThrow('End the previous attempt before preparing a new one.');
-  await expect(f.pipeline.makeAttemptDecision(f.attemptId, { ...command, profileId: f.reviewerProfile.id, profileRevision: f.reviewerProfile.revision },
-    { operationId: randomUUID(), expectedRevision: `"${f.status().id}:${f.status().revision}"` })).rejects.toMatchObject({ code: 'PROFILE_TYPE_MISMATCH' });
-
-  const endStatus = f.status(); const endCommand = { blockId: block.id, blockRevision: block.revision, deliveryId: endStatus.deliveryId!, authorized: true as const, action: 'end' as const };
-  const endContext = { operationId: randomUUID(), expectedRevision: `"${endStatus.id}:${endStatus.revision}"` };
-  await f.pipeline.makeAttemptDecision(f.attemptId, endCommand, endContext); await f.pipeline.drain();
+  // The profile of the role goes to the issue's settings (the other choices stay on the project default) and the attempt ends like "Encerrar".
+  expect(f.storage.getIssueSettings(f.projectId, f.issue.id).saved).toMatchObject({ implementer_profile_id: successorProfile.id, reviewer_profile_id: null, delivery_mode: null });
   expect(f.status()).toMatchObject({ phase: 'finished', result: 'cancelled', suspension: null });
-  expect(f.db.prepare<[string], { attempt_id: string }>('SELECT attempt_id FROM cancellation_requests WHERE operation_id=?').get(endContext.operationId)).toEqual({ attempt_id: f.attemptId });
-  expect(f.execution.cancelAttempt).toHaveBeenCalledExactlyOnceWith(f.attemptId, endContext.operationId);
-  expect(f.storage.getResources(f.attemptId).cleanup).toBe('pending');
-  expect(() => f.storage.validatePreviousAttempt(f.attemptId, f.projectId, f.issue.id))
-    .toThrow('Writers from the previous attempt have not been confirmed stopped.');
+  expect(f.db.prepare<[string], { attempt_id: string }>('SELECT attempt_id FROM cancellation_requests WHERE operation_id=?').get(context.operationId)).toEqual({ attempt_id: f.attemptId });
+  expect(f.execution.cancelAttempt).toHaveBeenCalledExactlyOnceWith(f.attemptId, context.operationId);
+  expect(f.storage.listAttempts({}).items).toHaveLength(1);
+  expect(vi.mocked(f.execution.startPassage)).toHaveBeenCalledTimes(2);
+  // Reexecutar: once the writers are confirmed stopped, the next start inherits the attempt and uses the saved profile.
+  expect(() => f.storage.validatePreviousAttempt(f.attemptId, f.projectId, f.issue.id)).toThrow('Writers from the previous attempt have not been confirmed stopped.');
   confirmTerminalStops(f, f.attemptId);
   expect(() => f.storage.validatePreviousAttempt(f.attemptId, f.projectId, f.issue.id)).not.toThrow();
-  expect((await f.preparations.getPreparation(successorId)).view.preparation.previous_attempt_id).toBe(f.attemptId);
+  expect(f.preparations.choicesFor(f.projectId, f.issue.id, f.attemptId)).toMatchObject({ previous_attempt_id: f.attemptId,
+    overrides: { implementer_profile: { kind: 'reference', id: successorProfile.id, revision: successorProfile.revision } } });
 });
 
 

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { ChoiceOrigins, ConfigurationOptions, ConfigurationOptionsQuery, ConfigurationSaved, ConfigurationUpdate, DeliverySummaryView, EffectiveConfiguration, PreparationChoices, PreparationCreated, PreparationOverrides, PreparationParams, PreparationUpdate, ProjectChanges, ProjectConfiguration, ProjectParams, ProjectRegistered, ProjectRegistration, SettingsSaved, SettingsUpdate } from './index.js';
+import { ChoiceOrigins, ConfigurationOptions, ConfigurationOptionsQuery, ConfigurationSaved, ConfigurationUpdate, DeliverySummaryView, EffectiveConfiguration, PreparationChoices, PreparationOverrides, ProjectChanges, ProjectConfiguration, ProjectParams, ProjectRegistered, ProjectRegistration, SettingsSaved, SettingsUpdate } from './index.js';
 
 const id = 'f0fce308-07bb-49c0-b645-21bdcbe8ef30';
 
@@ -20,7 +20,7 @@ it('uses closed snake_case objects throughout the public configuration family, i
     if (schema.items) visit(schema.items as TSchema);
     for (const child of (schema.anyOf ?? []) as TSchema[]) visit(child);
   }
-  for (const schema of [SettingsUpdate, SettingsSaved, ConfigurationUpdate, ConfigurationSaved, ConfigurationOptionsQuery, ConfigurationOptions, ProjectRegistration, ProjectRegistered, PreparationChoices, PreparationUpdate, PreparationCreated]) visit(schema);
+  for (const schema of [SettingsUpdate, SettingsSaved, ConfigurationUpdate, ConfigurationSaved, ConfigurationOptionsQuery, ConfigurationOptions, ProjectRegistration, ProjectRegistered, PreparationChoices]) visit(schema);
 });
 
 it('rejects aliases even beside canonical keys, including partial nested updates', () => {
@@ -38,7 +38,6 @@ it('rejects aliases even beside canonical keys, including partial nested updates
     expect(Value.Check(PreparationChoices, { ...choices, ...alias })).toBe(false);
   }
   expect(Value.Check(PreparationChoices, { ...choices, overrides: { correction_limit: 0, correctionLimit: 0 } })).toBe(false);
-  expect(Value.Check(PreparationUpdate, { changes: { previous_attempt_id: id } })).toBe(false);
   expect(Value.Check(ConfigurationUpdate, { project_changes: { checks: [{ id: 'legacy', command: 'npm test', cwd_relative: '.' }] } })).toBe(false);
   expect(Value.Check(PreparationChoices, { ...choices, overrides: { checks: [{ id: 'legacy', command: 'npm test', cwd_relative: '.' }] } })).toBe(false);
   expect(ProjectConfiguration.properties.queue_order.properties).toHaveProperty('use_board_position');
@@ -70,7 +69,6 @@ it('keeps retired manual check definitions out of configuration, preparation and
     project_changes: { correction_limit: 3, checks: definitions }, global_changes: { time_defaults: { polling_interval_ms: 20000 }, checks: definitions },
   })).toBe(false);
   expect(Value.Check(PreparationChoices, { ...choices, checks: definitions })).toBe(false);
-  expect(Value.Check(PreparationUpdate, { changes: { overrides: { checks: definitions } } })).toBe(false);
 });
 
 it('preserves omission, explicit null and numeric bounds without coercion', () => {
@@ -86,8 +84,6 @@ it('preserves omission, explicit null and numeric bounds without coercion', () =
 it('preserves path identifiers while requiring snake_case query names', () => {
   expect(Value.Check(ProjectParams, { projectId: id })).toBe(true);
   expect(Value.Check(ProjectParams, { project_id: id })).toBe(false);
-  expect(Value.Check(PreparationParams, { preparationId: id })).toBe(true);
-  expect(Value.Check(PreparationParams, { preparation_id: id })).toBe(false);
   expect(Value.Check(ConfigurationOptionsQuery, { owner_id: 'OWNER', owner_kind: 'organization', github_project_id: 'PROJECT', status_field_id: 'STATUS' })).toBe(true);
   for (const alias of ['ownerId', 'ownerKind', 'githubProjectId', 'statusFieldId']) {
     expect(Value.Check(ConfigurationOptionsQuery, { [alias]: 'value' })).toBe(false);

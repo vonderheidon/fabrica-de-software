@@ -38,6 +38,7 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 
 - A API local exige Host/Origin exatos, cookie HttpOnly de sessão técnica e CSRF nas mutações. Essa sessão não identifica uma pessoa nem concede autoridade GitHub.
 - A identidade GitHub é observada pelo adapter autorizado; o banco distingue a conta configurada da observada.
+- Fora de uma tentativa, o GitHub só recebe escritas por comando do operador, com operação registrada, `beforeSend` e leitura de confirmação (`OperatorCommandAuthorization`, em `github/effects.ts`); a Fábrica nunca atribui a terceiros nem remove outro responsável.
 - O controlador inicia em um terminal-âncora dentro do Maestri e usa o OMP como executor. Consulte o manual de operação antes de alterar bootstrap ou capacidades confiáveis do host.
 - Nunca exponha segredos em código, comandos, logs ou arquivos.
 

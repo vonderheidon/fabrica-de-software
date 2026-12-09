@@ -1,7 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import {
-  CatalogQuery, PreparationChoices, PreparationUpdate, nextFreeBranch, suggestDeliveryBranch,
-  type ConfigurationView, type DeliveryBranchChoice, type EffectiveConfiguration, type IssueOptions, type Preparation, type StartAttempt, type StoredExecutionProfile,
+  PreparationChoices, nextFreeBranch, suggestDeliveryBranch,
+  type ConfigurationView, type DeliveryBranchChoice, type EffectiveConfiguration, type Preparation, type StartAttempt, type StoredExecutionProfile,
   type PreparationRecord, type Prerequisite, type IssueContext,
 } from '#contracts';
 import { assessIssueReadiness, type GitHub } from '../github/index.js';
@@ -11,11 +11,13 @@ import { validateProjectConfiguration, type CommandContext } from './index.js';
 import { interpretIssue, preparationDigest, issueContentPrerequisite } from '../pipeline/index.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 
+/** `manual`: the operator started it (Backlog or Ready, the account counts as the only assignee). Otherwise the automatic dispatch's rule: Ready and solely assigned. */
+export interface StartOptions { manual?: boolean }
 type PreparationObservation = Omit<Preparation, 'issue'> & { issue: IssueContext | null };
 
 export interface PreparationDependencies {
   storage: Storage;
-  github: Pick<GitHub, 'getIdentity' | 'getProject' | 'listProjectItems' | 'getIssueContextById'>;
+  github: Pick<GitHub, 'getIdentity' | 'getProject' | 'getIssueContextById'>;
   workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'projectFolderBranches' | 'inspectProjectFolder'>>;
 }
 function fail(status: 400 | 404 | 409 | 412 | 428 | 503, code: string, message: string): never { throw new OperationError(status, code, message); }
@@ -43,6 +45,14 @@ function prerequisite(code: string): Prerequisite {
   if (code === 'PROFILE_COMPOSITION_REQUIRED') return { code,
     message: 'Um dos perfis ainda não tem instruções efetivas compatíveis.',
     recovery: 'Abra Configuração > Perfis, ajuste as instruções ao limite de 8.192 caracteres e salve o perfil antes de iniciar.' };
+  if (code === 'PROFILE_TYPES_REQUIRED') return { code, message: 'É necessário manter ao menos um perfil ativo de cada papel para iniciar uma tentativa.',
+    recovery: 'Abra Configuração > Perfis, crie um perfil ativo de Implementador e outro de Revisor e execute de novo.' };
+  if (code === 'PROFILES_REQUIRED') return { code, message: 'O projeto não tem um perfil ativo de Implementador e de Revisor configurados.',
+    recovery: 'Em Configurar projeto, escolha o Implementador e o Revisor padrão, ou escolha perfis nos ajustes da issue.' };
+  if (code === 'PROFILE_REFERENCE_CHANGED') return { code, message: 'O perfil escolhido nos ajustes desta issue mudou ou não está mais disponível.',
+    recovery: 'Abra a issue, escolha outro perfil ou volte ao padrão do projeto e execute de novo.' };
+  if (code === 'ACCOUNT_UNOBSERVED') return { code, message: 'A conta do GitHub ainda não foi observada.', recovery: 'Conecte a conta do GitHub e confirme a identidade antes de executar.' };
+  if (code === 'PROJECTS_ROOT_REQUIRED') return { code, message: 'A pasta dos projetos ainda não está configurada.', recovery: 'Configure a pasta dos projetos em Configuração e execute de novo.' };
   if (code === 'PROJECT_DELETION_PENDING') return { code, message: 'Este projeto tem uma exclusão pendente.',
     recovery: 'Acompanhe a exclusão deste projeto e aguarde sua conclusão.' };
   if (code === 'REMOTE_UNCONFIRMED') return { code, message: 'A origem GitHub do projeto ainda não foi confirmada.',
@@ -146,8 +156,12 @@ function effects(mode: PreparationChoices['delivery_mode']): Preparation['effect
 }
 
 export function createPreparations({ storage, github, workspaces }: PreparationDependencies) {
-  async function observe(record: PreparationRecord, view: ConfigurationView): Promise<PreparationObservation> {
-    const resolved = effective(view, record); const config = resolved.configuration.configuration;
+  /**
+   * What the Pasta do projeto, the remote and the base branch say about starting an issue: no read of the issue, so it also serves the check
+   * that precedes every GitHub write of Executar.
+   */
+  async function inspectLocal(view: ConfigurationView, record: PreparationChoices, resolved: { configuration: EffectiveConfiguration; reasons: string[] }) {
+    const config = resolved.configuration.configuration;
     const kind = deliveryKind(record, config);
     const lands = kind !== null && config.source.kind === 'local';
     // Invalid or detached Pasta do projeto stops the start before any agent runs; the branch em checkout is the attempt's base.
@@ -155,24 +169,17 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
       ? await workspaces.inspectProjectFolder(config.source.location, config.source.repository_id, config.source.repository_url) : null;
     const checkout = folder?.checkout?.kind === 'branch' ? folder.checkout.name : null;
     const originBranch = kind === 'existing' && checkout ? checkout : config.base_branch;
-    const [identity, issueResult, origin, project] = await Promise.all([
-      github.getIdentity(), github.getIssueContextById(record.issue_id),
+    const [origin, branches] = await Promise.all([
       workspaces.inspectOrigin({ source: { kind: config.source.kind, location: config.source.location }, baseBranch: originBranch }),
-      config.github_project ? github.getProject(config.github_project.id) : Promise.resolve(null),
+      lands ? workspaces.projectFolderBranches?.(config.source.location) ?? Promise.resolve(null) : Promise.resolve(null),
     ]);
-    const issue = issueResult.state === 'complete' && issueResult.data && 'repository' in issueResult.data ? issueResult.data : null;
     const reasons = [...resolved.reasons];
     const folderBlocker = folder && projectFolderBlocker(folder);
     if (folderBlocker) reasons.push(folderBlocker);
-    const branches = lands ? await workspaces.projectFolderBranches?.(config.source.location) ?? null : null;
-    if (issue) resolved.configuration.delivery_branch = kind === null ? null : deliveryBranch(record, kind, checkout, config, issue, branches, reasons);
     if (config.source.kind === 'github' && kind !== null) reasons.push('PROJECT_FOLDER_MISSING');
     if (view.prerequisites.some(item => item.code === 'PROJECT_DELETION_PENDING')) reasons.push('PROJECT_DELETION_PENDING');
     if (!view.settings.account_id) reasons.push('ACCOUNT_UNOBSERVED');
-    if (identity.state !== 'complete' || !identity.data || issueResult.state !== 'complete') reasons.push('READ_INCOMPLETE');
-    if (identity.data && identity.data.id !== view.settings.account_id) reasons.push('ACCOUNT_CHANGED');
     if (!view.settings.projects_root) reasons.push('PROJECTS_ROOT_REQUIRED');
-    if (record.project_revision_id !== view.configuration.id) reasons.push('PROJECT_CONFIGURATION_CHANGED');
     const remoteConfirmed = origin.state === 'identified' && Boolean(origin.remote?.confirmed && origin.remote.repository && config.source.repository_id &&
       origin.remote.repository.id === config.source.repository_id && !origin.remote.repository.isArchived);
     if (!remoteConfirmed) reasons.push('REMOTE_UNCONFIRMED');
@@ -185,11 +192,27 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
       if (diagnostic.code === 'BRANCH_INVALID') { reasons.push('BASE_BRANCH_INVALID'); continue; }
       reasons.push(diagnostic.code);
     }
+    return { kind, checkout, branches, origin, reasons };
+  }
+  async function observe(record: PreparationRecord, view: ConfigurationView, options: StartOptions = {}): Promise<PreparationObservation> {
+    const resolved = effective(view, record); const config = resolved.configuration.configuration;
+    const [identity, issueResult, local, project] = await Promise.all([
+      github.getIdentity(), github.getIssueContextById(record.issue_id), inspectLocal(view, record, resolved),
+      config.github_project ? github.getProject(config.github_project.id) : Promise.resolve(null),
+    ]);
+    const { kind, checkout, branches, origin } = local;
+    const issue = issueResult.state === 'complete' && issueResult.data && 'repository' in issueResult.data ? issueResult.data : null;
+    const reasons = [...local.reasons];
+    if (issue) resolved.configuration.delivery_branch = kind === null ? null : deliveryBranch(record, kind, checkout, config, issue, branches, reasons);
+    if (identity.state !== 'complete' || !identity.data || issueResult.state !== 'complete') reasons.push('READ_INCOMPLETE');
+    if (identity.data && identity.data.id !== view.settings.account_id) reasons.push('ACCOUNT_CHANGED');
+    if (record.project_revision_id !== view.configuration.id) reasons.push('PROJECT_CONFIGURATION_CHANGED');
     if (!config.github_project) reasons.push('PROJECT_REQUIRED');
     if (project && config.github_project) {
       reasons.push(...assessIssueReadiness({ identity, issue: issueResult, project,
         expectedAccountId: view.settings.account_id ?? '', repositoryId: config.source.repository_id ?? '',
         projectId: config.github_project.id, statusFieldId: config.github_project.status_field_id,
+        ...(options.manual ? { manualStart: { backlogOptionId: config.github_project.status_option_ids.backlog } } : {}),
         readyOptionId: record.previous_attempt_id ? issue?.memberships.find(m => m.projectId === config.github_project?.id)?.statusValues.find(v => v.fieldId === config.github_project?.status_field_id)?.optionId ?? config.github_project.status_option_ids.ready : config.github_project.status_option_ids.ready }).reasons);
       if (project.data?.project.owner.id !== config.github_project.owner_id) reasons.push('PROJECT_OWNER_MISMATCH');
       if (!project.data || !matchesObservedV3StatusMapping(config.github_project, project.data)) reasons.push('STATUS_MAPPING_INVALID');
@@ -218,30 +241,27 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
       retry_at_ms: [identity.retryAtMs, issueResult.retryAtMs, project?.retryAtMs, origin.retryAtMs].reduce<number | null>((max, value) => value === null || value === undefined ? max : Math.max(max ?? 0, value), null),
       can_start: false };
   }
-  async function getPreparation(id: string) {
+  async function getPreparation(id: string, options: StartOptions = {}) {
     const saved = storage.getPreparation(id); const config = storage.getConfiguration(saved.view.project_id);
-    const preparation = await observe(saved.view, config.view);
+    const preparation = await observe(saved.view, config.view, options);
     // An old async response is never presented as the current saved revision.
     if (storage.getPreparation(id).etag !== saved.etag || storage.getConfiguration(saved.view.project_id).etag !== config.etag) {
       fail(412, 'REVISION_CONFLICT', 'Preparation or configuration changed during the query. Reload current data.');
     }
     return { view: { preparation, event_cursor: saved.eventCursor }, etag: saved.etag };
   }
-  async function save(command: PreparationCommand) {
+  async function save(command: Extract<PreparationCommand, { kind: 'preparation.create' }>, options: StartOptions) {
     const recovered = storage.recoverPreparationCommand(command);
     if (recovered) {
       if (!recovered.receipt) fail(503, 'OPERATION_NOT_DURABLE', 'Preparation receipt is unavailable.');
-      return { ...await getPreparation(recovered.resource.id), operationId: recovered.operation_id, receipt: recovered.receipt };
+      return { ...await getPreparation(recovered.resource.id, options), operationId: recovered.operation_id, receipt: recovered.receipt };
     }
-    const previous = command.kind === 'preparation.update' ? storage.getPreparation(command.preparationId) : null;
-    if (previous && command.expectedRevision === undefined) fail(428, 'PRECONDITION_REQUIRED', 'If-Match is required.');
-    if (previous && command.expectedRevision !== previous.etag) fail(412, 'REVISION_CONFLICT', 'Preparation changed. Reload and reapply your draft.');
-    const projectId = command.kind === 'preparation.create' ? command.projectId : previous!.view.project_id;
+    const projectId = command.projectId;
     const config = storage.getConfiguration(projectId);
     const deletion = config.view.prerequisites.find(item => item.code === 'PROJECT_DELETION_PENDING');
     if (deletion) throw new OperationError(409, deletion.code, deletion.message, { recovery: deletion.recovery });
-    const choices: PreparationChoices = command.kind === 'preparation.create' ? command.body : { ...previous!.view, ...command.body.changes };
-    if (choices.previous_attempt_id) storage.validatePreviousAttempt(choices.previous_attempt_id, projectId, choices.issue_id, previous?.view.id);
+    const choices: PreparationChoices = command.body;
+    if (choices.previous_attempt_id) storage.validatePreviousAttempt(choices.previous_attempt_id, projectId, choices.issue_id);
     const resolved = effective(config.view, choices);
     if (resolved.reasons.includes('PROFILE_REFERENCE_CHANGED')) fail(409, 'PROFILE_REFERENCE_CHANGED', 'The exact selected profile revision is unavailable.');
     if (resolved.reasons.includes('PROFILE_TYPE_MISMATCH') || resolved.reasons.includes('PROJECT_PROFILE_TYPE_MISMATCH')) {
@@ -254,11 +274,28 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
     if (!config.view.configuration.source.repository_id || issue.data.repository.id !== config.view.configuration.source.repository_id) fail(409, 'REPOSITORY_MISMATCH', 'The selected issue must belong to the configured repository.');
     const operation = storage.savePreparation({ command, configurationETag: config.etag });
     if (!operation.receipt || operation.state !== 'succeeded') fail(503, 'OPERATION_NOT_DURABLE', 'The preparation could not be confirmed.');
-    return { ...await getPreparation(operation.resource.id), operationId: operation.operation_id, receipt: operation.receipt };
+    return { ...await getPreparation(operation.resource.id, options), operationId: operation.operation_id, receipt: operation.receipt };
   }
-  async function createPreparation(projectId: string, body: PreparationChoices, context: CommandContext) {
+  async function createPreparation(projectId: string, body: PreparationChoices, context: CommandContext, options: StartOptions = {}) {
     if (!Value.Check(PreparationChoices, body)) fail(400, 'PREPARATION_INVALID', 'Preparation choices are invalid.');
-    return save({ ...context, kind: 'preparation.create', projectId, body });
+    return save({ ...context, kind: 'preparation.create', projectId, body }, options);
+  }
+  /** The choices of a start: the project default with the Ajustes da issue applied. Execution profiles are referenced by their latest version. */
+  function choicesFor(projectId: string, issueId: string, previousAttemptId?: string): PreparationChoices {
+    const view = storage.getConfiguration(projectId).view;
+    const saved = storage.getIssueSettings(projectId, issueId).saved;
+    const overrides: PreparationChoices['overrides'] = {};
+    for (const role of ['implementer', 'reviewer'] as const) {
+      const id = saved?.[`${role}_profile_id`] ?? null;
+      if (id === null) continue;
+      const profile = view.profiles.find(candidate => candidate.id === id);
+      if (!profile) throw new OperationError(409, 'PROFILE_NOT_FOUND', 'O perfil escolhido nos ajustes desta issue não está mais disponível.', {
+        facts: { profile_role: role, profile_id: id }, recovery: 'Abra a issue, escolha outro perfil ou volte ao padrão do projeto e execute de novo.' });
+      overrides[`${role}_profile`] = { kind: 'reference', id, revision: profile.revision };
+    }
+    if (saved?.delivery_branch) overrides.delivery_branch = saved.delivery_branch;
+    return { issue_id: issueId, delivery_mode: saved?.delivery_mode ?? view.configuration.default_delivery_mode, guidance: saved?.guidance ?? '', overrides,
+      ...(previousAttemptId ? { previous_attempt_id: previousAttemptId } : {}) };
   }
   return {
     getPreparation,
@@ -294,8 +331,9 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
       return { projectId: previous.project_id, configurationETag: config.etag, body: choices };
     },
     createPreparation,
-    async prepareReadyStart(projectId: string, body: PreparationChoices, context: CommandContext) {
-      const saved = await createPreparation(projectId, body, context);
+    /** The internal Preparação of a start (Executar or the automatic dispatch): the project default with the Ajustes da issue, ready for `startAttempt`. */
+    async prepareStart(projectId: string, body: PreparationChoices, context: CommandContext, options: StartOptions = {}) {
+      const saved = await createPreparation(projectId, body, context, options);
       const preparation = saved.view.preparation;
       const startAttempt: StartAttempt = {
         preparationId: preparation.id,
@@ -310,59 +348,34 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
         receipt: saved.receipt,
       };
     },
-    async updatePreparation(preparationId: string, body: PreparationUpdate, context: CommandContext) {
-      if (!Value.Check(PreparationUpdate, body)) fail(400, 'PREPARATION_INVALID', 'Preparation changes are invalid.');
-      return save({ ...context, kind: 'preparation.update', preparationId, body });
+    choicesFor,
+    /**
+     * The local prerequisites of a start (active profiles, the profile of the Ajustes, Pasta do projeto, published base branch, delivery mode compatible with
+     * the origin): checked before Executar writes anything to GitHub. Empty when the start may go on.
+     */
+    async checkStart(projectId: string, issueId: string): Promise<Prerequisite[]> {
+      const view = storage.getConfiguration(projectId).view;
+      const counts = storage.getGlobalConfiguration().view.profile_counts;
+      const reasons: string[] = [];
+      if (counts.implementer === 0 || counts.reviewer === 0) reasons.push('PROFILE_TYPES_REQUIRED');
+      let choices: PreparationChoices;
+      try { choices = choicesFor(projectId, issueId); }
+      catch (error) { if (error instanceof OperationError) return [{ code: error.code, message: error.message, recovery: error.details?.recovery ?? '' }]; throw error; }
+      const resolved = effective(view, choices);
+      const local = await inspectLocal(view, choices, resolved);
+      reasons.push(...local.reasons);
+      // A typed branch name the Pasta do projeto already has, or an invalid one, also stops the start.
+      if (local.kind !== null) deliveryBranch(choices, local.kind, local.checkout, resolved.configuration.configuration, { number: 1, title: '' }, local.branches, reasons);
+      return [...new Set(reasons)].map(prerequisite);
     },
-    async revalidateSummary(input: { preparationId: string; preparationRevision: number; authorizedSummaryHash: string }) {
-      const current = await getPreparation(input.preparationId);
+    async revalidateSummary(input: { preparationId: string; preparationRevision: number; authorizedSummaryHash: string }, options: StartOptions = {}) {
+      const current = await getPreparation(input.preparationId, options);
       if (current.view.preparation.revision !== input.preparationRevision || current.view.preparation.summary_hash !== input.authorizedSummaryHash) {
         const blocker = current.view.preparation.prerequisites.find(item => item.code === 'OPEN_BLOCKERS');
         if (blocker) throw new OperationError(409, 'SUMMARY_CHANGED', blocker.message, { recovery: blocker.recovery });
         fail(409, 'SUMMARY_CHANGED', 'The material start summary changed. Review the current preparation.');
       }
       return current;
-    },
-    async listIssues(projectId: string, query: CatalogQuery): Promise<IssueOptions> {
-      if (!Value.Check(CatalogQuery, query)) fail(400, 'ISSUE_QUERY_INVALID', 'Issue query is invalid.');
-      const config = storage.getConfiguration(projectId); const mapping = config.view.configuration.github_project;
-      if (!mapping) return { items: [], next_cursor: null, has_more: false, event_cursor: config.view.event_cursor, completeness: 'unavailable', diagnostics: [], retry_at_ms: null, prerequisites: [prerequisite('PROJECT_REQUIRED')] };
-      const [observation, identity, project] = await Promise.all([
-        github.listProjectItems(mapping.id), github.getIdentity(), github.getProject(mapping.id),
-      ]);
-      if (storage.getConfiguration(projectId).etag !== config.etag) fail(412, 'REVISION_CONFLICT', 'Configuration changed during issue selection.');
-      const search = (query.search ?? '').toLocaleLowerCase('en');
-      const candidates = (observation.data ?? []).filter((item) => item.kind === 'issue' && !item.archived &&
-        item.status?.fieldId === mapping.status_field_id && item.status.optionId === mapping.status_option_ids.ready &&
-        (item.title ?? '').toLocaleLowerCase('en').includes(search)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-      const eligible = [];
-      const issueObservations = [];
-      for (const item of candidates) {
-        if (!item.contentId) continue;
-        const issue = await github.getIssueContextById(item.contentId, { purpose: 'queue' });
-        issueObservations.push(issue);
-        const readiness = assessIssueReadiness({ identity, issue, project,
-          expectedAccountId: config.view.settings.account_id ?? '', repositoryId: config.view.configuration.source.repository_id ?? '',
-          projectId: mapping.id, statusFieldId: mapping.status_field_id, readyOptionId: mapping.status_option_ids.ready });
-        if (issue.data?.id === item.contentId && readiness.eligible) eligible.push(item);
-      }
-      if (storage.getConfiguration(projectId).etag !== config.etag) fail(412, 'REVISION_CONFLICT', 'Configuration changed during issue selection.');
-      const items = eligible
-        .map(({ contentId, status: _status, ...item }) => ({ ...item, content_id: contentId, executable: item.kind === 'issue' && !item.archived && observation.state === 'complete',
-          reasons: item.kind !== 'issue' ? ['NOT_AN_ISSUE'] : item.archived ? ['PROJECT_ITEM_ARCHIVED'] : ['ISSUE_REVALIDATION_REQUIRED'] }));
-      const scope = preparationDigest([config.view.settings.installation_id, config.view.settings.account_id, projectId, config.etag, search, observation.state, items]);
-      let offset = 0;
-      if (query.cursor) {
-        let cursor: unknown;
-        try { cursor = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8')) as unknown; } catch { fail(400, 'CURSOR_INVALID', 'Issue cursor is invalid.'); }
-        if (!cursor || typeof cursor !== 'object' || !('scope' in cursor) || cursor.scope !== scope || !('offset' in cursor) || typeof cursor.offset !== 'number' || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.offset >= items.length) fail(409, 'ISSUE_OPTIONS_CHANGED', 'Issue options changed. Reload the first page.');
-        offset = cursor.offset;
-      }
-      const limit = Number(query.limit ?? '25'); const hasMore = offset + limit < items.length;
-      const reads = [observation, identity, project, ...issueObservations];
-      return { items: items.slice(offset, offset + limit), has_more: hasMore, next_cursor: hasMore ? Buffer.from(JSON.stringify({ scope, offset: offset + limit })).toString('base64url') : null,
-        event_cursor: config.view.event_cursor, completeness: reads.every(read => read.state === 'complete') ? 'complete' : observation.data ? 'partial' : 'unavailable',
-        diagnostics: reads.flatMap(read => read.diagnostics), retry_at_ms: reads.reduce<number | null>((latest, read) => read.retryAtMs === null ? latest : Math.max(latest ?? 0, read.retryAtMs), null), prerequisites: [prerequisite('ISSUE_REVALIDATION_REQUIRED')] };
     },
   };
 }

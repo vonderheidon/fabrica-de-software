@@ -56,3 +56,13 @@ export function unblockLabel(retryAtMs: number, now = Date.now()): string {
 export function rateLimitedUntil(sync: Pick<BoardView['sync'], 'state' | 'retry_at_ms'>, now = Date.now()): number | null {
   return sync.state === 'rate_limited' && sync.retry_at_ms !== null && sync.retry_at_ms > now ? sync.retry_at_ms : null;
 }
+
+/** The one action of a card: Executar, or Reexecutar when its last attempt ended without closing the issue. Null when the card cannot run. */
+export function executeLabel(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>): 'Executar' | 'Reexecutar' | null {
+  if (card.kind !== 'issue' || card.issue_version === null || (card.column !== 'backlog' && card.column !== 'ready')) return null;
+  switch (card.situation.code) {
+    case 'available': case 'mine_available': case 'queued': return 'Executar';
+    case 'last_outcome': return 'Reexecutar';
+    default: return null;
+  }
+}

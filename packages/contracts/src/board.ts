@@ -5,6 +5,10 @@ const closed = { additionalProperties: false } as const;
 const text = (maxLength = 2048) => Type.String({ minLength: 1, maxLength });
 const timestamp = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 
+/** Hash of what the operator saw of an issue (title, body, assignees, Status and open blockers); Executar refuses when it no longer matches. */
+export const IssueVersion = Type.String({ pattern: '^[0-9a-f]{64}$' });
+export type IssueVersion = Static<typeof IssueVersion>;
+
 export const BoardColumnKey = Type.Union((['backlog', 'ready', 'in_progress', 'in_review', 'done'] as const).map(key => Type.Literal(key)));
 export type BoardColumnKey = Static<typeof BoardColumnKey>;
 
@@ -31,6 +35,8 @@ export const BoardCard = Type.Object({
   situation: BoardSituation,
   /** The issue has Ajustes da issue saved (`⚙ ajustada`). */
   adjusted: Type.Boolean(),
+  /** What `POST …/execute` must echo; null for cards that are not issues. */
+  issue_version: Type.Union([IssueVersion, Type.Null()]),
 }, closed);
 export type BoardCard = Static<typeof BoardCard>;
 

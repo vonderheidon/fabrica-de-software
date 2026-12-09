@@ -1,7 +1,7 @@
 async (page) => {
   const check = (value,message) => { if (!value) throw new Error(message); };
   const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
-  const aid=id(1),pid=id(2),did=id(3),prepId=id(4),origin='http://127.0.0.1:4310';
+  const aid=id(1),pid=id(2),did=id(3),origin='http://127.0.0.1:4310';
   const available={available:true},unavailable={available:false},measured={state:'unavailable',reason:'NOT_OBSERVED'};
   const profiles=['implementer','reviewer'].map((role,index)=>({id:id(20+index),revision:1,name:role,profile_type:role,executor:'maestri-omp',provider:'controlled',model:'controlled',effort:null,guidance:'',created_at_ms:1,updated_at_ms:1}));
   const time={format_version:1,polling_interval_ms:15000,passage_active_time_ms:1800000,question_ttl:{state:'not_configured'}};
@@ -9,9 +9,6 @@ async (page) => {
   const settings={settings:{id:'local',installation_id:'sprint029-controlled',account_id:'account',projects_root:'projects',automation_enabled:false,revision:1,time_defaults:time,artifact_policy:policy},profiles,
     profile_counts:{all:2,implementer:1,reviewer:1},event_cursor:'1',onboarding:{suppressed:true,completed_at_ms:null,first_incomplete_step:null,prerequisites:[]},projects_folder:{container_path:'/projetos',host_path:null,state:'ready',diagnostic:null}};
   const configuration={source:{kind:'github',repository_id:'repo',repository_url:'https://github.com/example/project',location:null},base_branch:'main',default_delivery_mode:'icr',guidance:'',correction_limit:3,automation_enabled:false};
-  const preparation={id:prepId,project_id:pid,project_revision_id:id(5),revision:1,issue_id:'issue',delivery_mode:'icr',guidance:'',overrides:{},
-    effective_configuration:{configuration,implementer_profile:profiles[0],reviewer_profile:profiles[1],time_defaults:time,artifact_policy:policy,origins:{}},
-    criteria_preview:{executable:true,criteria:[{id:'ac-1',text:'Preservar a versão aprovada',occurrence_index:1,explicit:true}],reasons:[]},prerequisites:[],effects_preview:[],issue:{id:'issue',number:29,title:'Entrega verificável',state:'OPEN',assignees:[{login:'operador'}]},base_sha:'a'.repeat(40),summary_hash:'a'.repeat(64),can_start:false};
   let mode='icr',outcome='icr_approved',revision=1,lose=false,failRefresh=false,adapted=false,legacy=false,commitBlocked=false,cleanup={state:'not_requested',reason:null};
   const operations=new Map(),mutations=[],errors=[],captures=[];
   const measurements={active_time:measured,human_wait:measured,cost:measured,active_limit:{state:'not_configured'},question_ttl:{state:'not_configured'},active_limit_state:'unavailable',active_expired_at_ms:null,passages:[],pending_requirements:[]};
@@ -26,7 +23,6 @@ async (page) => {
   if(page.url().startsWith(origin)) await page.evaluate(({aid})=>{
     const key='factory.uncertain-operations.v1',stored=JSON.parse(sessionStorage.getItem(key)||'[]');
     sessionStorage.setItem(key,JSON.stringify(stored.filter(item=>item.attemptId!==aid)));
-    for(const name of Object.keys(localStorage)) if(name.startsWith('factory.preparation-reference.v1:')&&name.includes('sprint029-controlled')) localStorage.removeItem(name);
   },{aid});
   await page.goto('about:blank'); await page.unroute('**/api/v1/**');
   page.on('pageerror',error=>errors.push(error.message));
@@ -37,11 +33,6 @@ async (page) => {
     if(path==='/api/v1/session') return reply({csrf_token:'c'.repeat(43),instance_id:id(99)});
     if(method!=='GET') {
       const body=req.postDataJSON(); mutations.push({path,method,body,operation:req.headers()['idempotency-key']});
-      if(path.endsWith('/preparations')) return reply({preparation,operation_id:req.headers()['idempotency-key'],event_cursor:'1',receipt:{revision:1,event_cursor:'1'}},201);
-      if(path===`/api/v1/preparations/${prepId}`) {
-        Object.assign(preparation,body.changes);preparation.revision++;preparation.summary_hash='b'.repeat(64);
-        return reply({preparation,operation_id:req.headers()['idempotency-key'],event_cursor:'1',receipt:{revision:preparation.revision,event_cursor:'1'}});
-      }
       if(path.endsWith('/publication/authorize-upgrade')) {
         const op=req.headers()['idempotency-key'];
         operations.set(op,{operation_id:op,kind:'publication.authorize-upgrade',resource:{type:'attempt',id:aid},state:lose?'unknown':'succeeded',request_id:'controlled'});
@@ -61,8 +52,6 @@ async (page) => {
     if(path==='/api/v1/settings') return reply(settings);
     if(path===`/api/v1/projects/${pid}`) return reply({project:{id:pid,name:'Projeto de entrega'},deletion:null});
     if(path.endsWith('/configuration')) return reply({configuration,deletion:null});
-    if(path.endsWith('/issues')) return reply({items:[{id:'card',content_id:'issue',kind:'issue',executable:true,title:'Entrega verificável',reasons:[]}],completeness:'complete',prerequisites:[],diagnostics:[]});
-    if(path===`/api/v1/preparations/${prepId}`) return reply({preparation,event_cursor:'1'});
     if(path.startsWith('/api/v1/operations/')) return reply(operations.get(path.split('/').at(-1)));
     if(path.endsWith('/removal-plan')) return reply({resource_id:id(30),location_display:'C:/trabalhos/tentativa',losses:['Pasta de trabalho da issue'],preserved_references:['Versão aprovada'],plan_hash:'e'.repeat(64),capability:available});
     if(path.endsWith(`/resources/${id(30)}/folder`)) return reply({resource_id:id(30),location_display:'C:/trabalhos/tentativa',open_capability:unavailable,event_cursor:'1'});
@@ -81,19 +70,13 @@ async (page) => {
     return reply({items:[],has_more:false,next_cursor:null,event_cursor:'1',prerequisites:[],diagnostics:[]});
   });
   const detailUrl=`${origin}/#principal/tentativas?dialog=detail&attemptId=${aid}`;
-  const prepUrl=`${origin}/#principal/projetos?dialog=preparation&projectId=${pid}&issueId=issue`;
   const panel=page.getByRole('region',{name:'Entrega da versão selecionada'});
   const step=name=>panel.getByRole('listitem',{name:new RegExp(`^${name}`,'i')});
   const stepState=async name=>(await step(name).getAttribute('aria-label')).split(': ').at(-1);
   async function elevate(target){await panel.getByRole('button',{name:'Publicar…',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Publicar a versão aprovada'});await dialog.waitFor();
     if(target==='pr') await dialog.getByRole('radio',{name:'PR',exact:true}).check();return dialog;}
   async function shot(name){const path=`tests/browser/evidence/sprint029/${name}.png`;await page.screenshot({path,fullPage:true});captures.push(path);}
-  await page.setViewportSize({width:1440,height:1000});await page.goto(prepUrl);await page.waitForLoadState('networkidle');
-  await page.getByRole('textbox',{name:'Orientação',exact:true}).waitFor();
-  check(await page.getByText('Destino de entrega',{exact:false}).count()===0,'preparation offers a per-attempt destination');
-  check(await page.getByRole('button',{name:'Selecionar pasta',exact:true}).count()===0,'preparation offers folder selection');
-  await page.getByRole('textbox',{name:'Orientação',exact:true}).fill('Orientação de teste');await page.waitForTimeout(650);
-  check(preparation.guidance==='Orientação de teste'&&preparation.publication_target===undefined,'preparation saved a destination');await shot('01-preparation');
+  await page.setViewportSize({width:1440,height:1000});
   await page.goto(detailUrl);await panel.getByRole('heading',{name:'ICR aprovado',exact:true}).waitFor();await shot('03-icr-desktop');
   check(await panel.locator('input[type=checkbox]').count()===0,'redundant confirmation');
   check(await stepState('Versão aprovada')==='ok','approved version step');

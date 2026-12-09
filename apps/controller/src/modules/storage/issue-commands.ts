@@ -1,0 +1,92 @@
+import { createHash } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { Value } from '@sinclair/typebox/value';
+import { GitHubId, IssueVersion, OperationId, type IssueExecuteResult } from '#contracts';
+import { serializeOperationReceipt } from './common-json.js';
+import { digest, guarded } from './configuration-reads.js';
+import { OperationError } from './operations.js';
+import { StorageError } from './errors.js';
+import { readSettings } from './settings.js';
+import { assertProjectAvailable } from './project-deletion-barrier.js';
+
+export interface IssueExecuteCommand { operationId: string; projectId: string; issueId: string; issueVersion: string }
+export type IssueCommandState = { finished: false } | { finished: true; result: IssueExecuteResult; attemptId: string | null };
+
+/** A deterministic UUID for the operations an Executar derives from its own Idempotency-Key (the Preparação and the attempt start), so a replay recognizes them. */
+export function derivedOperationId(operationId: string, purpose: string): string {
+  const bytes = createHash('sha256').update(`${operationId}:${purpose}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40; bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+const kind = 'issue.execute';
+const eventPrefix = 'issue.execute.';
+
+function commandHash(command: IssueExecuteCommand): string {
+  if (!Value.Check(OperationId, command.operationId) || !Value.Check(OperationId, command.projectId) || !Value.Check(GitHubId, command.issueId) || !Value.Check(IssueVersion, command.issueVersion)) {
+    throw new OperationError(400, 'COMMAND_INVALID', 'O comando Executar é inválido.');
+  }
+  return digest({ method: 'POST', route: `/api/v1/projects/${command.projectId}/issues/${command.issueId}/execute`, issue_version: command.issueVersion });
+}
+
+function stateOf(db: Database.Database, operationId: string): IssueCommandState {
+  const event = db.prepare<[string], { event_type: string }>('SELECT event_type FROM events WHERE operation_id=? ORDER BY seq LIMIT 1').get(operationId);
+  if (!event?.event_type.startsWith(eventPrefix)) return { finished: false };
+  const result = event.event_type.slice(eventPrefix.length) as IssueExecuteResult;
+  // The attempt of an Executar carries the operation derived from its Idempotency-Key.
+  const attempt = db.prepare<[string], { id: string }>('SELECT id FROM attempts WHERE operation_id=?').get(derivedOperationId(operationId, 'attempt'));
+  return { finished: true, result, attemptId: attempt?.id ?? null };
+}
+
+/**
+ * Registers the operator command in `operation_requests` before any GitHub write. A repeated Idempotency-Key returns what the first call concluded
+ * (`finished: false` while it has not concluded). The same key with another issue, version or project is a conflict.
+ */
+export function registerIssueExecute(db: Database.Database, command: IssueExecuteCommand): { replayed: boolean; state: IssueCommandState } {
+  return guarded(() => db.transaction(() => {
+    const hash = commandHash(command);
+    const settings = readSettings(db);
+    const existing = db.prepare<[string], { request_hash: string; installation_id: string; account_id: string | null; operation_kind: string; resource_id: string }>(
+      'SELECT request_hash,installation_id,account_id,operation_kind,resource_id FROM operation_requests WHERE operation_id=?').get(command.operationId);
+    if (existing) {
+      if (existing.request_hash !== hash || existing.installation_id !== settings.installation_id || existing.account_id !== settings.account_id ||
+          existing.operation_kind !== kind || existing.resource_id !== command.projectId) {
+        throw new OperationError(409, 'IDEMPOTENCY_CONFLICT', 'The operation conflicts with an accepted command.');
+      }
+      return { replayed: true, state: stateOf(db, command.operationId) };
+    }
+    assertProjectAvailable(db, command.projectId);
+    db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
+      VALUES (?,?,?,?,'project',?,?,NULL,NULL)`).run(command.operationId, settings.installation_id, settings.account_id, kind, command.projectId, hash);
+    return { replayed: false, state: { finished: false } as IssueCommandState };
+  }).immediate());
+}
+
+/** The operator command is registered for this account: the `beforeSend` of every GitHub write of Executar asserts it. */
+export function assertIssueExecuteRegistered(db: Database.Database, operationId: string, projectId: string): void {
+  const settings = readSettings(db);
+  const row = db.prepare<[string], { installation_id: string; account_id: string | null; operation_kind: string; resource_id: string }>(
+    'SELECT installation_id,account_id,operation_kind,resource_id FROM operation_requests WHERE operation_id=?').get(operationId);
+  if (!row || row.operation_kind !== kind || row.resource_id !== projectId || row.installation_id !== settings.installation_id || row.account_id !== settings.account_id) {
+    throw new OperationError(409, 'OPERATION_NOT_REGISTERED', 'O comando não está registrado como operação.');
+  }
+}
+
+/** Concludes the command: the event carries the result (its type) and the receipt closes the operation. Idempotent. */
+export function finishIssueExecute(db: Database.Database, operationId: string, projectId: string, result: IssueExecuteResult): void {
+  guarded(() => db.transaction(() => {
+    if (stateOf(db, operationId).finished) return;
+    const seq = db.prepare<[], { seq: number }>(`SELECT max(coalesce((SELECT max(seq) FROM events),0),coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0))+1 AS seq`).get()!.seq;
+    db.prepare(`INSERT INTO events(seq,entity_type,entity_id,project_id,operation_id,event_type,entity_revision,facts_json,occurred_at_ms)
+      VALUES (?,'project',?,?,?,?,1,'{}',?)`).run(seq, projectId, projectId, operationId, `${eventPrefix}${result}`, Date.now());
+    db.prepare('UPDATE operation_requests SET receipt_json=? WHERE operation_id=?').run(serializeOperationReceipt({ revision: 1, event_cursor: String(seq) }), operationId);
+  }).immediate());
+}
+
+/** `readOperation` projection of an `issue.execute` operation. */
+export function readIssueExecuteOperation(db: Database.Database, operationId: string, resourceId: string, receipt: { revision?: number; event_cursor?: string } | undefined) {
+  const state = stateOf(db, operationId);
+  if (state.finished && !receipt) throw new StorageError('OPERATION_DATA_INVALID');
+  return { operation_id: operationId, kind, resource: { type: 'project', id: resourceId }, state: state.finished ? 'succeeded' as const : 'running' as const, ...(receipt ? { receipt } : {}) };
+}
+export { stateOf as readIssueExecuteState };

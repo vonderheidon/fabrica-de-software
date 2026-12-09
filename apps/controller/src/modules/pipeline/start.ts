@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import { PreparedWorkspace, RoleResourceReference, StartAttempt, type AttemptCapture, type AttemptWorkspaceBinding, type AttemptWorkspaceSnapshot, type ExecutionProfileValue, type PassageRequest, type ToolObservation, type PassageBinding } from '#contracts';
-import { OperationError, type AttemptCommand, type AnswerCommand, type CaptureClaim, type RetryCaptureCommand, type Storage } from '../storage/index.js';
+import { OperationError, derivedOperationId, type AttemptCommand, type AnswerCommand, type CaptureClaim, type RetryCaptureCommand, type Storage } from '../storage/index.js';
 import { createObservationCycle, type GitHub, type ObservationCycle } from '../github/index.js';
 import { interpretIssue, preparationDigest } from './criteria.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
@@ -20,7 +20,7 @@ import type { AuthorizeUpgrade, CompletePublication, ReconcilePublication, MakeA
 
 export interface PipelineDependencies {
   github?: Pick<GitHub, 'getIssueObservation'>;
-  storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareReadyStart' | 'prepareDecisionSuccessor'>; execution: Execution;
+  storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareStart' | 'prepareDecisionSuccessor' | 'choicesFor'>; execution: Execution;
   /** Source of the next Fila Ready card; absent, nothing is dispatched automatically. */
   board?: Pick<Board, 'nextCandidate' | 'consumed'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
@@ -254,9 +254,13 @@ export function createPipeline(deps: PipelineDependencies) {
     })().finally(() => scopeReads.delete(binding.passageId));
     scopeReads.set(binding.passageId, reading); return reading;
   }
+  /**
+   * `queueCycle` and `automaticProjectId` mark the automatic dispatch; `manual` is the operator's start (Backlog or Ready, the account counts as the only
+   * assignee) and `requireFree` makes it refuse while the account has another attempt.
+   */
   async function startAttempt(body: StartAttempt, context: Omit<AttemptCommand, 'body'>,
-    queueCycle?: { accountId: string; projectId: string; issueId: string; cycleNumber: number },
-    automaticProjectId?: string) {
+    { queueCycle, automaticProjectId, manual = false, requireFree = false }: { queueCycle?: { accountId: string; projectId: string; issueId: string; cycleNumber: number };
+      automaticProjectId?: string; manual?: boolean; requireFree?: boolean } = {}) {
     if (!Value.Check(StartAttempt, body)) throw new OperationError(400, 'START_INVALID', 'The start request is invalid.');
     const command = { ...context, body };
     const recovered = storage.recoverAttempt(command); if (recovered) return recovered;
@@ -277,7 +281,7 @@ export function createPipeline(deps: PipelineDependencies) {
       });
     }
     if (publication && !await publication.observeControllerAccount()) throw new OperationError(409, 'ACCOUNT_CHANGED', 'Dispatch is paused until the configured account is observed.');
-    const current = await preparations.revalidateSummary(body); const p = current.view.preparation;
+    const current = await preparations.revalidateSummary(body, { manual }); const p = current.view.preparation;
     const reasons = p.prerequisites.filter(r => r.code !== 'EXECUTOR_REVALIDATION_REQUIRED');
     if (reasons.length || !p.issue || !p.base_sha || !p.criteria_preview.executable || !config.view.settings.account_id ||
       !p.effective_configuration.implementer_profile || !p.effective_configuration.reviewer_profile) {
@@ -339,7 +343,7 @@ export function createPipeline(deps: PipelineDependencies) {
         (error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof ProjectStorageError && error.code === 'PROJECT_STORAGE_ROOT_UNAVAILABLE'))
       : !predecessorRemoved;
     const accepted = storage.createAttempt({ command, capture, configurationETag: config.etag, preparationETag: current.etag,
-      ...(workspaceAvailable ? {} : { workspaceAvailable: false }), ...(queueCycle ? { queueCycle } : {}) });
+      ...(workspaceAvailable ? {} : { workspaceAvailable: false }), ...(queueCycle ? { queueCycle } : {}), ...(requireFree ? { requireFree } : {}) });
     if (accepted.created) schedule(accepted.operation.resource.id);
     return accepted.operation;
   }
@@ -356,14 +360,14 @@ export function createPipeline(deps: PipelineDependencies) {
       const project = storage.getConfiguration(candidate.projectId).view.configuration;
       const predecessor = project.source.repository_id ? storage.getLatestProjectIssueAttempt(candidate.projectId, project.source.repository_id, candidate.issueId) : null;
       if (predecessor?.active) return;
-      const prepared = await preparations.prepareReadyStart(candidate.projectId, { issue_id: candidate.issueId, delivery_mode: candidate.mode, guidance: '', overrides: {},
-        ...(predecessor ? { previous_attempt_id: predecessor.id } : {}) },
+      // The Ajustes da issue apply to the automatic dispatch as they do to Executar.
+      const prepared = await preparations.prepareStart(candidate.projectId, preparations.choicesFor(candidate.projectId, candidate.issueId, predecessor?.id),
         { operationId: randomUUID(), expectedRevision: undefined });
       if (closed || !storage.getSettings().automation_enabled || !storage.getConfiguration(candidate.projectId).view.configuration.automation_enabled) return;
       let attemptOperationId = randomUUID();
       while (attemptOperationId === prepared.operationId) attemptOperationId = randomUUID();
       await startAttempt(prepared.body, { operationId: attemptOperationId, expectedRevision: prepared.expectedRevision },
-        { accountId: candidate.accountId, projectId: candidate.projectId, issueId: candidate.issueId, cycleNumber: candidate.cycleNumber }, candidate.projectId);
+        { queueCycle: { accountId: candidate.accountId, projectId: candidate.projectId, issueId: candidate.issueId, cycleNumber: candidate.cycleNumber }, automaticProjectId: candidate.projectId });
       deps.board.consumed(candidate.projectId);
     } catch (error) {
       failedStarts.set(candidate.projectId, Date.now() + storage.getSettings().time_defaults.polling_interval_ms);
@@ -646,7 +650,8 @@ export function createPipeline(deps: PipelineDependencies) {
     if (workspace.state !== 'prepared' || closed || storage.getAttempt(id).result) return;
     const capture = storage.getAttemptCapture(id);
     // Revalidate authority again after workspace reuse; never silently adopt a new base or new summary.
-    await preparations.revalidateSummary({ preparationId: capture.preparationId, preparationRevision: capture.preparationRevision, authorizedSummaryHash: capture.summaryHash });
+    await preparations.revalidateSummary({ preparationId: capture.preparationId, preparationRevision: capture.preparationRevision, authorizedSummaryHash: capture.summaryHash },
+      { manual: storage.getAttemptSource(id) !== 'automatic' });
     const predecessor = capture.workspace.predecessor_attempt_id ? storage.getAttempt(capture.workspace.predecessor_attempt_id) : null;
     const previousFindings = predecessor ? storage.getOpenFindings(predecessor.id, predecessor.round) : [];
     const previousReview = predecessor?.deliveryId ? storage.getReview(predecessor.deliveryId) : null;
@@ -716,7 +721,7 @@ export function createPipeline(deps: PipelineDependencies) {
       const accepted = storage.acceptAttemptDecision(command, successor);
       if (accepted.created) await updateIssueProgress(attemptId, 'human_decision');
       if (accepted.created && body.action === 'guidance') enqueue(() => correct(body.deliveryId));
-      if (accepted.created && body.action === 'end') {
+      if (accepted.created && body.action !== 'guidance') {
         revoke(attemptId);
         enqueue(async () => { await cancelAttemptAndUpdateProgress(attemptId, context.operationId); });
       }
@@ -800,6 +805,15 @@ export function createPipeline(deps: PipelineDependencies) {
       }
     },
     startAttempt: (body: StartAttempt, context: Omit<AttemptCommand, 'body'>) => startAttempt(body, context),
+    /**
+     * Executar: the internal Preparação of the issue (project default plus Ajustes da issue) and the start of the attempt, both under operations derived from the
+     * Idempotency-Key of the command, so a repeated command finds them. `previousAttemptId` is the latest attempt of the issue, when it has one (Reexecutar).
+     */
+    async startIssue(request: { projectId: string; issueId: string; operationId: string; previousAttemptId: string | null }) {
+      const prepared = await preparations.prepareStart(request.projectId, preparations.choicesFor(request.projectId, request.issueId, request.previousAttemptId ?? undefined),
+        { operationId: derivedOperationId(request.operationId, 'preparation'), expectedRevision: undefined }, { manual: true });
+      return startAttempt(prepared.body, { operationId: derivedOperationId(request.operationId, 'attempt'), expectedRevision: prepared.expectedRevision }, { manual: true, requireFree: true });
+    },
     close() {
       if (!closing) {
         closed = true; clearInterval(timer); unsubscribe(); abort.abort(); waitingForAuthority.clear();

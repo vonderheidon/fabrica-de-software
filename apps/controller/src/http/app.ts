@@ -14,7 +14,6 @@ import { installShutdownRoutes } from './routes/shutdown.js';
 import { installProjectDeletionRoutes } from './routes/project-deletions.js';
 import { installProjectRoutes } from './routes/projects.js';
 import { installProjectImportRoutes } from './routes/project-imports.js';
-import { installPreparationRoutes } from './routes/preparations.js';
 import { installAttemptRoutes } from './routes/attempts.js';
 import { installBoardRoutes } from './routes/board.js';
 import { installDeliveryRoutes } from './routes/deliveries.js';
@@ -97,8 +96,7 @@ export function createApp(composition: Composition, options: { logDestination?: 
   installProjectRoutes(app, modules.projects);
   installProjectImportRoutes(app, modules.projectImports, storage);
   installProjectDeletionRoutes(app, storage, modules.projectDeletions, modules.deletionCoordinator);
-  installBoardRoutes(app, modules.board);
-  installPreparationRoutes(app, modules.preparations);
+  installBoardRoutes(app, modules.board, storage);
   installScaffoldRoutes(app, modules.scaffold, storage);
   installOperationRoutes(app, storage, modules.diagnostics, modules.board);
   installAttemptRoutes(app, modules.pipeline, storage);

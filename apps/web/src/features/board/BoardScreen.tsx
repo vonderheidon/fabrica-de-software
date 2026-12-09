@@ -3,9 +3,10 @@ import type { BoardCard, BoardView } from '#contracts';
 import { announceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
 import { useProjects } from '../projects/useProjects.js';
-import { assigneesLabel, badgeOf, cardReference, columnOrder, columnTitles, esteiraLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { assigneesLabel, badgeOf, cardReference, columnOrder, executeLabel, columnTitles, esteiraLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 import { useBoard } from './useBoard.js';
 import { useEsteira } from './useEsteira.js';
+import { useExecute, type ExecuteTarget } from './useExecute.js';
 
 export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projectId: string | null; onOpenIssue: (projectId: string, issueId: string, trigger: HTMLElement) => void }) {
   const catalog = useProjects('', true);
@@ -14,6 +15,7 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
   const [doneExpanded, setDoneExpanded] = useState(false);
   const board = useBoard(projectId, doneExpanded);
   const esteira = useEsteira(board.reload);
+  const execution = useExecute(board.reload);
   useEffect(() => setDoneExpanded(false), [projectId]);
   // The controller syncs the Board only while a tab looks at it: this screen announces itself and its project.
   useEffect(() => {
@@ -51,9 +53,9 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
     </div>
     {board.error && !view && <section className="card read-state" role="alert"><h2>Não foi possível carregar o Quadro</h2><p>{board.error}</p><button type="button" onClick={board.reload}>Tentar novamente</button></section>}
     {view && <div className={`board-columns${done?.expanded ? ' board-columns-done-open' : ''}`}>
-      {columnOrder.map(key => <Column key={key} title={columnTitles[key]} cards={view.columns[key]} onOpen={onOpenIssue} projectId={view.project_id} />)}
+      {columnOrder.map(key => <Column key={key} title={columnTitles[key]} cards={view.columns[key]} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} />)}
       {done?.expanded
-        ? <Column title="Done" cards={done.cards} onOpen={onOpenIssue} projectId={view.project_id} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
+        ? <Column title="Done" cards={done.cards} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
           empty={done.loaded ? 'Nenhum card concluído.' : blockedUntil !== null ? `Done indisponível até ${unblockLabel(blockedUntil)}.` : 'Consultando Done…'} status={!done.loaded && blockedUntil === null} />
         : <section className="board-column board-done" aria-label="Done recolhida">
           <header className="line"><b>Done</b><button type="button" className="board-link" onClick={() => setDoneExpanded(true)} disabled={blockedUntil !== null}>Mostrar</button></header>
@@ -71,16 +73,18 @@ function SyncNote({ sync, blocked }: { sync: BoardView['sync']; blocked: boolean
   return null;
 }
 
-function Column({ title, cards, action, empty, status, onOpen, projectId }: { title: string; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean; onOpen: (projectId: string, issueId: string, trigger: HTMLElement) => void; projectId: string }) {
+type Execution = ReturnType<typeof useExecute>;
+function Column({ title, cards, action, empty, status, onOpen, projectId, execution }: { title: string; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean; onOpen: (projectId: string, issueId: string, trigger: HTMLElement) => void; projectId: string; execution: Execution }) {
   return <section className="board-column" aria-label={title}>
     <header className="line"><b>{title}</b>{action ?? <span className="muted">{cards.length}</span>}</header>
     {cards.length === 0 && empty && <p className="muted" role={status ? 'status' : undefined}>{empty}</p>}
-    {cards.map(card => <Card key={card.item_id} card={card} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} />)}
+    {cards.map(card => <Card key={card.item_id} card={card} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} projectId={projectId} execution={execution} />)}
   </section>;
 }
 
-function Card({ card, onOpen }: { card: BoardCard; onOpen: (trigger: HTMLElement) => void }) {
+function Card({ card, onOpen, projectId, execution }: { card: BoardCard; onOpen: (trigger: HTMLElement) => void; projectId: string; execution: Execution }) {
   const badge = badgeOf(card);
+  const action = executeLabel(card);
   const label = card.title ?? 'Título indisponível';
   return <article className={`board-card board-k-${card.situation.code}`}>
     <div className="board-card-top">
@@ -91,5 +95,9 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (trigger: HTMLElement
       ? <button type="button" className="board-card-title board-card-link" onClick={event => onOpen(event.currentTarget)}>{label}</button>
       : <b className="board-card-title">{label}</b>}
     <small>{assigneesLabel(card)}</small>
+    {action && card.issue_id && card.issue_version && <button type="button" className="board-card-action" disabled={execution.pending.has(card.issue_id)}
+      aria-label={`${action} ${cardReference(card)}`}
+      onClick={() => void execution.run({ projectId, issueId: card.issue_id!, issueVersion: card.issue_version!, reference: cardReference(card), rerun: action === 'Reexecutar' } satisfies ExecuteTarget)}>
+      {execution.pending.has(card.issue_id) ? 'Executando…' : action}</button>}
   </article>;
 }

@@ -7,7 +7,7 @@ import { openStorage } from '../../apps/controller/src/modules/storage/index.js'
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
 import { attemptFixture } from '../fixtures/attempt.js';
 import { publicationFixture } from '../fixtures/publication.js';
-import { startAttemptBody, answerQuestionBody } from '../../apps/web/src/features/attempts/execution-requests.js';
+import { answerQuestionBody } from '../../apps/web/src/features/attempts/execution-requests.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -24,12 +24,9 @@ it('rejects old command and query aliases without durable writes, preserving pat
   cleanup.push(() => app.close());
   const headers = await session(app);
   const prepared = await f.prepare();
-  const canonical = startAttemptBody(prepared.body.preparationId, prepared.body.preparationRevision, prepared.body.authorizedSummaryHash);
   const id = randomUUID();
   const before = f.db.prepare('SELECT * FROM operation_requests ORDER BY operation_id').all();
   const cases = [
-    { url: '/api/v1/attempts', payload: prepared.body },
-    { url: '/api/v1/attempts', payload: { ...canonical, preparationId: prepared.body.preparationId } },
     { url: `/api/v1/attempts/${id}/questions/${id}/answer`, payload: { answer: 'Decision', scope_choice: 'keep_captured', scopeChoice: 'keep_captured' } },
     { url: `/api/v1/attempts/${id}/deliveries/${id}/capture/retry`, payload: { producer_passage_id: id, producerPassageId: id } },
     { url: `/api/v1/attempts/${id}/resources/${id}/remove`, payload: { plan_hash: 'a'.repeat(64), planHash: 'a'.repeat(64), confirmed: true } },
@@ -46,10 +43,9 @@ it('rejects old command and query aliases without durable writes, preserving pat
   }
   expect(f.db.prepare('SELECT * FROM operation_requests ORDER BY operation_id').all()).toEqual(before);
   expect(f.execution.startPassage).not.toHaveBeenCalled();
-  const accepted = await app.inject({ method: 'POST', url: '/api/v1/attempts', headers: { ...headers, 'idempotency-key': prepared.context.operationId, 'if-match': prepared.context.expectedRevision }, payload: canonical });
-  expect(accepted.statusCode, accepted.body).toBe(202);
+  const accepted = await f.pipeline.startAttempt(prepared.body, prepared.context);
   await f.pipeline.drain();
-  const attemptId = accepted.json<OperationAccepted>().resource.id;
+  const attemptId = accepted.resource.id;
   const detail = await app.inject({ url: `/api/v1/attempts/${attemptId}?round_id=1`, headers });
   expect(Value.Check(HttpAttemptDetail, detail.json())).toBe(true);
   expect(detail.json()).toMatchObject({ id: attemptId, project_id: f.projectId, operation_id: prepared.context.operationId, selected_round: 1 });
@@ -58,7 +54,7 @@ it('rejects old command and query aliases without durable writes, preserving pat
   expect(Value.Check(HttpAttemptPage, list.json())).toBe(true);
   expect(list.json()).toMatchObject({ items: [{ id: attemptId, project_id: f.projectId, issue_id: f.issue.id }] });
   expect(f.db.prepare('SELECT request_hash FROM operation_requests WHERE operation_id=?').get(prepared.context.operationId)).toEqual({ request_hash: digest({
-    method: 'POST', route: '/api/v1/attempts', body: prepared.body, expectedRevision: prepared.context.expectedRevision,
+    method: 'POST', route: 'internal:attempt.start', body: prepared.body, expectedRevision: prepared.context.expectedRevision,
   }) });
 });
 

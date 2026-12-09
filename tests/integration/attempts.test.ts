@@ -1,4 +1,3 @@
-import { toHttpStartAttempt } from '../../apps/controller/src/http/execution-views.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -6,7 +5,7 @@ import { ProjectStorageError } from '../../apps/controller/src/modules/workspace
 import { createRetainedHistoryMigrator } from '../../apps/controller/src/modules/workspaces/retained-history-migration.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
-import { AttemptCapture, attemptSessionDirectoryReference, managedWorkspaceReference, OperationAccepted, WorkspaceInitialState, type SessionResponse } from '#contracts';
+import { AttemptCapture, attemptSessionDirectoryReference, managedWorkspaceReference, WorkspaceInitialState } from '#contracts';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 import { readCapturedConfiguration, serializeCapture } from '../../apps/controller/src/modules/storage/historical-configuration.js';
@@ -162,7 +161,7 @@ describe('manual attempt composition and HTTP', () => {
       reconciliation: expect.stringContaining('instalação normal'),
       preservation: expect.stringContaining('Nunca apague node_modules'),
     });
-    // The composition observes the tools and runs `execution.preflight()` once when the attempt starts (SPEC �5.1); nothing else calls it.
+    // The composition observes the tools and runs `execution.preflight()` once when the attempt starts (SPEC �5.1); nothing else calls it.
     expect(f.execution.preflight).toHaveBeenCalledTimes(1);
     const capture = f.storage.getAttemptCapture(operation.resource.id);
     expect(Value.Check(AttemptCapture, capture)).toBe(true);
@@ -393,38 +392,6 @@ describe('manual attempt composition and HTTP', () => {
     await expect(f.pipeline.startAttempt(command.body, command.context)).rejects.toMatchObject({ code: 'SUMMARY_CHANGED' });
     expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
   });
-  it('returns 202 and Location without awaiting a clone, then recovers a lost response before new IO', async () => {
-    const f = await fixture();
-    const app = createApp(f.composition); apps.push(app);
-    const command = await f.prepare();
-    const host = '127.0.0.1:4310'; const origin = `http://${host}`;
-    const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
-    const headers = { host, origin, 'content-type': 'application/json', cookie: String(bootstrap.headers['set-cookie']).split(';')[0]!,
-      'x-csrf-token': bootstrap.json<SessionResponse>().csrf_token, 'idempotency-key': command.context.operationId, 'if-match': command.context.expectedRevision };
-    let release!: () => void; const wait = new Promise<void>(resolve => { release = resolve; });
-    const original = f.workspaces.prepareAttempt.getMockImplementation()!;
-    f.workspaces.prepareAttempt.mockImplementationOnce(async input => { await wait; return original(input); });
-    try {
-      const response = await app.inject({ method: 'POST', url: '/api/v1/attempts', headers, payload: toHttpStartAttempt(command.body) });
-      expect(response.statusCode, response.body).toBe(202); expect(Value.Check(OperationAccepted, response.json())).toBe(true);
-      expect(response.headers.location).toBe(`/api/v1/operations/${command.context.operationId}`);
-      const attempts = f.db.prepare('SELECT count(*) AS n FROM attempts').get();
-      const replay = await app.inject({ method: 'POST', url: '/api/v1/attempts', headers, payload: toHttpStartAttempt(command.body) });
-      expect(replay.statusCode).toBe(202); expect(replay.json<OperationAccepted>().receipt).toEqual(response.json<OperationAccepted>().receipt);
-      expect(f.db.prepare('SELECT count(*) AS n FROM attempts').get()).toEqual(attempts);
-      expect(f.observeTools).toHaveBeenCalledTimes(1);
-      const get = await app.inject({ url: String(response.headers.location), headers: { host, cookie: headers.cookie } });
-      expect(get.statusCode).toBe(200); expect(get.json().resource).toEqual(response.json().resource);
-      expect((await app.inject({ method: 'POST', url: '/api/v1/attempts', headers: { ...headers, 'x-csrf-token': '' }, payload: toHttpStartAttempt(command.body) })).statusCode).toBe(403);
-      expect((await app.inject({ method: 'POST', url: '/api/v1/attempts', headers, payload: { ...toHttpStartAttempt(command.body), extra: 'secret-marker' } })).statusCode).toBe(400);
-    } finally { release(); await f.pipeline.drain(); }
-    const id = f.storage.getOperation(command.context.operationId)!.resource.id;
-    const detail = await app.inject({ url: `/api/v1/attempts/${id}`, headers: { host, cookie: headers.cookie } });
-    expect(detail.statusCode).toBe(200); expect(detail.headers.etag).toBeDefined(); expect(detail.body).not.toContain('capture_json');
-    const second = await f.prepare(f.register());
-    const conflict = await app.inject({ method: 'POST', url: '/api/v1/attempts', headers: { ...headers, 'idempotency-key': second.context.operationId, 'if-match': second.context.expectedRevision }, payload: toHttpStartAttempt(second.body) });
-    expect(conflict.statusCode, conflict.body).toBe(409); expect(conflict.json()).toMatchObject({ code: 'ATTEMPT_ACTIVE', resource: { type: 'attempt', id } });
-  });
   it('serializes simultaneous starts across duplicate project registrations by account/repository/issue', async () => {
     const f = await fixture(); const a = await f.prepare(); const b = await f.prepare(f.register());
     const results = await Promise.allSettled([f.pipeline.startAttempt(a.body, a.context), f.pipeline.startAttempt(b.body, b.context)]);
@@ -441,27 +408,17 @@ describe('manual attempt composition and HTTP', () => {
       message: 'O objetivo da issue está ausente ou não foi reconhecido.',
       details: { facts: { prerequisite_codes: 'ISSUE_OBJECTIVE_REQUIRED' }, recovery: expect.stringContaining('What to build') },
     });
-    const app = createApp(f.composition); apps.push(app);
-    const bootstrap = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
-    const response = await app.inject({ method: 'POST', url: '/api/v1/attempts',
-      headers: { host, origin, 'content-type': 'application/json', cookie: String(bootstrap.headers['set-cookie']).split(';')[0]!,
-        'x-csrf-token': bootstrap.json<SessionResponse>().csrf_token, 'idempotency-key': randomUUID(), 'if-match': command.context.expectedRevision },
-      payload: toHttpStartAttempt(command.body) });
-    expect(response.statusCode).toBe(409);
-    expect(response.json()).toMatchObject({ code: 'ISSUE_OBJECTIVE_REQUIRED',
-      message: 'O objetivo da issue está ausente ou não foi reconhecido.',
-      facts: { prerequisite_codes: 'ISSUE_OBJECTIVE_REQUIRED' }, recovery: expect.stringContaining('What to build') });
     expect(f.storage.listAttempts({}).items).toHaveLength(0);
     expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
   });
   it.each(['icr', 'commit', 'pr'] as const)('revalidates Ready and all authority prerequisites for %s', async mode => {
-    const f = await fixture(); const p = await f.prepare();
-    const updated = await f.preparations.updatePreparation(p.body.preparationId, { changes: { delivery_mode: mode } }, { operationId: randomUUID(), expectedRevision: p.context.expectedRevision });
-    const body = { ...p.body, preparationRevision: 2, authorizedSummaryHash: updated.view.preparation.summary_hash };
+    const f = await fixture();
+    const updated = await f.prepare(f.projectId, mode);
+    const body = updated.body;
     f.issue.assignees.push({ id: 'OTHER', login: 'other' });
-    await expect(f.pipeline.startAttempt(body, { operationId: randomUUID(), expectedRevision: updated.etag })).rejects.toMatchObject({ code: 'SUMMARY_CHANGED' });
-    const current = await f.preparations.getPreparation(p.body.preparationId);
-    await expect(f.pipeline.startAttempt({ ...body, authorizedSummaryHash: current.view.preparation.summary_hash }, { operationId: randomUUID(), expectedRevision: updated.etag })).rejects.toMatchObject({ code: current.view.preparation.prerequisites[0]!.code });
+    await expect(f.pipeline.startAttempt(body, { operationId: randomUUID(), expectedRevision: updated.saved.etag })).rejects.toMatchObject({ code: 'SUMMARY_CHANGED' });
+    const current = await f.preparations.getPreparation(body.preparationId);
+    await expect(f.pipeline.startAttempt({ ...body, authorizedSummaryHash: current.view.preparation.summary_hash }, { operationId: randomUUID(), expectedRevision: updated.saved.etag })).rejects.toMatchObject({ code: current.view.preparation.prerequisites[0]!.code });
     expect(f.workspaces.prepareAttempt).not.toHaveBeenCalled();
   });
   it.each(['closed', 'ready', 'project', 'membership', 'remote', 'base', 'dependency', 'account', 'partial'] as const)('refuses invalid %s observations before effects', async target => {

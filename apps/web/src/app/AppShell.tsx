@@ -7,10 +7,8 @@ import { ProfileForm } from '../features/projects/ProfileForm.js';
 import { ProjectCreationDialog } from '../features/projects/ProjectCreationDialog.js';
 import { AuthorityDialog } from '../features/board/AuthorityDialog.js';
 import { IssueDialog } from '../features/issue/IssueDialog.js';
-import { PreparationDialog } from '../features/preparations/PreparationDialog.js';
 import { AttemptDetailDialog } from '../features/attempts/AttemptDetailDialog.js';
 import type { HttpAttemptDetail as AttemptDetail } from '#contracts';
-import { readUncertainOperations } from '../api/uncertain-operations.js';
 import { useControllerEvents } from './useControllerEvents.js';
 import { LocalNotificationSettings, useLocalNotifications } from './useLocalNotifications.js';
 import { useDialogs } from './useDialogs.js';
@@ -212,15 +210,6 @@ function AppShellContent() {
   }, []);
 
   useEffect(() => {
-    if (route.params.has('dialog')) return;
-    const pendingStart = readUncertainOperations().find((operation) => operation.kind === 'attempt-start');
-    if (!pendingStart) return;
-    const params = new URLSearchParams(route.params);
-    params.set('dialog', 'start-confirmation');
-    window.location.hash = buildHash(route.tab, params);
-  }, [route.params, route.tab]);
-
-  useEffect(() => {
     if (dialog) setDialogState({ status: 'ready', message: 'Este conteúdo será carregado pela funcionalidade correspondente.' });
   }, [dialog]);
 
@@ -281,7 +270,7 @@ function AppShellContent() {
     if (profileClosePrompt) requestAnimationFrame(() => profilePromptContinueRef.current?.focus());
   }, [profileClosePrompt]);
 
-  function openDialog(id: string, trigger: HTMLElement, context?: { projectId?: string; previousAttemptId?: string; attemptId?: string; profileId?: string; issueId?: string }): void {
+  function openDialog(id: string, trigger: HTMLElement, context?: { projectId?: string; attemptId?: string; profileId?: string; issueId?: string }): void {
     if (!dialogIds.some(allowed => allowed === id)) return;
     returnFocusRef.current = trigger;
     if (id === 'initial-setup') setWizardDialogTitle('Configuração inicial');
@@ -512,7 +501,7 @@ function AppShellContent() {
             window.location.hash = buildHash('projetos', new URLSearchParams({ projectId, dialog: 'project-configuration' }));
           }}
         /> : <>
-          {dialog === 'issue' && route.params.get('projectId') && route.params.get('issueId') ? <IssueDialog key={`${route.params.get('projectId')}:${route.params.get('issueId')}`} projectId={route.params.get('projectId')!} issueId={route.params.get('issueId')!} onOpenAttempt={openAttempt} /> : dialog === 'preparation' || dialog === 'start-confirmation' ? <PreparationDialog key={`${route.params.get('projectId') ?? ''}:${route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') ?? 'new' : 'new'}:${route.params.get('issueId') ?? ''}`} projectId={route.params.get('projectId')} initialIssueId={dialog === 'preparation' ? route.params.get('issueId') : null} previousAttemptId={route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') : null} onOpenAttempt={openAttempt} /> : dialog === 'detail' && route.params.get('attemptId') ? <AttemptDetailDialog attemptId={route.params.get('attemptId')!} selectedRound={route.params.get('roundId')} selectedDeliveryId={route.params.get('deliveryId')} onSelectionChange={(roundId, deliveryId) => {
+          {dialog === 'issue' && route.params.get('projectId') && route.params.get('issueId') ? <IssueDialog key={`${route.params.get('projectId')}:${route.params.get('issueId')}`} projectId={route.params.get('projectId')!} issueId={route.params.get('issueId')!} onOpenAttempt={openAttempt} /> : dialog === 'detail' && route.params.get('attemptId') ? <AttemptDetailDialog attemptId={route.params.get('attemptId')!} selectedRound={route.params.get('roundId')} selectedDeliveryId={route.params.get('deliveryId')} onSelectionChange={(roundId, deliveryId) => {
             const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
             if (roundId) params.set('roundId', roundId); else params.delete('roundId');
             if (deliveryId) params.set('deliveryId', deliveryId); else params.delete('deliveryId');
@@ -528,7 +517,6 @@ function AppShellContent() {
 function labelForDialog(dialog: DialogId): string {
   const labels: Record<DialogId, string> = {
     register: 'Adicionar existente', create: 'Criar projeto', 'creation-plan': 'Plano de criação', partial: 'Resultado da criação',
-    preparation: 'Preparar issue', 'start-confirmation': 'Confirmar início',
     authority: 'Condições da tentativa', detail: 'Detalhe da tentativa', decision: 'Responder decisão', stop: 'Parada da tentativa',
     delivery: 'Entrega', publication: 'Reconciliação da publicação', diagnostic: 'Diagnóstico', interaction: 'Sessão operacional', profile: 'Perfil',
     'initial-setup': 'Configuração inicial', 'project-configuration': 'Configuração do projeto', shutdown: 'Encerrar controlador', issue: 'Issue',

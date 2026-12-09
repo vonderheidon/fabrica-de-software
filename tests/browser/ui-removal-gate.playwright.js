@@ -14,7 +14,6 @@ async (page) => {
   const deliveryDeliveredId = id(302);
   const producerFailedId = id(401);
   const producerDeliveredId = id(402);
-  const preparationIds = [id(501), id(502), id(503)];
   const screenshots = [];
   const requests = [];
   const mutations = [];
@@ -30,7 +29,6 @@ async (page) => {
   let configRevision = 1;
   let savedGuidance = '';
   let savedBoardPosition = true;
-  let preparationWrites = 0;
   let boardReads = 0;
   let esteiraOn = false;
   let esteiraWrites = 0;
@@ -92,29 +90,11 @@ async (page) => {
   });
   const reply = (route, data, status = 200, etag = '"controlled"') => route.fulfill({ status, headers: etag ? { etag } : {}, json: data });
   const pageResult = items => ({ items, has_more: false, next_cursor: null, event_cursor: '1' });
-  const issueOption = {
-    id: 'ITEM_issue_42', content_id: issueId, kind: 'issue', number: 42, title: 'Issue controlada da tentativa',
-    url: 'https://github.com/example/project/issues/42', assignees: [{ id: 'account-fixture', login: 'fixture' }],
-    status: 'Ready', archived: false, executable: true, reasons: [], memberships: [],
-  };
   const criteria = [{ id: 'ac-1', text: 'Evidência atual permanece vinculada à versão.', occurrence_index: 1, explicit: true }];
   const effectiveConfiguration = () => ({
     configuration: projectConfiguration, project_revision_id: projectSummary.current_revision_id, settings_revision: 1,
     implementer_profile: profiles[0], reviewer_profile: profiles[1], time_defaults: timeDefaults, artifact_policy: artifactPolicy,
     origins: { base_branch: 'project', implementer_profile: 'project', reviewer_profile: 'project', correction_limit: 'project', time_defaults: 'global', artifact_policy: 'global', guidance: 'project', delivery_mode: 'project' },
-  });
-  const preparationView = (preparationId, choice, previousAttemptId = null) => ({
-    preparation: {
-      id: preparationId, project_id: projectId, project_revision_id: projectSummary.current_revision_id, revision: 1,
-      issue_id: choice.issue_id, delivery_mode: choice.delivery_mode ?? 'icr', guidance: choice.guidance ?? '', overrides: {},
-      ...(previousAttemptId ? { previous_attempt_id: previousAttemptId } : {}),
-      effective_configuration: effectiveConfiguration(),
-      criteria_preview: { executable: true, objective: 'Objetivo controlado', criteria, digest: 'a'.repeat(64), reasons: [] },
-      prerequisites: [], effects_preview: [],
-      issue: { id: issueId, number: 42, title: 'Issue controlada da tentativa', state: 'OPEN', assignees: [{ login: 'fixture' }] },
-      base_sha: 'a'.repeat(40), summary_hash: 'b'.repeat(64), can_start: false,
-    },
-    event_cursor: '1',
   });
   const attemptRows = [
     { id: attemptFailedId, project_id: projectId, issue_id: 'ISSUE_failed', issue_number: 41, issue_title: 'Falha registrada', phase: 'finished', result: 'failed', suspension: null, revision: 1, created_at_ms: now - 2000, updated_at_ms: now - 1000 },
@@ -242,21 +222,6 @@ async (page) => {
       projects: pageResult([board]), status_fields: statusFields, status_options: statusOptions, profiles,
       completeness: 'complete', diagnostics: [], retry_at_ms: null,
     });
-    if (path === `/api/v1/projects/${projectId}/issues` && method === 'GET') return reply(route, {
-      ...pageResult([issueOption]), completeness: 'complete', diagnostics: [], retry_at_ms: null, prerequisites,
-    });
-    if (path === `/api/v1/projects/${projectId}/preparations` && method === 'POST') {
-      preparationWrites++;
-      const preparationId = preparationIds[Math.min(preparationWrites - 1, preparationIds.length - 1)];
-      const previousAttemptId = typeof body?.previous_attempt_id === 'string' ? body.previous_attempt_id : null;
-      const result = preparationView(preparationId, body ?? {}, previousAttemptId);
-      const operationId = request.headers()['idempotency-key'] ?? id(960 + preparationWrites);
-      return reply(route, { ...result, operation_id: operationId, receipt: { revision: 1, event_cursor: '1' } }, 201, `"preparation-${preparationWrites}"`);
-    }
-    if (path.startsWith('/api/v1/preparations/') && method === 'GET') {
-      const preparationId = path.split('/').at(-1);
-      return reply(route, preparationView(preparationId, { issue_id: issueId, delivery_mode: 'icr', guidance: '' }));
-    }
     if (path === '/api/v1/attempts' && method === 'GET') {
       const title = url.searchParams.get('issue_title');
       const cursor = url.searchParams.get('cursor');
@@ -482,30 +447,6 @@ async (page) => {
     await assertNoRetiredControls(page.locator('[data-dialog="project-configuration"]'));
     await page.keyboard.press('Escape');
 
-    await page.getByRole('button', { name: 'Preparar', exact: true }).click();
-    const preparationDialog = page.locator('[data-dialog="preparation"]');
-    await preparationDialog.waitFor();
-    await page.locator('#preparation-issue').waitFor();
-    await page.locator('#preparation-issue').click();
-    const issuePopup = page.locator('#preparation-issue-popup');
-    const issueChoice = issuePopup.getByRole('button', { name: 'Issue controlada da tentativa', exact: true });
-    await issueChoice.waitFor();
-    await issueChoice.click();
-    await page.getByText('Issue controlada da tentativa', { exact: true }).waitFor();
-    assert(!(await preparationDialog.innerText()).includes('Checks'), 'A preparação mostrou a seção manual retirada.');
-    await assertNoRetiredControls(preparationDialog);
-    views.narrow = null;
-    await page.setViewportSize({ width: 390, height: 640 });
-    views.narrow = await dimensions();
-    await recordDimensions('preparation', 'narrow');
-    assert(views.narrow.documentWidth <= views.narrow.width, 'A preparação tem overflow horizontal em tela estreita.');
-    await checkActionGeometry(preparationDialog.getByRole('button', { name: 'Revisar e autorizar', exact: true }), 'preparation', 'Revisar e autorizar');
-    await capture('preparation-narrow');
-    await page.keyboard.press('Escape');
-    const preparationReturnFocus = await active();
-    assert(preparationReturnFocus?.tag === 'BUTTON' && preparationReturnFocus.text.includes('Preparar'), 'Fechar preparação não devolveu o foco ao acionador.');
-    focusEvidence.push({ surface: 'preparation', returned: preparationReturnFocus });
-
     await page.getByRole('link', { name: 'Tentativas', exact: true }).click();
     await page.getByRole('heading', { name: 'Tentativas', exact: true }).waitFor();
     await page.getByText('Issue #41 - Falha registrada', { exact: true }).waitFor();
@@ -556,21 +497,8 @@ async (page) => {
     await assertNoRetiredControls(detailDialog);
     await page.getByText('Typecheck declarado pelo Implementador para esta versão.', { exact: true }).scrollIntoViewIfNeeded();
     await capture('attempt-producer-evidence-narrow');
-    await checkActionGeometry(detailDialog.getByRole('button', { name: 'Nova tentativa', exact: true }), 'delivered-attempt-detail', 'Nova tentativa');
+    await checkActionGeometry(detailDialog.getByRole('button', { name: 'Abrir issue', exact: true }), 'delivered-attempt-detail', 'Abrir issue');
     await capture('attempt-delivered-detail');
-    await detailDialog.getByRole('button', { name: 'Nova tentativa', exact: true }).click();
-    const retryDialog = page.locator('[data-dialog="preparation"]');
-    await retryDialog.waitFor();
-    await page.locator('#preparation-issue').waitFor();
-    await page.waitForFunction(() => document.querySelector('[data-dialog="preparation"]')?.textContent?.includes('Issue atual'));
-    await capture('attempt-new-retry');
-    const retryMutation = mutations.filter(item => item.method === 'POST' && item.path.endsWith('/preparations')).at(-1);
-    assert(retryMutation?.body?.previous_attempt_id === attemptDeliveredId, 'Nova tentativa não preservou o vínculo com a tentativa anterior.');
-    assert(!hasRetiredCopy(retryMutation.body), 'Nova tentativa enviou uma propriedade retirada.');
-    await page.keyboard.press('Escape');
-    const retryReturnFocus = await active();
-    assert(retryReturnFocus?.tag === 'BUTTON' && retryReturnFocus.attemptTrigger === attemptDeliveredId, 'Fechar a preparação da nova tentativa não devolveu o foco à consulta da tentativa selecionada.');
-    focusEvidence.push({ surface: 'new-attempt', returned: retryReturnFocus });
 
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('link', { name: 'Quadro', exact: true }).click();
@@ -634,7 +562,6 @@ async (page) => {
       focus: focusEvidence,
       mutationCount: mutations.length,
       configurationWrites: configWrites,
-      preparationWrites,
       esteiraWrites,
       retiredRequests,
       unexpected,

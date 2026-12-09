@@ -1,0 +1,277 @@
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Value } from '@sinclair/typebox/value';
+import { BoardView, IssueExecuteAccepted, type IssueContext, type ProjectItem, type SessionResponse } from '#contracts';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
+import { createApp } from '../../apps/controller/src/http/app.js';
+import { createBoard, type Board, type BoardGitHub } from '../../apps/controller/src/modules/board/index.js';
+import { createPipeline, type Pipeline } from '../../apps/controller/src/modules/pipeline/index.js';
+import { attemptBase, attemptFixture, complete, composeAttemptFixture, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
+import { boardGitHub } from '../fixtures/board.js';
+import { layered, observationFrom, purposeIssueReader } from '../fixtures/composition.js';
+
+const resources: { close(): unknown }[] = [];
+afterEach(async () => { vi.restoreAllMocks(); for (const resource of resources.splice(0).reverse()) await resource.close(); });
+
+const ME = 'ACCOUNT_test';
+const STATUS = { ready: 'READY', backlog: 'BACKLOG' } as const;
+interface Seed { id: string; number: number; item: string; status: string; assignees: string[] }
+type Mutation = Parameters<NonNullable<BoardGitHub['mutateOperatorCommand']>>[0];
+
+/** The Quadro of the fixture's project over a GitHub double that executes the operator commands on the issues it serves. */
+async function setup(seeds: Seed[], options: { esteira?: boolean } = {}) {
+  const f = await attemptFixture(); resources.push(f);
+  f.composition.modules.board.close(); await f.pipeline.close();
+  if (options.esteira) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
+  const issues = new Map<string, IssueContext>();
+  const items: ProjectItem[] = [];
+  for (const seed of seeds) {
+    issues.set(seed.id, { ...structuredClone(f.issue), id: seed.id, number: seed.number, url: `${f.issue.repository.url}/issues/${seed.number}`, title: `Issue ${seed.number}`,
+      assignees: seed.assignees.map(id => ({ id, login: id === ME ? 'test-user' : id.toLowerCase() })),
+      memberships: [{ itemId: seed.item, projectId: 'PVT_test', archived: false, statusValues: [{ fieldId: 'FIELD_test', optionId: seed.status, name: 'x' }] }] });
+    items.push({ id: seed.item, archived: false, kind: 'issue', contentId: seed.id, title: `Issue ${seed.number}`, url: `${f.issue.repository.url}/issues/${seed.number}`, executable: true });
+  }
+  vi.mocked(f.github.getIssueContextById).mockImplementation((async (id: string) => complete(structuredClone(issues.get(id)!))) as never);
+  vi.mocked(f.github.listProjectItems).mockImplementation(async () => complete(structuredClone(items)));
+  const hooks: { afterAssign?: (issue: IssueContext) => void } = {};
+  const writes: { kind: string; registered: boolean }[] = [];
+  const mutate = vi.fn(async ({ command, authorize, accountId, operationId }: Mutation) => {
+    // The operation exists before the write: what the `beforeSend` of the real writer asserts.
+    writes.push({ kind: command.kind, registered: f.storage.getOperation(operationId)?.kind === 'issue.execute' });
+    try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); }
+    catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
+    if (command.kind === 'set_status') issues.forEach(issue => { const membership = issue.memberships.find(entry => entry.itemId === command.itemId); if (membership) membership.statusValues[0]!.optionId = command.optionId; });
+    else {
+      const issue = issues.get(command.issueId)!;
+      if (command.kind === 'add_assignee') { issue.assignees.push({ id: accountId, login: 'test-user' }); hooks.afterAssign?.(issue); }
+      else issue.assignees = issue.assignees.filter(assignee => assignee.id !== command.assigneeId);
+    }
+    return { sent: true, reason: null, retryAtMs: null };
+  });
+  const github = Object.assign(boardGitHub(f.github), { getIssueObservation: observationFrom(f.github), mutateOperatorCommand: mutate });
+  // eslint-disable-next-line prefer-const -- the Board starts attempts through the pipeline, which reads the Board.
+  let pipeline: Pipeline;
+  const board: Board = createBoard({ storage: f.storage, github, preparations: f.composition.modules.preparations, tickMs: 2_147_483_647, start: request => pipeline.startIssue(request) });
+  pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+  resources.push({ close: async () => { board.close(); await pipeline.close(); } });
+  await board.sync(f.projectId);
+  const card = (id: string) => {
+    const view = board.view(f.projectId);
+    return [...view.columns.backlog, ...view.columns.ready, ...view.columns.in_progress].find(entry => entry.issue_id === id)!;
+  };
+  /** Executar as the operator does: the version the Quadro shows, a fresh Idempotency-Key. */
+  const run = (id: string, operationId = randomUUID(), version = card(id).issue_version!) => board.execute(f.projectId, id, version, operationId);
+  const finish = (attemptId: string) => { f.storage.interruptAttempts(); confirmTerminalStops(f, attemptId); };
+  return { f, board, pipeline, issues, mutate, writes, hooks, card, run, finish };
+}
+
+const attemptsOf = (f: AttemptFixture) => f.storage.listAttempts({ limit: '20' }).items;
+
+describe('Executar', () => {
+  it.each([{ esteira: false, label: 'paused' }, { esteira: true, label: 'on' }])('starts at once from Ready with the esteira $label and free', async ({ esteira }) => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }], { esteira });
+    const outcome = await w.run('I_test');
+    await w.pipeline.drain();
+    expect(outcome).toMatchObject({ result: 'started', attemptId: expect.any(String) });
+    expect(w.f.storage.getAttempt(outcome.attemptId!)).toMatchObject({ result: null, phase: 'implementing' });
+    // Already assigned to the account: nothing is written to GitHub.
+    expect(w.mutate).not.toHaveBeenCalled();
+    expect(w.f.execution.startPassage).toHaveBeenCalledOnce();
+  });
+
+  it('starts from Backlog without passing through Ready: assigns, leaves the Status alone, registers the operation first', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const operationId = randomUUID();
+    const outcome = await w.run('I_test', operationId);
+    await w.pipeline.drain();
+    expect(outcome.result).toBe('started');
+    expect(w.writes).toEqual([{ kind: 'add_assignee', registered: true }]);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME]);
+    expect(w.issues.get('I_test')!.memberships[0]!.statusValues[0]!.optionId).toBe(STATUS.backlog);
+    expect(w.f.storage.getOperation(operationId)).toMatchObject({ kind: 'issue.execute', state: 'succeeded' });
+    expect(w.f.storage.getAttempt(outcome.attemptId!)).toMatchObject({ result: null });
+  });
+
+  it('queues with the esteira busy: assigns, moves Backlog to Ready, opens the cycle and warns when paused', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
+    ]);
+    expect((await w.run('I_test')).result).toBe('started');
+    await w.pipeline.drain();
+    const outcome = await w.run('I_p2');
+    expect(outcome).toMatchObject({ result: 'queued', esteiraPausada: true });
+    expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status']);
+    const issue = w.issues.get('I_p2')!;
+    expect(issue.assignees.map(person => person.id)).toEqual([ME]);
+    expect(issue.memberships[0]!.statusValues[0]!.optionId).toBe(STATUS.ready);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: true, consumedAttemptId: null });
+    expect(w.card('I_p2').situation.code).toBe('queued');
+    expect(attemptsOf(w.f)).toHaveLength(1);
+  });
+
+  it('Reexecutar: a rerun starts from the previous attempt, a busy one opens cycle + 1 and an open cycle is idempotent', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.ready, assignees: [ME] },
+    ]);
+    const first = await w.run('I_p2'); await w.pipeline.drain();
+    expect(first.result).toBe('started');
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ cycleNumber: 1, consumedAttemptId: first.attemptId });
+    w.finish(first.attemptId!); await w.board.sync(w.f.projectId);
+    expect(w.card('I_p2').situation).toMatchObject({ code: 'last_outcome' });
+    // A rerun with the esteira free starts at once and inherits the previous attempt.
+    const rerun = await w.run('I_p2'); await w.pipeline.drain();
+    expect(rerun.result).toBe('started');
+    expect(w.f.storage.getAttemptCapture(rerun.attemptId!).workspace.predecessor_attempt_id).toBe(first.attemptId);
+    w.finish(rerun.attemptId!); await w.board.sync(w.f.projectId);
+    // Esteira busy: the second Reexecutar waits in Ready as cycle + 1.
+    expect((await w.run('I_test')).result).toBe('started'); await w.pipeline.drain();
+    const queued = await w.run('I_p2');
+    expect(queued).toMatchObject({ result: 'queued' }); expect(queued.alreadyQueued).toBeUndefined();
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ cycleNumber: 2, ready: true, consumedAttemptId: null });
+    // Again, with the cycle open and unconsumed: nothing changes.
+    await w.board.sync(w.f.projectId);
+    const again = await w.run('I_p2');
+    expect(again).toMatchObject({ result: 'queued', alreadyQueued: true });
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ cycleNumber: 2, consumedAttemptId: null });
+    expect(w.mutate).not.toHaveBeenCalled();
+  });
+
+  it('lost race: removes only the own assignment, leaves the Status and names the colleague', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    w.hooks.afterAssign = issue => { issue.assignees.push({ id: 'OTHER', login: 'colega' }); };
+    const outcome = await w.run('I_test');
+    expect(outcome).toMatchObject({ result: 'lost_race', teammate: 'colega' });
+    expect(w.mutate.mock.calls.map(([request]) => request.command)).toEqual([
+      { kind: 'add_assignee', issueId: 'I_test', assigneeId: ME }, { kind: 'remove_assignee', issueId: 'I_test', assigneeId: ME }]);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual(['OTHER']);
+    expect(w.issues.get('I_test')!.memberships[0]!.statusValues[0]!.optionId).toBe(STATUS.backlog);
+    expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('refuses an issue_version that no longer matches, before and after the snapshot, without writing to GitHub', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const seen = w.card('I_test').issue_version!;
+    // GitHub changed after the snapshot: the `beforeSend` finds it and nothing is assigned.
+    w.issues.get('I_test')!.body += '\n- Um critério novo';
+    const late = await w.run('I_test', randomUUID(), seen);
+    expect(late).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de executar.' });
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+    // The snapshot already knows: refused up front, no operation registered.
+    await w.board.sync(w.f.projectId);
+    const operationId = randomUUID();
+    await expect(w.run('I_test', operationId, seen)).rejects.toMatchObject({ code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de executar.' });
+    expect(w.f.storage.getOperation(operationId)).toBeNull();
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+    expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('refuses another assignee and an unfixed local prerequisite before any write', async () => {
+    const taken = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: ['OTHER'] }]);
+    await expect(taken.run('I_test', randomUUID(), 'a'.repeat(64))).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    expect(taken.mutate).not.toHaveBeenCalled();
+
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    vi.mocked(w.f.workspaces.inspectOrigin).mockResolvedValueOnce({ ...structuredClone(w.f.observation), remote: null });
+    const operationId = randomUUID();
+    await expect(w.run('I_test', operationId)).rejects.toMatchObject({ code: 'REMOTE_UNCONFIRMED', statusCode: 409 });
+    expect(w.mutate).not.toHaveBeenCalled();
+    expect(w.f.storage.getOperation(operationId)).toBeNull();
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+  });
+
+  it('assigned but not started: the card stays assigned and the result is failed', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    vi.mocked(w.f.workspaces.prepareAttempt).mockClear();
+    const original = vi.mocked(w.f.github.getIdentity).getMockImplementation()!;
+    // The account changes after the assignment: the start refuses and nothing runs.
+    vi.mocked(w.f.github.getIdentity).mockImplementation(async () => complete({ id: 'ACCOUNT_other', login: 'other' }));
+    const outcome = await w.run('I_test');
+    vi.mocked(w.f.github.getIdentity).mockImplementation(original);
+    expect(outcome.result).toBe('failed');
+    expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('a repeated Idempotency-Key replays the first answer without new writes or attempts', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const operationId = randomUUID(); const version = w.card('I_test').issue_version!;
+    const first = await w.run('I_test', operationId, version); await w.pipeline.drain();
+    const writesBefore = w.mutate.mock.calls.length;
+    const replay = await w.run('I_test', operationId, version);
+    expect(replay).toMatchObject({ result: 'started', attemptId: first.attemptId });
+    expect(w.mutate.mock.calls.length).toBe(writesBefore);
+    expect(attemptsOf(w.f)).toHaveLength(1);
+    // The same key for another issue version is a conflict.
+    await expect(w.run('I_test', operationId, 'b'.repeat(64))).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  });
+
+  it('the Ajustes da issue (profile) apply to the attempt, as they do to the automatic dispatch', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }]);
+    w.f.storage.changeIssueSettings({ kind: 'issue_settings.save', projectId: w.f.projectId, issueId: 'I_test', operationId: randomUUID(), expectedRevision: w.f.storage.getIssueSettings(w.f.projectId, 'I_test').etag,
+      body: { delivery_mode: null, implementer_profile_id: w.f.profile.id, reviewer_profile_id: null, delivery_branch: null, guidance: 'Só os testes' } });
+    const outcome = await w.run('I_test'); await w.pipeline.drain();
+    const capture = w.f.storage.getAttemptCapture(outcome.attemptId!);
+    expect(capture.configuration.guidance).toContain('Só os testes');
+    expect(capture.configuration.implementer_profile).toMatchObject({ name: w.f.profile.name });
+  });
+});
+
+describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
+  const host = '127.0.0.1:4310'; const origin = `http://${host}`;
+  async function http() {
+    const base = attemptBase();
+    base.issue.assignees = []; base.issue.memberships[0]!.statusValues[0]!.optionId = STATUS.backlog;
+    vi.mocked(base.github.listProjectItems).mockResolvedValue(complete([{ id: 'ITEM_test', archived: false, kind: 'issue', contentId: base.issue.id, title: base.issue.title, url: base.issue.url, executable: true }]));
+    const mutate = vi.fn(async ({ command, authorize, accountId }: Mutation) => {
+      try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); } catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
+      if (command.kind === 'add_assignee') base.issue.assignees.push({ id: accountId, login: 'test-user' });
+      return { sent: true, reason: null, retryAtMs: null };
+    });
+    const github = layered(createGitHub(), { listBoardItems: boardGitHub(base.github).listBoardItems, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },
+      { getIssueContextById: purposeIssueReader(base.github) }, base.github);
+    const f = await composeAttemptFixture(base, { ports: { github } }); resources.push(f);
+    const app = createApp(f.composition); resources.push(app);
+    const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin, 'content-type': 'application/json', 'x-factory-client': 'web' }, payload: {} });
+    const headers = { host, origin, 'content-type': 'application/json', cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<SessionResponse>().csrf_token };
+    await f.composition.modules.board.sync(f.projectId);
+    const board = (await app.inject({ url: `/api/v1/projects/${f.projectId}/board`, headers })).json<BoardView>();
+    return { f, app, headers, mutate, board, version: board.columns.backlog[0]!.issue_version! };
+  }
+  const post = (w: Awaited<ReturnType<typeof http>>, payload: Record<string, unknown>, key: string | null = randomUUID()) =>
+    w.app.inject({ method: 'POST', url: `/api/v1/projects/${w.f.projectId}/issues/${w.f.issue.id}/execute`, payload, headers: { ...w.headers, ...(key ? { 'idempotency-key': key } : {}) } });
+
+  it('answers 202 with the operation and the result, replays it, and refuses a stale version with the message', async () => {
+    const w = await http();
+    expect(Value.Check(BoardView, w.board)).toBe(true);
+    const key = randomUUID();
+    const response = await post(w, { issue_version: w.version }, key);
+    expect(response.statusCode, response.body).toBe(202);
+    const body = response.json<IssueExecuteAccepted>();
+    expect(Value.Check(IssueExecuteAccepted, body)).toBe(true);
+    expect(body).toMatchObject({ operation_id: key, result: 'started', resource: { type: 'project', id: w.f.projectId } });
+    expect(response.headers.location).toBe(`/api/v1/operations/${key}`);
+    await w.f.pipeline.drain();
+    expect(w.f.storage.getAttempt(body.attempt_id!)).toMatchObject({ operationId: expect.any(String), result: null });
+    const operation = await w.app.inject({ url: String(response.headers.location), headers: w.headers });
+    expect(operation.json()).toMatchObject({ kind: 'issue.execute', state: 'succeeded' });
+    const replay = await post(w, { issue_version: w.version }, key);
+    expect(replay.statusCode).toBe(202); expect(replay.json<IssueExecuteAccepted>()).toMatchObject({ result: 'started', attempt_id: body.attempt_id });
+    expect(w.mutate).toHaveBeenCalledOnce();
+    const stale = await post(w, { issue_version: w.version });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ code: expect.stringMatching(/^(ISSUE_CHANGED|ATTEMPT_ACTIVE)$/) });
+  });
+
+  it('rejects a missing Idempotency-Key, extra fields and a missing CSRF token before any write', async () => {
+    const w = await http();
+    expect((await post(w, { issue_version: w.version }, null)).statusCode).toBe(400);
+    expect((await post(w, { issue_version: w.version, extra: true })).statusCode).toBe(400);
+    expect((await post(w, { issue_version: 'not-a-hash' })).statusCode).toBe(400);
+    const noCsrf = await w.app.inject({ method: 'POST', url: `/api/v1/projects/${w.f.projectId}/issues/${w.f.issue.id}/execute`, payload: { issue_version: w.version },
+      headers: { ...w.headers, 'x-csrf-token': '', 'idempotency-key': randomUUID() } });
+    expect(noCsrf.statusCode).toBe(403);
+    expect(w.mutate).not.toHaveBeenCalled();
+    expect(w.f.storage.listAttempts({}).items).toHaveLength(0);
+  });
+});
