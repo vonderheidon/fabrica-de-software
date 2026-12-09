@@ -145,6 +145,11 @@ export function readOperation(db: Database.Database, operationId: string): Store
     if (!receipt || !event || event.entity_type !== 'queue' || event.entity_id !== 'local' || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');
     return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'queue', id: 'local' }, state: 'succeeded', receipt };
   }
+  if ((row.operation_kind === 'issue_settings.save' || row.operation_kind === 'issue_settings.delete') && row.resource_type === 'project') {
+    if (!receipt || !event || event.entity_type !== 'project' || event.entity_id !== row.resource_id || event.event_type !== 'issue.settings-updated' ||
+        receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');
+    return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project', id: row.resource_id }, state: 'succeeded', receipt };
+  }
   if (row.operation_kind === 'scaffold.reconcile' && row.resource_type === 'creation') {
     const request = db.prepare<[string,string],{ state: StoredOperation['state']; diagnostic: string | null }>('SELECT state,diagnostic FROM creation_reconciliations WHERE operation_id=? AND creation_id=?').get(operationId,row.resource_id);
     if (!request || !receipt || !event || event.entity_type !== 'creation' || event.entity_id !== row.resource_id || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');

@@ -114,6 +114,7 @@ describe('project deletion HTTP boundary', () => {
     expect(currentOther.view.configuration).toEqual(other.view.configuration);
     expect(f.db.prepare('SELECT * FROM attempts WHERE project_id=?').all(projectId)).toEqual([]);
     expect(f.db.prepare('SELECT * FROM queue_cycles WHERE project_id=?').all(projectId)).toEqual([]);
+    expect(f.db.prepare('SELECT * FROM issue_settings WHERE project_id=?').all(projectId)).toEqual([]);
     const replay = await f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/deletion`,
       headers: accepted.commandHeaders, payload: accepted.body });
     expect(replay.statusCode).toBe(200);

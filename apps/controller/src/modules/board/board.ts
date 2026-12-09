@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { BoardCard, BoardColumnKey, BoardItem, BoardQuery, BoardView, DeliveryMode, GitHubQueryResult, OperationReceipt, ProjectConfiguration } from '#contracts';
+import type { BoardCard, BoardColumnKey, BoardItem, BoardQuery, BoardView, DeliveryMode, GitHubQueryResult, IssueSettingsInput, IssueSettingsSection, IssueView, OperationReceipt, ProjectConfiguration } from '#contracts';
 import { OperationError, type Storage } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import { matchesObservedV3StatusMapping } from '../projects/index.js';
 import { assess, orderWithinProject, situationOf, type ProjectRule } from './situation.js';
 import { createPresence, type Presence } from './presence.js';
+import { contentOf, lockOf, settingsSection } from './issue-view.js';
 
 export type BoardGitHub = Pick<GitHub, 'getProject' | 'listBoardItems' | 'invalidateProject' | 'isQuotaLow'>;
 export interface BoardDependencies {
@@ -190,7 +191,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     return current;
   }
 
-  function cards(items: readonly BoardItem[], configuration: ProjectConfiguration, projectId: string, queue: ReadonlyMap<string, number>, skipLast = false): BoardCard[] {
+  function cards(items: readonly BoardItem[], configuration: ProjectConfiguration, projectId: string, queue: ReadonlyMap<string, number>, adjusted: ReadonlySet<string> = new Set(), skipLast = false): BoardCard[] {
     const mapping = configuration.github_project;
     if (!mapping) return [];
     const rule = ruleOf(configuration, mapping);
@@ -205,7 +206,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       }
       const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome });
       return { item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
-        assignees: card.assignees, situation };
+        assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId) };
     });
   }
 
@@ -221,7 +222,8 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     }
     const queue = interleave(rotation());
     const positions = new Map(queue.map((candidate, index) => [`${candidate.projectId}/${candidate.itemId}`, index + 1]));
-    const all = snapshot ? cards(snapshot.items, configuration, projectId, positions) : [];
+    const adjusted = storage.listAdjustedIssues(projectId);
+    const all = snapshot ? cards(snapshot.items, configuration, projectId, positions, adjusted) : [];
     const columns: BoardView['columns'] = { backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
       const column: Exclude<BoardColumnKey, 'done'> | null = card.column === 'done' ? null : card.column;
@@ -236,9 +238,62 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       esteira: { ligada: settings.automation_enabled, ocupada: hasActiveAttempt(), project_automation: configuration.automation_enabled, queue_size: queue.length },
       columns,
       done: { expanded, loaded: snapshot?.done != null,
-        cards: snapshot?.done ? cards(snapshot.done, configuration, projectId, positions).slice(0, Number(query.done ?? '20')) : [] },
+        cards: snapshot?.done ? cards(snapshot.done, configuration, projectId, positions, adjusted).slice(0, Number(query.done ?? '20')) : [] },
       event_cursor: storage.getGlobalConfiguration().view.event_cursor,
     };
+  }
+
+  const positionsOf = (): Map<string, number> => new Map(interleave(rotation()).map((candidate, index) => [`${candidate.projectId}/${candidate.itemId}`, index + 1]));
+  /** The Board knows an issue by its content id; the snapshot holds the open columns and, once expanded, Done. */
+  function itemOf(projectId: string, issueId: string): BoardItem | undefined {
+    const snapshot = snapshots.get(projectId);
+    return snapshot?.items.find(item => item.contentId === issueId) ?? snapshot?.done?.find(item => item.contentId === issueId);
+  }
+  function lockFor(projectId: string, issueId: string, card: BoardCard | null): IssueSettingsSection['locked_reason'] {
+    return lockOf(card, storage.getIssueHistory(projectId, issueId)?.active === true);
+  }
+  function cardFor(projectId: string, item: BoardItem | undefined): BoardCard | null {
+    if (!item) return null;
+    const configuration = storage.getConfiguration(projectId).view.configuration;
+    return cards([item], configuration, projectId, positionsOf(), storage.listAdjustedIssues(projectId))[0] ?? null;
+  }
+
+  /** The issue modal: the card from the snapshot (or what the attempt history remembers), Objetivo and Critérios de aceite, and the Ajustes da issue. Never a GitHub call. */
+  function issue(projectId: string, issueId: string): { view: IssueView; etag: string } {
+    const project = storage.getProject(projectId).view.project;
+    const item = itemOf(projectId, issueId);
+    const history = storage.getIssueHistory(projectId, issueId);
+    const card = cardFor(projectId, item);
+    if (!card && !history) throw new OperationError(404, 'ISSUE_NOT_FOUND', 'A issue não está no Quadro nem no histórico deste projeto.', { recovery: 'Sincronize o Quadro e abra a issue de novo.' });
+    const rule = card ? storage.getConfiguration(projectId).view.configuration : null;
+    const assessed = item && rule?.github_project ? assess(item, ruleOf(rule, rule.github_project)) : null;
+    const settings = settingsSection(storage, projectId, issueId, lockFor(projectId, issueId, card));
+    const attempt = history ? { id: history.id, active: history.active, outcome: history.result, updated_at_ms: history.updatedAtMs } : null;
+    return {
+      etag: settings.etag,
+      view: {
+        project: { id: project.id, name: project.name }, issue_id: issueId, known_from: card ? 'snapshot' : 'history',
+        kind: card?.kind ?? 'issue', number: card?.number ?? history?.number ?? null, title: card?.title ?? history?.title ?? null, url: card?.url ?? history?.url ?? null,
+        column: card?.column ?? null, situation: card?.situation ?? null, adjusted: settings.saved !== null,
+        assignees: card?.assignees ?? [], open_blockers: assessed?.openBlockers.slice(0, 20) ?? [], last_attempt: attempt,
+        ...contentOf(item), settings, event_cursor: storage.getGlobalConfiguration().view.event_cursor,
+      },
+    };
+  }
+
+  /** Saves (`input`) or removes (`null`) the Ajustes da issue. Refused while an attempt of the issue runs, and for saving unless the card is one the operator can execute. A replay of an accepted command skips the checks. */
+  function changeIssueSettings(projectId: string, issueId: string, input: IssueSettingsInput | null, operationId: string, expectedRevision: string | undefined): { operationId: string; receipt: OperationReceipt; settings: IssueSettingsSection } {
+    if (!storage.getOperation(operationId)) {
+      const lock = lockFor(projectId, issueId, cardFor(projectId, itemOf(projectId, issueId)));
+      if (lock === 'attempt_active' || (input !== null && lock !== null)) {
+        throw new OperationError(409, lock === 'attempt_active' ? 'ISSUE_ATTEMPT_ACTIVE' : 'ISSUE_NOT_EXECUTABLE',
+          lock === 'attempt_active' ? 'Esta issue tem uma tentativa em andamento: os ajustes ficam somente leitura até ela terminar.'
+            : 'Os ajustes só podem ser editados em cards que podem ser executados.', { recovery: 'Sincronize o Quadro e abra a issue de novo.' });
+      }
+    }
+    const operation = storage.changeIssueSettings({ projectId, issueId, operationId, expectedRevision,
+      ...(input === null ? { kind: 'issue_settings.delete' as const } : { kind: 'issue_settings.save' as const, body: input }) });
+    return { operationId: operation.operation_id, receipt: operation.receipt!, settings: settingsSection(storage, projectId, issueId, lockFor(projectId, issueId, cardFor(projectId, itemOf(projectId, issueId)))) };
   }
 
   /** `Sincronizar`: drops the cached project, reads again and answers from the fresh snapshot. Refused while GitHub is rate limiting. */
@@ -313,6 +368,8 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       visibleCount: presence.visibleCount,
     },
     view,
+    issue,
+    changeIssueSettings,
     sync: synchronize,
     syncAutomated: synchronizeAutomated,
     tick,

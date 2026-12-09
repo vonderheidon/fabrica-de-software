@@ -1,0 +1,99 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { DeliveryMode, OperationId, OperationReceipt } from './base.js';
+import { GitHubId } from './github.js';
+import { BoardColumnKey, BoardSituation } from './board.js';
+import { DeliveryBranchOverride } from './preparations.js';
+
+const closed = { additionalProperties: false } as const;
+const text = (maxLength = 2048) => Type.String({ minLength: 1, maxLength });
+
+export const IssueParams = Type.Object({ projectId: OperationId, issueId: GitHubId }, closed);
+export type IssueParams = Static<typeof IssueParams>;
+
+/** Ajustes da issue. `null` (or empty guidance) leaves that choice to the project default. Profiles are references: the latest version applies. */
+export const IssueSettingsInput = Type.Object({
+  delivery_mode: Type.Union([DeliveryMode, Type.Null()]),
+  implementer_profile_id: Type.Union([OperationId, Type.Null()]),
+  reviewer_profile_id: Type.Union([OperationId, Type.Null()]),
+  delivery_branch: Type.Union([DeliveryBranchOverride, Type.Null()]),
+  guidance: Type.String({ maxLength: 8192 }),
+}, closed);
+export type IssueSettingsInput = Static<typeof IssueSettingsInput>;
+
+export const IssueSettingsRecord = Type.Object({
+  ...IssueSettingsInput.properties,
+  revision: Type.Integer({ minimum: 1 }),
+  updated_at_ms: Type.Integer({ minimum: 0 }),
+}, closed);
+export type IssueSettingsRecord = Static<typeof IssueSettingsRecord>;
+
+export const ProfileReference = Type.Object({ id: OperationId, name: text(256) }, closed);
+export type ProfileReference = Static<typeof ProfileReference>;
+
+/** A saved profile that is no longer usable: the operator picks another one or goes back to the project default. */
+export const IssueSettingsWarning = Type.Object({
+  code: Type.Literal('PROFILE_DELETED'),
+  role: Type.Union([Type.Literal('implementer'), Type.Literal('reviewer')]),
+  profile_id: OperationId,
+  profile_name: text(256),
+}, closed);
+export type IssueSettingsWarning = Static<typeof IssueSettingsWarning>;
+
+export const IssueLastAttempt = Type.Object({
+  id: OperationId,
+  active: Type.Boolean(),
+  outcome: Type.Union([Type.Null(), ...(['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code))]),
+  updated_at_ms: Type.Integer({ minimum: 0 }),
+}, closed);
+
+export const IssueSettingsSection = Type.Object({
+  /** Whether the operator may change the settings now. Read-only during an attempt and for cards that cannot be executed. */
+  editable: Type.Boolean(),
+  locked_reason: Type.Union([Type.Null(), ...(['attempt_active', 'not_executable', 'not_in_board'] as const).map(code => Type.Literal(code))]),
+  saved: Type.Union([IssueSettingsRecord, Type.Null()]),
+  etag: text(256),
+  project_default: Type.Object({
+    delivery_mode: DeliveryMode,
+    delivery_branch: Type.Union([DeliveryBranchOverride, Type.Null()]),
+    implementer_profile: Type.Union([ProfileReference, Type.Null()]),
+    reviewer_profile: Type.Union([ProfileReference, Type.Null()]),
+    guidance: Type.String({ maxLength: 16384 }),
+  }, closed),
+  profiles: Type.Object({
+    implementer: Type.Array(ProfileReference, { maxItems: 100 }),
+    reviewer: Type.Array(ProfileReference, { maxItems: 100 }),
+  }, closed),
+  warnings: Type.Array(IssueSettingsWarning, { maxItems: 2 }),
+}, closed);
+export type IssueSettingsSection = Static<typeof IssueSettingsSection>;
+
+/** The data of the issue modal, read from the Board snapshot and the Fábrica's own records, never from GitHub. */
+export const IssueView = Type.Object({
+  project: Type.Object({ id: OperationId, name: text(256) }, closed),
+  issue_id: GitHubId,
+  /** `snapshot`: the card is in the Board snapshot. `history`: only the Fábrica's records know the issue (Done, left the Project, or the Board was not synchronized yet). */
+  known_from: Type.Union([Type.Literal('snapshot'), Type.Literal('history')]),
+  kind: Type.Union((['issue', 'draft', 'pull_request', 'inaccessible'] as const).map(kind => Type.Literal(kind))),
+  number: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+  title: Type.Union([text(65536), Type.Null()]),
+  url: Type.Union([text(4096), Type.Null()]),
+  column: Type.Union([BoardColumnKey, Type.Null()]),
+  situation: Type.Union([BoardSituation, Type.Null()]),
+  adjusted: Type.Boolean(),
+  assignees: Type.Array(Type.Object({ id: text(256), login: text(100) }, closed), { maxItems: 10 }),
+  open_blockers: Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 }),
+  last_attempt: Type.Union([IssueLastAttempt, Type.Null()]),
+  objective: Type.Union([Type.String({ maxLength: 1_000_000 }), Type.Null()]),
+  criteria: Type.Union([Type.Array(Type.Object({ id: text(128), text: text(65536) }, closed), { maxItems: 1000 }), Type.Null()]),
+  criteria_valid: Type.Boolean(),
+  settings: IssueSettingsSection,
+  event_cursor: Type.String({ pattern: '^[0-9]+$', maxLength: 20 }),
+}, closed);
+export type IssueView = Static<typeof IssueView>;
+
+export const IssueSettingsSaved = Type.Object({
+  operation_id: OperationId,
+  receipt: OperationReceipt,
+  settings: IssueSettingsSection,
+}, closed);
+export type IssueSettingsSaved = Static<typeof IssueSettingsSaved>;

@@ -6,6 +6,7 @@ import type { BoardCard, BoardView } from '#contracts';
 
 const requestJson = vi.fn();
 const announceScreen = vi.fn();
+const onOpenIssue = vi.fn();
 vi.mock('../../api/http.js', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/http.js')>()), requestJson: (...args: unknown[]) => requestJson(...args) }));
 vi.mock('../../app/presence.js', () => ({ announceScreen: (...args: unknown[]) => announceScreen(...args) }));
 vi.mock('../projects/useProjects.js', () => ({ useProjects: () => ({ page: { items: [{ id: 'p1', name: 'Fábrica Web' }, { id: 'p2', name: 'Loja API' }] }, error: null, loading: false, retry: () => undefined }) }));
@@ -14,7 +15,7 @@ import { HttpError } from '../../api/http.js';
 import { BoardScreen } from './BoardScreen.js';
 
 const card = (number: number, column: BoardCard['column'], title: string, situation: BoardCard['situation'] = { code: 'available' }, assignees: BoardCard['assignees'] = []): BoardCard =>
-  ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation });
+  ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation, adjusted: false });
 const view = (change: Partial<BoardView> = {}): BoardView => ({
   project_id: 'p1', revision: 1, sync: { state: 'synced', synced_at_ms: 1, retry_at_ms: null },
   esteira: { ligada: false, ocupada: false, project_automation: true, queue_size: 1 },
@@ -31,7 +32,7 @@ let root: Root;
 const calls = () => requestJson.mock.calls.map(call => `${(call[1] as RequestInit | undefined)?.method ?? 'GET'} ${String(call[0])}`);
 const settle = async (ms = 0) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); }); };
 async function render(projectId: string | null = 'p1'): Promise<void> {
-  await act(async () => root.render(createElement(ToastProvider, null, createElement(BoardScreen, { projectId }))));
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(BoardScreen, { projectId, onOpenIssue }))));
   await settle();
 }
 const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name) as HTMLButtonElement | undefined;
@@ -43,6 +44,7 @@ beforeEach(() => {
   root = createRoot(container);
   requestJson.mockReset();
   announceScreen.mockReset();
+  onOpenIssue.mockReset();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -143,4 +145,23 @@ it('says the first read is under way when the controller has no snapshot yet', a
   requestJson.mockResolvedValue(view({ sync: { state: 'never', synced_at_ms: null, retry_at_ms: null }, columns: { backlog: [], ready: [], in_progress: [], in_review: [] } }));
   await render();
   expect(container.textContent).toContain('Lendo o Project no GitHub pela primeira vez');
+});
+
+it('opens the issue modal from the card title and marks adjusted cards with the seal', async () => {
+  const adjusted = { ...card(30, 'ready', 'Primeira da fila'), adjusted: true };
+  requestJson.mockResolvedValue(view({ columns: { backlog: [card(5, 'backlog', 'Livre no backlog')], ready: [adjusted], in_progress: [], in_review: [] } }));
+  await render();
+  expect(container.textContent).toContain('⚙ ajustada');
+  expect(container.querySelectorAll('.board-adjusted')).toHaveLength(1);
+  const title = [...container.querySelectorAll('button.board-card-link')].find(item => item.textContent === 'Primeira da fila') as HTMLButtonElement;
+  await act(async () => title.click());
+  expect(onOpenIssue).toHaveBeenCalledWith('p1', 'I_30', title);
+});
+
+it('does not turn a draft or a pull request into a link to the modal', async () => {
+  const draft = { ...card(40, 'backlog', 'Rascunho do Project', { code: 'draft' }), kind: 'draft' as const, issue_id: null };
+  requestJson.mockResolvedValue(view({ columns: { backlog: [draft], ready: [], in_progress: [], in_review: [] } }));
+  await render();
+  expect(container.textContent).toContain('Rascunho do Project');
+  expect(container.querySelector('button.board-card-link')).toBeNull();
 });

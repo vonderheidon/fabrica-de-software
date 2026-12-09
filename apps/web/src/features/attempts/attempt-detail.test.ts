@@ -24,7 +24,7 @@ const calls: { path: string; method: string }[] = [];
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { promise, resolve }; }
 async function show(deliveryId = a) {
   selected = deliveryId;
-  await act(async () => root!.render(createElement(AttemptDetailDialog, { attemptId: id, selectedRound: deliveryId === a ? '1' : '2', selectedDeliveryId: deliveryId, onSelectionChange: () => {}, onRetry: () => {} })));
+  await act(async () => root!.render(createElement(AttemptDetailDialog, { attemptId: id, selectedRound: deliveryId === a ? '1' : '2', selectedDeliveryId: deliveryId, onSelectionChange: () => {}, onOpenIssue: () => {} })));
 }
 async function mount() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -199,9 +199,21 @@ it('does not offer a planned delivery identity before the version can be consult
     if (section) data.details = { section: section as NonNullable<HttpAttemptDetail['details']>['section'], items: section === 'rounds' ? [{ round: 1, delivery_id: a, content_identity: null }] as NonNullable<HttpAttemptDetail['details']>['items'] : [], has_more: false, next_cursor: null, event_cursor: '1' };
     return { data, etag: '"2"' };
   });
-  await act(async () => root!.render(createElement(AttemptDetailDialog, { attemptId: id, selectedRound: '1', selectedDeliveryId: null, onSelectionChange: () => {}, onRetry: () => {} })));
+  await act(async () => root!.render(createElement(AttemptDetailDialog, { attemptId: id, selectedRound: '1', selectedDeliveryId: null, onSelectionChange: () => {}, onOpenIssue: () => {} })));
   const selector = container.querySelector<HTMLButtonElement>('#attempt-version')!;
   expect(selector.textContent).toContain('Aguardando captura da versão');
   await act(async () => selector.click());
   expect(container.textContent).not.toContain('Versão pendente');
+});
+
+it('opens the issue modal from the issue link and from Abrir issue, replacing Nova tentativa', async () => {
+  await mount();
+  const open = vi.fn();
+  await act(async () => root!.render(createElement(AttemptDetailDialog, { attemptId: id, selectedRound: '1', selectedDeliveryId: a, onSelectionChange: () => {}, onOpenIssue: open })));
+  const labels = [...container.querySelectorAll('button')].map(node => node.textContent);
+  expect(labels).not.toContain('Nova tentativa');
+  await act(async () => button('Ver issue').click());
+  await act(async () => button('Abrir issue').click());
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ id, project_id: id, issue: expect.objectContaining({ id: 'issue' }) }));
 });

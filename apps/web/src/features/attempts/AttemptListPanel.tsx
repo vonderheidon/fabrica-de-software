@@ -20,7 +20,7 @@ type Props = {
   onPageChange?: (cursors: string) => void;
   onFilterChange: (projectId: string, result: string) => void;
   onSearchChange: (filters: AttemptSearchFilters) => void;
-  onPrepareRetry: (attemptId: string, projectId: string) => void;
+  onOpenIssue: (projectId: string, issueId: string, trigger: HTMLElement) => void;
   onDetail: (attemptId: string, projectId: string) => void;
 };
 export type AttemptSearchFilters = { issueNumber: string; issueTitle: string; dateFrom: string; dateTo: string; timeZone: string };
@@ -36,7 +36,7 @@ const resultOptions = [
   { value: 'interrupted', label: 'Interrompida' },
 ] as const;
 
-export function AttemptListPanel({ projectId, result, issueNumber, issueTitle, dateFrom, dateTo, timeZone, cursors = '', onPageChange, onFilterChange, onSearchChange, onPrepareRetry, onDetail }: Props) {
+export function AttemptListPanel({ projectId, result, issueNumber, issueTitle, dateFrom, dateTo, timeZone, cursors = '', onPageChange, onFilterChange, onSearchChange, onOpenIssue, onDetail }: Props) {
   const [cursorStack, setCursorStack] = useState<Array<string | null>>(() => readCursors(cursors));
   const [pageIndex, setPageIndex] = useState(() => readCursors(cursors).length - 1);
   const [visiblePageIndex, setVisiblePageIndex] = useState(0);
@@ -146,7 +146,7 @@ export function AttemptListPanel({ projectId, result, issueNumber, issueTitle, d
         <td><span className="attempt-issue-title"><b>{attempt.issue_number === null ? 'Issue sem número histórico' : `Issue #${attempt.issue_number}`}</b>{attempt.issue_title ? ` - ${attempt.issue_title}` : ''}</span></td>
         <td data-label="Situação"><span className={`pill result-${attempt.result ?? (attempt.publication_failure || attempt.diagnostic === 'IMPLEMENTATION_BLOCKED' ? 'blocked' : 'running')}`}>{attempt.result === null && attempt.publication_failure ? 'Publicação interrompida' : attempt.result === null && attempt.diagnostic === 'IMPLEMENTATION_BLOCKED' ? 'Bloqueada' : operatorState(attempt.result ?? 'running').label}</span><small className="attempt-phase">{attempt.diagnostic === 'IMPLEMENTATION_BLOCKED' ? operatorCodeLabel(attempt.diagnostic) : `${operatorState(attempt.phase).label}${attempt.suspension ? ` · ${operatorCodeLabel(attempt.suspension)}` : ''}`}</small></td>
         <td data-label="Última atualização"><time dateTime={new Date(attempt.updated_at_ms).toISOString()}>{new Date(attempt.updated_at_ms).toLocaleDateString('pt-BR')}<small className="attempt-time">{new Date(attempt.updated_at_ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</small></time></td>
-        <td data-label="Ações"><div className="attempt-row-actions"><button type="button" data-attempt-trigger={attempt.id} onClick={() => onDetail(attempt.id, attempt.project_id)}>Consultar</button>{attempt.result && <button type="button" className="attempt-retry" onClick={() => onPrepareRetry(attempt.id, attempt.project_id)}>Nova tentativa</button>}</div></td>
+        <td data-label="Ações"><div className="attempt-row-actions"><button type="button" data-attempt-trigger={attempt.id} onClick={() => onDetail(attempt.id, attempt.project_id)}>Consultar</button><button type="button" className="attempt-retry" onClick={event => onOpenIssue(attempt.project_id, attempt.issue_id, event.currentTarget)}>Abrir issue</button></div></td>
       </tr>)}</tbody></table></div>
       <div className="attempt-pagination" aria-label="Paginação do histórico"><button type="button" onClick={previousPage} disabled={visiblePageIndex === 0 || state.loading}>Anterior</button><span>Página {visiblePageIndex + 1}{!page.has_more && ' · Fim do histórico'}</span><button type="button" onClick={nextPage} disabled={!page.has_more || !page.next_cursor || state.loading || state.error !== null}>Próxima</button></div>
     </section>}

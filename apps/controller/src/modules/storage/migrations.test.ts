@@ -15,81 +15,70 @@ function directory(): string {
   mkdirSync(join(value, 'var', 'factory'), { recursive: true });
   return value;
 }
-function seedDirect(db: Database.Database, version: 62 | 63): void {
+function seedDirect(db: Database.Database, version: 63 | 64): void {
   db.pragma('foreign_keys = ON');
   db.exec(readFileSync(resolve(`resources/storage/initial-schema.v${version}.sql`), 'utf8'));
   db.pragma(`application_id = ${applicationId}`);
   db.pragma(`user_version = ${version}`);
   seedSettings(db);
 }
-const settingsTable = (db: Database.Database) => db.prepare<[], { type: string; name: string; sql: string | null }>(
-  "SELECT type,name,sql FROM sqlite_schema WHERE name='factory_settings'").all();
+const schemaObjects = (db: Database.Database, name: string) => db.prepare<[string, string], { type: string; name: string; sql: string | null }>(
+  'SELECT type,name,sql FROM sqlite_schema WHERE name=? OR tbl_name=? ORDER BY type,name').all(name, name);
 afterEach(() => {
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
 const pollingInterval = (db: Database.Database) => JSON.parse(db.prepare<[], { time_defaults_json: string }>('SELECT time_defaults_json FROM factory_settings').get()!.time_defaults_json) as Record<string, unknown>;
-const setPolling = (db: Database.Database, value: number) => db.prepare("UPDATE factory_settings SET time_defaults_json=json_set(time_defaults_json,'$.pollingIntervalMs',?)").run(value);
 
-describe('schema 64 default polling interval', () => {
-  it('migrates a direct schema 63 install from 15000 to 30000, keeping the other time defaults and the schema identical to a fresh install', () => {
+describe('schema 65 issue settings', () => {
+  it('upgrades a direct schema 64 install to the same issue_settings table as a fresh install, without ledger rows', () => {
     const upgraded = new Database(':memory:'); const fresh = new Database(':memory:');
     try {
-      seedDirect(upgraded, 63); setPolling(upgraded, 15_000);
-      const before = pollingInterval(upgraded);
-      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 64 });
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(64);
-      expect(pollingInterval(upgraded)).toEqual({ ...before, pollingIntervalMs: 30_000 });
-      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v64.sql'), 'utf8'));
-      expect(settingsTable(upgraded)).toEqual(settingsTable(fresh));
+      seedDirect(upgraded, 64);
+      expect(schemaObjects(upgraded, 'issue_settings')).toEqual([]);
+      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 65 });
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(65);
+      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
+      expect(schemaObjects(upgraded, 'issue_settings')).toHaveLength(2);
+      expect(schemaObjects(upgraded, 'issue_settings')).toEqual(schemaObjects(fresh, 'issue_settings'));
       expect(upgraded.prepare('SELECT * FROM schema_migrations').all()).toEqual([]);
       expect(upgraded.pragma('foreign_key_check')).toEqual([]);
     } finally { upgraded.close(); fresh.close(); }
   });
 
-  it('keeps a customized polling interval', () => {
-    const db = new Database(':memory:');
-    try {
-      seedDirect(db, 63); setPolling(db, 20_000);
-      upgradeRecognizedSchema(db);
-      expect(pollingInterval(db).pollingIntervalMs).toBe(20_000);
-    } finally { db.close(); }
-  });
-
-  it('seeds a fresh install with 30000', () => {
-    const db = new Database(':memory:');
-    try {
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v64.sql'), 'utf8'));
-      seedSettings(db);
-      expect(pollingInterval(db).pollingIntervalMs).toBe(30_000);
-    } finally { db.close(); }
-  });
-
-  it('advances the schema 62 ledger through migration 063 without losing earlier entries', () => {
+  it('advances the schema 63 ledger through migration 064 without losing earlier entries', () => {
     const legacy = new Database(':memory:');
     legacy.pragma('foreign_keys = ON');
-    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 62), () => seedSettings(legacy));
-    setPolling(legacy, 15_000);
+    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 63), () => seedSettings(legacy));
     const before = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
     try {
-      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 63 });
-      expect(legacy.pragma('user_version', { simple: true })).toBe(63);
-      expect(pollingInterval(legacy).pollingIntervalMs).toBe(30_000);
+      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 64 });
+      expect(legacy.pragma('user_version', { simple: true })).toBe(64);
       const ledger = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
-      expect(ledger).toHaveLength(63);
-      expect(ledger.slice(0, 62)).toEqual(before);
-      expect(ledger[62]).toMatchObject({ version: 63, name: '063_default_polling_interval.sql' });
+      expect(ledger).toHaveLength(64);
+      expect(ledger.slice(0, 63)).toEqual(before);
+      expect(ledger[63]).toMatchObject({ version: 64, name: '064_issue_settings.sql' });
+      expect(schemaObjects(legacy, 'issue_settings')).toHaveLength(2);
       expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { legacy.close(); }
   });
 
-  it('refuses schema 62 without modifying its database file', () => {
+  it('refuses schema 63 without modifying its database file', () => {
     const install = directory(); const dataDirectory = join(install, 'var', 'factory');
     const filename = join(dataDirectory, 'factory.sqlite'); const legacy = new Database(filename);
-    seedDirect(legacy, 62); legacy.close();
+    seedDirect(legacy, 63); legacy.close();
     const before = readFileSync(filename);
-    expect(() => openStorage({ dataDirectory })).toThrowError(expect.objectContaining({ code: 'DATABASE_SCHEMA_INCOMPATIBLE' }));
+    expect(() => openStorage({ dataDirectory })).toThrowError(expect.objectContaining({ code: 'MIGRATION_HISTORY_INVALID' }));
     expect(readFileSync(filename)).toEqual(before);
+  });
+
+  it('seeds a fresh install with the 30 s polling interval', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
+      seedSettings(db);
+      expect(pollingInterval(db).pollingIntervalMs).toBe(30_000);
+    } finally { db.close(); }
   });
 });
 
@@ -98,7 +87,7 @@ describe('schema 60 project imports', () => {
     const db = new Database(':memory:');
     try {
       db.pragma('foreign_keys = OFF');
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v64.sql'), 'utf8'));
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
       const insert = db.prepare(`INSERT INTO project_imports(id,operation_id,installation_id,name,repository_url,projects_root,destination,step,state,created_at_ms,updated_at_ms)
         VALUES (?,?,'installation','name','https://github.com/o/r','C:/root',?,'repository','accepted',1,1)`);
       insert.run('a', 'op-a', 'C:/root/r');
