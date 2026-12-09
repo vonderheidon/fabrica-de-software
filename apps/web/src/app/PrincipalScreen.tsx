@@ -1,4 +1,5 @@
 import { selectionAfterProjectDeletion } from '../features/projects/deletion-selection.js';
+import { useToast } from './Toast.js';
 import { ProjectDeletionPendingNotice, knownProjectDeletion, forgetProjectDeletion } from '../features/projects/ProjectDeletionPendingNotice.js';
 import { isProjectDeletionCompleted } from '../api/project-deletion.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -98,7 +99,7 @@ function hasReadData(state: LoadState<ReadData>): state is { status: 'empty' | '
 
 export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOpenInitialSetup, onboarding, onActionError, notificationSettings }: { notificationSettings?: ReactNode; route: HashRoute; onOpenDialog: (id: string, trigger: HTMLElement, context?: { projectId?: string; previousAttemptId?: string; attemptId?: string; issueId?: string }) => void; onOpenProfileDialog: (profileId: string | null, projectId: string | null, trigger: HTMLElement) => void; onOpenInitialSetup: (trigger: HTMLElement) => void; onboarding: OnboardingController; onActionError: (error: unknown) => void }) {
   const [saveIssues, setSaveIssues] = useState<SaveIssue[]>([]);
-  const [projectNotice, setProjectNotice] = useState<string | null>(null);
+  const toast = useToast();
   const identity = draftIdentity(route);
   const searchContext = route.params.get('search') ?? '';
   const [search, setSearch] = useState(() => getDraft<string>(identity, 'search') ?? searchContext);
@@ -143,7 +144,7 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
         clearSelection(projectId);
         setSaveIssues(current => current.filter(issue => issue.identity !== projectId));
       }
-      setProjectNotice('Projeto excluído.');
+      toast.show({ tone: 'success', title: 'Projeto excluído.' });
       setReloadKey(value => value + 1);
     };
     const unavailable = (event: Event) => {
@@ -151,7 +152,7 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
       if (!projectId || parseHash(window.location.hash).params.get('projectId') !== projectId) return;
       clearSelection(projectId);
       setSaveIssues(current => current.filter(issue => issue.identity !== projectId));
-      setProjectNotice(current => current ?? 'O projeto selecionado não está disponível. A seleção foi limpa.');
+      toast.show({ tone: 'attention', title: 'O projeto selecionado não está disponível.', detail: 'A seleção foi limpa.' });
     };
     window.addEventListener('factory-project-deleted', completed);
     window.addEventListener('factory-project-unavailable', unavailable);
@@ -207,7 +208,6 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
   }
 
   return <>
-    {projectNotice && <section className="notice" role="status"><p>{projectNotice}</p><button type="button" onClick={() => setProjectNotice(null)}>Dispensar aviso</button></section>}
     <div className="line heading">
       <div><h1>{title}</h1>{route.tab === 'dashboard' && <span className="muted">Acompanhe a operação e os últimos resultados dos seus projetos.</span>}</div>
       <div className="row">{route.tab === 'projetos' && <><button type="button" className="primary" onClick={(event) => onOpenDialog('create', event.currentTarget)}>Criar projeto</button><button type="button" onClick={(event) => onOpenDialog('register', event.currentTarget)}>Adicionar existente</button></>}{route.tab === 'dashboard' && <button type="button" className="primary" disabled={!preparationProjectId || Boolean(knownProjectDeletion(preparationProjectId))} aria-describedby={!preparationProjectId ? 'preparation-unavailable' : undefined} onClick={(event) => onOpenDialog('preparation', event.currentTarget, { projectId: preparationProjectId })}>Preparar issue</button>}</div>

@@ -17,6 +17,7 @@ import { useControllerEvents } from './useControllerEvents.js';
 import { LocalNotificationSettings, useLocalNotifications } from './useLocalNotifications.js';
 import { useDialogs } from './useDialogs.js';
 import { wrapDialogTabFocus } from './dialog-focus.js';
+import { ToastProvider } from './Toast.js';
 import { CloseIcon } from './CloseIcon.js';
 import './styles/dialogs.css';
 import { EventConnectionStatus } from './EventConnectionStatus.js';
@@ -49,6 +50,10 @@ const navLabels: Record<(typeof tabs)[number], string> = {
 };
 
 export function AppShell() {
+  return <ToastProvider><AppShellContent /></ToastProvider>;
+}
+
+function AppShellContent() {
   const route = useHashRoute();
   const dialogs = useDialogs(route);
   const { dialog, setDialog } = dialogs;

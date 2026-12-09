@@ -11,13 +11,14 @@ vi.mock('../features/projects/ProjectForm.js', () => ({ ProjectConfigurationForm
 vi.mock('../features/records/RecordsPanel.js', () => ({ RecordsPanel: ({ filters }: { filters: { projectId: string } }) => createElement('p', null, filters.projectId || 'Registros sem filtro de projeto') }));
 import { HttpError } from '../api/http.js';
 import { PrincipalScreen } from './PrincipalScreen.js';
+import { ToastProvider } from './Toast.js';
 import { useHashRoute } from './useHashRoute.js';
 
 const onboarding = { load: { snapshot: null }, refresh: vi.fn() } as unknown as OnboardingController;
 let root: Root;
 let container: HTMLDivElement;
 function Screen() {
-  return createElement(PrincipalScreen, { route: useHashRoute(), onboarding, onOpenDialog: vi.fn(), onOpenProfileDialog: vi.fn(), onOpenInitialSetup: vi.fn(), onActionError: vi.fn() });
+  return createElement(ToastProvider, null, createElement(PrincipalScreen, { route: useHashRoute(), onboarding, onOpenDialog: vi.fn(), onOpenProfileDialog: vi.fn(), onOpenInitialSetup: vi.fn(), onActionError: vi.fn() }));
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
