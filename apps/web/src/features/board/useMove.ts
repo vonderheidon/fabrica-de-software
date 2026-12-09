@@ -1,6 +1,6 @@
 import type { IssueStatusAccepted, IssueStatusTarget } from '#contracts';
 import { moveIssue } from '../../api/issues.js';
-import { operatorErrorMessage } from '../../app/operator-language.js';
+import { commandErrorMessage } from '../../app/operator-language.js';
 import type { ToastInput } from '../../app/toast-state.js';
 import { unconfirmedToast, useIssueCommand } from './useIssueCommand.js';
 
@@ -10,7 +10,7 @@ export interface MoveTarget { projectId: string; issueId: string; issueVersion: 
 export function moveToast(target: Pick<MoveTarget, 'reference' | 'to'>, answer: IssueStatusAccepted): ToastInput {
   if (answer.result === 'moved') return { tone: 'success', title: `${target.reference} movida para ${target.to}`, detail: 'O GitHub confirmou o novo Status.' };
   return { tone: 'attention', title: `Não foi possível mover ${target.reference}`,
-    detail: answer.message ?? (answer.code ? operatorErrorMessage(answer.code, '') : 'O GitHub não confirmou o novo Status.') };
+    detail: answer.message ?? (answer.code ? commandErrorMessage('move', answer.code) : 'O GitHub não confirmou o novo Status.') };
 }
 
 const send = async (target: MoveTarget): Promise<ToastInput> => moveToast(target, await moveIssue(target.projectId, target.issueId, target.to, target.issueVersion, crypto.randomUUID()));

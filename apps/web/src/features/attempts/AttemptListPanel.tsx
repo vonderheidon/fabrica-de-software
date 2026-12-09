@@ -115,7 +115,7 @@ export function AttemptListPanel({ projectId, result, issueNumber, issueTitle, d
 
   const page = state.page;
   return <section className="attempt-list-panel" aria-label="Histórico de tentativas">
-    <div className="attempt-intro"><span className="eyebrow">Acompanhamento</span><h2>Histórico de execução</h2><p className="muted">Consulte o resultado de cada tentativa ou prepare uma nova execução da issue.</p></div>
+    <div className="attempt-intro"><span className="eyebrow">Acompanhamento</span><h2>Histórico de execução</h2><p className="muted">Consulte o resultado de cada tentativa ou execute a issue de novo.</p></div>
     <form className="attempt-filters card" onSubmit={(event) => { event.preventDefault(); if (!invertedRange) { refreshHistory(); onSearchChange(draft); } }}>
       <ProjectPicker id="attempt-project-filter" value={projectId} onChange={(value) => onFilterChange(value, result)} />
       <div className="form-field"><label htmlFor="attempt-result-filter">Resultado

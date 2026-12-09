@@ -156,16 +156,16 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
   }, [route.tab, selectedProjectId, route.error]);
   if (route.error) return <section className="card route-error" role="alert"><span className="eyebrow">Navegação</span><h1>Contexto inválido</h1><p>{route.error}</p><a href="#principal/dashboard">Voltar para a Principal</a></section>;
 
-  const preparationProjectId = selectedProjectId || (route.tab === 'dashboard' ? dashboardProjects : projectPage)?.items[0]?.id || '';
+  const quadroProjectId = selectedProjectId || (route.tab === 'dashboard' ? dashboardProjects : projectPage)?.items[0]?.id || '';
   const isFilteredList = route.tab === 'projetos' || route.tab === 'registros';
   const openBoard = (projectId: string): void => { window.location.hash = buildHash('quadro', new URLSearchParams({ projectId })); };
 
   return <>
     <div className="line heading">
       <div><h1>{title}</h1>{route.tab === 'dashboard' && <span className="muted">Acompanhe a operação e os últimos resultados dos seus projetos.</span>}</div>
-      <div className="row">{route.tab === 'projetos' && <><button type="button" className="primary" onClick={(event) => onOpenDialog('create', event.currentTarget)}>Criar projeto</button><button type="button" onClick={(event) => onOpenDialog('register', event.currentTarget)}>Adicionar existente</button></>}{route.tab === 'dashboard' && <button type="button" className="primary" disabled={!preparationProjectId || Boolean(knownProjectDeletion(preparationProjectId))} aria-describedby={!preparationProjectId ? 'preparation-unavailable' : undefined} onClick={() => openBoard(preparationProjectId)}>Abrir Quadro</button>}</div>
+      <div className="row">{route.tab === 'projetos' && <><button type="button" className="primary" onClick={(event) => onOpenDialog('create', event.currentTarget)}>Criar projeto</button><button type="button" onClick={(event) => onOpenDialog('register', event.currentTarget)}>Adicionar existente</button></>}{route.tab === 'dashboard' && <button type="button" className="primary" disabled={!quadroProjectId || Boolean(knownProjectDeletion(quadroProjectId))} aria-describedby={!quadroProjectId ? 'preparation-unavailable' : undefined} onClick={() => openBoard(quadroProjectId)}>Abrir Quadro</button>}</div>
     </div>
-    {route.tab === 'dashboard' && !preparationProjectId && <p id="preparation-unavailable" className="muted">{state.status === 'loading' ? 'Aguarde a consulta dos projetos para abrir o Quadro.' : state.status === 'read-error' ? 'Não foi possível consultar os projetos. Tente novamente abaixo para abrir o Quadro.' : <>Cadastre um projeto para abrir o Quadro. <a href="#principal/projetos">Abrir projetos</a></>}</p>}
+    {route.tab === 'dashboard' && !quadroProjectId && <p id="preparation-unavailable" className="muted">{state.status === 'loading' ? 'Aguarde a consulta dos projetos para abrir o Quadro.' : state.status === 'read-error' ? 'Não foi possível consultar os projetos. Tente novamente abaixo para abrir o Quadro.' : <>Cadastre um projeto para abrir o Quadro. <a href="#principal/projetos">Abrir projetos</a></>}</p>}
     {route.tab === 'perfis' && <p className="profiles-page-description">Perfis reutilizáveis para os papéis de Implementador e Revisor, compartilhados entre os projetos desta instalação.</p>}
     {isFilteredList && route.tab === 'projetos' && <div className="toolbar"><label className="search-label">Filtrar {title.toLocaleLowerCase('pt-BR')}<input value={search} onChange={(event) => {
       const nextSearch = event.currentTarget.value;

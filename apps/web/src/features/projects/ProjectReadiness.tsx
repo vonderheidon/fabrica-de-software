@@ -7,7 +7,7 @@ import { diagnosticCopyFor } from '../../app/operator-language.js';
 export type ConditionSection = 'global' | 'origin' | 'mapping' | 'profiles' | 'configuration' | 'issue' | 'criteria' | 'information';
 // Presentation destinations only. Eligibility remains owned by the server.
 export function conditionSection(code: string): ConditionSection {
-  if (['ISSUE_REVALIDATION_REQUIRED', 'EXECUTOR_REVALIDATION_REQUIRED', 'EXECUTION_REVALIDATION_REQUIRED', 'LOCAL_CHANGES_EXCLUDED'].includes(code)) return 'information';
+  if (['EXECUTOR_REVALIDATION_REQUIRED', 'EXECUTION_REVALIDATION_REQUIRED', 'LOCAL_CHANGES_EXCLUDED'].includes(code)) return 'information';
   if (/ACCOUNT|PROJECTS_ROOT|HOST|MAESTRI|ONBOARDING/.test(code)) return 'global';
   if (/PROFILE/.test(code)) return 'profiles';
   if (/CRITERI|OBJECTIVE|TITLE/.test(code)) return 'criteria';
@@ -35,7 +35,7 @@ export function ProjectConditions({ diagnostic, section, projectId, missingProfi
   const select = (items: NonNullable<typeof diagnostic.view>['diagnostics']) => items.filter((item) => item.check === 'configuration' && conditionSection(item.code) === section);
   const reports = (diagnostic.view?.reports ?? []).map((report) => ({ ...report, diagnostics: select(report.diagnostics) })).filter((report) => report.diagnostics.length > 0);
   const items = select(diagnostic.view?.diagnostics ?? []).filter(item => !(missingProfileRoles && item.code === 'PROFILES_REQUIRED'));
-  if (section === 'information') return <div className="muted" role="note">{items.length > 0 && <p>{previousRead ? 'Leitura anterior: ' : ''}Conta, origem, issue e executor serão revalidados na preparação e no início.</p>}</div>;
+  if (section === 'information') return <div className="muted" role="note">{items.length > 0 && <p>{previousRead ? 'Leitura anterior: ' : ''}Conta, origem, issue e executor serão revalidados ao executar.</p>}</div>;
   return <div className="field-full">
     {section === 'profiles' && missingProfileRoles && missingProfileRoles.length > 0 && <p className="notice compact-notice" role="status" aria-label="Associações de perfis pendentes">
       Falta escolher e salvar: {missingProfileRoles.join(' e ')}. <a href="#principal/perfis">Criar ou gerenciar perfis</a>

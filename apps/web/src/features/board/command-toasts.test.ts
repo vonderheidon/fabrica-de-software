@@ -1,0 +1,27 @@
+import { expect, it } from 'vitest';
+import { operatorErrorMessage } from '../../app/operator-language.js';
+import { executeToast } from './useExecute.js';
+import { moveToast } from './useMove.js';
+
+const execute = { reference: '#17', rerun: false };
+const move = { reference: '#17', to: 'Ready' as const };
+
+it('a failed Executar says what the controller said, without a generic sentence behind it', () => {
+  const toast = executeToast(execute, { operation_id: 'op', result: 'failed', code: 'LOST_RACE_UNDO_FAILED', message: 'colega assumiu a issue antes de você. Remova a sua atribuição.' } as never);
+  expect(toast).toMatchObject({ tone: 'attention', title: 'Não foi possível executar #17', detail: 'colega assumiu a issue antes de você. Remova a sua atribuição.' });
+  expect(toast.detail).not.toContain('A solicitação não pôde ser concluída');
+});
+
+it('falls back to the code only when the controller sent no message, in the words of the command', () => {
+  expect(executeToast(execute, { operation_id: 'op', result: 'failed', code: 'ISSUE_CHANGED' } as never).detail).toBe('A issue mudou, confira antes de executar.');
+  expect(moveToast(move, { operation_id: 'op', result: 'failed', code: 'ISSUE_CHANGED' } as never).detail).toBe('A issue mudou, confira antes de mover o card.');
+  for (const code of ['ISSUE_CHANGED', 'ATTEMPT_ACTIVE', 'ISSUE_NOT_EXECUTABLE']) {
+    expect(moveToast(move, { operation_id: 'op', result: 'failed', code } as never).detail, code).not.toMatch(/execut/i);
+  }
+});
+
+it('keeps the controller message of a refused HTTP command, whichever command it was', () => {
+  expect(operatorErrorMessage('ISSUE_CHANGED', 'A issue mudou, confira antes de mover o card.', 409)).toBe('A issue mudou, confira antes de mover o card.');
+  expect(operatorErrorMessage('ISSUE_CHANGED', 'A issue mudou, confira antes de executar.', 409)).toBe('A issue mudou, confira antes de executar.');
+  expect(operatorErrorMessage('ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.', 409)).toBe('Esta issue já tem uma tentativa em andamento.');
+});

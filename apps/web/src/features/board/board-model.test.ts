@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, cardReference, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { badgeOf, canDrag, cardReference, executeLabel, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
 const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = []) => ({ column, situation, assignees });
@@ -30,6 +30,25 @@ describe('card seals', () => {
   it('names cards without a number by their kind', () => {
     expect(cardReference({ kind: 'draft', number: null })).toBe('Rascunho');
     expect(cardReference({ kind: 'issue', number: 12 })).toBe('#12');
+  });
+});
+
+describe('the action of a card', () => {
+  const runnable = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready') => ({ kind: 'issue' as const, column, situation, issue_version: 'a'.repeat(64) });
+
+  it('is Reexecutar for the card whose attempt ended without closing the issue, as after Trocar perfil (cancelled)', () => {
+    for (const outcome of ['cancelled', 'failed', 'rejected', 'interrupted'] as const) {
+      expect(executeLabel(runnable({ code: 'last_outcome', outcome }))).toBe('Reexecutar');
+    }
+    expect(badgeOf(card({ code: 'last_outcome', outcome: 'cancelled' }))?.text).toBe('Último: Cancelada');
+    expect(canDrag(runnable({ code: 'last_outcome', outcome: 'cancelled' }), false)).toBe(true);
+  });
+
+  it('is Executar for free and queued cards and nothing for a card that cannot run', () => {
+    expect(executeLabel(runnable({ code: 'available' }, 'backlog'))).toBe('Executar');
+    expect(executeLabel(runnable({ code: 'queued', queue_position: 1 }))).toBe('Executar');
+    expect(executeLabel(runnable({ code: 'teammate', login: 'ana' }))).toBeNull();
+    expect(executeLabel(runnable({ code: 'last_outcome', outcome: 'cancelled' }, 'in_progress'))).toBeNull();
   });
 });
 

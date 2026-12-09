@@ -331,7 +331,7 @@ export function ProfilesPanel({ onOpenProfileDialog }: {
     {load.status === 'ready' && <>
       {filters}
       <div id="profile-results" className="profile-results" role="tabpanel" aria-labelledby={`profiles-tab-${profileType}`}>
-        {profiles.length === 0 ? <div className="profile-empty" role="status"><h3>Nenhum perfil cadastrado</h3><p>Crie um perfil global para disponibilizá-lo nos projetos e preparações.</p>{filtersAreActive && <button type="button" onClick={() => { setQuery(''); setModelKey(''); setProfileType('all'); }}>Limpar filtros</button>}</div>
+        {profiles.length === 0 ? <div className="profile-empty" role="status"><h3>Nenhum perfil cadastrado</h3><p>Crie um perfil global para disponibilizá-lo nos projetos e nas issues.</p>{filtersAreActive && <button type="button" onClick={() => { setQuery(''); setModelKey(''); setProfileType('all'); }}>Limpar filtros</button>}</div>
           : visibleProfiles.length === 0 ? <div className="profile-empty" role="status"><h3>Nenhum perfil encontrado</h3><p>A coleção não contém perfis com esta combinação de filtros.</p>{filtersAreActive && <button type="button" onClick={() => { setQuery(''); setModelKey(''); setProfileType('all'); }}>Limpar filtros</button>}</div>
             : <>
               <p className="profiles-result-count" aria-live="polite">Exibindo {visibleProfiles.length} de {profiles.length} perfis vivos.</p>

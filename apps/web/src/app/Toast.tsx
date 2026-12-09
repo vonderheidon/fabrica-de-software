@@ -20,7 +20,7 @@ function ToastView({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: num
   useEffect(() => {
     const timer = setTimeout(() => onDismiss(toast.id), TOAST_DURATION_MS[toast.tone]);
     return () => clearTimeout(timer);
-  }, [toast.id, toast.tone, onDismiss]);
+  }, [toast.id, toast.tone, toast.renewals, onDismiss]);
   return <div className={`toast toast-${toast.tone}`} role={toast.tone === 'attention' ? 'alert' : 'status'}>
     <span className="toast-icon" aria-hidden="true">{toast.tone === 'success' ? '✓' : '!'}</span>
     <div className="toast-body"><b className="toast-title">{toast.title}</b>{toast.detail && <p className="toast-detail">{toast.detail}</p>}</div>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { BoardCard, BoardColumnKey, BoardView, IssueStatusTarget } from '#contracts';
-import { announceScreen } from '../../app/presence.js';
+import { useAnnounceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
 import { useProjects } from '../projects/useProjects.js';
 import { assigneesLabel, badgeOf, canDrag, cardReference, columnOrder, dropTarget, executeLabel, columnTitles, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
@@ -22,11 +22,7 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
   const [over, setOver] = useState<BoardColumnKey | null>(null);
   useEffect(() => { setDoneExpanded(false); setDrag(null); setOver(null); }, [projectId]);
   // The controller syncs the Board only while a tab looks at it: this screen announces itself and its project.
-  useEffect(() => {
-    if (!projectId) return;
-    announceScreen('board', projectId);
-    return () => announceScreen('other');
-  }, [projectId]);
+  useAnnounceScreen(projectId ? 'board' : null, projectId);
 
   if (catalog.error && !catalog.page) return <section className="card read-state" role="alert"><h2>Falha ao consultar projetos</h2><p>{catalog.error.message}</p><button type="button" onClick={catalog.retry}>Tentar novamente</button></section>;
   if (!catalog.page) return <section className="card read-state" role="status"><p>Consultando projetos…</p></section>;

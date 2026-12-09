@@ -55,7 +55,7 @@ export function QuestionDecisionCard({ attemptId, summary, onStateChange }: Prop
         <label><input type="radio" name={`scope-${question.id}`} checked={decision.scopeChoice === 'adopt_new'} onChange={() => decision.setScopeChoice('adopt_new')} /> Adotar os critérios atuais</label>
       </fieldset>
       {decision.scopeChoice === 'keep_captured' && <p className="decision-guidance" role="status">A resposta seguirá com os IDs e textos capturados, sem alterar o escopo desta tentativa.</p>}
-      {decision.scopeChoice === 'adopt_new' && <p className="notice decision-guidance" role="status">Para adotar os critérios atuais, atualize a issue e prepare outra tentativa. Esta captura não será substituída.</p>}
+      {decision.scopeChoice === 'adopt_new' && <p className="notice decision-guidance" role="status">Para adotar os critérios atuais, atualize a issue e execute-a de novo. Esta captura não será substituída.</p>}
     </section>}
 
     {question.state === 'pending' ? <form className="decision-answer" onSubmit={(event) => { event.preventDefault(); void decision.submit(); }}>

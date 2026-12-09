@@ -12,7 +12,11 @@ export function useDialogs(route: HashRoute) {
   const open = useCallback((id: string, context?: { projectId?: string; attemptId?: string; profileId?: string; issueId?: string }) => {
     if (!dialogIds.some((allowed) => allowed === id)) return;
     const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+    // An issue opened from the Detalhe da tentativa returns there when closed.
+    const returnTo = id === 'issue' && params.get('dialog') === 'detail' ? params.get('attemptId') : null;
     params.set('dialog', id);
+    params.delete('fromAttemptId');
+    if (returnTo) params.set('fromAttemptId', returnTo);
     if (id === 'detail') { params.delete('deliveryId'); params.delete('roundId'); }
     params.delete('issueId');
     if (id === 'issue') {
@@ -30,10 +34,13 @@ export function useDialogs(route: HashRoute) {
   const close = useCallback(() => {
     setDialog(null);
     const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+    const returnTo = params.get('dialog') === 'issue' ? params.get('fromAttemptId') : null;
     params.delete('dialog');
     params.delete('profileId');
     params.delete('creationId');
     params.delete('issueId');
+    params.delete('fromAttemptId');
+    if (returnTo) { params.set('dialog', 'detail'); params.set('attemptId', returnTo); }
     window.history.pushState(null, '', buildHash(route.tab, params));
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   }, [route.tab]);

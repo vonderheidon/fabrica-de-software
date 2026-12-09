@@ -235,7 +235,7 @@ it.each(['PROJECT_NOT_READY', 'PROJECT_QUEUE_BLOCKED', 'REMOTE_UNCONFIRMED', 'PR
   expect(metadata.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
 });
 it('shows revalidation as information and gives global correction access', () => {
-  const html = renderToStaticMarkup(createElement(ConditionNotices, { items: [prerequisite('EXECUTOR_REVALIDATION_REQUIRED'), prerequisite('ISSUE_REVALIDATION_REQUIRED')], section: 'information', projectId }));
+  const html = renderToStaticMarkup(createElement(ConditionNotices, { items: [prerequisite('EXECUTOR_REVALIDATION_REQUIRED')], section: 'information', projectId }));
   expect(html).toContain('role="note"'); expect(html).not.toContain('blocked'); expect(html.match(/serão revalidados/g)).toHaveLength(1);
   expect(renderToStaticMarkup(createElement(ConditionNotices, { items: [prerequisite('ACCOUNT_CHANGED')], section: 'global', projectId }))).toContain('Abrir Configuração');
 });

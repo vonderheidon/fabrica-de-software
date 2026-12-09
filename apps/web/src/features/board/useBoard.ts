@@ -51,7 +51,7 @@ export function useBoard(projectId: string | null, doneExpanded: boolean) {
     if (!projectId || syncing) return;
     setSyncing(true);
     try {
-      const next = await requestJson<BoardView>(`/api/v1/projects/${encodeURIComponent(projectId)}/board/sync`, { method: 'POST', body: '{}' });
+      const next = await requestJson<BoardView>(`/api/v1/projects/${encodeURIComponent(projectId)}/board/sync${doneExpanded ? `?done=${DONE_PAGE}` : ''}`, { method: 'POST', body: '{}' });
       setLoaded({ projectId, view: next });
       setBlockedUntilMs(null);
       setError(null);
@@ -62,7 +62,7 @@ export function useBoard(projectId: string | null, doneExpanded: boolean) {
     } finally {
       setSyncing(false);
     }
-  }, [projectId, reload, syncing, toast]);
+  }, [projectId, doneExpanded, reload, syncing, toast]);
 
   return { view, loading, error, syncing, blockedUntilMs, sync, reload };
 }

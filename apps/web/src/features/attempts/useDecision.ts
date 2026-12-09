@@ -82,7 +82,7 @@ export function useDecision(attemptId: string, questionId: string): DecisionStat
     } catch (reason: unknown) {
       if (reason instanceof HttpError && reason.status < 500) operationId.current = null;
       const message = reason instanceof HttpError && reason.code === 'NEW_ATTEMPT_REQUIRED'
-        ? 'Para adotar os critérios atuais, atualize a issue e prepare uma nova tentativa.'
+        ? 'Para adotar os critérios atuais, atualize a issue e execute-a de novo.'
         : reason instanceof HttpError && reason.status === 412
           ? 'A pergunta mudou enquanto você respondia. Seu texto foi preservado; consulte o estado atual antes de continuar.'
           : reason instanceof HttpError && reason.status === 409

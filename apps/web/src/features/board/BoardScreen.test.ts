@@ -6,12 +6,11 @@ import type { BoardCard, BoardView } from '#contracts';
 
 const requestJson = vi.fn();
 const requestJsonWithMetadata = vi.fn();
-const announceScreen = vi.fn();
 const onOpenIssue = vi.fn();
 vi.mock('../../api/http.js', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/http.js')>()), requestJson: (...args: unknown[]) => requestJson(...args), requestJsonWithMetadata: (...args: unknown[]) => requestJsonWithMetadata(...args) }));
-vi.mock('../../app/presence.js', () => ({ announceScreen: (...args: unknown[]) => announceScreen(...args) }));
 vi.mock('../projects/useProjects.js', () => ({ useProjects: () => ({ page: { items: [{ id: 'p1', name: 'Fábrica Web' }, { id: 'p2', name: 'Loja API' }] }, error: null, loading: false, retry: () => undefined }) }));
 import { ToastProvider } from '../../app/Toast.js';
+import { createPresenceStore, PresenceProvider, type PresenceStore } from '../../app/presence.js';
 import { HttpError } from '../../api/http.js';
 import { BoardScreen } from './BoardScreen.js';
 
@@ -30,10 +29,11 @@ const view = (change: Partial<BoardView> = {}): BoardView => ({
 
 let container: HTMLDivElement;
 let root: Root;
+let presence: PresenceStore;
 const calls = () => requestJson.mock.calls.map(call => `${(call[1] as RequestInit | undefined)?.method ?? 'GET'} ${String(call[0])}`);
 const settle = async (ms = 0) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); }); };
 async function render(projectId: string | null = 'p1'): Promise<void> {
-  await act(async () => root.render(createElement(ToastProvider, null, createElement(BoardScreen, { projectId, onOpenIssue }))));
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(PresenceProvider, { store: presence }, createElement(BoardScreen, { projectId, onOpenIssue })))));
   await settle();
 }
 const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name) as HTMLButtonElement | undefined;
@@ -45,7 +45,7 @@ beforeEach(() => {
   root = createRoot(container);
   requestJson.mockReset();
   requestJsonWithMetadata.mockReset();
-  announceScreen.mockReset();
+  presence = createPresenceStore();
   onOpenIssue.mockReset();
 });
 afterEach(async () => {
@@ -68,7 +68,7 @@ it('shows the four columns with their seals, Done collapsed, and no "updated ago
   expect(text).toContain('Automação do projeto: habilitada');
   expect(text).toContain('Fila Ready: 1 no rodízio');
   expect(text).not.toContain('Atualizado há');
-  expect(announceScreen).toHaveBeenCalledWith('board', 'p1');
+  expect(presence.current()).toMatchObject({ view: 'board', projectId: 'p1' });
 });
 
 it('loads the 20 latest Done cards only when asked, and announces nothing of them before', async () => {

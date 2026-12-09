@@ -14,7 +14,7 @@ import { LocalNotificationSettings, useLocalNotifications } from './useLocalNoti
 import { useDialogs } from './useDialogs.js';
 import { wrapDialogTabFocus } from './dialog-focus.js';
 import { ToastProvider } from './Toast.js';
-import { announceScreen } from './presence.js';
+import { PresenceProvider, useAnnounceScreen } from './presence.js';
 import { CloseIcon } from './CloseIcon.js';
 import './styles/dialogs.css';
 import { EventConnectionStatus } from './EventConnectionStatus.js';
@@ -47,7 +47,7 @@ const navLabels: Record<(typeof tabs)[number], string> = {
 };
 
 export function AppShell() {
-  return <ToastProvider><AppShellContent /></ToastProvider>;
+  return <ToastProvider><PresenceProvider><AppShellContent /></PresenceProvider></ToastProvider>;
 }
 
 function AppShellContent() {
@@ -62,7 +62,7 @@ function AppShellContent() {
   const gated = firstUseView === null || firstUseView.step !== null;
   const eventState = useControllerEvents();
   // The Quadro announces itself (it knows the project); the Principal keeps the candidates fresh; any other screen asks for no reads.
-  useEffect(() => { if (route.tab !== 'quadro') announceScreen(route.tab === 'dashboard' ? 'main' : 'other'); }, [route.tab]);
+  useAnnounceScreen(route.tab === 'quadro' ? null : route.tab === 'dashboard' ? 'main' : 'other');
   const notifications = useLocalNotifications(onboarding.load.snapshot?.settings.settings.installation_id);
   const deletionPollingIntervalMs = onboarding.load.snapshot?.settings.settings.time_defaults.polling_interval_ms ?? 15000;
   useEffect(() => trackProjectDeletions(deletionPollingIntervalMs), [deletionPollingIntervalMs]);
@@ -140,7 +140,7 @@ function AppShellContent() {
     dialogs.open('initial-setup');
   }, [dialog, dialogs, gated, onboarding.load.loading, onboarding.load.refreshing, onboarding.load.snapshot, readyDashboardVisit, route.error, route.params, route.tab]);
 
-  // A link with a dialog (preparation, profile, ...) cannot open an area that is still blocked; shutdown stays available.
+  // A link with a dialog (issue, profile, ...) cannot open an area that is still blocked; shutdown stays available.
   useEffect(() => {
     if (firstUseView?.step && dialog && dialog !== 'shutdown') closeDialogImmediately();
   }, [dialog, firstUseView?.step]);

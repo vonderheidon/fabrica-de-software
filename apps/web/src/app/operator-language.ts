@@ -100,10 +100,10 @@ const projectImportCopy: Readonly<Record<string, OperatorCopy>> = {
 
 const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   ...projectImportCopy,
-  DISPATCH_FAILED: { title: 'Inicialização da passagem interrompida', cause: 'O controlador não conseguiu concluir a preparação ou iniciar a passagem.', nextAction: 'Consulte os registros da tentativa para identificar a falha antes de preparar uma nova execução.' },
+  DISPATCH_FAILED: { title: 'Inicialização da passagem interrompida', cause: 'O controlador não conseguiu concluir a preparação do ambiente ou iniciar a passagem.', nextAction: 'Consulte os registros da tentativa para identificar a falha antes de executar a issue de novo.' },
   PROJECT_STORAGE_ROOT_UNAVAILABLE: { title: 'Área gerenciada do projeto indisponível', cause: 'O controlador não conseguiu confirmar a localização gerenciada necessária à tentativa.', nextAction: 'Confira a localização e os registros do projeto antes de continuar. Preserve as pastas existentes.' },
-  IMPLEMENTATION_BLOCKED: { title: 'Implementação impedida', cause: 'O Implementador registrou um pré-requisito bloqueante. A tentativa não avançou para revisão.', nextAction: 'Consulte o resultado do Implementador, resolva o pré-requisito e prepare uma nova tentativa, ou encerre a atual.' },
-  ACCOUNT_CHANGED: { title: 'Conta ativa diferente da vinculada', cause: 'A conta GitHub observada mudou em relação à conta vinculada à preparação.', nextAction: 'Confira a conta ativa e o vínculo em Configuração; depois, consulte a preparação novamente.' },
+  IMPLEMENTATION_BLOCKED: { title: 'Implementação impedida', cause: 'O Implementador registrou um pré-requisito bloqueante. A tentativa não avançou para revisão.', nextAction: 'Consulte o resultado do Implementador, resolva o pré-requisito e execute a issue de novo, ou encerre a atual.' },
+  ACCOUNT_CHANGED: { title: 'Conta ativa diferente da vinculada', cause: 'A conta GitHub observada mudou em relação à conta vinculada.', nextAction: 'Confira a conta ativa e o vínculo em Configuração; depois, tente de novo.' },
   ISSUE_CLOSED: { title: 'Issue fechada', cause: 'A issue selecionada está fechada no GitHub.', nextAction: 'Selecione uma issue aberta ou revise seu estado no GitHub e consulte novamente.' },
   NOT_AN_ISSUE: { title: 'Item não executável', cause: 'O item selecionado não é uma issue executável; pode ser um rascunho ou pull request.', nextAction: 'Selecione uma issue vinculada ao quadro configurado.' },
   READ_INCOMPLETE: { title: 'Leitura incompleta', cause: 'A consulta não confirmou todos os dados necessários da issue e do quadro.', nextAction: 'Consulte as issues novamente antes de iniciar.' },
@@ -113,10 +113,10 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   STATUS_MISMATCH: { title: 'Status diferente do esperado', cause: 'O Status da issue não corresponde ao esperado para este início.', nextAction: 'Confira o Status no GitHub e o mapeamento do projeto. A nova tentativa preserva a exceção existente de início fora de Ready.' },
   OPEN_BLOCKERS: { title: 'Dependências abertas', cause: 'A issue tem bloqueadores ainda abertos no GitHub.', nextAction: 'Resolva os bloqueadores e consulte a issue novamente.' },
   REMOTE_MISMATCH: { title: 'Base local e remota divergentes', cause: 'As referências local e remota observadas não apontam para a mesma base.', nextAction: 'Confira a origem e a branch-base; consulte novamente sem substituir a base silenciosamente.' },
-  REPOSITORY_ARCHIVED: { title: 'Repositório arquivado', cause: 'O repositório GitHub da issue está arquivado.', nextAction: 'Revise o arquivamento no GitHub antes de preparar uma nova execução.' },
-  PROJECT_CONFIGURATION_CHANGED: { title: 'Configuração do projeto alterada', cause: 'A preparação está vinculada a outra revisão da configuração do projeto.', nextAction: 'Confira a configuração efetiva e salve novamente a preparação antes de autorizar.' },
+  REPOSITORY_ARCHIVED: { title: 'Repositório arquivado', cause: 'O repositório GitHub da issue está arquivado.', nextAction: 'Revise o arquivamento no GitHub antes de executar a issue de novo.' },
+  PROJECT_CONFIGURATION_CHANGED: { title: 'Configuração do projeto alterada', cause: 'A tentativa está vinculada a outra revisão da configuração do projeto.', nextAction: 'Confira a configuração efetiva e execute a issue de novo.' },
   PROFILE_REFERENCE_CHANGED: { title: 'Referência de perfil alterada', cause: 'O perfil escolhido foi alterado ou não está mais disponível na revisão selecionada.', nextAction: 'Confira o perfil efetivo e selecione uma referência atual, sem substituir a escolha automaticamente.' },
-  PROFILE_TYPE_MISMATCH: { title: 'Perfil de outro papel', cause: 'O tipo do perfil escolhido não corresponde ao papel da preparação.', nextAction: 'Selecione um perfil ativo do papel correspondente.' },
+  PROFILE_TYPE_MISMATCH: { title: 'Perfil de outro papel', cause: 'O tipo do perfil escolhido não corresponde ao papel escolhido nos Ajustes da issue.', nextAction: 'Selecione um perfil ativo do papel correspondente.' },
   PROJECT_PROFILE_TYPE_MISMATCH: { title: 'Associação de perfil incompatível', cause: 'Um perfil associado ao projeto não corresponde ao papel esperado.', nextAction: 'Corrija a associação na configuração deste projeto.' },
   PROJECT_OWNER_MISMATCH: { title: 'Proprietário do quadro divergente', cause: 'O proprietário observado não corresponde ao quadro configurado.', nextAction: 'Confira o quadro e seu proprietário na configuração deste projeto.' },
   STATUS_MAPPING_INVALID: { title: 'Mapeamento de Status inválido', cause: 'O campo ou uma das opções de Status configuradas não foi confirmado no quadro.', nextAction: 'Atualize as opções e confira os cinco valores de Status na configuração deste projeto.' },
@@ -132,9 +132,8 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   CREATION_CLOCK_SKEW: { title: 'Relógio do computador fora de hora', cause: 'O relógio do computador difere do horário do GitHub em mais de 5 minutos, e a Fábrica não consegue confirmar quando o repositório foi criado.', nextAction: 'Acerte a data, a hora e o fuso do computador (sincronização automática ligada) e tente a criação de novo.' },
   ORIGIN_INVALID: { title: 'Origem não confirmada', cause: 'Não foi possível confirmar o repositório GitHub da Pasta do projeto.', nextAction: 'Confira a Pasta do projeto na configuração do projeto e consulte novamente.' },
   BASE_BRANCH_INVALID: { title: 'Branch-base não confirmada', cause: 'A consulta da origem não confirmou a branch-base escolhida.', nextAction: 'Confirme a origem e selecione uma branch existente no projeto.' },
-  BASE_UNCONFIRMED: { title: 'Base remota não confirmada', cause: 'O commit da branch-base no GitHub ainda não foi confirmado.', nextAction: 'Confira o remoto e a branch-base antes de consultar a preparação novamente.' },
-  EXECUTOR_REVALIDATION_REQUIRED: { title: 'Executor será conferido no início', cause: 'A preparação ainda não inicia agentes. O contexto Maestri/OMP será validado ao solicitar o início.', nextAction: 'Resolva os demais impedimentos e revise o resumo. O início continuará condicionado à validação do executor.' },
-  ISSUE_REVALIDATION_REQUIRED: { title: 'Issue será conferida na preparação', cause: 'A lista de issues é uma consulta inicial, sem autorização de execução.', nextAction: 'Selecione a issue para conferir responsável, quadro, critérios e base atual.' },
+  BASE_UNCONFIRMED: { title: 'Base remota não confirmada', cause: 'O commit da branch-base no GitHub ainda não foi confirmado.', nextAction: 'Confira o remoto e a branch-base antes de executar de novo.' },
+  EXECUTOR_REVALIDATION_REQUIRED: { title: 'Executor será conferido no início', cause: 'Esta conferência ainda não inicia agentes. O contexto Maestri/OMP será validado ao executar.', nextAction: 'Resolva os demais impedimentos e execute a issue. O início continuará condicionado à validação do executor.' },
   PROJECT_REQUIRED: {
     title: 'Selecione o quadro do projeto',
     cause: 'O quadro GitHub e o mapeamento de Status ainda não foram configurados.',
@@ -143,12 +142,12 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   REMOTE_UNCONFIRMED: {
     title: 'Confirme o repositório GitHub',
     cause: 'O projeto ainda não tem um repositório GitHub confirmado.',
-    nextAction: 'Abra a configuração do projeto e confirme a origem GitHub antes de preparar uma issue.',
+    nextAction: 'Abra a configuração do projeto e confirme a origem GitHub antes de executar uma issue.',
   },
   CODE_NOT_PUBLISHED: {
     title: 'Publique a branch-base',
     cause: 'O commit da branch-base ainda não está confirmado no repositório GitHub.',
-    nextAction: 'Publique a branch-base configurada e consulte novamente a preparação ou fila.',
+    nextAction: 'Publique a branch-base configurada e execute a issue de novo.',
   },
   PROFILES_REQUIRED: {
     title: 'Selecione os perfis do projeto',
@@ -158,7 +157,7 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   LOCAL_CHANGES_EXCLUDED: {
     title: 'Alterações locais ficam preservadas',
     cause: 'A tentativa usa somente o histórico commitado da origem.',
-    nextAction: 'Confira se as alterações necessárias já estão commitadas antes de preparar uma issue.',
+    nextAction: 'Confira se as alterações necessárias já estão commitadas antes de executar uma issue.',
   },
   PROJECT_NOT_READY: {
     title: 'Configure o projeto para a fila',
@@ -263,12 +262,12 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
   EXECUTION_REVALIDATION_REQUIRED: {
     title: 'Valide os pré-requisitos antes de iniciar',
     cause: 'As escolhas salvas precisam ser conferidas com o contexto atual antes de iniciar.',
-    nextAction: 'Revise os pré-requisitos na preparação e consulte novamente o resumo atual.',
+    nextAction: 'Revise os pré-requisitos do projeto e execute a issue de novo.',
   },
   CONFIGURATION_RECORDED: {
     title: 'Configuração consultada',
     cause: 'Os dados salvos e os vínculos locais foram consultados.',
-    nextAction: 'Revalide a conta e o executor ao preparar a próxima tentativa.',
+    nextAction: 'Revalide a conta e o executor ao executar a próxima tentativa.',
   },
   MAESTRI_CONTEXT_CONFIRMED: {
     title: 'Contexto local disponível',
@@ -309,7 +308,7 @@ const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
 
 const errorCopy: Readonly<Record<string, string>> = {
   ...Object.fromEntries(Object.entries(projectImportCopy).map(([code, copy]) => [code, `${copy.cause} ${copy.nextAction}`])),
-  INTEGRATION_LIMIT: 'A base Git do destino mudou e a integração exige outra rodada de validação, mas o limite de correções desta tentativa foi atingido. A versão aprovada foi preservada. Prepare uma nova tentativa para adaptar a entrega.',
+  INTEGRATION_LIMIT: 'A base Git do destino mudou e a integração exige outra rodada de validação, mas o limite de correções desta tentativa foi atingido. A versão aprovada foi preservada. Execute a issue de novo para começar uma nova tentativa e adaptar a entrega.',
   INTEGRATION_REVIEW_PENDING: 'A base Git do destino mudou. A integração está em uma nova rodada e precisa de validação e revisão antes da entrega.',
   DELIVERY_BASE_CHANGED: 'A base Git do destino difere da base de publicação prevista. Consulte o estado da integração antes de tentar novamente.',
   PR_BASE_MISMATCH: 'A branch base no GitHub não está no mesmo commit da branch base local de onde a branch nova parte (por exemplo, commits locais ainda sem push). Publique ou atualize a branch base na Pasta do projeto e tente concluir a entrega de novo.',
@@ -358,9 +357,6 @@ const errorCopy: Readonly<Record<string, string>> = {
   ACCOUNT_SWITCH_ATTEMPT_ACTIVE: 'A conta atual tem uma tentativa ativa. Consulte-a e aguarde o resultado antes de trocar a conta.',
   KANBAN_DIVERGENCE: 'O Status observado do quadro difere do mapeamento configurado. Revise Configuração e atualize o Status no GitHub.',
   SUMMARY_CHANGED: 'O resumo mudou. Revise os dados atuais antes de autorizar novamente.',
-  ATTEMPT_ACTIVE: 'Esta issue já tem uma tentativa em andamento. Consulte-a antes de executar de novo.',
-  ISSUE_CHANGED: 'A issue mudou, confira antes de executar.',
-  ISSUE_NOT_EXECUTABLE: 'Este card não pode ser executado agora. Confira o selo de situação e sincronize o Quadro.',
   BOARD_NOT_SYNCED: 'O Quadro deste projeto ainda não foi sincronizado. Sincronize e tente de novo.',
   STATUS_UNCHANGED: 'O card já está nessa coluna. Sincronize o Quadro para ver o Status atual.',
   STATUS_NOT_CONFIRMED: 'O GitHub não confirmou o novo Status. Sincronize o Quadro e confira a issue.',
@@ -371,7 +367,6 @@ const errorCopy: Readonly<Record<string, string>> = {
   PROFILE_ACTIVE_ATTEMPT_BLOCKED: 'Uma tentativa ativa usa este perfil. Aguarde o resultado antes de alterá-lo.',
   PROFILE_DELETE_BLOCKED: 'Um ou mais projetos ainda usam este perfil. Substitua-o nas configurações indicadas.',
   PROFILE_TYPE_CHANGE_BLOCKED: 'Um ou mais projetos usam este perfil neste papel. Substitua a seleção antes de mudar o tipo.',
-  QUEUE_SUMMARY_CHANGED: 'A observação da fila mudou. Revise os candidatos atuais antes de confirmar.',
   ARTIFACT_INTEGRITY_FAILED: 'A integridade da evidência não foi confirmada; o conteúdo foi recusado.',
   ARTIFACT_MISSING: 'A evidência não está disponível nesta versão.',
 };
@@ -436,7 +431,7 @@ const eventLabels: Readonly<Record<string, string>> = {
   'attempt.published': 'Entrega concluída', 'attempt.retried': 'Nova tentativa criada',
   'settings.saved': 'Configuração geral atualizada', 'configuration.saved': 'Configuração do projeto atualizada',
   'profile.created': 'Perfil criado', 'profile.updated': 'Perfil atualizado', 'profile.deleted': 'Perfil removido',
-  'queue.updated': 'Configuração da fila atualizada', 'queue.paused': 'Fila pausada', 'queue.enabled': 'Fila habilitada',
+  'queue.updated': 'Esteira atualizada',
   'question.created': 'Pergunta do agente registrada', 'question.answered': 'Resposta registrada', 'question.expired': 'Pergunta expirada',
   'diagnostic.accepted': 'Verificação aceita', 'diagnostic.completed': 'Verificação concluída',
   'scaffold.created': 'Criação de projeto iniciada', 'scaffold.reconciled': 'Criação de projeto reconciliada',
@@ -523,6 +518,17 @@ export function operatorVisibleFactValue(key: string, value: unknown): string {
   return operatorFactValue(value);
 }
 
+/** What the refusals of an operator command say when the controller sent no message, by command: a move never speaks of executing. A message from the controller always wins, so these codes are not in `errorCopy`. */
+const commandErrorCopy: Record<'execute' | 'move', Record<string, string>> = {
+  execute: { ATTEMPT_ACTIVE: 'Esta issue já tem uma tentativa em andamento. Consulte-a antes de executar de novo.', ISSUE_CHANGED: 'A issue mudou, confira antes de executar.',
+    ISSUE_NOT_EXECUTABLE: 'Este card não pode ser executado agora. Confira o selo de situação e sincronize o Quadro.' },
+  move: { ATTEMPT_ACTIVE: 'Esta issue tem uma tentativa em andamento. Aguarde o resultado antes de mover o card.', ISSUE_CHANGED: 'A issue mudou, confira antes de mover o card.',
+    ISSUE_NOT_EXECUTABLE: 'Este card não pode ser movido agora. Confira o selo de situação e sincronize o Quadro.' },
+};
+export function commandErrorMessage(command: 'execute' | 'move', code: string): string {
+  return commandErrorCopy[command][code] ?? operatorErrorMessage(code, '');
+}
+
 export function operatorErrorMessage(code: string, message: string, status?: number): string {
   const translated = errorCopy[code];
   if (translated) return translated;
@@ -556,5 +562,5 @@ export function diagnosticCopyFor(code: string, state: string, cause?: string | 
 }
 
 export function isPortugueseOperatorText(value: string): boolean {
-  return /[áàâãéêíóôõúüç]|\b(não|nao|esta|está|foram|foi|consulte|verifique|abra|salve|escolha|configuração|tentativa|conta|pasta|perfil|solicitação)\b/i.test(value);
+  return /[áàâãéêíóôõúüç]|\b(não|nao|esta|está|foram|foi|consulte|verifique|abra|salve|escolha|configuração|tentativa|conta|pasta|perfil|solicitação|confira|mudou|mover|executar|arraste|sincronize|reabra)\b/i.test(value);
 }
