@@ -15,7 +15,7 @@ function directory(): string {
   mkdirSync(join(value, 'var', 'factory'), { recursive: true });
   return value;
 }
-function seedDirect(db: Database.Database, version: 63 | 64): void {
+function seedDirect(db: Database.Database, version: 64 | 65): void {
   db.pragma('foreign_keys = ON');
   db.exec(readFileSync(resolve(`resources/storage/initial-schema.v${version}.sql`), 'utf8'));
   db.pragma(`application_id = ${applicationId}`);
@@ -30,52 +30,80 @@ afterEach(() => {
 
 const pollingInterval = (db: Database.Database) => JSON.parse(db.prepare<[], { time_defaults_json: string }>('SELECT time_defaults_json FROM factory_settings').get()!.time_defaults_json) as Record<string, unknown>;
 
-describe('schema 65 issue settings', () => {
-  it('upgrades a direct schema 64 install to the same issue_settings table as a fresh install, without ledger rows', () => {
+const decisionInsert = `INSERT INTO attempt_decisions(id,operation_id,attempt_id,delivery_id,block_id,block_revision,block_reason,action,authorization_json,guidance_json,
+  successor_preparation_id,successor_preparation_revision,created_at_ms) VALUES (?,?,'attempt','delivery','block',1,'no_progress','change_profile','{}',NULL,?,?,1)`;
+
+describe('schema 66 change_profile without successor preparation', () => {
+  /** A direct schema 65 install holding a decision as it was stored: the binding trigger is lifted only while seeding, parents are absent. */
+  function seed65(): Database.Database {
+    const db = new Database(':memory:');
+    seedDirect(db, 65);
+    db.pragma('foreign_keys = OFF');
+    const trigger = db.prepare<[], { sql: string }>("SELECT sql FROM sqlite_schema WHERE name='attempt_decision_binding'").get()!.sql;
+    db.exec('DROP TRIGGER attempt_decision_binding');
+    db.prepare(decisionInsert).run('old', 'op-old', 'preparation-1', 1);
+    db.exec(trigger);
+    return db;
+  }
+
+  it('keeps a pre-065 change_profile decision with its successor and accepts new ones without it', () => {
+    const db = seed65();
+    try {
+      const before = db.prepare('SELECT * FROM attempt_decisions').all();
+      // The migration script itself: the runner's foreign-key check would flag the absent parents of the seeded row.
+      db.exec(readFileSync(resolve('resources/storage/065_change_profile_without_successor.sql'), 'utf8'));
+      expect(db.prepare('SELECT * FROM attempt_decisions').all()).toEqual(before);
+      expect(before).toMatchObject([{ id: 'old', successor_preparation_id: 'preparation-1', successor_preparation_revision: 1 }]);
+      db.exec('DROP TRIGGER attempt_decision_binding');
+      db.prepare(decisionInsert).run('new', 'op-new', null, null);
+      expect(db.prepare('SELECT successor_preparation_id AS id, successor_preparation_revision AS revision FROM attempt_decisions WHERE id=?').get('new'))
+        .toEqual({ id: null, revision: null });
+      expect(() => db.prepare(decisionInsert).run('half', 'op-half', 'preparation-1', null)).toThrow('CHECK constraint failed');
+    } finally { db.close(); }
+  });
+
+  it('upgrades to the same attempt_decisions table, indexes and triggers as a fresh install, without ledger rows', () => {
     const upgraded = new Database(':memory:'); const fresh = new Database(':memory:');
     try {
-      seedDirect(upgraded, 64);
-      expect(schemaObjects(upgraded, 'issue_settings')).toEqual([]);
-      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 65 });
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(65);
-      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
-      expect(schemaObjects(upgraded, 'issue_settings')).toHaveLength(2);
-      expect(schemaObjects(upgraded, 'issue_settings')).toEqual(schemaObjects(fresh, 'issue_settings'));
+      seedDirect(upgraded, 65);
+      upgradeRecognizedSchema(upgraded);
+      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v66.sql'), 'utf8'));
+      expect(schemaObjects(upgraded, 'attempt_decisions')).toEqual(schemaObjects(fresh, 'attempt_decisions'));
+      expect(schemaObjects(upgraded, 'attempt_decisions').filter(item => item.type === 'trigger')).toHaveLength(3);
       expect(upgraded.prepare('SELECT * FROM schema_migrations').all()).toEqual([]);
       expect(upgraded.pragma('foreign_key_check')).toEqual([]);
     } finally { upgraded.close(); fresh.close(); }
   });
 
-  it('advances the schema 63 ledger through migration 064 without losing earlier entries', () => {
+  it('advances the schema 64 ledger through migration 065 without losing earlier entries', () => {
     const legacy = new Database(':memory:');
     legacy.pragma('foreign_keys = ON');
-    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 63), () => seedSettings(legacy));
+    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 64), () => seedSettings(legacy));
     const before = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
     try {
-      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 64 });
-      expect(legacy.pragma('user_version', { simple: true })).toBe(64);
+      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 65 });
+      expect(legacy.pragma('user_version', { simple: true })).toBe(65);
       const ledger = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
-      expect(ledger).toHaveLength(64);
-      expect(ledger.slice(0, 63)).toEqual(before);
-      expect(ledger[63]).toMatchObject({ version: 64, name: '064_issue_settings.sql' });
-      expect(schemaObjects(legacy, 'issue_settings')).toHaveLength(2);
+      expect(ledger).toHaveLength(65);
+      expect(ledger.slice(0, 64)).toEqual(before);
+      expect(ledger[64]).toMatchObject({ version: 65, name: '065_change_profile_without_successor.sql' });
       expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { legacy.close(); }
   });
 
-  it('refuses schema 63 without modifying its database file', () => {
+  it('refuses schema 64 without modifying its database file', () => {
     const install = directory(); const dataDirectory = join(install, 'var', 'factory');
     const filename = join(dataDirectory, 'factory.sqlite'); const legacy = new Database(filename);
-    seedDirect(legacy, 63); legacy.close();
+    seedDirect(legacy, 64); legacy.close();
     const before = readFileSync(filename);
-    expect(() => openStorage({ dataDirectory })).toThrowError(expect.objectContaining({ code: 'MIGRATION_HISTORY_INVALID' }));
+    expect(() => openStorage({ dataDirectory })).toThrowError(expect.objectContaining({ code: 'DATABASE_SCHEMA_INCOMPATIBLE' }));
     expect(readFileSync(filename)).toEqual(before);
   });
 
   it('seeds a fresh install with the 30 s polling interval', () => {
     const db = new Database(':memory:');
     try {
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v66.sql'), 'utf8'));
       seedSettings(db);
       expect(pollingInterval(db).pollingIntervalMs).toBe(30_000);
     } finally { db.close(); }
@@ -87,7 +115,7 @@ describe('schema 60 project imports', () => {
     const db = new Database(':memory:');
     try {
       db.pragma('foreign_keys = OFF');
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v66.sql'), 'utf8'));
       const insert = db.prepare(`INSERT INTO project_imports(id,operation_id,installation_id,name,repository_url,projects_root,destination,step,state,created_at_ms,updated_at_ms)
         VALUES (?,?,'installation','name','https://github.com/o/r','C:/root',?,'repository','accepted',1,1)`);
       insert.run('a', 'op-a', 'C:/root/r');

@@ -15,7 +15,7 @@ import { assertPreparationProfileRoles } from './profile-integrity.js';
 
 interface Identity { operationId: string; expectedRevision: string | undefined }
 export type PreparationCommand = Identity & { kind: 'preparation.create'; projectId: string; body: PreparationChoices };
-export interface SavePreparation { command: PreparationCommand; configurationETag: string; blockedSuccessorAttemptId?: string }
+export interface SavePreparation { command: PreparationCommand; configurationETag: string }
 export interface StoredPreparation { view: PreparationRecord; etag: string; eventCursor: string }
 function preparationETag(db: Database.Database, record: PreparationRecord): string {
   const s = readSettings(db);
@@ -59,7 +59,8 @@ export function recoverPreparationCommand(db: Database.Database, command: Prepar
   if (!operation || operation.state !== 'succeeded') throw new StorageError('OPERATION_DATA_INVALID');
   return operation;
 }
-export function savePreparationInTransaction(db: Database.Database, input: SavePreparation): StoredOperation {
+export function savePreparation(db: Database.Database, input: SavePreparation): StoredOperation {
+  return guarded(() => db.transaction(() => {
     const command = input.command;
     const recovered = recoverPreparationCommand(db, command); if (recovered) return recovered;
     const projectId = command.projectId;
@@ -69,16 +70,7 @@ export function savePreparationInTransaction(db: Database.Database, input: SaveP
     const choices: PreparationChoices = command.body;
     if (!Value.Check(PreparationChoices, choices)) throw new OperationError(400, 'PREPARATION_INVALID', 'Preparation choices are invalid.');
     assertPreparationProfileRoles(db, config.configuration, choices);
-    if (choices.previous_attempt_id) {
-      if (input.blockedSuccessorAttemptId === choices.previous_attempt_id) {
-        const attempt = db.prepare<[string], { project_id: string; issue_id: string; result: string | null; suspension: string | null }>(
-          'SELECT project_id,issue_id,result,suspension FROM attempts WHERE id=?').get(choices.previous_attempt_id);
-        if (!attempt || attempt.project_id !== projectId || attempt.issue_id !== choices.issue_id || attempt.result !== null || attempt.suspension !== 'CORRECTION_BLOCKED' ||
-          !db.prepare('SELECT 1 FROM attempt_blocks WHERE attempt_id=?').get(choices.previous_attempt_id)) {
-          throw new OperationError(409, 'ATTEMPT_DECISION_STALE', 'The blocked attempt changed before its successor preparation was saved.');
-        }
-      } else validatePreviousAttempt(db, choices.previous_attempt_id, projectId, choices.issue_id);
-    }
+    if (choices.previous_attempt_id) validatePreviousAttempt(db, choices.previous_attempt_id, projectId, choices.issue_id);
     const id = randomUUID();
     const now = Date.now(); const settings = readSettings(db);
     db.prepare('INSERT INTO preparations(id, project_id, account_id, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, 1, ?, ?)')
@@ -92,8 +84,5 @@ export function savePreparationInTransaction(db: Database.Database, input: SaveP
     db.prepare('INSERT INTO events(seq, entity_type, entity_id, project_id, operation_id, event_type, entity_revision, facts_json, occurred_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(seq, 'preparation', id, projectId, command.operationId, 'preparation.created', 1, '{}', now);
     return { operation_id: command.operationId, kind: command.kind, resource: { type: 'preparation', id }, state: 'succeeded', receipt };
-}
-
-export function savePreparation(db: Database.Database, input: SavePreparation): StoredOperation {
-  return guarded(() => db.transaction(() => savePreparationInTransaction(db, input)).immediate());
+  }).immediate());
 }
