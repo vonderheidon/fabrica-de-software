@@ -7,7 +7,7 @@ import { assigneesLabel, badgeOf, cardReference, columnOrder, columnTitles, este
 import { useBoard } from './useBoard.js';
 import { useEsteira } from './useEsteira.js';
 
-export function BoardScreen({ projectId: routeProjectId }: { projectId: string | null }) {
+export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projectId: string | null; onOpenIssue: (projectId: string, issueId: string, trigger: HTMLElement) => void }) {
   const catalog = useProjects('', true);
   const projects = catalog.page?.items ?? [];
   const projectId = routeProjectId && projects.some(project => project.id === routeProjectId) ? routeProjectId : projects[0]?.id ?? null;
@@ -51,9 +51,9 @@ export function BoardScreen({ projectId: routeProjectId }: { projectId: string |
     </div>
     {board.error && !view && <section className="card read-state" role="alert"><h2>Não foi possível carregar o Quadro</h2><p>{board.error}</p><button type="button" onClick={board.reload}>Tentar novamente</button></section>}
     {view && <div className={`board-columns${done?.expanded ? ' board-columns-done-open' : ''}`}>
-      {columnOrder.map(key => <Column key={key} title={columnTitles[key]} cards={view.columns[key]} />)}
+      {columnOrder.map(key => <Column key={key} title={columnTitles[key]} cards={view.columns[key]} onOpen={onOpenIssue} projectId={view.project_id} />)}
       {done?.expanded
-        ? <Column title="Done" cards={done.cards} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
+        ? <Column title="Done" cards={done.cards} onOpen={onOpenIssue} projectId={view.project_id} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
           empty={done.loaded ? 'Nenhum card concluído.' : blockedUntil !== null ? `Done indisponível até ${unblockLabel(blockedUntil)}.` : 'Consultando Done…'} status={!done.loaded && blockedUntil === null} />
         : <section className="board-column board-done" aria-label="Done recolhida">
           <header className="line"><b>Done</b><button type="button" className="board-link" onClick={() => setDoneExpanded(true)} disabled={blockedUntil !== null}>Mostrar</button></header>
@@ -71,23 +71,25 @@ function SyncNote({ sync, blocked }: { sync: BoardView['sync']; blocked: boolean
   return null;
 }
 
-function Column({ title, cards, action, empty, status }: { title: string; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean }) {
+function Column({ title, cards, action, empty, status, onOpen, projectId }: { title: string; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean; onOpen: (projectId: string, issueId: string, trigger: HTMLElement) => void; projectId: string }) {
   return <section className="board-column" aria-label={title}>
     <header className="line"><b>{title}</b>{action ?? <span className="muted">{cards.length}</span>}</header>
     {cards.length === 0 && empty && <p className="muted" role={status ? 'status' : undefined}>{empty}</p>}
-    {cards.map(card => <Card key={card.item_id} card={card} />)}
+    {cards.map(card => <Card key={card.item_id} card={card} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} />)}
   </section>;
 }
 
-function Card({ card }: { card: BoardCard }) {
+function Card({ card, onOpen }: { card: BoardCard; onOpen: (trigger: HTMLElement) => void }) {
   const badge = badgeOf(card);
   const label = card.title ?? 'Título indisponível';
   return <article className={`board-card board-k-${card.situation.code}`}>
     <div className="board-card-top">
-      <span className="muted">{card.url ? <a href={card.url} target="_blank" rel="noreferrer">{cardReference(card)}</a> : cardReference(card)}</span>
+      <span className="muted">{card.url ? <a href={card.url} target="_blank" rel="noreferrer">{cardReference(card)}</a> : cardReference(card)}{card.adjusted && <span className="board-adjusted" title="Esta issue tem ajustes guardados na Fábrica"> · ⚙ ajustada</span>}</span>
       {badge && <span className={`board-badge board-b-${badge.tone}`}>{badge.text}</span>}
     </div>
-    <b className="board-card-title">{label}</b>
+    {card.kind === 'issue' && card.issue_id
+      ? <button type="button" className="board-card-title board-card-link" onClick={event => onOpen(event.currentTarget)}>{label}</button>
+      : <b className="board-card-title">{label}</b>}
     <small>{assigneesLabel(card)}</small>
   </article>;
 }

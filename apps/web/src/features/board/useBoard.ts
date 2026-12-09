@@ -15,6 +15,8 @@ function eventMatches(detail: unknown, projectId: string): boolean {
   const notice = detail as { event_type?: string; project_id?: string; entity?: { type?: string; id?: string } } | undefined;
   if (!notice?.event_type) return true;
   if (notice.event_type === 'board.updated') return notice.project_id === projectId || notice.entity?.id === projectId;
+  // The seal ⚙ ajustada follows the settings of the project's issues.
+  if (notice.event_type === 'issue.settings-updated') return notice.project_id === projectId || notice.entity?.id === projectId;
   // The esteira and the active attempt are part of the header.
   return notice.event_type === 'queue.updated' || notice.entity?.type === 'attempt' || notice.entity?.type === 'queue';
 }

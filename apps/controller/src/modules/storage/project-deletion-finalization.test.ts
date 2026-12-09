@@ -57,7 +57,8 @@ function closed(db: Database.Database, operationId: string) {
 }
 function guardedRows(db: Database.Database, keys: ProjectDeletionInventory) {
   for (const table of deletionTables) {
-    if (!keys.keys[table].length) continue;
+    // Ajustes da issue are mutable operator settings: going back to the project default deletes the row, so no deletion-authority trigger guards this table.
+    if (table === 'issue_settings' || !keys.keys[table].length) continue;
     expect(() => db.prepare(`DELETE FROM ${identifier(table)} WHERE ${keyExpression(primaryKey(db, table))}
       IN (SELECT value FROM json_each(?))`).run(JSON.stringify(keys.keys[table]))).toThrow();
   }

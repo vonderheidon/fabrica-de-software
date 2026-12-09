@@ -61,6 +61,8 @@ import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSe
 import { latestIssueAttempt, latestProjectIssueAttempt, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
 import { saveEsteiraChange, type EsteiraChange } from './esteira.js';
+import { changeIssueSettings, listAdjustedIssues, readIssueHistory, readIssueSettings, readProfileStates, type IssueHistory, type IssueSettingsCommand, type ProfileState, type StoredIssueSettings } from './issue-settings.js';
+export type { IssueHistory, IssueSettingsCommand, ProfileState, StoredIssueSettings } from './issue-settings.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
 import { createDeletionWorkerPersistence } from './project-deletion-worker.js';
 ;
@@ -252,6 +254,12 @@ export interface Storage {
   getLatestIssueAttempt(repositoryId: string, issueId: string): { id: string; active: boolean } | null;
   getLatestProjectIssueAttempt(projectId: string, repositoryId: string, issueId: string): { id: string; active: boolean } | null;
   saveEsteiraChange(command: EsteiraChange): StoredOperation;
+  /** Ajustes da issue (migração 064). */
+  getIssueSettings(projectId: string, issueId: string): StoredIssueSettings;
+  changeIssueSettings(command: IssueSettingsCommand): StoredOperation;
+  listAdjustedIssues(projectId: string): Set<string>;
+  getProfileStates(ids: readonly string[]): ProfileState[];
+  getIssueHistory(projectId: string, issueId: string): IssueHistory | null;
   recordQueueObservations(observations: readonly QueueCycleObservation[]): void;
   /** Records `board.updated` for the project; null when the project is gone or being deleted. */
   recordBoardUpdate(projectId: string, revision: number): string | null;
@@ -510,6 +518,11 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       recordQueueObservations: observations => recordQueueObservations(connection, observations),
       recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
       saveEsteiraChange: command => saveEsteiraChange(connection, command),
+      getIssueSettings: (projectId, issueId) => readIssueSettings(connection, projectId, issueId),
+      changeIssueSettings: command => changeIssueSettings(connection, command),
+      listAdjustedIssues: projectId => guarded(() => listAdjustedIssues(connection, projectId)),
+      getProfileStates: ids => guarded(() => readProfileStates(connection, ids)),
+      getIssueHistory: (projectId, issueId) => guarded(() => readIssueHistory(connection, projectId, issueId)),
       getDiagnostics: () => diagnostics,
       checkHealth: () => { connection.prepare('SELECT 1').get(); },
       close: () => { if (connection.open) connection.close(); },

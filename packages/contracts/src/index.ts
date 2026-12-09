@@ -16,6 +16,7 @@ export * from './stage-activity.js';
 export * from './notifications.js';
 export * from './recovery.js';
 export * from './board.js';
+export * from './issue.js';
 export * from './publication.js';
 export * from './delivery-branch-name.js';
 export * from './queries.js';

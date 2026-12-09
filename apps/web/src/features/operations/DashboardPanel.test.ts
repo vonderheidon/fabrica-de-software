@@ -26,7 +26,7 @@ const base: HttpOperationSummary = {
   event_cursor: '0',
 };
 const candidate = (number: number, title: string, project = 'Fábrica Web') => ({ project_id: '11111111-1111-4111-8111-111111111111', project_name: project, issue_id: `I_${number}`, number, title, observed_at_ms: 1 });
-const render = (summary: HttpOperationSummary) => renderToStaticMarkup(createElement(NextCandidates, { summary }));
+const render = (summary: HttpOperationSummary) => renderToStaticMarkup(createElement(NextCandidates, { summary, onOpenIssue: () => undefined }));
 
 describe('Próximos candidatos', () => {
   it('asks for a sync while the Quadro has no snapshot, instead of claiming an empty queue', () => {

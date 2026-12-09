@@ -6,6 +6,7 @@ import { ProjectConfigurationForm, ProjectRegistrationForm } from '../features/p
 import { ProfileForm } from '../features/projects/ProfileForm.js';
 import { ProjectCreationDialog } from '../features/projects/ProjectCreationDialog.js';
 import { AuthorityDialog } from '../features/board/AuthorityDialog.js';
+import { IssueDialog } from '../features/issue/IssueDialog.js';
 import { PreparationDialog } from '../features/preparations/PreparationDialog.js';
 import { AttemptDetailDialog } from '../features/attempts/AttemptDetailDialog.js';
 import type { HttpAttemptDetail as AttemptDetail } from '#contracts';
@@ -511,13 +512,13 @@ function AppShellContent() {
             window.location.hash = buildHash('projetos', new URLSearchParams({ projectId, dialog: 'project-configuration' }));
           }}
         /> : <>
-          {dialog === 'preparation' || dialog === 'start-confirmation' ? <PreparationDialog key={`${route.params.get('projectId') ?? ''}:${route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') ?? 'new' : 'new'}:${route.params.get('issueId') ?? ''}`} projectId={route.params.get('projectId')} initialIssueId={dialog === 'preparation' ? route.params.get('issueId') : null} previousAttemptId={route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') : null} onOpenAttempt={openAttempt} /> : dialog === 'detail' && route.params.get('attemptId') ? <AttemptDetailDialog attemptId={route.params.get('attemptId')!} selectedRound={route.params.get('roundId')} selectedDeliveryId={route.params.get('deliveryId')} onSelectionChange={(roundId, deliveryId) => {
+          {dialog === 'issue' && route.params.get('projectId') && route.params.get('issueId') ? <IssueDialog key={`${route.params.get('projectId')}:${route.params.get('issueId')}`} projectId={route.params.get('projectId')!} issueId={route.params.get('issueId')!} onOpenAttempt={openAttempt} /> : dialog === 'preparation' || dialog === 'start-confirmation' ? <PreparationDialog key={`${route.params.get('projectId') ?? ''}:${route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') ?? 'new' : 'new'}:${route.params.get('issueId') ?? ''}`} projectId={route.params.get('projectId')} initialIssueId={dialog === 'preparation' ? route.params.get('issueId') : null} previousAttemptId={route.params.get('dialog') === 'preparation' ? route.params.get('attemptId') : null} onOpenAttempt={openAttempt} /> : dialog === 'detail' && route.params.get('attemptId') ? <AttemptDetailDialog attemptId={route.params.get('attemptId')!} selectedRound={route.params.get('roundId')} selectedDeliveryId={route.params.get('deliveryId')} onSelectionChange={(roundId, deliveryId) => {
             const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
             if (roundId) params.set('roundId', roundId); else params.delete('roundId');
             if (deliveryId) params.set('deliveryId', deliveryId); else params.delete('deliveryId');
             window.history.replaceState(null, '', buildHash('tentativas', params));
             window.dispatchEvent(new HashChangeEvent('hashchange'));
-          }} onRetry={(attempt: AttemptDetail) => openDialog('preparation', returnFocusRef.current ?? document.activeElement as HTMLElement, { projectId: attempt.project_id, previousAttemptId: attempt.id })} /> : dialog === 'authority' && route.params.get('attemptId') ? <AuthorityDialog attemptId={route.params.get('attemptId')!} onClose={closeDialog} onChanged={() => window.dispatchEvent(new Event('factory-controller-resync'))} /> : dialogState.status === 'ready' && <p>{dialogState.message}</p>}
+          }} onOpenIssue={(attempt: AttemptDetail) => openDialog('issue', returnFocusRef.current ?? document.activeElement as HTMLElement, { projectId: attempt.project_id, issueId: attempt.issue.id })} /> : dialog === 'authority' && route.params.get('attemptId') ? <AuthorityDialog attemptId={route.params.get('attemptId')!} onClose={closeDialog} onChanged={() => window.dispatchEvent(new Event('factory-controller-resync'))} /> : dialogState.status === 'ready' && <p>{dialogState.message}</p>}
         </>}
       </div>
     </div>}
@@ -530,7 +531,7 @@ function labelForDialog(dialog: DialogId): string {
     preparation: 'Preparar issue', 'start-confirmation': 'Confirmar início',
     authority: 'Condições da tentativa', detail: 'Detalhe da tentativa', decision: 'Responder decisão', stop: 'Parada da tentativa',
     delivery: 'Entrega', publication: 'Reconciliação da publicação', diagnostic: 'Diagnóstico', interaction: 'Sessão operacional', profile: 'Perfil',
-    'initial-setup': 'Configuração inicial', 'project-configuration': 'Configuração do projeto', shutdown: 'Encerrar controlador',
+    'initial-setup': 'Configuração inicial', 'project-configuration': 'Configuração do projeto', shutdown: 'Encerrar controlador', issue: 'Issue',
   };
   return labels[dialog];
 }

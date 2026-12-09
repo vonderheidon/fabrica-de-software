@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BoardView, GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
+import type { BoardView, GitHubQueryResult, IssueContext, IssueSettingsInput, IssueSettingsSaved, IssueView, ProfileChanges, ProjectItem } from '#contracts';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { PRESENCE_GRACE_MS } from '../../apps/controller/src/modules/board/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
@@ -10,6 +10,7 @@ import { installEventRoutes } from '../../apps/controller/src/http/routes/events
 import { httpLimits, installSecurity } from '../../apps/controller/src/http/security/index.js';
 import { attemptFixture, complete, confirmTerminalStops, type AttemptFixture } from '../fixtures/attempt.js';
 import { boardGitHub, dispatchBoard } from '../fixtures/board.js';
+import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 
 const fixtures: AttemptFixture[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)) { await f.pipeline.close(); await f.close(); } });
@@ -255,18 +256,18 @@ describe('round-robin', () => {
   });
 });
 
-describe('HTTP', () => {
-  async function server(options: Parameters<typeof world>[0] = {}) {
-    const w = await world(options);
-    const { getProject: _p, ...reader } = boardGitHub({ getProject: w.f.github.getProject, listProjectItems: w.f.github.listProjectItems, getIssueContextById: w.f.github.getIssueContextById });
-    Object.assign(w.f.github, reader);
-    const app = createApp(w.f.composition);
-    const base = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
-    const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
-    const headers = { ...base, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };
-    return { ...w, app, headers, board: w.f.composition.modules.board, listBoardItems: vi.mocked((w.f.github as unknown as { listBoardItems: ReturnType<typeof vi.fn> }).listBoardItems) };
-  }
+async function server(options: Parameters<typeof world>[0] = {}) {
+  const w = await world(options);
+  const { getProject: _p, ...reader } = boardGitHub({ getProject: w.f.github.getProject, listProjectItems: w.f.github.listProjectItems, getIssueContextById: w.f.github.getIssueContextById });
+  Object.assign(w.f.github, reader);
+  const app = createApp(w.f.composition);
+  const base = { host: '127.0.0.1:4310', origin: 'http://127.0.0.1:4310', 'content-type': 'application/json', 'x-factory-client': 'web' };
+  const session = await app.inject({ method: 'POST', url: '/api/v1/session', headers: base, payload: {} });
+  const headers = { ...base, cookie: String(session.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': session.json<{ csrf_token: string }>().csrf_token };
+  return { ...w, app, headers, board: w.f.composition.modules.board, listBoardItems: vi.mocked((w.f.github as unknown as { listBoardItems: ReturnType<typeof vi.fn> }).listBoardItems) };
+}
 
+describe('HTTP', () => {
   it('serves GET board from memory, syncs on demand and shows candidates only after a snapshot', async () => {
     const s = await server({ esteira: false });
     const url = `/api/v1/projects/${s.f.projectId}/board`;
@@ -357,5 +358,134 @@ describe('HTTP', () => {
     expect(body).toContain('"event_type":"board.updated"');
     expect(body).toContain(`"project_id":"${f.projectId}"`);
     await app.close();
+  });
+});
+
+describe('Ajustes da issue', () => {
+  const none: IssueSettingsInput = { delivery_mode: null, implementer_profile_id: null, reviewer_profile_id: null, delivery_branch: null, guidance: '' };
+  async function opened() {
+    const s = await server({ esteira: false });
+    await s.board.sync(s.alphaId);
+    const issueUrl = `/api/v1/projects/${s.alphaId}/issues/I_a1`;
+    const get = () => s.app.inject({ url: issueUrl, headers: s.headers });
+    const write = (method: 'PUT' | 'DELETE', etag: string | undefined, body: IssueSettingsInput = none, key: string = randomUUID()) => s.app.inject({ method, url: `${issueUrl}/settings`,
+      headers: { ...s.headers, 'idempotency-key': key, ...(etag === undefined ? {} : { 'if-match': etag }) }, payload: method === 'PUT' ? body : {} });
+    const etag = async () => String((await get()).headers.etag);
+    return { ...s, issueUrl, get, write, etag };
+  }
+
+  it('serves the modal from the snapshot without a GitHub call: card, Objetivo, Critérios de aceite and the settings of the project default', async () => {
+    const s = await opened();
+    const calls = s.listBoardItems.mock.calls.length;
+    const response = await s.get();
+    expect(response.statusCode).toBe(200);
+    expect(response.headers.etag).toMatch(/^"[0-9a-f]{64}"$/u);
+    const view = response.json<IssueView>();
+    expect(view).toMatchObject({ known_from: 'snapshot', number: 31, title: 'Issue 31', column: 'ready', adjusted: false, project: { id: s.alphaId, name: 'Alpha' },
+      situation: { code: 'queued', queue_position: 1 }, criteria_valid: true, assignees: [{ login: 'test-user' }], last_attempt: null });
+    expect(view.objective).not.toBe('');
+    expect(view.criteria!.length).toBeGreaterThan(0);
+    expect(view.settings).toMatchObject({ editable: true, locked_reason: null, saved: null,
+      project_default: { delivery_mode: 'commit', implementer_profile: { id: s.f.profile.id }, reviewer_profile: { id: s.f.reviewerProfile.id } } });
+    expect(view.settings.profiles.implementer.map(profile => profile.id)).toContain(s.f.profile.id);
+    expect(view.settings.profiles.reviewer.map(profile => profile.id)).not.toContain(s.f.profile.id);
+    expect(s.listBoardItems).toHaveBeenCalledTimes(calls);
+    expect((await s.app.inject({ url: `/api/v1/projects/${s.alphaId}/issues/I_nowhere`, headers: s.headers })).statusCode).toBe(404);
+  });
+
+  it('saves settings with If-Match, shows the seal on the card, and refuses a stale or missing If-Match', async () => {
+    const s = await opened();
+    const first = await s.etag();
+    const input: IssueSettingsInput = { delivery_mode: 'commit', implementer_profile_id: s.f.profile.id, reviewer_profile_id: null, delivery_branch: { kind: 'new', name: 'feat/x' }, guidance: 'Siga o estilo' };
+    expect((await s.write('PUT', undefined, input)).statusCode).toBe(428);
+    const saved = await s.write('PUT', first, input);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json<IssueSettingsSaved>().settings.saved).toMatchObject({ ...input, revision: 1 });
+    expect(saved.headers.etag).not.toBe(first);
+    const board = (await s.app.inject({ url: `/api/v1/projects/${s.alphaId}/board`, headers: s.headers })).json<BoardView>();
+    expect(board.columns.ready.map(card => [card.number, card.adjusted])).toEqual([[31, true], [32, false]]);
+    // The card read with the first ETag is stale now: the save did not happen twice and nothing was overwritten.
+    const stale = await s.write('PUT', first, { ...input, guidance: 'Outra' });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect((await s.get()).json<IssueView>().settings.saved?.guidance).toBe('Siga o estilo');
+    expect((await s.write('PUT', String(saved.headers.etag), { ...input, delivery_mode: 'pr' })).json<IssueSettingsSaved>().settings.saved?.revision).toBe(2);
+  });
+
+  it('answers a repeated command with the original receipt, and refuses the same key with another body', async () => {
+    const s = await opened();
+    const etag = await s.etag(); const key = randomUUID();
+    const input = { ...none, guidance: 'a' };
+    const first = await s.write('PUT', etag, input, key);
+    const replay = await s.write('PUT', etag, input, key);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json<IssueSettingsSaved>().operation_id).toBe(first.json<IssueSettingsSaved>().operation_id);
+    expect(replay.json<IssueSettingsSaved>().receipt).toEqual(first.json<IssueSettingsSaved>().receipt);
+    expect((await s.get()).json<IssueView>().settings.saved?.revision).toBe(1);
+    expect((await s.write('PUT', etag, { ...input, guidance: 'b' }, key)).statusCode).toBe(409);
+  });
+
+  it('removes the settings with DELETE, which is a successful no-op when there are none', async () => {
+    const s = await opened();
+    await s.write('PUT', await s.etag(), { ...none, guidance: 'a' });
+    const removed = await s.write('DELETE', await s.etag());
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json<IssueSettingsSaved>().settings.saved).toBeNull();
+    expect((await s.get()).json<IssueView>().adjusted).toBe(false);
+    const again = await s.write('DELETE', await s.etag());
+    expect(again.statusCode).toBe(200);
+    expect(again.json<IssueSettingsSaved>().settings.saved).toBeNull();
+    expect((await s.write('DELETE', '"stale"')).statusCode).toBe(409);
+  });
+
+  it('rejects a profile of the wrong role', async () => {
+    const s = await opened();
+    const refused = await s.write('PUT', await s.etag(), { ...none, reviewer_profile_id: s.f.profile.id });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: 'PROFILE_TYPE_MISMATCH' });
+    expect((await s.get()).json<IssueView>().settings.saved).toBeNull();
+  });
+
+  it('keeps the settings across a restart and when the issue closes, but makes them read-only', async () => {
+    const s = await opened();
+    await s.write('PUT', await s.etag(), { ...none, delivery_mode: 'pr', guidance: 'fica' });
+    s.issues.get('I_a1')!.state = 'CLOSED';
+    await s.board.sync(s.alphaId);
+    const closed = (await s.get()).json<IssueView>();
+    expect(closed.settings).toMatchObject({ editable: false, locked_reason: 'not_executable', saved: { delivery_mode: 'pr', guidance: 'fica' } });
+    expect((await s.write('PUT', await s.etag(), none)).json()).toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    // The database is the only place the settings live: a new connection after the controller closed sees them.
+    s.f.storage.close();
+    const reopened = openStorage({ dataDirectory: s.f.directory });
+    try { expect(reopened.getIssueSettings(s.alphaId, 'I_a1').saved).toMatchObject({ delivery_mode: 'pr', guidance: 'fica', revision: 1 }); } finally { reopened.close(); }
+  });
+
+  it('shows a deleted profile as a warning in the settings', async () => {
+    const s = await opened();
+    const created = s.f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: s.f.storage.getGlobalConfiguration().etag,
+      body: { changes: {}, profile_changes: [{ action: 'create', profile: { name: 'Temporário', profile_type: 'implementer', executor: 'maestri-omp', provider: 'provider', model: 'model', effort: 'high', guidance: '' } }] }, changes: {} });
+    expect(created.state).toBe('succeeded');
+    const temp = s.f.storage.getGlobalConfiguration().view.profiles.find(profile => profile.name === 'Temporário')!;
+    await s.write('PUT', await s.etag(), { ...none, implementer_profile_id: temp.id });
+    const changes: ProfileChanges = [{ action: 'delete', id: temp.id }];
+    s.f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: s.f.storage.getGlobalConfiguration().etag, body: { changes: {}, profile_changes: changes }, changes: {} });
+    const view = (await s.get()).json<IssueView>();
+    expect(view.settings.warnings).toEqual([{ code: 'PROFILE_DELETED', role: 'implementer', profile_id: temp.id, profile_name: 'Temporário' }]);
+    expect(view.settings.profiles.implementer.map(profile => profile.id)).not.toContain(temp.id);
+    expect(view.settings.saved?.implementer_profile_id).toBe(temp.id);
+  });
+
+  it('keeps the settings read-only while an attempt of the issue runs', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+    await board.tick();
+    await step(board, 16_000);
+    await f.pipeline.tick(); await f.pipeline.drain();
+    const attempt = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
+    const view = board.issue(attempt.projectId, attempt.issueId).view;
+    expect(view).toMatchObject({ last_attempt: { id: attempt.id, active: true }, settings: { editable: false, locked_reason: 'attempt_active' } });
+    expect(() => board.changeIssueSettings(attempt.projectId, attempt.issueId, none, randomUUID(), view.settings.etag)).toThrow(expect.objectContaining({ code: 'ISSUE_ATTEMPT_ACTIVE' }));
+    expect(() => board.changeIssueSettings(attempt.projectId, attempt.issueId, null, randomUUID(), view.settings.etag)).toThrow(expect.objectContaining({ code: 'ISSUE_ATTEMPT_ACTIVE' }));
   });
 });

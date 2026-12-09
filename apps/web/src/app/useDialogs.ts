@@ -15,6 +15,10 @@ export function useDialogs(route: HashRoute) {
     params.set('dialog', id);
     if (id === 'detail') { params.delete('deliveryId'); params.delete('roundId'); }
     params.delete('issueId');
+    if (id === 'issue') {
+      params.delete('attemptId');
+      if (context?.issueId) params.set('issueId', context.issueId);
+    }
     if (id === 'preparation') {
       params.delete('attemptId');
       if (context?.issueId) params.set('issueId', context.issueId);

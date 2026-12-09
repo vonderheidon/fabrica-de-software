@@ -20,6 +20,7 @@ type Props = {
   onOpenSetup: (trigger: HTMLElement) => void;
   onAttempt: (attemptId: string, projectId: string) => void;
   onAuthority: (attemptId: string, trigger: HTMLElement) => void;
+  onOpenIssue: (projectId: string, issueId: string, trigger: HTMLElement) => void;
 };
 
 export function ProjectPrerequisiteStatus({ prerequisites }: { prerequisites: ProjectPage['items'][number]['prerequisites'] }) {
@@ -28,14 +29,14 @@ export function ProjectPrerequisiteStatus({ prerequisites }: { prerequisites: Pr
 }
 
 /** Próximos candidatos: the rotation order read from the Quadro snapshots, never from GitHub. */
-export function NextCandidates({ summary }: { summary: HttpOperationSummary }) {
+export function NextCandidates({ summary, onOpenIssue }: { summary: HttpOperationSummary; onOpenIssue: (projectId: string, issueId: string, trigger: HTMLElement) => void }) {
   const { candidate_observation: observation, next_candidates: candidates } = summary;
   if (observation.state === 'no_snapshot') return <p className="empty-inline" role="status">Sincronize para ver os candidatos. O Quadro ainda não leu o GitHub desde que o controlador iniciou.</p>;
   return <>
     {!summary.automation.enabled && <p className="notice compact-notice">Esteira pausada: nenhum início automático.</p>}
     {candidates.length === 0
       ? <p className="empty-inline" role="status">Fila Ready vazia nos projetos com automação habilitada.</p>
-      : <ol className="dashboard-candidates">{candidates.map((candidate, index) => <li key={`${candidate.project_id}:${candidate.issue_id}`}><span className="dashboard-candidate-position">{index + 1}</span><div><b>{candidate.number === null ? candidate.title ?? 'Issue sem número' : `#${candidate.number} · ${candidate.title ?? 'Título indisponível'}`}</b><small>{candidate.project_name} · Fila Ready</small></div></li>)}</ol>}
+      : <ol className="dashboard-candidates">{candidates.map((candidate, index) => <li key={`${candidate.project_id}:${candidate.issue_id}`}><span className="dashboard-candidate-position">{index + 1}</span><div><button type="button" className="dashboard-candidate-title" onClick={event => onOpenIssue(candidate.project_id, candidate.issue_id, event.currentTarget)}>{candidate.number === null ? candidate.title ?? 'Issue sem número' : `#${candidate.number} · ${candidate.title ?? 'Título indisponível'}`}</button><small>{candidate.project_name} · Fila Ready</small></div></li>)}</ol>}
     {observation.has_more && <p className="muted">Há mais cards na Fila Ready além dos cinco primeiros.</p>}
     {observation.available_count > 0 && <p className="muted">{observation.available_count} {observation.available_count === 1 ? 'card disponível' : 'cards disponíveis'} no Quadro.</p>}
   </>;
@@ -50,7 +51,7 @@ function RequestNote({ loading, error, stale, empty, label }: {
   return null;
 }
 
-export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onboarding, onOpenSetup, onAttempt, onAuthority }: Props) {
+export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onboarding, onOpenSetup, onAttempt, onAuthority, onOpenIssue }: Props) {
   const operation = useOperation(true);
   const active = useActiveAttempt(true);
   const toast = useToast();
@@ -118,7 +119,7 @@ export function DashboardPanel({ projects, projectsLoad, onRefreshProjects, onbo
       <section className="card dashboard-queue">
         <div className="line panel-title"><div><span className="eyebrow">A seguir</span><h2>Próximos candidatos</h2></div><a href="#principal/quadro">Abrir quadro</a></div>
         <RequestNote loading={operation.loading && !summary} refreshing={operation.refreshing} error={operation.error} stale={operation.stale} label="candidatos" />
-        {summary && <NextCandidates summary={summary} />}
+        {summary && <NextCandidates summary={summary} onOpenIssue={onOpenIssue} />}
       </section>
 
       <section className="card dashboard-results">

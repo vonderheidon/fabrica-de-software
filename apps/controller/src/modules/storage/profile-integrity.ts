@@ -115,3 +115,14 @@ export function assertProfileTypesAvailable(db: Database.Database): void {
     recovery: 'Abra Configuração > Perfis, crie um perfil ativo de Implementador e outro de Revisor e tente iniciar novamente.',
   });
 }
+
+/** The profiles chosen in the Ajustes da issue must exist, be live and match their role. A reference means "the latest version". */
+export function assertIssueSettingsProfileRoles(
+  db: Database.Database,
+  choices: { implementer_profile_id: string | null; reviewer_profile_id: string | null },
+): void {
+  for (const role of ['implementer', 'reviewer'] as const) {
+    const id = choices[`${role}_profile_id`];
+    if (id !== null) requireProfileRole(db, id, role);
+  }
+}

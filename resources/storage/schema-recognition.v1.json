@@ -1,10 +1,10 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 64,
-  "previous_direct_install_user_version": 63,
-  "current_ledger_user_version": 63,
-  "current_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
+  "direct_install_user_version": 65,
+  "previous_direct_install_user_version": 64,
+  "current_ledger_user_version": 64,
+  "current_schema_sha256": "1e1e750dea3a60f0dd97cc89f71e229ff2b036c1d7c72f0a81b69cf529f6c43e",
   "previous_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
     {
@@ -321,7 +321,12 @@
       "version": 63,
       "name": "063_default_polling_interval.sql",
       "checksum": "5d98fd8467c69534320271b4cf0ef2e6b3c5781bf056335cc6282829a3aadda4"
+    },
+    {
+      "version": 64,
+      "name": "064_issue_settings.sql",
+      "checksum": "832f2e3dda99a03fa42c6b399abf40c0798d4e5b7c6dfaf4d74ca704bb20adaf"
     }
   ],
-  "schema_sql_sha256": "35c3a5f9c4b07ec194a2758317c9aeb67562e8501bcce20d2b6ecf46d865c14a"
+  "schema_sql_sha256": "920f7ad43af74029c06e6cce546fe8f46b09d99cf3192914ca84554d8ddbab34"
 }

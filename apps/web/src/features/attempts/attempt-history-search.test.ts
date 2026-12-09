@@ -12,7 +12,7 @@ let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
 const row = (id: string) => ({ id, project_id: 'project', issue_id: 'issue', issue_number: 42, issue_title: 'Histórica', phase: 'finished', result: 'failed', suspension: null, revision: 1, created_at_ms: 1, updated_at_ms: 1 });
 const page = (id = 'left', more = false) => ({ items: [row(id)], has_more: more, next_cursor: more ? 'next' : null, event_cursor: '1' }) as HttpAttemptPage;
-const props = { projectId: '', result: '', issueNumber: '', issueTitle: '', dateFrom: '', dateTo: '', timeZone: 'America/Sao_Paulo', onFilterChange: vi.fn(), onSearchChange: vi.fn(), onPrepareRetry: vi.fn(), onDetail: vi.fn(), onPageChange: vi.fn() };
+const props = { projectId: '', result: '', issueNumber: '', issueTitle: '', dateFrom: '', dateTo: '', timeZone: 'America/Sao_Paulo', onFilterChange: vi.fn(), onSearchChange: vi.fn(), onOpenIssue: vi.fn(), onDetail: vi.fn(), onPageChange: vi.fn() };
 async function render(extra = {}) { await act(async () => root.render(createElement(AttemptListPanel, { ...props, ...extra }))); }
 function button(text: string) { const found = [...host.querySelectorAll('button')].find(node => node.textContent === text); if (!found) throw new Error(text); return found; }
 async function setInputValue(input: HTMLInputElement, value: string): Promise<void> {
@@ -103,7 +103,7 @@ it('associates inverted dates with fields and preserves the input', async () => 
   expect((button('Buscar') as HTMLButtonElement).disabled).toBe(true);
   expect((host.querySelector('#attempt-date-from-filter') as HTMLInputElement).value).toBe('2026-10-24');
 });
-it('keeps individual detail and retry actions without pair selection controls', async () => {
+it('keeps individual detail and issue actions without pair selection controls', async () => {
   request.mockResolvedValue({ data: page('retry') });
   await render();
   const buttonNames = [...host.querySelectorAll('button')].map(node => node.textContent?.trim());
@@ -111,6 +111,7 @@ it('keeps individual detail and retry actions without pair selection controls', 
   expect(buttonNames).not.toContain('Comparar tentativas');
   await act(async () => button('Consultar').click());
   expect(props.onDetail).toHaveBeenCalledWith('retry', 'project');
-  await act(async () => button('Nova tentativa').click());
-  expect(props.onPrepareRetry).toHaveBeenCalledWith('retry', 'project');
+  await act(async () => button('Abrir issue').click());
+  expect(props.onOpenIssue).toHaveBeenCalledWith('project', 'issue', button('Abrir issue'));
+  expect(buttonNames).not.toContain('Nova tentativa');
 });

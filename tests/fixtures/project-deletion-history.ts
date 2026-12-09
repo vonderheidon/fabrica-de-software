@@ -249,6 +249,7 @@ export function projectDeletionHistory(db: Database.Database, beforeAuthorizatio
       current_mode: 'icr', target_mode: 'commit', summary_hash: hash, created_at_ms: 0 });
     insert('attempt_authority', { attempt_id: attemptId, observed_at_ms: 0 });
     insert('queue_cycles', { account_id: accountId, project_id: projectId, issue_id: issueId, last_ready: 1, consumed_attempt_id: attemptId, updated_at_ms: 0 });
+    insert('issue_settings', { project_id: projectId, issue_id: issueId, implementer_profile_id: profileId, guidance: 'fixture', revision: 1, created_at_ms: 0, updated_at_ms: 0 });
     insert('queue_consumptions', { id: uuid(), account_id: accountId, project_id: projectId, repository_id: 'shared-repository',
       issue_id: issueId, observed_cycle: 1, consumed_at_ms: 0, attempt_id: attemptId });
     const creationId = uuid();

@@ -35,7 +35,7 @@ type DetailProps = {
   selectedRound: string | null;
   selectedDeliveryId: string | null;
   onSelectionChange: (roundId: string | null, deliveryId: string | null) => void;
-  onRetry: (attempt: AttemptDetail) => void;
+  onOpenIssue: (attempt: AttemptDetail) => void;
 };
 
 function emptySections(): Record<DetailSection, SectionState> {
@@ -72,7 +72,7 @@ function formatActiveLimit(value: AttemptDetail["measurements"]["active_limit"])
   return value.unit === 'ms' ? formatMinuteValue(value.value) : formatLimit(value);
 }
 
-export function AttemptDetailDialog({ attemptId, selectedRound, selectedDeliveryId, onSelectionChange, onRetry }: DetailProps) {
+export function AttemptDetailDialog({ attemptId, selectedRound, selectedDeliveryId, onSelectionChange, onOpenIssue }: DetailProps) {
   const [storedSectionStates, setSectionStates] = useState<Record<DetailSection, SectionState>>(emptySections);
   const [reload, setReload] = useState(0);
   const [storedDiff, setDiff] = useState<DiffState>({ loading: false, value: null, error: null, errorDetails: null });
@@ -202,7 +202,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
     {!attempt && !attemptError && <p role="status">Carregando o detalhe da tentativa…</p>}
     {attempt && <>
       <AttemptStageSummary activity={attempt.stage_activity} stale={Boolean(attemptError)} blocked={!attempt.result && attempt.diagnostic === 'IMPLEMENTATION_BLOCKED'} publicationFailed={Boolean(attempt.delivery_summary?.publication_failure)} />
-      <div className="attempt-detail-heading"><h3>#{attempt.issue.number} · {attempt.issue.title}</h3><div className="row"><a href={attempt.issue.url} target="_blank" rel="noreferrer">Abrir issue no GitHub</a><a href={`#principal/registros?attemptId=${encodeURIComponent(attempt.id)}`}>Abrir Registros</a></div></div>
+      <div className="attempt-detail-heading"><h3>#{attempt.issue.number} · {attempt.issue.title}</h3><div className="row"><button type="button" className="board-link attempt-issue-link" onClick={() => onOpenIssue(attempt)}>Ver issue</button><a href={`#principal/registros?attemptId=${encodeURIComponent(attempt.id)}`}>Abrir Registros</a></div></div>
       {delivery && <PublicationDialog key={delivery.delivery.id}
         projectId={attempt.project_id}
         attemptId={attemptId}
@@ -343,7 +343,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
       <button type="button" onClick={() => setReload((value) => value + 1)}>Atualizar tentativa</button>
       {attempt?.capabilities.revalidate.available && Boolean(attempt.suspension || attempt.diagnostic || attempt.authority?.reason || attempt.tracking === 'lost') && <button type="button" onClick={actions.revalidate} disabled={actions.busy || attemptRefreshing || !attemptEtag}>Revalidar tentativa</button>}
       <span id="attempt-decision-actions" />
-      {attempt?.result && <button type="button" className="primary" onClick={() => onRetry(attempt)}>Nova tentativa</button>}
+      {attempt && <button type="button" className="primary" onClick={() => onOpenIssue(attempt)}>Abrir issue</button>}
     </div>
   </section>;
 }

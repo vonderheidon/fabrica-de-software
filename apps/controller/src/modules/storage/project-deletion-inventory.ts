@@ -44,6 +44,7 @@ const ownership = {
   publication_upgrades: 'attempt_id IN (SELECT id FROM owned_attempts)',
   attempt_authority: 'attempt_id IN (SELECT id FROM owned_attempts)',
   queue_cycles: 'project_id = @projectId',
+  issue_settings: 'project_id = @projectId',
   queue_consumptions: 'project_id = @projectId',
   project_creations: 'project_id = @projectId',
   project_imports: 'project_id = @projectId',

@@ -29,6 +29,8 @@ export const BoardCard = Type.Object({
   column: Type.Union([BoardColumnKey, Type.Null()]),
   assignees: Type.Array(Type.Object({ id: text(256), login: text(100) }, closed), { maxItems: 10 }),
   situation: BoardSituation,
+  /** The issue has Ajustes da issue saved (`⚙ ajustada`). */
+  adjusted: Type.Boolean(),
 }, closed);
 export type BoardCard = Static<typeof BoardCard>;
 

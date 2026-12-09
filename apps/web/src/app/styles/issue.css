@@ -1,0 +1,33 @@
+.issue-dialog { display: grid; gap: 12px; padding-top: 4px; }
+.issue-dialog h3 { margin: 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.issue-dialog h4 { margin: 6px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.issue-dialog h5 { margin: 8px 0 2px; font-size: 13px; }
+.issue-dialog p, .issue-dialog ul, .issue-dialog ol { margin: 0; font-size: 13px; line-height: 1.6; }
+.issue-dialog ul, .issue-dialog ol { padding-left: 20px; }
+.issue-dialog pre { margin: 0; padding: 8px 10px; background: #f3f4f6; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+.issue-section { display: grid; gap: 6px; }
+.issue-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; margin: 4px 0; }
+.issue-facts dt { font-size: 11px; color: var(--muted); }
+.issue-facts dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.issue-adjusted { color: #6b4e9b; font-weight: 600; font-size: 11.5px; }
+.issue-criteria { display: grid; gap: 4px; }
+.issue-criteria li > .issue-markdown { display: inline; }
+.issue-criteria li > .issue-markdown p { display: inline; }
+.issue-attempt-link { font-size: 13px; padding: 0; }
+.issue-exec { padding-top: 8px; border-top: 1px solid var(--border); }
+.issue-exec .issue-radio { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 13px; }
+.issue-exec .issue-radio input { width: auto; flex: 0 0 auto; margin: 0; }
+.issue-fields { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.issue-fields label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+.issue-fields select, .issue-fields textarea, .issue-fields input { padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--fg, inherit); font: inherit; }
+.issue-exec-note { font-size: 12px; }
+.issue-actions { display: flex; gap: 12px; align-items: center; justify-content: flex-end; }
+.issue-link { font-size: 13px; font-weight: 600; }
+.board-card-title.board-card-link { border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; font-weight: 650; font-size: 12.5px; line-height: 1.4; }
+.board-card-title.board-card-link:hover, .board-card-title.board-card-link:focus-visible { text-decoration: underline; }
+.dashboard-candidate-title { border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; font-weight: 700; }
+.dashboard-candidate-title:hover, .dashboard-candidate-title:focus-visible { text-decoration: underline; }
+.board-card-top { flex-wrap: wrap; }
+.board-adjusted { color: #6b4e9b; font-weight: 600; white-space: nowrap; }
+.issue-exec .issue-radio { flex-wrap: wrap; }
+.issue-exec .issue-radio small { flex: 1 1 100%; margin-left: 24px; color: var(--muted); font-size: 12px; }

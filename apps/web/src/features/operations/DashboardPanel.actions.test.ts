@@ -23,7 +23,7 @@ const base = (): HttpOperationSummary => ({
 });
 const asyncNoop = async () => {};
 const props: ComponentProps<typeof DashboardPanel> = {
-  projects: null, projectsLoad: { loading: false, refreshing: false, error: null, stale: false, empty: true }, onRefreshProjects: vi.fn(), onOpenSetup: vi.fn(), onAttempt: vi.fn(), onAuthority: vi.fn(),
+  projects: null, projectsLoad: { loading: false, refreshing: false, error: null, stale: false, empty: true }, onRefreshProjects: vi.fn(), onOpenSetup: vi.fn(), onAttempt: vi.fn(), onAuthority: vi.fn(), onOpenIssue: vi.fn(),
   onboarding: { load: { snapshot: null, loading: false, refreshing: false, error: null }, operation: { status: 'idle' }, busy: false, refresh: async () => null,
     saveProjectsRoot: asyncNoop, complete: asyncNoop, suppress: asyncNoop, recover: asyncNoop },
 };
