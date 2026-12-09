@@ -1,0 +1,60 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { OperationId, OperationReceipt } from './base.js';
+
+const closed = { additionalProperties: false } as const;
+const text = (maxLength = 2048) => Type.String({ minLength: 1, maxLength });
+const timestamp = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+
+export const BoardColumnKey = Type.Union((['backlog', 'ready', 'in_progress', 'in_review', 'done'] as const).map(key => Type.Literal(key)));
+export type BoardColumnKey = Static<typeof BoardColumnKey>;
+
+/** The seal of a card, computed by the controller with the rule of the automatic dispatch. `outcome` and `queue_position` only appear with their codes. */
+export const BoardSituation = Type.Object({
+  code: Type.Union((['available', 'mine_available', 'queued', 'last_outcome', 'teammate', 'co_assigned', 'blocked', 'missing_criteria',
+    'draft', 'pull_request', 'unreadable', 'unavailable'] as const).map(code => Type.Literal(code))),
+  queue_position: Type.Optional(Type.Integer({ minimum: 1 })),
+  outcome: Type.Optional(Type.Union((['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code)))),
+  login: Type.Optional(text(100)),
+  blocked_by: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 })),
+}, closed);
+export type BoardSituation = Static<typeof BoardSituation>;
+
+export const BoardCard = Type.Object({
+  item_id: text(256),
+  kind: Type.Union((['issue', 'draft', 'pull_request', 'inaccessible'] as const).map(kind => Type.Literal(kind))),
+  issue_id: Type.Union([text(256), Type.Null()]),
+  number: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+  title: Type.Union([text(65536), Type.Null()]),
+  url: Type.Union([text(), Type.Null()]),
+  column: Type.Union([BoardColumnKey, Type.Null()]),
+  assignees: Type.Array(Type.Object({ id: text(256), login: text(100) }, closed), { maxItems: 10 }),
+  situation: BoardSituation,
+}, closed);
+export type BoardCard = Static<typeof BoardCard>;
+
+export const BoardSync = Type.Object({
+  state: Type.Union((['never', 'synced', 'partial', 'rate_limited', 'unavailable'] as const).map(state => Type.Literal(state))),
+  synced_at_ms: Type.Union([timestamp, Type.Null()]),
+  retry_at_ms: Type.Union([timestamp, Type.Null()]),
+}, closed);
+
+export const BoardView = Type.Object({
+  project_id: OperationId,
+  revision: Type.Integer({ minimum: 0 }),
+  sync: BoardSync,
+  esteira: Type.Object({ ligada: Type.Boolean(), ocupada: Type.Boolean(), project_automation: Type.Boolean(), queue_size: Type.Integer({ minimum: 0 }) }, closed),
+  columns: Type.Object({
+    backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
+  }, closed),
+  done: Type.Object({ expanded: Type.Boolean(), loaded: Type.Boolean(), cards: Type.Array(BoardCard) }, closed),
+  event_cursor: Type.String({ pattern: '^[0-9]+$', maxLength: 20 }),
+}, closed);
+export type BoardView = Static<typeof BoardView>;
+
+export const BoardQuery = Type.Object({ done: Type.Optional(Type.String({ pattern: '^(?:[1-9]|1[0-9]|20)$' })) }, closed);
+export type BoardQuery = Static<typeof BoardQuery>;
+
+export const EsteiraCommand = Type.Object({ ligada: Type.Boolean() }, closed);
+export type EsteiraCommand = Static<typeof EsteiraCommand>;
+export const EsteiraSaved = Type.Object({ ligada: Type.Boolean(), operation_id: OperationId, receipt: OperationReceipt }, closed);
+export type EsteiraSaved = Static<typeof EsteiraSaved>;

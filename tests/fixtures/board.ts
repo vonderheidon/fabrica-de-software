@@ -1,0 +1,47 @@
+import { vi } from 'vitest';
+import type { BoardItem, GitHubProjectDetails, GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
+import { createBoard, type Board, type BoardGitHub } from '../../apps/controller/src/modules/board/index.js';
+import type { Storage } from '../../apps/controller/src/modules/storage/index.js';
+
+type ItemSource = {
+  getProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>>;
+  listProjectItems(id: string): Promise<GitHubQueryResult<ProjectItem[]>>;
+  getIssueContextById(id: string): Promise<GitHubQueryResult<IssueContext | ProjectItem | unknown>>;
+};
+const never = 2_147_483_647;
+
+/**
+ * The `GitHub` double of an attempt fixture seen as the Board reads it: the items of `listProjectItems`, each issue joined with
+ * `getIssueContextById` (live, so a test that edits `f.issue` or replaces an answer still steers the Board) and its Status taken from
+ * the membership when the item carries none. `done: true` returns the Done items, the default read the others.
+ */
+export function boardGitHub(source: ItemSource, doneOptionId = 'DELIVERED'): BoardGitHub & { listBoardItems: ReturnType<typeof vi.fn> } {
+  const listBoardItems = vi.fn(async (id: string, options: { done?: boolean } = {}): Promise<GitHubQueryResult<BoardItem[]>> => {
+    const items = await source.listProjectItems(id);
+    if (items.state !== 'complete' || !items.data) return { ...items, data: null };
+    const out: BoardItem[] = [];
+    for (const item of items.data) {
+      if (item.kind !== 'issue' || !item.contentId) { out.push(item); continue; }
+      const read = await source.getIssueContextById(item.contentId);
+      const issue = read.data && typeof read.data === 'object' && 'repository' in read.data ? read.data as IssueContext : null;
+      if (!issue) { out.push(item); continue; }
+      const membership = issue.memberships.find(entry => entry.itemId === item.id);
+      const value = membership?.statusValues[0];
+      const status = item.status ?? (value ? { fieldId: value.fieldId, optionId: value.optionId } : undefined);
+      out.push({ ...item, ...(status ? { status } : {}), issue: { number: issue.number, body: issue.body, state: issue.state, repository: issue.repository,
+        assignees: issue.assignees, assigneesComplete: true, blockers: issue.blockers, blockersComplete: true } });
+    }
+    return { ...items, data: out.filter(item => (item.status?.optionId === doneOptionId) === Boolean(options.done)) };
+  });
+  return { getProject: (id: string) => source.getProject(id), listBoardItems: listBoardItems as never, invalidateProject: vi.fn(), isQuotaLow: () => false } as never;
+}
+
+/**
+ * A Board over the fixture double that no timer drives: tests call `board.tick()`. The one the composition made is closed, so a
+ * background tick never races the test.
+ */
+export function dispatchBoard(f: { storage: Storage; github: ItemSource; composition: { modules: { board: Board } } }, options: { now?: () => number } = {}) {
+  f.composition.modules.board.close();
+  const github = boardGitHub(f.github);
+  return Object.assign(createBoard({ storage: f.storage, github, tickMs: never, ...(options.now ? { now: options.now } : {}) }), { github });
+}

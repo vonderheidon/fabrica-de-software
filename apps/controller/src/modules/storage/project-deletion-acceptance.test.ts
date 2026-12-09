@@ -18,12 +18,13 @@ import { acceptProjectDeletion, recoverProjectDeletion, type ProjectDeletionComm
 import { assertDeletionPathsAvailable } from './project-deletion-barrier.js';
 import { createProjectDeletionPersistence } from './project-deletions.js';
 import { createDeletionInspector } from '../workspaces/index.js';
-import { createProjectDeletions, createQueue, createDeletionCoordinator } from '../projects/index.js';
+import { createProjectDeletions, createDeletionCoordinator } from '../projects/index.js';
 import { createPipeline } from '../pipeline/index.js';
 import { recordQueueObservations } from './queue-cycles.js';
 import { attemptFixture as baseAttemptFixture, complete, confirmTerminalStops } from '../../../../../tests/fixtures/attempt.js';
 /** These cases delete a project that has no original directory, which only a legacy URL-sourced project is. */
 const attemptFixture = () => baseAttemptFixture(undefined, undefined, undefined, undefined, false, 'github');
+import { dispatchBoard } from '../../../../../tests/fixtures/board.js';
 import { publicationFixture } from '../../../../../tests/fixtures/publication.js';
 import { openStorage } from './index.js';
 
@@ -307,7 +308,8 @@ describe('durable project deletion acceptance and shared authorization barrier',
   });
 
   it.each(['manual','automatic'] as const)('prevents %s start after acceptance, including a request observed before the barrier', async source => {
-    const f = await attemptFixture(); close.push(() => f.close());
+    // The automatic dispatch only takes a project whose Pasta do projeto can receive the delivery: a local source.
+    const f = source === 'automatic' ? await baseAttemptFixture() : await attemptFixture(); close.push(() => f.close());
     if (source === 'automatic') {
       await f.pipeline.close();
       f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag,
@@ -320,9 +322,10 @@ describe('durable project deletion acceptance and shared authorization barrier',
       }
       vi.mocked(f.github.listProjectItems).mockResolvedValue(complete([{ id: 'ITEM_test', archived: false, kind: 'issue',
         contentId: f.issue.id, title: f.issue.title, url: f.issue.url, executable: true }]));
-      const queue = createQueue({ storage: f.storage, github: f.github, workspaces: f.workspaces, hostName: 'test-host' });
-      expect((await queue.observe({})).items.filter(item => item.eligible)).toHaveLength(1);
-      f.pipeline = createPipeline({ ...f.dependencies, queue });
+      const board = dispatchBoard(f);
+      await board.tick();
+      expect(board.nextCandidate()).not.toBeNull();
+      f.pipeline = createPipeline({ ...f.dependencies, board });
     }
     const prepared = await f.prepare();
     const inspection = await inspector().inspectProjectDeletion(f.storage.getProjectDeletionPaths(f.projectId));

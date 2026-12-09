@@ -83,7 +83,7 @@ describe('static dependency boundaries', () => {
   it('rejects internal overrides passed to composeController from production code', () => {
     const message = 'internal overrides are test-only';
     for (const source of [
-      "composeController({ configuration, overrides: { queue } })",
+      "composeController({ configuration, overrides: { board } })",
       "composeController({ configuration, overrides })",
       "await composition.composeController({ configuration, 'overrides': {} })",
     ]) {

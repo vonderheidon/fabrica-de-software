@@ -17,7 +17,7 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 
 - TypeScript strict, ESM e resolução NodeNext; Node.js 24.x; dependências fixadas no lockfile.
 - Backend Fastify 5 com schemas TypeBox e SQLite via better-sqlite3. Frontend React 18 com Vite. Testes Vitest.
-- `apps/controller/src/`: `main.ts` (bootstrap do processo), `composition.ts` (composição e ciclo de vida), `config.ts` (bootstrap), `http/` (rotas, segurança, assets) e `modules/` (projects, github, pipeline, workspaces, execution, verification, publication, storage, queries, diagnostics).
+- `apps/controller/src/`: `main.ts` (bootstrap do processo), `composition.ts` (composição e ciclo de vida), `config.ts` (bootstrap), `http/` (rotas, segurança, assets) e `modules/` (projects, board, github, pipeline, workspaces, execution, verification, publication, storage, queries, diagnostics).
 - `apps/web/src/`: `app/` (estrutura), `api/` (cliente HTTP) e `features/`.
 - `packages/contracts/src/`: schemas e tipos compartilhados, sem IO.
 - `resources/`: recursos distribuídos. Em `storage/` ficam o schema inicial, as migrações e o reconhecimento de bases antigas; preserve as versões históricas.
@@ -46,6 +46,7 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 - Git é a fonte do conteúdo versionado. O workflow persiste configuração, critérios, resultados, evidências pertinentes, estado operacional e as referências Git estritamente necessárias.
 - Não copie checkout, índice Git, ignorados ou caches para SQLite, JSON, Base64 ou snapshots auxiliares.
 - Histórico, listagens e polling consultam resumos leves; detalhes são carregados sob demanda.
+- O controlador é o leitor único do GitHub Project: o módulo `board` mantém o snapshot do Quadro só em memória (vazio após reinício) e decide quando consultar; telas e rotas leem desse snapshot, nunca do GitHub. Pausada e sem tela visível, a esteira não faz consultas. Só o evento `board.updated` (projeto e revisão, sem dados de card) e os ciclos da Fila Ready são gravados.
 - A versão aprovada é identificada por referências Git imutáveis. Correções geram outra rodada e outra referência.
 
 ## Validação

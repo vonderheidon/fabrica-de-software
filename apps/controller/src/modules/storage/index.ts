@@ -59,6 +59,7 @@ import { readPreparation, recoverPreparationCommand, savePreparation, type Prepa
 import { configurationETag, digest, guarded, readConfiguration, readProject, readProjects, readSettingsView } from './configuration-reads.js';
 import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSettings, type ConfigurationCommand, type RegisterProject, type SaveConfiguration, type SaveSettings } from './configuration-writes.js';
 import { latestIssueAttempt, latestProjectIssueAttempt, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
+import { recordBoardUpdate } from './board-events.js';
 import { queueETag, recoverQueueChange, saveQueueChange, type QueueChange } from './queue.js';
 import type { QueueScope } from '#contracts';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
@@ -255,6 +256,8 @@ export interface Storage {
   recoverQueueChange(command: QueueChange): StoredOperation | null;
   saveQueueChange(command: QueueChange): StoredOperation;
   recordQueueObservations(observations: readonly QueueCycleObservation[]): void;
+  /** Records `board.updated` for the project; null when the project is gone or being deleted. */
+  recordBoardUpdate(projectId: string, revision: number): string | null;
   close(): void;
 }
 
@@ -508,6 +511,7 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       getLatestIssueAttempt: (repositoryId, issueId) => guarded(() => connection.transaction(() => latestIssueAttempt(connection, repositoryId, issueId))()),
       getLatestProjectIssueAttempt: (projectId, repositoryId, issueId) => guarded(() => connection.transaction(() => latestProjectIssueAttempt(connection, projectId, repositoryId, issueId))()),
       recordQueueObservations: observations => recordQueueObservations(connection, observations),
+      recordBoardUpdate: (projectId, revision) => guarded(() => recordBoardUpdate(connection, projectId, revision)),
       getQueueETag: scope => guarded(() => connection.transaction(() => queueETag(connection, scope))()),
       recoverQueueChange: command => guarded(() => connection.transaction(() => recoverQueueChange(connection, command))()),
       saveQueueChange: command => saveQueueChange(connection, command),

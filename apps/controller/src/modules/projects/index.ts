@@ -36,6 +36,7 @@ export interface ProjectDependencies {
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
 export { createQueue, QueueSummaryChanged, type Queue } from './queue.js';
+export { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createProjectsFolder, type ProjectsFolder } from './projects-folder.js';
 function fail(status: 400 | 404 | 409 | 412 | 428 | 503, code: string, message: string): never { throw new OperationError(status, code, message); }
 function rejectGitHubSource(source: ProjectRegistration['source'] | undefined): void {
@@ -433,7 +434,6 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     },
     getQueue: queue.read,
     observeQueue: queue.observe,
-    revalidateQueueForDispatch: queue.revalidateForDispatch,
     listBranches: (source: import('#contracts').OriginSource) => workspaces.listBranches?.(source) ?? Promise.resolve({branches:[],state:'unavailable' as const,message:'A consulta de branches não está disponível neste host.'}),
     saveQueue: queue.save,
     async registerProject(body: ProjectRegistration, context: CommandContext) {

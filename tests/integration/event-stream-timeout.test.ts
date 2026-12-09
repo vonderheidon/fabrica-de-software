@@ -29,7 +29,7 @@ it('keeps SSE alive beyond the ordinary handler deadline without sending a secon
     reply.raw.end();
   });
   const security = installSecurity(app, loadConfiguration({}, directory), storage.getSettings().installation_id);
-  installEventRoutes(app, storage, security, testStreamLimits);
+  installEventRoutes(app, storage, security, { presence: { open: () => ({ close() {} }) } }, testStreamLimits);
   const read = storage.getEvents.bind(storage);
   vi.spyOn(storage, 'getEvents').mockImplementationOnce(query => read(query)).mockImplementation(() => { throw new Error('End stream after the first polling interval'); });
   try {
@@ -58,7 +58,7 @@ it('prefers Last-Event-ID over the query cursor and resumes after that sequence'
     observedCursors.push(query.cursor);
     return readEvents(query);
   });
-  installEventRoutes(app, storage, security, testStreamLimits);
+  installEventRoutes(app, storage, security, { presence: { open: () => ({ close() {} }) } }, testStreamLimits);
   try {
     let expectedRevision = storage.getSettingsETag();
     let timeDefaults = storage.getSettings().time_defaults;

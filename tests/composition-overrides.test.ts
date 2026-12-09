@@ -68,7 +68,7 @@ const allowlist: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 };
 
 /** The keys of `CompositionOverrides`. A literal that has none of them (preparation overrides, for example) is not a composition override. */
-const overrideKeys: ReadonlySet<string> = new Set(['workspaces', 'queue', 'preparations', 'pipeline', 'projectsFolder', 'deletionCoordinator']);
+const overrideKeys: ReadonlySet<string> = new Set(['workspaces', 'queue', 'board', 'preparations', 'pipeline', 'projectsFolder', 'deletionCoordinator']);
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 

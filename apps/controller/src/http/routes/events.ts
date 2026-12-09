@@ -6,6 +6,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { HttpEventListQuery, HttpEventPage, HttpEventStreamQuery, ErrorResponse, type HttpControllerEventFrame } from '#contracts';
 import { fromHttpEventListQuery, fromHttpEventStreamQuery, toHttpEventPage } from '../observation-views.js';
 import type { Storage } from '../../modules/storage/index.js';
+import type { Board } from '../../modules/board/index.js';
 import { httpLimits, type installSecurity } from '../security/index.js';
 import { HttpError } from '../errors.js';
 
@@ -35,6 +36,7 @@ export function installEventRoutes(
   base: FastifyInstance,
   storage: Storage,
   security: ReturnType<typeof installSecurity>,
+  board: { presence: Pick<Board['presence'], 'open'> },
   limits: EventStreamLimits = httpLimits,
 ) {
   const app = base.withTypeProvider<TypeBoxTypeProvider>();
@@ -66,6 +68,8 @@ export function installEventRoutes(
     let cursor = typeof initialCursor === 'string' ? initialCursor : '';
     const controller = new AbortController();
     const release = security.trackStream(request, controller);
+    // Presence: a visible Quadro or Principal keeps the Board in sync. Streams without `view` announce nothing.
+    const presence = request.query.view ? board.presence.open({ view: request.query.view, projectId: request.query.project_id ?? null, visible: request.query.visible !== 'false' }) : null;
     const deadline = globalThis.setTimeout(() => controller.abort(), limits.streamLifetimeMs);
     const disconnect = () => controller.abort();
     reply.raw.once('close', disconnect);
@@ -73,6 +77,7 @@ export function installEventRoutes(
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      presence?.close();
       clearTimeout(deadline);
       release();
       reply.raw.off('close', disconnect);

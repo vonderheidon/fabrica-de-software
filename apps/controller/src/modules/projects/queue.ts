@@ -17,7 +17,6 @@ export class QueueSummaryChanged extends OperationError {
 }
 // Fechar um bloqueador não altera o updatedAt da issue bloqueada, então o cache expira por tempo mesmo sem mudança visível.
 const OBSERVATION_CONTEXT_TTL_MS = 5 * 60_000;
-const DISPATCH_CONTEXT_TTL_MS = 60_000;
 const ISSUE_CONTEXT_CACHE_LIMIT = 2000;
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const problem = (status: 400 | 404 | 409 | 412 | 428 | 503, code: string, message: string): never => { throw new OperationError(status, code, message); };
@@ -30,7 +29,6 @@ function effectivePollingInterval(intervalMs: number, maximumMs: number, rateLim
   return Math.round(intervalMs + (cap - intervalMs) * pressure);
 }
 type QueueCommandBody = Static<typeof QueueCommand>;
-type DispatchBoundary = { expectedItems: readonly QueueItem[]; candidate: Pick<QueueItem, 'projectId' | 'itemId'> };
 const compareId = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 const compareNumber = (a: number | null, b: number | null): number => a === null ? (b === null ? 0 : 1) : b === null ? -1 : a - b;
 
@@ -75,10 +73,7 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
   let retryAtMs = 0;
   let failureDelayMs = 0;
   const projectBackoff = new Map<string, { retryAtMs: number; delayMs: number; etag: string }>();
-  function observeFresh(query: QueueQueryType): Promise<QueueResult>;
-  function observeFresh(query: QueueQueryType, boundary: DispatchBoundary, issueReadLimit?: number, cacheTtlMs?: number): Promise<QueueResult | null>;
-  function observeFresh(query: QueueQueryType, boundary: undefined, issueReadLimit: number, cacheTtlMs?: number): Promise<QueueResult>;
-  async function observeFresh(query: QueueQueryType, boundary?: DispatchBoundary, issueReadLimit = 3, cacheTtlMs = 0): Promise<QueueResult | null> {
+  async function observeFresh(query: QueueQueryType, issueReadLimit = 3, cacheTtlMs = 0): Promise<QueueResult> {
     if (!Value.Check(QueueQuery, query)) problem(400, 'QUEUE_QUERY_INVALID', 'Queue query is invalid.');
     if (query.projectId && query.projectIds) problem(400, 'QUEUE_SCOPE_INVALID', 'Select one project scope.');
     const selectedIds = query.projectId ? [query.projectId] : query.projectIds?.split(',').sort();
@@ -130,7 +125,7 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
           recovery: 'Acompanhe a exclusão deste projeto e aguarde sua conclusão.' });
         continue;
       }
-      if ((!selectedIds || boundary) && !configuration.automation_enabled) continue;
+      if (!selectedIds && !configuration.automation_enabled) continue;
       modesByProject.push({ projectId: projectSummary.id, mode: configuration.default_delivery_mode });
       if (!configuration.github_project) {
         complete = false;
@@ -208,22 +203,6 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
       boardAvailable ||= useBoardPosition;
       if (configuration.queue_order.use_board_position && !useBoardPosition) diagnostics.push({ code: 'BOARD_POSITION_UNAVAILABLE', message: 'A leitura não fornece posição documentada dos itens.', recovery: 'A ordem usa número crescente e ID.' });
       if (activeAttempt) diagnostics.push({ code: 'QUEUE_OCCUPIED', message: 'Já existe uma tentativa ativa. Os demais candidatos permanecem visíveis e não serão descartados.', recovery: 'A fila pode consumir o próximo candidato quando a tentativa terminar.' });
-      if (boundary?.candidate.projectId === projectSummary.id) {
-        const expectedRows = boundary.expectedItems.filter((row) => row.projectId === projectSummary.id);
-        const expectedIds = expectedRows.map((row) => row.itemId).sort(compareId);
-        const currentIds = projectItems.map((item) => item.id).sort(compareId);
-        if (expectedIds.length !== currentIds.length || expectedIds.some((id, index) => id !== currentIds[index])) return null;
-        const expectedById = new Map(expectedRows.map((row) => [row.itemId, row]));
-        projectItems = [...projectItems].sort((a, b) => {
-          const boardOrder = useBoardPosition ? (a.position ?? 0) - (b.position ?? 0) : 0;
-          const aRow = expectedById.get(a.id)!;
-          const bRow = expectedById.get(b.id)!;
-          return boardOrder || compareNumber(aRow.number, bRow.number) || compareId(aRow.issueId ?? a.id, bRow.issueId ?? b.id);
-        });
-        const candidateIndex = projectItems.findIndex((item) => item.id === boundary.candidate.itemId);
-        if (candidateIndex < 0) return null;
-        projectItems = projectItems.slice(0, candidateIndex + 1);
-      }
       // Só issues em Ready podem virar candidatas; as demais dispensam as ~5 consultas GraphQL de contexto por issue.
       // Com o mapeamento inválido o projeto já está bloqueado e nenhuma issue pode ser elegível: nada é lido por issue.
       const statusFieldId = configuration.github_project.status_field_id;
@@ -239,9 +218,8 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
           let issueRead = issueReads.get(item.contentId!);
           if (!issueRead) {
             // Reaproveita o contexto lido em ciclos anteriores enquanto a issue (updatedAt) e o Status no quadro não mudarem.
-            // O candidato do despacho nunca usa o cache.
-            const cacheKey = item.updatedAt === undefined ? null : `${item.updatedAt}|${item.status?.optionId ?? ''}`;
-            const hit = cacheKey !== null && item.id !== boundary?.candidate.itemId ? issueContextCache.get(item.id) : undefined;
+                        const cacheKey = item.updatedAt === undefined ? null : `${item.updatedAt}|${item.status?.optionId ?? ''}`;
+            const hit = cacheKey !== null ? issueContextCache.get(item.id) : undefined;
             if (hit && cacheKey !== null && hit.key === cacheKey && Date.now() - hit.at < cacheTtlMs) {
               issueRead = Promise.resolve(hit.result);
             } else {
@@ -398,7 +376,7 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
     });
     rows.forEach((row, index) => { row.order.position = index + 1; });
     const sharedValid = !configurationChanged && !accountChanged && identity.state === 'complete' && Boolean(identity.data) && settings.view.settings.account_id !== null && settings.view.settings.account_id === identity.data?.id;
-    const valid = sharedValid && (selectedIds && !boundary ? complete : safeProjects > 0);
+    const valid = sharedValid && (selectedIds ? complete : safeProjects > 0);
     if (!sharedValid) for (const row of rows) {
       row.eligible = false;
       row.readyEligible = false;
@@ -434,27 +412,6 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
     return queuePage({ observation, etag, items: rows }, query);
   }
 
-  async function revalidateForDispatch(scan: QueueResult, candidate: QueueItem, expectedEventCursor = scan.observation.eventCursor): Promise<QueueResult | null> {
-    if (scan.observation.scope.kind !== 'account' || !scan.observation.valid || !scan.observation.enabled || !candidate.issueId) return null;
-    const projectIds: string[] = [];
-    let cursor: string | null = null;
-    do {
-      const page = storage.listProjects({ limit: '100', ...(cursor ? { cursor } : {}) });
-      projectIds.push(...page.items.map((project) => project.id));
-      cursor = page.next_cursor;
-    } while (cursor);
-    const expectedProjectIds = [...scan.observation.scope.projectIds].sort(compareId);
-    if (projectIds.length !== expectedProjectIds.length || projectIds.sort(compareId).some((id, index) => id !== expectedProjectIds[index])) return null;
-    if (storage.getGlobalConfiguration().view.event_cursor !== expectedEventCursor) return null;
-    const prefixIds = expectedProjectIds.filter((id) => compareId(id, candidate.projectId) <= 0 &&
-      storage.getConfiguration(id).view.configuration.automation_enabled);
-    if (!prefixIds.includes(candidate.projectId)) return null;
-    const current = await observeFresh({ projectIds: prefixIds.join(','), limit: '100' }, { expectedItems: scan.items, candidate }, 3, DISPATCH_CONTEXT_TTL_MS);
-    if (!current?.observation.valid || !current.observation.enabled || current.observation.account.id !== scan.observation.account.id ||
-        current.observation.eventCursor !== expectedEventCursor || storage.getGlobalConfiguration().view.event_cursor !== expectedEventCursor) return null;
-    return current;
-  }
-
   async function save(command: QueueCommandBody, context: { operationId: string; expectedRevision: string | undefined }) {
     if (!Value.Check(QueueCommand, command)) problem(400, 'QUEUE_COMMAND_INVALID', 'Queue command is invalid.');
     if (command.scope.kind === 'project' && !command.scope.projectIds.length) problem(400, 'QUEUE_SCOPE_INVALID', 'Select at least one project.');
@@ -487,7 +444,7 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
     let pending = observations.get(key);
     if (!pending) {
       if (observations.size >= 8) observations.delete(observations.keys().next().value!);
-      pending = observeFresh({ ...scope, limit: '100' }, undefined, issueReadLimit, OBSERVATION_CONTEXT_TTL_MS);
+      pending = observeFresh({ ...scope, limit: '100' }, issueReadLimit, OBSERVATION_CONTEXT_TTL_MS);
       observations.set(key, pending);
       const current = pending;
       const release = () => { if (observations.get(key) === current) observations.delete(key); };
@@ -518,6 +475,6 @@ export function createQueue({ storage, github, workspaces, hostName = hostname()
     }
     return queuePage(await entry.promise, query);
   }
-  return { observe, read, save, revalidateForDispatch };
+  return { observe, read, save };
 }
 export type Queue = ReturnType<typeof createQueue>;

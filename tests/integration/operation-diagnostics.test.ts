@@ -269,17 +269,12 @@ describe('operational snapshots and contextual diagnostic observations', () => {
     expect(() => f.db.prepare("UPDATE diagnostic_runs SET scope='host' WHERE operation_id=?").run(id)).toThrow();
     expect(() => f.db.prepare('DELETE FROM diagnostic_runs WHERE operation_id=?').run(id)).toThrow();
   });
-  it('projects only recorded eligible candidates in observed order and preserves current results', async () => {
+  it('keeps the stored summary free of candidates and preserves current results', async () => {
     const f = await attemptFixture(); cleanup.push(() => f.close());
-    const previous = f.storage.getConfiguration(f.projectId); const { id: _id, project_id: _projectId, revision: _revision, created_at_ms: _createdAtMs, ...config } = previous.view.configuration;
-    if (!config.automation_enabled) f.storage.saveConfiguration({ operationId: randomUUID(), projectId: f.projectId, expectedRevision: previous.etag, body: { project_changes: { automation_enabled: true } },
-      configuration: { ...config, automation_enabled: true }, globalChanges: {} });
-    f.storage.recordQueueObservations(['I_z', 'I_a', 'I_blocked'].map((issueId, i) => ({ accountId: 'ACCOUNT_test', projectId: f.projectId, issueId, ready: true, eligible: i < 2, existingAttemptId: null })));
     const summary = f.storage.getOperationSummary({ projectId: f.projectId });
-    expect(summary.nextCandidates.map(c => c.issueId)).toEqual(['I_z', 'I_a']); expect(summary.candidateObservation.requiresRevalidation).toBe(true);
+    expect(summary).not.toHaveProperty('nextCandidates');
+    expect(summary).not.toHaveProperty('candidateObservation');
     const before = JSON.stringify(summary);
-    f.db.prepare("UPDATE queue_cycles SET last_eligible=NULL,observed_ordinal=NULL WHERE issue_id='I_z'").run();
-    expect(f.storage.getOperationSummary({ projectId: f.projectId }).nextCandidates.map(c => c.issueId)).toEqual(['I_a']);
     expect(before).not.toContain('Profile guidance'); expect(before).not.toContain('Executable issue');
     const prepared = await f.prepare(); const op = await f.pipeline.startAttempt(prepared.body, prepared.context); await f.pipeline.drain();
     f.storage.interruptAttempts(); const current = f.storage.getOperationSummary({ projectId: f.projectId });
