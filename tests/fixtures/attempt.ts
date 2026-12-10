@@ -151,7 +151,8 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
     }),
     observe: (h, cursor = 0) => persistence.observe(h, cursor, 100), getResult: h => persistence.getResult(h),
     answerQuestion: vi.fn(async () => { throw new Error('Not exercised'); }), cancelAttempt: vi.fn(async () => []),
-    interactionSurface: () => ({ kind: 'terminal', reference: '', available: false, reason: 'Test fixture', open: null }), close: vi.fn(async () => {}),
+    interactionSurface: () => ({ kind: 'terminal', reference: '', available: false, reason: 'Test fixture', open: null }),
+    openGuideSession: vi.fn(async () => { throw new Error('UNEXPECTED_EXECUTION_CALL_openGuideSession'); }), close: vi.fn(async () => {}),
   };
   const tools: ToolObservation[] = (['node', 'git', 'gh', 'maestri', 'omp'] as const).map(fixtureTool);
   const observeTools = vi.fn(async () => structuredClone(tools)); const logFailure = vi.fn(); const hostName = 'test-host';

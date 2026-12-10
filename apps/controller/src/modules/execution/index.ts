@@ -80,7 +80,25 @@ export interface ExecutionHost {
    */
   confirmStoppedTerminal?: (reference: { workspaceId: string; terminalName: string; terminalId?: string; generation?: number }) => Promise<boolean>;
 }
+/** One call of an entry point of the Guia: a Sessão do Guia lives outside attempts, so nothing here is a passage, binding or result. */
+export interface GuideSessionRequest {
+  projectId: string;
+  /** The Pasta do projeto, where OMP runs. */
+  cwd: string;
+  profile: ExecutionProfileValue;
+  /** Orientation of the role, sent first to a session this call opens. */
+  briefing: string;
+  /** Sent to the current session; a session this call opens starts with it after the briefing. */
+  instruction?: string;
+  /** Opens another session even when the project has one open. */
+  newSession?: boolean;
+  /** Called once when the session this call opens ends. */
+  onEnded: () => void;
+}
+export interface GuideSessionOutcome { sessionId: string; terminalName: string; action: 'opened' | 'focused' | 'instructed' }
 export interface ExecutionOptions {
+  /** Polling of the end of the Sessões do Guia, in ms. Default 2000. */
+  guidePollMs?: number;
   validatePassageScope?: (binding: PassageBinding) => Promise<void>;
   validateReviewerResult?: (binding: PassageBinding) => Promise<void>;
   dataDirectory: string; persistence: ExecutionPersistence; host?: ExecutionHost;
@@ -112,6 +130,8 @@ export interface Execution {
   answerQuestion(handle: PassageHandle, questionId: string, answer: string, operationId: string): Promise<AnswerRecord>;
   cancelAttempt(attemptId: string, operationId: string): Promise<StopReceipt[]>;
   interactionSurface(handle: PassageHandle): InteractionSurface;
+  /** Opens the current Sessão do Guia of the project, focuses it or sends it the instruction; with `newSession`, always opens another. */
+  openGuideSession(request: GuideSessionRequest): Promise<GuideSessionOutcome>;
   close(): Promise<void>;
 }
 export function createExecution(options: ExecutionOptions): Execution {

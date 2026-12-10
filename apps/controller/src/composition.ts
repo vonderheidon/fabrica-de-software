@@ -7,6 +7,7 @@ import { createDeletionCoordinator, createPreparations, createProjectDeletions, 
   type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Scaffold } from './modules/projects/index.js';
 import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import * as pipelines from './modules/pipeline/index.js';
+import { createGuide, type Guide } from './modules/guide/index.js';
 import { createBoard, createOperatorCommandRegistry, type Board } from './modules/board/index.js';
 import type { Pipeline } from './modules/pipeline/index.js';
 import { createDiagnostics, type Diagnostics } from './modules/diagnostics/index.js';
@@ -48,7 +49,7 @@ export interface CompositionOverrides {
   deletionCoordinator?: DeletionCoordinator;
 }
 
-export type FailureScope = 'pipeline' | 'board' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check';
+export type FailureScope = 'pipeline' | 'board' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check' | 'guide';
 
 export interface CompositionInput {
   configuration: ControllerConfiguration;
@@ -70,7 +71,7 @@ export interface Composition {
   readonly configuration: ControllerConfiguration;
   readonly storage: Storage;
   readonly modules: {
-    projects: Projects; preparations: Preparations; board: Board; pipeline: Pipeline; scaffold: Scaffold;
+    projects: Projects; preparations: Preparations; board: Board; pipeline: Pipeline; scaffold: Scaffold; guide: Guide;
     diagnostics: Diagnostics; projectImports: ProjectImports; projectDeletions: ProjectDeletions;
     deletionCoordinator: DeletionCoordinator; projectsFolder: ProjectsFolder; execution: Execution;
     panelPortal?: PanelPortal; githubLogin?: GitHubLogin; aiLogin?: AiLogin; updates?: Updates;
@@ -132,6 +133,11 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const toolPaths = host?.toolPaths ?? resolveToolPaths();
     const toolObserver = ports.toolObserver ?? createToolObserver({ paths: toolPaths, ompUpdateFailed: environment.FABRICA_OMP_UPDATE === 'failed' });
     const skills = ports.skills ?? createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory(environment) });
+    // A role calls skills by name (ADR-0003): without them no agent is launched, whoever asks (Executar, retry, automatic dispatch, Conversar com o Guia).
+    const requireSkills = async (): Promise<void> => {
+      const required = await skills.check();
+      if (required.state === 'missing') throw new OperationError(409, 'REQUIRED_SKILLS_MISSING', `Faltam skills obrigatórias do plugin mattpocock-skills: ${required.missing.join(', ')}.`, { facts: { missing_skills: required.missing.join(',') }, ...(required.recovery ? { recovery: required.recovery } : {}) });
+    };
     const githubAccess = host?.githubAccess ?? (host?.github ? { kind: host.github.kind, cwd: host.github.cwd } : undefined);
     // The gh path and the Git path are fixed by the image: the capability comes only from the trusted composition, never from a binary on disk.
     const githubContext = host?.github ?? (githubAccess ? { ...githubAccess, executable: toolPaths.gh } : undefined);
@@ -192,6 +198,8 @@ export async function composeController(input: CompositionInput): Promise<Compos
         return pipeline.startIssue(request);
       } }));
 
+    const guide = createGuide({ storage, execution, board, requireSkills, logFailure: code => logFailure(code, 'guide') });
+
     // 9. Explicit dependencies: nothing is left to a default of the module.
     const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver, skills });
 
@@ -213,9 +221,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
     else {
       pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, board, publication: { github, workspaces },
         observeTools: async () => {
-          // A role calls skills by name (ADR-0003): without them no agent is launched, whoever asks (Executar, retry, automatic dispatch).
-          const required = await skills.check();
-          if (required.state === 'missing') throw new OperationError(409, 'REQUIRED_SKILLS_MISSING', `Faltam skills obrigatórias do plugin mattpocock-skills: ${required.missing.join(', ')}.`, { facts: { missing_skills: required.missing.join(',') }, ...(required.recovery ? { recovery: required.recovery } : {}) });
+          await requireSkills();
           const [tools, preflight] = await Promise.all([observeToolsForCapture(toolObserver), execution.preflight()]);
           if (!preflight.ready) throw new OperationError(503, preflight.code ?? 'MAESTRI_CONNECTION_UNAVAILABLE',
             'Não foi possível confirmar a conexão nativa com o Maestri/OMP.', {
@@ -266,7 +272,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
 
     return {
       configuration, storage,
-      modules: { projects, preparations, board, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
+      modules: { projects, preparations, board, pipeline, scaffold, guide, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
         ...(panelPortal ? { panelPortal } : {}), ...(githubLogin ? { githubLogin } : {}), ...(aiLogin ? { aiLogin } : {}), ...(updates ? { updates } : {}) },
       revoke, close,
     };

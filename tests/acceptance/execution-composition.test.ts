@@ -39,6 +39,7 @@ function contractExecutor(port: ExecutionPersistence, roles: RoleResourceReferen
       const receipt = { passageId: handle.passageId, state: 'confirmed' as const }; port.recordStop(handle, receipt); return receipt;
     }),
     interactionSurface: handle => ({ kind: 'terminal', reference: `contract:${handle.passageId}`, available: false, reason: 'TEST_HAS_NO_TERMINAL', open: null }),
+    openGuideSession: async () => { throw new Error('TEST_HAS_NO_GUIDE_SESSION'); },
     close: async () => {},
   };
 }
