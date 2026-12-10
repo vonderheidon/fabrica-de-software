@@ -1,4 +1,4 @@
-import type { BoardCard, BoardColumnKey, BoardSituation, BoardView } from '#contracts';
+import type { BoardCard, BoardColumnKey, BoardMap, BoardSituation, BoardView, MapTicketType } from '#contracts';
 import { buildHash } from '../../app/hash-route.js';
 
 export type BadgeTone = 'run' | 'play' | 'queue' | 'rerun' | 'lock' | 'muted';
@@ -30,7 +30,7 @@ const outcomeLabels: Record<NonNullable<BoardSituation['outcome']>, string> = {
 };
 
 /** The seal of a card. "Available" says nothing once the card has left Backlog and Ready: the Status already tells where it is. */
-export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees' | 'triage'>): Badge | null {
+export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees' | 'triage'> & Partial<Pick<BoardCard, 'map'>>): Badge | null {
   const { situation } = card;
   const open = card.column === 'backlog' || card.column === 'ready' || card.column === null;
   switch (situation.code) {
@@ -48,10 +48,20 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'unreadable': return { text: 'Leitura incompleta', tone: 'muted' };
     case 'human': return { text: 'Implementação humana', tone: 'lock' };
     case 'triage': return triageBadge(card.triage);
+    case 'map': return card.map ? { text: mapProgressLabel(card.map), tone: 'queue' } : null;
     case 'spec': return { text: 'Spec', tone: 'muted' };
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
   }
 }
+
+/** The progress seal of a map: the tickets decided (closed) of its total. */
+export const mapProgressLabel = (map: Pick<BoardMap, 'decided' | 'total'>): string => `${map.decided} de ${map.total}`;
+/** The line under the progress bar of a map card; the count is flagged when the read of the sub-issues was capped. */
+export const mapFactsLabel = (map: Pick<BoardMap, 'frontier' | 'blocked' | 'complete'>): string =>
+  `Fronteira: ${map.frontier.length} · Bloqueados: ${map.blocked.length}${map.complete ? '' : ' (leitura parcial)'}`;
+const mapTicketTypeLabels: Record<MapTicketType, string> = { research: 'Pesquisa', prototype: 'Protótipo', grilling: 'Conversa', task: 'Tarefa' };
+/** How the card of a map names the `wayfinder:<type>` of a ticket. */
+export const mapTicketTypeLabel = (type: MapTicketType | null): string => type ? mapTicketTypeLabels[type] : 'Ticket';
 
 const triageTexts = { new: 'Nova', unlabeled: 'Sem rótulo do fluxo', awaiting_info: 'Aguardando informação' } as const;
 function triageBadge(triage: BoardCard['triage']): Badge | null {

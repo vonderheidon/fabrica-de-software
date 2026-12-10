@@ -68,6 +68,7 @@ Só a sessão que coordena o trabalho escreve no tracker: Status, comentários, 
 1. **Início:** `gh issue edit <n> --add-assignee @me` e Status `In progress`.
 2. **Integração:** quando o trabalho entra na branch de integração, Status `In review`. Na mesma hora sai um comentário com o SHA, o veredito de cada critério e a evidência de cada um.
 3. **Conclusão:** com todos os critérios sem prefixo e os `[homologação]` provados, `gh issue close <n> --reason completed`, com comentário: "integrado em `<branch>` @`<sha>`; chega à main pela PR #N". O workflow do Project leva o item para `Done`, e o fechamento libera os tickets que ele bloqueava. Se a PR for abandonada, os tickets são reabertos.
+4. **Workflow "Pull request linked to issue":** quando a PR é criada ou editada com as linhas `Closes #N`, esse workflow do Project leva todas as issues ligadas para `In progress`, mesmo as fechadas ou ainda não iniciadas. Logo depois, reaplique o Status de cada ticket: `Backlog` para os não iniciados, `In progress`, `In review` ou `Done` conforme o estado real.
 
 ### Evidência dos critérios
 

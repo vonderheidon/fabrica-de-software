@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BoardView, GitHubQueryResult, IssueContext, IssueSettingsInput, IssueSettingsSaved, IssueView, ProfileChanges, ProjectItem } from '#contracts';
+import type { BoardView, GitHubQueryResult, IssueContext, IssueSettingsInput, IssueSettingsSaved, IssueView, MapChild, ProfileChanges, ProjectItem } from '#contracts';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { PRESENCE_GRACE_MS } from '../../apps/controller/src/modules/board/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
@@ -409,6 +409,83 @@ describe('Spec', () => {
     expect(view.columns.backlog.find(card => card.number === 61)!.situation.code).toBe('mine_available');
     expect(view.columns.triage.map(card => card.number)).toEqual([62]);
     expect(view.columns.backlog.find(card => card.number === 61)!.spec).toBeUndefined();
+  });
+});
+
+describe('mapas do wayfinder', () => {
+  const link = (number: number) => `https://github.com/operator/repo/issues/${number}`;
+  const MAP_BODY = ['## Destination', 'Chegar lá.', '', '## Decisions so far', '',
+    `- [Ticket 2](${link(2)}): Três controles bastam.`, `- [Ticket 3](${link(3)}): Linear.`, '', '## Not yet specified', '- algo'].join('\n');
+  const child = (number: number, state: 'OPEN' | 'CLOSED', type: string, extra: Partial<MapChild> = {}): MapChild =>
+    ({ id: `I_t${number}`, number, title: `Ticket ${number}`, url: link(number), state, labels: [`wayfinder:${type}`], assignees: [], blockers: [], ...extra });
+  const CHILDREN = [
+    child(2, 'CLOSED', 'research'), child(3, 'CLOSED', 'grilling'),
+    child(11, 'OPEN', 'grilling', { blockers: [{ number: 12, state: 'OPEN' }] }), child(12, 'OPEN', 'prototype'),
+    child(13, 'OPEN', 'task', { assignees: [{ id: 'U_other', login: 'other' }] }), child(14, 'OPEN', 'research', { blockers: [{ number: 2, state: 'CLOSED' }] }),
+  ];
+  const SEEDS = [
+    { id: 'I_map', number: 1, item: 'ITEM_map', project: 'PVT_test', status: STATUS.backlog, labels: ['wayfinder:map'], body: MAP_BODY },
+    { id: 'I_t11', number: 11, item: 'ITEM_t11', project: 'PVT_test', status: STATUS.backlog, labels: ['wayfinder:grilling'] },
+    { id: 'I_t12', number: 12, item: 'ITEM_t12', project: 'PVT_test', status: STATUS.ready, labels: ['wayfinder:prototype'] },
+    { id: 'I_t13', number: 13, item: 'ITEM_t13', project: 'PVT_test', status: STATUS.backlog, labels: ['wayfinder:task'] },
+    { id: 'I_t14', number: 14, item: 'ITEM_t14', project: 'PVT_test', status: STATUS.backlog, labels: ['wayfinder:research'] },
+    { id: 'I_ordinary', number: 50, item: 'ITEM_ordinary', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'] },
+  ];
+  async function mapsView(children: readonly MapChild[] = CHILDREN) {
+    const { f } = await world({ automation: false, seeds: SEEDS });
+    const board = dispatchBoard(f, { now, mapChildren: new Map([['I_map', children]]) });
+    await board.sync(f.projectId);
+    return { f, board, view: board.view(f.projectId) };
+  }
+
+  it('AC-2: the map card shows decided and total, frontier and blocked as the sub-issues and blockings really are', async () => {
+    const { view } = await mapsView();
+    expect(view.columns.maps.map(card => card.number)).toEqual([1]);
+    expect(view.columns.maps[0]!.map).toMatchObject({ total: 6, decided: 2, complete: true,
+      frontier: [{ number: 12 }, { number: 14 }], blocked: [{ number: 11, blocked_by: [12] }] });
+    expect(view.columns.maps[0]!.situation).toEqual({ code: 'map' });
+  });
+
+  it('AC-2: the map and its tickets appear only in Mapas, never in the columns of the esteira or in Triagem', async () => {
+    const { view } = await mapsView();
+    const elsewhere = [...view.columns.triage, ...view.columns.backlog, ...view.columns.ready, ...view.columns.in_progress, ...view.columns.in_review];
+    expect(elsewhere.map(card => card.number)).toEqual([50]);
+  });
+
+  it('AC-3: Ver fronteira lists the frontier tickets with their type and Decisões lists the closed ones with the summary of the map', async () => {
+    const { view } = await mapsView();
+    const map = view.columns.maps[0]!.map!;
+    expect(map.frontier).toEqual([
+      { number: 12, title: 'Ticket 12', url: link(12), type: 'prototype', blocked_by: [] },
+      { number: 14, title: 'Ticket 14', url: link(14), type: 'research', blocked_by: [] }]);
+    expect(map.blocked).toEqual([{ number: 11, title: 'Ticket 11', url: link(11), type: 'grilling', blocked_by: [12] }]);
+    expect(map.decisions).toEqual([
+      { number: 2, title: 'Ticket 2', url: link(2), summary: 'Três controles bastam.' },
+      { number: 3, title: 'Ticket 3', url: link(3), summary: 'Linear.' }]);
+  });
+
+  it('AC-4: a ticket whose blocker is closed is frontier, and a ticket with an assignee is neither frontier nor blocked', async () => {
+    const { view } = await mapsView();
+    const map = view.columns.maps[0]!.map!;
+    expect(map.frontier.map(ticket => ticket.number)).toContain(14);
+    expect([...map.frontier, ...map.blocked].map(ticket => ticket.number)).not.toContain(13);
+    expect(map.total).toBe(6);
+  });
+
+  it('AC-5: the sub-issues are read once per sync inside it, and serving the Board and the issue reads GitHub no more', async () => {
+    const { f, board } = await mapsView();
+    expect(board.github.listMapChildren.mock.calls).toEqual([['I_map']]);
+    const boardReads = reads(board);
+    for (let index = 0; index < 3; index += 1) { board.view(f.projectId); board.issue(f.projectId, 'I_map'); board.candidateSummary(f.projectId); }
+    expect(board.github.listMapChildren).toHaveBeenCalledTimes(1);
+    expect(reads(board)).toBe(boardReads);
+  });
+
+  it('AC-5: a project without maps makes no extra read', async () => {
+    const { f } = await world({ automation: false, seeds: [SEEDS[5]!] });
+    const board = dispatchBoard(f, { now });
+    await board.sync(f.projectId);
+    expect(board.github.listMapChildren).not.toHaveBeenCalled();
   });
 });
 

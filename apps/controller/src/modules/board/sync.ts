@@ -1,4 +1,4 @@
-import type { BoardItem, GitHubQueryResult, ProjectConfiguration } from '#contracts';
+import type { BoardItem, GitHubQueryResult, MapChildren, ProjectConfiguration } from '#contracts';
 import { OperationError } from '../storage/index.js';
 import { matchesObservedV3StatusMapping } from '../projects/index.js';
 import { assess, orderWithinProject } from './situation.js';
@@ -67,7 +67,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (!project) { snapshots.delete(projectId); return; }
     const configuration = storage.getConfiguration(projectId).view.configuration;
     const mapping = configuration.github_project;
-    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
+    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, maps: new Map<string, MapChildren>(), syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
     snapshots.set(projectId, snapshot);
     if (!mapping) { snapshot.state = 'unavailable'; snapshot.mappingValid = false; awaiting.delete(projectId); return; }
     const [items, details, done] = await Promise.all([
@@ -77,6 +77,19 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (run.closed || snapshots.get(projectId) !== snapshot) return;
     const results: GitHubQueryResult<unknown>[] = [];
     for (const result of [items, details, done]) if (result) results.push(result);
+    // The sub-issues of the open maps come with the same sync, one read per map, only when the open columns were read.
+    const maps = new Map<string, MapChildren>();
+    if (items?.data && !results.some(result => result.state !== 'complete')) {
+      const rule = ruleOf(ctx, configuration, mapping);
+      for (const item of items.data) {
+        if (item.kind !== 'issue' || item.contentId === null || assess(item, rule).place.lane !== 'maps') continue;
+        const read = await github.listMapChildren(item.contentId).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+        results.push(read);
+        if (!read.data) break;
+        maps.set(item.contentId, read.data);
+      }
+      if (run.closed || snapshots.get(projectId) !== snapshot) return;
+    }
     const limited = results.find(result => result.state === 'rate_limited');
     const incomplete = results.find(result => result.state !== 'complete' || result.data === null);
     const retryAtMs = Math.max(0, ...results.map(result => result.retryAtMs ?? 0)) || null;
@@ -88,13 +101,13 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       return;
     }
     const previousItems = snapshot.items;
-    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; }
+    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; snapshot.maps = maps; }
     if (done?.data) snapshot.done = done.data;
     snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now();
     if (items) snapshot.stale = false;
     if (items && snapshot.mappingValid) recordCycles(project, configuration, mapping, snapshot.items, previousItems);
     awaiting.delete(projectId);
-    const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid]);
+    const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid, [...snapshot.maps]]);
     if (fingerprint === snapshot.fingerprint) return;
     snapshot.fingerprint = fingerprint; snapshot.revision += 1;
     storage.recordBoardUpdate(projectId);

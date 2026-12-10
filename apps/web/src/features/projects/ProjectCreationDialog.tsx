@@ -38,7 +38,7 @@ const stepLabels: Record<string, string> = {
   directory: 'Pasta', files: 'Arquivos do template', git: 'Repositório Git local', baseline: 'Commit inicial', registration: 'Cadastro do projeto',
   create_repository: 'Criar repositório remoto', associate_origin: 'Vincular repositório remoto', baseline_push: 'Publicar commit inicial',
   create_directory: 'Criar destino', write_template_and_engineering: 'Gravar template e engenharia', initialize_git: 'Inicializar Git', create_conventional_baseline: 'Criar commit inicial', register_local_project: 'Cadastrar projeto',
-  create_board: 'Criar quadro Kanban', configure_status: 'Configurar as cinco colunas', link_repository: 'Vincular quadro ao repositório', configure_view: 'Configurar visualização Kanban', verify_board: 'Conferir quadro e colunas',
+  create_labels: 'Criar rótulos de triagem e do wayfinder', create_board: 'Criar quadro Kanban', configure_status: 'Configurar as cinco colunas', link_repository: 'Vincular quadro ao repositório', configure_view: 'Configurar visualização Kanban', verify_board: 'Conferir quadro e colunas',
 };
 
 function suggestedPath(name: string): string {
@@ -400,7 +400,7 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
     </div>
     <div className="creation-resource-list"><h4>Arquivos planejados</h4>{plan.plan.files.map((file) => <div className="creation-resource-row" key={file.path}><code>{file.path}</code><span>{file.bytes} bytes</span></div>)}</div>
 
-    <div className="notice creation-engineering"><b>Engenharia incluída</b><p>Tracker {plan.plan.engineering.tracker} · domínio {plan.plan.engineering.domain} · instruções em {plan.plan.engineering.instruction_file} · triagem {plan.plan.engineering.triage_enabled ? 'incluída' : 'desativada'}. Nenhuma skill será instalada nem label criada.</p></div>
+    <div className="notice creation-engineering"><b>Engenharia incluída</b><p>Tracker {plan.plan.engineering.tracker} · domínio {plan.plan.engineering.domain} · instruções em {plan.plan.engineering.instruction_file} · triagem {plan.plan.engineering.triage_enabled ? 'incluída' : 'desativada'}. Nenhuma skill será instalada; os rótulos de triagem e do wayfinder que faltarem serão criados no repositório.</p></div>
     <div className="creation-effect-list"><h4>Efeitos previstos</h4><ul>{plan.plan.effects.map((effect) => <li key={effect}>{stepLabels[effect] ?? effect}</li>)}</ul></div>
     {plan.prerequisites.length > 0 && <div className="notice"><b>Pré-requisitos ainda pendentes</b>{plan.prerequisites.map((item) => <OperatorDiagnosticCard key={item.code} code={item.code} state="blocked" cause={item.message} recovery={item.recovery} />)}<a href="#principal/configuracao">Corrigir condições globais na Configuração</a></div>}
     <label className="creation-authorization"><input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.currentTarget.checked)} />Confirmo este plano e autorizo as ações listadas.</label>

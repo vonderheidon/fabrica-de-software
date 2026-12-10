@@ -58,5 +58,10 @@ const boardItemFields = `id isArchived status: fieldValueByName(name:"Status") {
     ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
 /** The board without `Done`: 100 cards per page with their assignees, blockers, labels, body and latest comments (for the Agent Brief), 4 points per page. */
 export const boardItemsQuery = `query FactoryBoardItems($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardItemFields} } ${page} } } } }`;
+/**
+ * The sub-issues of one map, a single page of 50 with what the card of the map needs (state, labels, assignees and blockers) and nothing else:
+ * 3 connections per sub-issue, so 2 points per map, read with the sync of the Board and only for the open maps it found.
+ */
+export const mapChildrenQuery = `query FactoryMapChildren($id:ID!) { node(id:$id) { ... on Issue { subIssues(first:50) { nodes { id number title url state labels(first:20) { nodes { name } ${page} } assignees(first:5) { nodes { ${accountFields} } ${page} } blockedBy(first:20) { nodes { number state } ${page} } } ${page} } } } }`;
 /** The most recent `Done` cards by board position, a single page of 20, 1 point. */
 export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardItemFields} } ${page} } } } }`;
