@@ -217,6 +217,24 @@ describe('distributed role contracts', () => {
     expect(reviewer).not.toContain('artifact:<id>');
     expect(() => loadRoleResources('missing-role-directory')).toThrow('RESOURCE_INVALID');
   });
+  it('AC-1: role instructions name the tdd skill for the implementer and the code-review skill with its Standards axis for the reviewer', () => {
+    const roles = loadRoleResources();
+    const implementer = roles.get('implementer')!.instructions;
+    const reviewer = roles.get('reviewer')!.instructions;
+    expect(implementer).toMatch(/\btdd\b/);
+    expect(reviewer).toMatch(/\bcode-review\b/);
+    expect(reviewer).toMatch(/\bStandards\b/);
+  });
+  it('AC-2: a Standards finding without associated criteria is accepted by the current reviewer schema and stored with the result', async () => {
+    const f = fixture('reviewer'); await f.start();
+    await f.call('execution_complete', { formatVersion: 1, summary: 'Standards', verdict: 'rejected',
+      criteria: [{ criterionId: 'ac-1', verdict: 'passed', evidence: ['Observed'] }], assessments: [], disputeResponses: [], commandRepetitions: [],
+      findings: [{ key: 'standards-1', criterionIds: [], category: 'standards', problem: 'Viola convenção de nomes', evidence: ['AGENTS.md'], expectedResult: 'Nomes em inglês', blocking: true, priority: 'medium', originFindingId: null }],
+      resolutions: [] });
+    const stored = f.execution.getResult({ passageId: f.request.binding.passageId });
+    expect(stored).not.toBeNull();
+    expect(JSON.stringify(stored)).toContain('standards-1');
+  });
 });
 
 describe('shutdown coordination', () => {
