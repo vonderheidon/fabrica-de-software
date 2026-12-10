@@ -67,6 +67,8 @@ export type ProjectItem = Static<typeof ProjectItem>;
 export const IssueComment = Type.Object({
   id: GitHubId, url: text(), body: Type.String({ maxLength: 1_000_000 }),
   author: Type.Union([Type.Object({ login: text(100), id: Type.Optional(GitHubId) }, closed), Type.Null()]), updatedAt: text(64),
+  /** GitHub's `authorAssociation` of the comment (OWNER, MEMBER, COLLABORATOR, NONE…): whether the author can write to the repository. */
+  authorAssociation: Type.Optional(text(32)),
 }, closed);
 export type IssueComment = Static<typeof IssueComment>;
 export const IssueBlocker = Type.Object({
@@ -82,7 +84,7 @@ export type IssueMembership = Static<typeof IssueMembership>;
 export const IssueContext = Type.Object({
   id: GitHubId, number: Type.Integer({ minimum: 1 }), url: text(), title: text(65536), body: Type.String({ maxLength: 1_000_000 }),
   state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
-  assignees: Type.Array(GitHubAccount), comments: Type.Array(IssueComment), blockers: Type.Array(IssueBlocker),
+  assignees: Type.Array(GitHubAccount), labels: Type.Array(text(100), { maxItems: 50 }), comments: Type.Array(IssueComment), blockers: Type.Array(IssueBlocker),
   memberships: Type.Array(IssueMembership), references: Type.Array(text(4096)),
 }, closed);
 export type IssueContext = Static<typeof IssueContext>;
@@ -92,6 +94,11 @@ export const BoardIssue = Type.Object({
   state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
   assignees: Type.Array(GitHubAccount), assigneesComplete: Type.Boolean(),
   blockers: Type.Array(IssueBlocker), blockersComplete: Type.Boolean(),
+  labels: Type.Array(text(100), { maxItems: 50 }), labelsComplete: Type.Boolean(),
+  /** The Agent Brief in force (the whole comment); absent when the issue has none. */
+  agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })),
+  /** False when the card read only the latest comments and none of them is a brief: an older brief may exist. Absent means complete. */
+  agentBriefComplete: Type.Optional(Type.Boolean()),
 }, closed);
 export type BoardIssue = Static<typeof BoardIssue>;
 export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);

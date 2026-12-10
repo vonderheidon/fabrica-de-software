@@ -137,9 +137,16 @@ export const ToolStatus = Type.Object({
   version: Type.Union([Type.Null(), text(256)]), diagnostic: Type.Union([Type.Null(), text(128)]),
 }, closed);
 export type ToolStatus = Static<typeof ToolStatus>;
+/** Result of the check of the skills the roles call by name (ADR-0003): the names that are missing and how to fix them. */
+export const RequiredSkills = Type.Object({
+  state: Type.Union(['complete', 'missing'].map((value) => Type.Literal(value))),
+  list_version: revision, missing: Type.Array(text(128), { maxItems: 64 }), recovery: Type.Union([Type.Null(), text(1024)]),
+}, closed);
+export type RequiredSkills = Static<typeof RequiredSkills>;
 export const ToolOptions = Type.Object({
   tools: Type.Object({ git: ToolStatus, gh: ToolStatus, omp: ToolStatus, maestri: ToolStatus }, closed),
   maestri_connection: Type.Object({ state: Type.Union(['connected', 'unavailable', 'not_checked'].map((value) => Type.Literal(value))), diagnostic: Type.Union([Type.Null(), text(128)]) }, closed),
+  skills: RequiredSkills,
   observed_at_ms: timestamp,
 }, closed);
 export type ToolOptions = Static<typeof ToolOptions>;

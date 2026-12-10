@@ -79,7 +79,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
   const projectId = register();
   const issue: IssueContext = { id: 'I_test', number: 17, url: `${repository.url}/issues/17`, title: 'Executable issue',
     body: '## Objetivo\nDeliver a feature.\n## Critérios de aceite\n- Same text\n- Same text', state: 'OPEN', repository,
-    assignees: [{ id: 'ACCOUNT_test', login: 'test-user' }], comments: [], blockers: [], references: [],
+    assignees: [{ id: 'ACCOUNT_test', login: 'test-user' }], labels: ['ready-for-agent'], comments: [], blockers: [], references: [],
     memberships: [{ itemId: 'ITEM_test', projectId: mapping.id, archived: false, statusValues: [{ fieldId: mapping.status_field_id, optionId: mapping.status_option_ids.ready, name: 'Ready' }] }] };
   const project: GitHubProjectDetails = { project: { id: mapping.id, number: 1, title: 'Project', url: 'https://github.com/orgs/test-org/projects/1', owner: { id: mapping.owner_id, login: 'test-org', kind: 'organization' }, closed: false },
     singleSelectFields: [{ id: mapping.status_field_id, name: 'Status', options: [

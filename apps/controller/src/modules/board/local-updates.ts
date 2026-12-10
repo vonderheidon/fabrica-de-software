@@ -68,7 +68,8 @@ export function createLocalUpdates(ctx: BoardContext) {
     const membership = membershipOf(observation, mapping);
     const status = membership ? withStatus(item, mapping, statusOf(membership, mapping)) : item;
     if (!status.issue) return status;
-    return { ...status, issue: { ...status.issue, state: issue.state, assignees: issue.assignees.slice(0, ASSIGNEES_READ), assigneesComplete: issue.assignees.length <= ASSIGNEES_READ } };
+    const kept = { ...status.issue }; delete kept.agentBrief; delete kept.agentBriefComplete;
+    return { ...status, issue: { ...kept, ...(issue.agentBrief !== undefined ? { agentBrief: issue.agentBrief } : {}), state: issue.state, assignees: issue.assignees.slice(0, ASSIGNEES_READ), assigneesComplete: issue.assignees.length <= ASSIGNEES_READ } };
   };
 
   return {

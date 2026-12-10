@@ -27,8 +27,8 @@ function fixture(responses: CommandResponse[]) {
 
 /** The response of the single observation request for the issue `I_observed`; `issue` overrides connections of the issue. */
 function observationData(issue: Record<string, unknown>) {
-  return { viewer: account, node: { __typename: 'Issue', id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', url: 'https://github.com/operator/actual-repo/issues/7',
-    repository: wireRepository, assignees: page([account]), blockedBy: page([]), projectItems: page([]), ...issue },
+  return { viewer: account, node: { __typename: 'Issue', id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, url: 'https://github.com/operator/actual-repo/issues/7',
+    repository: wireRepository, assignees: page([account]), blockedBy: page([]), comments: { nodes: [], pageInfo: { hasPreviousPage: false } }, projectItems: page([]), ...issue },
     project: { ...wireProject, __typename: 'ProjectV2', fields: page([{ __typename: 'ProjectV2SingleSelectField', id: 'FIELD_status', name: 'Status', options: [{ id: 'OPTION_READY', name: 'Ready' }] }]) } };
 }
 
@@ -63,14 +63,37 @@ describe('issue context projections by purpose', () => {
 
     expect(response).toMatchObject({ state: 'complete', data: {
       identity: account,
-      issue: { id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', repository: { id: 'R_1' }, assignees: [account], blockers: [],
+      issue: { id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', repository: { id: 'R_1' }, labels: ['ready-for-agent'], assignees: [account], blockers: [],
         memberships: [{ itemId: 'ITEM_A', projectId: 'PVT_1', archived: false, statusValues: [{ fieldId: 'FIELD_status', optionId: 'OPTION_READY', name: 'Ready' }] }] },
       project: { project: { id: 'PVT_1' }, singleSelectFields: [{ id: 'FIELD_status', name: 'Status', options: [{ id: 'OPTION_READY', name: 'Ready' }] }] },
     } });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.query).toContain('query FactoryIssueObservation');
     expect(calls[0]?.variables).toEqual({ id: 'I_observed', projectId: 'PVT_1', withProject: true });
-    expect(calls[0]?.query).not.toMatch(/comments|references/i);
+    expect(calls[0]?.query).not.toMatch(/references/i);
+  });
+
+  describe('Agent Brief of the issue', () => {
+    const comment = (body: string, authorAssociation: string) => ({ body, authorAssociation });
+    const latest = (nodes: unknown[], hasPreviousPage = false) => ({ comments: { nodes, pageInfo: { hasPreviousPage } } });
+    it('AC-1: reads the latest brief of a writer among the newest comments in the same request', async () => {
+      const { client, calls } = fixture([http({ data: observationData(latest([comment('## Agent Brief\nantigo', 'OWNER'), comment('## Agent Brief\nnovo', 'COLLABORATOR'), comment('## Agent Brief\nintruso', 'NONE')])) })]);
+      const response = await client.getIssueObservation('I_observed', null);
+      expect(response.data?.issue.agentBrief).toBe('## Agent Brief\nnovo');
+      expect(calls).toHaveLength(1);
+    });
+    it('AC-4: an issue with no brief has none in the observation', async () => {
+      const { client } = fixture([http({ data: observationData(latest([comment('conversa', 'OWNER')])) })]);
+      expect((await client.getIssueObservation('I_observed', null)).data?.issue).not.toHaveProperty('agentBrief');
+    });
+    it('AC-3: looks for an older brief in the whole thread when the newest comments hold none', async () => {
+      const full = http({ data: { node: { comments: { nodes: [
+        { id: 'C_1', body: '## Agent Brief\nantigo', url: 'https://github.com/c/1', author: { login: 'operator' }, updatedAt: '2026-12-01T00:00:00Z', authorAssociation: 'OWNER' },
+        { id: 'C_2', body: 'conversa', url: 'https://github.com/c/2', author: null, updatedAt: '2026-12-02T00:00:00Z', authorAssociation: 'NONE' }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+      const { client } = fixture([http({ data: observationData(latest([comment('conversa', 'OWNER')], true)) }), full]);
+      const response = await client.getIssueObservation('I_observed', null);
+      expect(response).toMatchObject({ state: 'complete', data: { issue: { agentBrief: '## Agent Brief\nantigo' } } });
+    });
   });
 
   it('asks for no project when none is mapped and keeps the cost of the single request', async () => {
@@ -207,7 +230,7 @@ describe('GitHub identity and query diagnostics', () => {
   });
   it('groups queue field pages by identity, retaining status pagination and failures without numeric values', async () => {
     const ids = ['item-a', 'item-b', 'item-c'];
-    const prefix = () => [http({ data: { node: { __typename: 'Issue', id: 'I_group', number: 17, title: 'Title', body: 'Objective', state: 'OPEN', url: 'https://github.com/operator/actual-repo/issues/17', repository: wireRepository,
+    const prefix = () => [http({ data: { node: { __typename: 'Issue', id: 'I_group', number: 17, title: 'Title', body: 'Objective', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, url: 'https://github.com/operator/actual-repo/issues/17', repository: wireRepository,
       assignees: page([]), blockedBy: page([]), projectItems: page(ids.map(id => ({ id, isArchived: false, project: { id: 'PVT_1' } }))) } } })];
     const value = (id: string, number: number) => ({ __typename: 'ProjectV2ItemFieldNumberValue', id, number, field: { id: 'number' } });
     const nodes = ids.map((id, index) => ({ id, __typename: 'ProjectV2Item', fieldValues: page([value(id, index)], `${id}-cursor`) }));
@@ -231,7 +254,7 @@ describe('GitHub identity and query diagnostics', () => {
   });
   it('resolves an issue by exact textual node ID and verifies the identity after the full query', async () => {
     const header = http({ data: { node: { __typename: 'Issue', id: 'I_exact', number: 17, repository: { name: wireRepository.name, owner: { login: account.login } } } } });
-    const issue = (id: string) => http({ data: { repository: { issueOrPullRequest: { __typename: 'Issue', id, number: 17, title: 'Title', body: 'Goal', state: 'OPEN', url: 'https://github.com/operator/actual-repo/issues/17', repository: wireRepository } } } });
+    const issue = (id: string) => http({ data: { repository: { issueOrPullRequest: { __typename: 'Issue', id, number: 17, title: 'Title', body: 'Goal', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, url: 'https://github.com/operator/actual-repo/issues/17', repository: wireRepository } } } });
     const parts = () => ['assignees', 'comments', 'blockedBy', 'projectItems'].map((key) => http({ data: { node: { [key]: page([]) } } }));
     const valid = fixture([header, issue('I_exact'), ...parts()]);
     expect(await valid.client.getIssueContextById('I_exact')).toMatchObject({ state: 'complete', data: { id: 'I_exact', number: 17 } });
@@ -424,7 +447,7 @@ describe('complete repository and Project queries', () => {
 
 function issueResponses() {
   return [
-    http({ data: { repository: { issueOrPullRequest: { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: '## Critérios de aceite\n- Works\nSee #2 and https://example.org/spec', url: 'https://github.com/operator/actual-repo/issues/1', state: 'OPEN', repository: wireRepository } } } }),
+    http({ data: { repository: { issueOrPullRequest: { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: '## Critérios de aceite\n- Works\nSee #2 and https://example.org/spec', url: 'https://github.com/operator/actual-repo/issues/1', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, repository: wireRepository } } } }),
     http({ data: { node: { assignees: page([account], 'a2') } } }),
     http({ data: { node: { assignees: page([{ id: 'U_OTHER', login: 'other' }]) } } }),
     http({ data: { node: { comments: page([{ id: 'C1', body: 'Refer owner/repo#3', url: 'https://github.com/o/r/issues/1#issuecomment-1', author: null, updatedAt: '2026-10-16T00:00:00Z' }], 'c2') } } }),
@@ -439,7 +462,7 @@ function issueResponses() {
 }
 describe('issue preparation context', () => {
   it.each(['assignees', 'blockedBy', 'projectItems'] as const)('does not treat a missing inline %s connection as a complete empty list', async connection => {
-    const node = { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: 'Goal', state: 'OPEN',
+    const node = { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: 'Goal', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } },
       url: 'https://github.com/operator/actual-repo/issues/1', repository: wireRepository,
       assignees: page([]), blockedBy: page([]), projectItems: page([]), [connection]: null };
     const f = fixture([http({ data: { node } })]);
@@ -452,7 +475,7 @@ describe('issue preparation context', () => {
   it.each(['assignees', 'blockedBy', 'projectItems'] as const)('retains failure of the independent %s continuation', async connection => {
     const nodes = { assignees: account, blockedBy: { id: 'I2', number: 2, title: 'Dependency', url: 'https://github.com/o/r/issues/2', state: 'OPEN' },
       projectItems: { id: 'ITEM', isArchived: false, project: { id: 'PVT_1' } } };
-    const node = { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: 'Goal', state: 'OPEN',
+    const node = { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: 'Goal', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } },
       url: 'https://github.com/operator/actual-repo/issues/1', repository: wireRepository,
       assignees: page([]), blockedBy: page([]), projectItems: page([]), [connection]: page([nodes[connection]], 'next') };
     const f = fixture([http({ data: { node } }), http({}, 403), http({ data: { node: { fieldValues: page([]) } } })]);
@@ -464,7 +487,7 @@ describe('issue preparation context', () => {
 
   it('reads queue eligibility without fetching comments or references, retaining nested pagination', async () => {
     const responses = issueResponses();
-    const header = http({ data: { node: { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: '## What to build\nImplement feature. See #2\n## Acceptance criteria\n- Works', state: 'OPEN', url: 'https://github.com/operator/actual-repo/issues/1', repository: wireRepository,
+    const header = http({ data: { node: { __typename: 'Issue', id: 'I_1', number: 1, title: 'Implement', body: '## What to build\nImplement feature. See #2\n## Acceptance criteria\n- Works', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, url: 'https://github.com/operator/actual-repo/issues/1', repository: wireRepository,
       assignees: page([account], 'a2'), blockedBy: page([{ id: 'I2', number: 2, title: 'Dependency', url: 'https://github.com/o/r/issues/2', state: 'OPEN' }], 'b2'),
       projectItems: page([{ id: 'ITEM', isArchived: false, project: { id: 'PVT_1' } }], 'p2') } } });
     const { client, calls } = fixture([header, ...[2, 6, 8, 9, 10].map(index => responses[index]!)]);

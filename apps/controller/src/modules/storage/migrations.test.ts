@@ -22,8 +22,6 @@ function seedDirect(db: Database.Database, version: 63 | 64 | 65): void {
   db.pragma(`user_version = ${version}`);
   seedSettings(db);
 }
-const schemaObjects = (db: Database.Database, name: string) => db.prepare<[string, string], { type: string; name: string; sql: string | null }>(
-  'SELECT type,name,sql FROM sqlite_schema WHERE name=? OR tbl_name=? ORDER BY type,name').all(name, name);
 afterEach(() => {
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });

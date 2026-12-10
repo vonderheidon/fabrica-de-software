@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { DeliveryMode, OperationAccepted, OperationId, OperationReceipt } from './base.js';
 import { GitHubId } from './github.js';
-import { BoardColumnKey, BoardSituation, IssueVersion } from './board.js';
+import { BoardColumnKey, BoardSituation, BoardTriage, IssueVersion } from './board.js';
 import { DeliveryBranchOverride } from './preparations.js';
 
 const closed = { additionalProperties: false } as const;
@@ -79,6 +79,7 @@ export const IssueView = Type.Object({
   url: Type.Union([text(4096), Type.Null()]),
   column: Type.Union([BoardColumnKey, Type.Null()]),
   situation: Type.Union([BoardSituation, Type.Null()]),
+  triage: Type.Union([BoardTriage, Type.Null()]),
   adjusted: Type.Boolean(),
   issue_version: Type.Union([IssueVersion, Type.Null()]),
   assignees: Type.Array(Type.Object({ id: text(256), login: text(100) }, closed), { maxItems: 10 }),

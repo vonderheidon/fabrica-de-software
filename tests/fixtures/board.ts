@@ -29,7 +29,7 @@ export function boardGitHub(source: ItemSource, doneOptionId = 'DELIVERED'): Boa
       const value = membership?.statusValues[0];
       const status = item.status ?? (value ? { fieldId: value.fieldId, optionId: value.optionId } : undefined);
       out.push({ ...item, ...(status ? { status } : {}), issue: { number: issue.number, body: issue.body, state: issue.state, repository: issue.repository,
-        assignees: issue.assignees, assigneesComplete: true, blockers: issue.blockers, blockersComplete: true } });
+        assignees: issue.assignees, assigneesComplete: true, blockers: issue.blockers, blockersComplete: true, labels: issue.labels, labelsComplete: true } });
     }
     return { ...items, data: out.filter(item => (item.status?.optionId === doneOptionId) === Boolean(options.done)) };
   });

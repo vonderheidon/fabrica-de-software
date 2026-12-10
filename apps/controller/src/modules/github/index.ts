@@ -18,6 +18,7 @@ export type { ScaffoldAuthorization } from './scaffold.js';
 export { assessIssueReadiness } from './client.js';
 ;
 export type { GitHubRateLimitSnapshot } from './transport.js';
+export { agentBriefOf } from './agent-brief.js';
 export type { IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './client.js';
 export type { GitHubContext, GitHubHostAccess } from './transport.js';
 export type { GitHubBeforeSendContext } from './transport.js';

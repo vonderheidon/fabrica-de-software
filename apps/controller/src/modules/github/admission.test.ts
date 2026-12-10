@@ -359,7 +359,7 @@ describe('GitHub operation admission', () => {
       const name = /(?:query|mutation)\s+(\w+)/u.exec(request.query)?.[1];
       if (name === 'FactoryIdentity') return { viewer: { id: 'A', login: 'account' } };
       if (name === 'FactoryIssueReference') return { node: { __typename: 'Issue', id: 'I', number: 1, repository: { name: 'repo', owner: { login: 'org' } } } };
-      if (name === 'FactoryIssue') return { repository: { issueOrPullRequest: { __typename: 'Issue', id: 'I', number: 1, title: 'Issue', body: '', state: 'OPEN',
+      if (name === 'FactoryIssue') return { repository: { issueOrPullRequest: { __typename: 'Issue', id: 'I', number: 1, title: 'Issue', body: '', state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } },
         url: 'https://github.com/org/repo/issues/1', repository } } };
       if (name === 'FactoryAssignees') return { node: { assignees: emptyConnection } };
       if (name === 'FactoryComments') return { node: { comments: emptyConnection } };

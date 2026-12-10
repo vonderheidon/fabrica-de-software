@@ -15,7 +15,7 @@ export type BoardColumnKey = Static<typeof BoardColumnKey>;
 /** The seal of a card, computed by the controller with the rule of the automatic dispatch (`running`: an attempt of the issue is in progress, whatever the snapshot says). `outcome`, `queue_position` and `attempt_id` only appear with their codes. */
 export const BoardSituation = Type.Object({
   code: Type.Union((['running', 'available', 'mine_available', 'queued', 'last_outcome', 'teammate', 'co_assigned', 'blocked', 'missing_criteria',
-    'draft', 'pull_request', 'unreadable', 'unavailable'] as const).map(code => Type.Literal(code))),
+    'draft', 'pull_request', 'unreadable', 'unavailable', 'human', 'triage'] as const).map(code => Type.Literal(code))),
   queue_position: Type.Optional(Type.Integer({ minimum: 1 })),
   attempt_id: Type.Optional(text(256)),
   outcome: Type.Optional(Type.Union((['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code)))),
@@ -23,6 +23,13 @@ export const BoardSituation = Type.Object({
   blocked_by: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 })),
 }, closed);
 export type BoardSituation = Static<typeof BoardSituation>;
+
+/** Why an open issue sits in the Triagem lane and the state labels behind it (all of them when they conflict). */
+export const BoardTriage = Type.Object({
+  reason: Type.Union((['new', 'unlabeled', 'awaiting_info', 'conflict'] as const).map(reason => Type.Literal(reason))),
+  labels: Type.Array(text(100), { maxItems: 10 }),
+}, closed);
+export type BoardTriage = Static<typeof BoardTriage>;
 
 export const BoardCard = Type.Object({
   item_id: text(256),
@@ -36,6 +43,8 @@ export const BoardCard = Type.Object({
   situation: BoardSituation,
   /** The issue has Ajustes da issue saved (`⚙ ajustada`). */
   adjusted: Type.Boolean(),
+  /** Set when the issue belongs to the Triagem lane instead of the column of its Status. */
+  triage: Type.Union([BoardTriage, Type.Null()]),
   /** What `POST …/execute` must echo; null for cards that are not issues. */
   issue_version: Type.Union([IssueVersion, Type.Null()]),
 }, closed);
@@ -53,7 +62,7 @@ export const BoardView = Type.Object({
   sync: BoardSync,
   pipeline: Type.Object({ enabled: Type.Boolean(), busy: Type.Boolean(), project_automation: Type.Boolean(), queue_size: Type.Integer({ minimum: 0 }) }, closed),
   columns: Type.Object({
-    backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
+    triage: Type.Array(BoardCard), backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
   }, closed),
   done: Type.Object({ expanded: Type.Boolean(), loaded: Type.Boolean(), cards: Type.Array(BoardCard) }, closed),
   event_cursor: Type.String({ pattern: '^[0-9]+$', maxLength: 20 }),

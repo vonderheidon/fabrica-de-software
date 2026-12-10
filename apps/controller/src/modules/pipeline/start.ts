@@ -249,7 +249,7 @@ export function createPipeline(deps: PipelineDependencies) {
           diagnostics: response.diagnostics.map(entry => entry.code).join(',') || null, retryAtMs: response.retryAtMs,
         } });
       }
-      const preview = interpretIssue(observed);
+      const preview = interpretIssue({ title: observed.title, body: observed.body, agentBrief: observed.agentBrief });
       // This compares the parsed, identified criteria only. No semantic classifier and no comment adoption.
       if (preview.executable && preview.digest === capture.criteriaDigest) return true;
       const now = storage.getAttempt(binding.attemptId);

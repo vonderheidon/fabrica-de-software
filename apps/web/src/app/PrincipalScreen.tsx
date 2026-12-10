@@ -11,6 +11,7 @@ import { draftIdentity, getDraft, setDraft } from './drafts.js';
 import { useProjects } from '../features/projects/useProjects.js';
 import { ProjectConfigurationForm } from '../features/projects/ProjectForm.js';
 import { BoardScreen } from '../features/board/BoardScreen.js';
+import { parseBoardTab } from '../features/board/board-model.js';
 import { AttemptListPanel, type AttemptSearchFilters } from '../features/attempts/AttemptListPanel.js';
 import { useAppliedObservation } from './applied-observations.js';
 import { DashboardPanel } from '../features/operations/DashboardPanel.js';
@@ -200,7 +201,7 @@ export function PrincipalScreen({ route, onOpenDialog, onOpenProfileDialog, onOp
       <p className="muted">Ajustes compartilhados por todos os projetos desta instalação. Para configurar um projeto, <a href="#principal/projetos">abra o catálogo de projetos</a> e selecione-o.</p>
       <ProjectConfigurationForm projectId={null} notificationSettings={notificationSettings} onSaveIssue={(issue, identity) => setSaveIssues((current) => issue ? [...current.filter((item) => item.identity !== issue.identity), issue] : current.filter((item) => item.identity !== identity))} />
     </>}
-    {route.tab === 'quadro' && <BoardScreen projectId={route.params.get('projectId')} onOpenIssue={(issueProjectId, issueId, trigger) => onOpenDialog('issue', trigger, { projectId: issueProjectId, issueId })} />}
+    {route.tab === 'quadro' && <BoardScreen projectId={route.params.get('projectId')} tab={parseBoardTab(route.params.get('view'))} onOpenIssue={(issueProjectId, issueId, trigger) => onOpenDialog('issue', trigger, { projectId: issueProjectId, issueId })} />}
     {route.tab === 'tentativas' && <AttemptListPanel key={`${selectedProjectId}:${route.params.get('filter') ?? ''}:${route.params.get('issueNumber') ?? ''}:${route.params.get('issueTitle') ?? ''}:${route.params.get('dateFrom') ?? ''}:${route.params.get('dateTo') ?? ''}:${route.params.get('timeZone') ?? ''}`} projectId={selectedProjectId} result={route.params.get('filter') ?? ''}
         cursors={route.params.get('attemptCursors') ?? ''} onPageChange={(cursors) => {
           const params = new URLSearchParams(route.params);

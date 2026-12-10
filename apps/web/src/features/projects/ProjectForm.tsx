@@ -663,7 +663,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
         <GlobalConditions diagnostic={globalDiagnostic} section="folder" />
       </section> },
       { id: 'notificacoes', label: 'Notificações', hidden: !notificationSettings, content: notificationSettings },
-      { id: 'sobre', label: 'Sobre esta instalação', note: toolsProblem ? 'ferramenta indisponível' : null, content: <>
+      { id: 'sobre', label: 'Sobre esta instalação', note: toolsProblem ? 'requer atenção' : null, content: <>
         <ToolsSetupPanel quiet disabled={saveState.status === 'saving' || Boolean(uncertainId)} onProblemChange={setToolsProblem} />
         <p><a href="#principal/registros">Ver registros</a></p>
       </> },
