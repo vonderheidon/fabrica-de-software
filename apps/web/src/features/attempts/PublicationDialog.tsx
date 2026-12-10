@@ -179,6 +179,9 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
   const actionLabel = action?.kind === 'complete' ? 'Conclusão do modo' : action?.kind === 'reconcile' ? 'Reconciliação' : `Autorização de ${action?.targetMode ? modeLabel[action.targetMode] : 'modo superior'}`;
   const blockedActions = busy || deletionRestricted || !projectChecked;
   const commitRetryKind = commitFailure?.state === 'unknown' ? 'reconcile' : 'complete';
+  // A failed or blocked commit gets its own "Tentar de novo" in the delivery line; a second button for the same action would only confuse.
+  const retryShown = Boolean(commitFailure || blockedCommit);
+  const completionShown = controls.complete_publication.available && !retryShown;
   const prUpgrade = authorizedMode === 'commit' ? upgrades.find(item => item.target_mode === 'pr') : undefined;
   // A disabled Publicar… says why: e.g. the Status write of the closing ICR is still awaiting its readback.
   const upgradeBlock = authorizedMode === 'icr' && upgrades.length > 0 && !upgrades.some(item => item.capability.available) ? upgrades[0]!.capability.reason_code ?? null : null;
@@ -189,7 +192,7 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
     {!summaryMatchesAuthorization && <div className="queue-error" role="alert"><p>O resumo da publicação e o modo autorizado diferem. Atualize a tentativa e a versão antes de iniciar qualquer efeito.</p><button type="button" onClick={onRefresh}>Atualizar dados selecionados</button></div>}
     {error && <div className="queue-error" role="alert"><p>{error}</p><button type="button" onClick={() => { setError(null); onRefresh(); }}>Atualizar antes de revisar</button></div>}
     <DeliveryLine delivery={delivery} blockedCommit={blockedCommit} environmentKept={environmentKept}
-      retry={commitFailure || blockedCommit ? { label: 'Tentar de novo', primary: true, onClick: () => void send(commitRetryKind),
+      retry={retryShown ? { label: 'Tentar de novo', primary: true, onClick: () => void send(commitRetryKind),
         disabled: blockedActions || !(commitRetryKind === 'reconcile' ? canReconcile : canComplete) } : null}
       publish={authorizedMode === 'icr' && upgrades.length > 0 ? { label: 'Publicar…', primary: true, onClick: () => setElevating(true),
         disabled: blockedActions || !summaryMatchesAuthorization || !upgrades.some(item => item.capability.available) } : null}
@@ -200,8 +203,8 @@ export function PublicationDialog({ projectId, attemptId, attemptEtag, delivery,
     {elevating && <ElevationDialog upgrades={upgrades} busy={blockedActions}
       onClose={() => setElevating(false)}
       onSubmit={(targetMode, branch) => { setElevating(false); void send('upgrade', targetMode, branch); }} />}
-    {(controls.complete_publication.available || canReconcile) && <div className="delivery-continuation">
-      {controls.complete_publication.available && <div className="publication-completion">
+    {(completionShown || canReconcile) && <div className="delivery-continuation">
+      {completionShown && <div className="publication-completion">
         <p>Executar somente o que falta: {delivery.delivery_summary.pending_effects.map(kind => effectLabel[kind as EffectView['kind']] ?? 'efeito da entrega').join(' · ') || 'conferir os recibos e concluir o registro'}.</p>
         <button type="button" className="primary" disabled={blockedActions || !canComplete} onClick={() => void send('complete')}>Concluir modo autorizado</button>
       </div>}
