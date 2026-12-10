@@ -33,6 +33,8 @@ export interface ControllerConfiguration {
   /** Where the compose mounts the Pasta dos projetos on the computer (FACTORY_PROJECTS_HOST_PATH); displayed and copied only. */
   readonly projectsHostPath: string | null;
   readonly logLevel: string;
+  /** Name of the panel portal on the canvas (FACTORY_PORTAL_NAME, default "Fábrica"): a second Fábrica on the same session needs its own. */
+  readonly portalName: string;
 }
 
 const projectsDirectory = containerProjectsDirectory;
@@ -42,6 +44,14 @@ function hostPath(value: string | undefined): string | null {
   if (value.length > 4096 || !value.trim() || /[\x00-\x1f\x7f]/.test(value)) throw new ConfigurationError();
   // A Windows path (drive letter or backslash) completed by the compose with "/projetos" keeps a single separator.
   return /^[A-Za-z]:[\\/]/.test(value) || value.includes('\\') ? value.replaceAll('/', '\\') : value;
+}
+
+const defaultPortalName = 'Fábrica';
+/** Printable, trimmed and without quotes (the CLI lists names between them); empty means the default. */
+function portalName(value: string | undefined): string {
+  if (value === undefined || value === '') return defaultPortalName;
+  if (value.length > 64 || value !== value.trim() || !value || /[\x00-\x1f\x7f"]/.test(value)) throw new ConfigurationError();
+  return value;
 }
 
 /** Absolute, normalized POSIX path without trailing slash (so never the filesystem root). */
@@ -77,5 +87,6 @@ export function loadConfiguration(
     projectsDirectory,
     projectsHostPath: hostPath(environment.FACTORY_PROJECTS_HOST_PATH),
     logLevel: raw.FACTORY_LOG_LEVEL,
+    portalName: portalName(environment.FACTORY_PORTAL_NAME),
   });
 }

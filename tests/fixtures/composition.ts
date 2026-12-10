@@ -136,7 +136,7 @@ export interface ComposeForTestOptions {
 
 export function configurationForTest(directory: string): ControllerConfiguration {
   return Object.freeze({ host: '127.0.0.1' as const, port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory: directory,
-    projectsDirectory: containerProjectsDirectory, projectsHostPath: null, logLevel: 'silent' });
+    projectsDirectory: containerProjectsDirectory, projectsHostPath: null, logLevel: 'silent', portalName: 'Fábrica' });
 }
 
 /**

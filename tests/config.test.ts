@@ -6,7 +6,7 @@ describe('startup configuration', () => {
   it('resolves portable defaults against the installation root', () => {
     const root = resolve('.tmp/installation');
     expect(loadConfiguration({}, root)).toEqual({ host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory: resolve(root, 'var/factory'),
-      projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'info' });
+      projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'info', portalName: 'Fábrica' });
     expect(loadConfiguration({ FACTORY_BIND_HOST: '0.0.0.0', FACTORY_PORT: '4311' }, root)).toMatchObject({ host: '0.0.0.0', browserOrigin: 'http://127.0.0.1:4311' });
   });
   it('keeps the loopback origin for every accepted bind host', () => {

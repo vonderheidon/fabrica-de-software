@@ -1,8 +1,8 @@
 import type { ExecutionHost } from './index.js';
 import { inheritedAnchor, runCli, type CliRunner } from './adapters/maestri-omp/native.js';
 
-/** Fixed name of the panel portal on the canvas. Maestri names a second `create` with the same name "Fábrica 2", so it is never created blind. */
-const panelPortalName = 'Fábrica';
+/** Name of the panel portal on the canvas when none is configured. Maestri names a second `create` with the same name "Fábrica 2", so it is never created blind. */
+const defaultPanelPortalName = 'Fábrica';
 
 export type PortalErrorCode = 'PORTAL_CONTEXT_UNAVAILABLE' | 'PORTAL_UNCERTAIN' | 'PORTAL_REJECTED' | 'PORTAL_ADDRESS_INVALID';
 export class PortalError extends Error {
@@ -10,7 +10,7 @@ export class PortalError extends Error {
 }
 
 export interface PanelPortal {
-  /** Opens the panel in the portal "Fábrica": re-points it when it exists, creates it only when its absence is confirmed. */
+  /** Opens the panel in the portal named by the configuration: re-points it when it exists, creates it only when its absence is confirmed. */
   openPanel(): Promise<{ state: 'reused' | 'created' }>;
   /** Takes the portal to an address (a login page, for instance). */
   navigate(address: string): Promise<void>;
@@ -18,7 +18,7 @@ export interface PanelPortal {
   backToPanel(): Promise<void>;
 }
 
-export interface PanelPortalOptions { host: ExecutionHost; panelUrl: string; run?: CliRunner }
+export interface PanelPortalOptions { host: ExecutionHost; panelUrl: string; portalName?: string; run?: CliRunner }
 
 /** The portal exists on the canvas, is confirmed absent, or the CLI could not tell. */
 type Observation = 'present' | 'absent' | 'uncertain';
@@ -34,6 +34,7 @@ export function createPanelPortal(options: PanelPortalOptions): PanelPortal {
   const { host } = options;
   const run = options.run ?? runCli;
   const panelUrl = webAddress(options.panelUrl);
+  const panelPortalName = options.portalName ?? defaultPanelPortalName;
   const invoke = (args: string[]) => run(host.maestriExecutable, args, process.cwd(), host.inheritedEnvironment);
   // The CLI is the only transport, so a failed call is a rejection by Maestri and an unreachable CLI is an uncertain state.
   const call = async (args: string[]): Promise<string> => {
@@ -80,7 +81,7 @@ export function createPanelPortal(options: PanelPortalOptions): PanelPortal {
         return { state: 'reused' as const };
       }
       await call(['portal', 'create', panelUrl, panelPortalName]);
-      // A name taken in the meantime makes Maestri create "Fábrica 2": the portal must carry exactly the fixed name.
+      // A name taken in the meantime makes Maestri create "Fábrica 2": the portal must carry exactly the configured name.
       let created: Observation;
       try { created = await observe(); } catch { throw new PortalError('PORTAL_UNCERTAIN'); }
       if (created !== 'present') throw new PortalError('PORTAL_UNCERTAIN');

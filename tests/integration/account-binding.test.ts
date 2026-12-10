@@ -74,7 +74,7 @@ async function appFor(directory: string, storage: Storage, dependencies: SetupDe
 }
 
 function controllerConfiguration(dataDirectory: string): ControllerConfiguration {
-  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'silent' };
+  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'silent', portalName: 'Fábrica' };
 }
 
 async function bootstrap(app: ReturnType<typeof createApp>) {
