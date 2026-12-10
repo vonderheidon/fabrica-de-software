@@ -228,8 +228,8 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const diagnostics = register(createDiagnostics({ storage, github, projects, execution, logFailure: code => logFailure(code, 'diagnostics') }));
 
     // 13. Portal, logins and updates, under the same conditions as before.
-    // The panel opens as the portal "Fábrica" of the canvas, so it needs the same Maestri context as the agents.
-    const panelPortal = ports.panelPortal ?? (host?.execution ? createPanelPortal({ host: host.execution, panelUrl: `${configuration.browserOrigin}/` }) : undefined);
+    // The panel opens as the portal of the canvas (FACTORY_PORTAL_NAME), so it needs the same Maestri context as the agents.
+    const panelPortal = ports.panelPortal ?? (host?.execution ? createPanelPortal({ host: host.execution, panelUrl: `${configuration.browserOrigin}/`, portalName: configuration.portalName }) : undefined);
     // The login writes the token to hosts.yml in GH_CONFIG_DIR (the volume) and moves the portal to the device page and back.
     const ghConfigDirectory = environment.GH_CONFIG_DIR;
     const githubLogin = ports.githubLogin ?? (githubContext && ghConfigDirectory ? createGitHubLogin({ executable: githubContext.executable, configDirectory: ghConfigDirectory,
