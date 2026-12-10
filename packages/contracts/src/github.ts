@@ -119,7 +119,7 @@ export type MapChild = Static<typeof MapChild>;
 /** The sub-issues of a map; `complete` is false when GitHub has more than the page read. */
 export const MapChildren = Type.Object({ children: Type.Array(MapChild, { maxItems: 50 }), complete: Type.Boolean() }, closed);
 export type MapChildren = Static<typeof MapChildren>;
-export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);
+export const BoardItem = Type.Object({ ...ProjectItem.properties, itemUpdatedAt: Type.Optional(text(64)), issue: Type.Optional(BoardIssue) }, closed);
 export type BoardItem = Static<typeof BoardItem>;
 
 // Configuration-family DTOs. GitHub adapter models and external GraphQL keys

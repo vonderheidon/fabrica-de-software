@@ -52,16 +52,24 @@ export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$pro
     projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
   project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
 }`;
-const boardItemFields = `id isArchived status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } }
-  content { __typename
-    ... on Issue { id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } comments(last:${briefWindow}) { ${briefComments} } subIssuesSummary { total completed } parent { number } }
-    ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
+const boardItemStatus = 'id isArchived updatedAt status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } }';
+const boardIssueFields = `id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } subIssuesSummary { total completed } parent { number }`;
+const boardSummaryFields = `${boardItemStatus} content { __typename ... on Issue { ${boardIssueFields} } ... on PullRequest { id title url updatedAt } ... on DraftIssue { id title updatedAt } }`;
+const boardItemFields = `${boardItemStatus} content { __typename ... on Issue { ${boardIssueFields} comments(last:${briefWindow}) { ${briefComments} } } ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
+/** Minimal probe of the board without `Done`: item id, status, archive state and alteration timestamps, 1 point per page. */
+export const boardItemsProbeQuery = `query FactoryBoardItemsProbe($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardItemStatus} content { __typename ... on Issue { id updatedAt } ... on PullRequest { id title url updatedAt } ... on DraftIssue { id title updatedAt } } } ${page} } } } }`;
+/** The board without `Done` and without comments: 100 cards per page with assignees, blockers, labels and body, 3 points per page. */
+export const boardItemsSummaryQuery = `query FactoryBoardItemsSummary($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardSummaryFields} } ${page} } } } }`;
 /** The board without `Done`: 100 cards per page with their assignees, blockers, labels, body and latest comments (for the Agent Brief), 4 points per page. */
 export const boardItemsQuery = `query FactoryBoardItems($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardItemFields} } ${page} } } } }`;
+/** Single issue fields for incremental Board refresh (without comments), 1 point. */
+export const boardIssueQuery = `query FactoryBoardIssue($id:ID!) { node(id:$id) { __typename ... on Issue { ${boardIssueFields} } } }`;
+/** Newest comments of a single issue to find its latest Agent Brief, 1 point. */
+export const issueBriefCommentsQuery = `query FactoryIssueBriefComments($id:ID!) { node(id:$id) { __typename ... on Issue { comments(last:${briefWindow}) { ${briefComments} } } } }`;
 /**
  * The sub-issues of one map, a single page of 50 with what the card of the map needs (state, labels, assignees and blockers) and nothing else:
  * 3 connections per sub-issue, so 2 points per map, read with the sync of the Board and only for the open maps it found.
  */
 export const mapChildrenQuery = `query FactoryMapChildren($id:ID!) { node(id:$id) { ... on Issue { subIssues(first:50) { nodes { id number title url state labels(first:20) { nodes { name } ${page} } assignees(first:5) { nodes { ${accountFields} } ${page} } blockedBy(first:20) { nodes { number state } ${page} } } ${page} } } } }`;
-/** The most recent `Done` cards by board position, a single page of 20, 1 point. */
-export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardItemFields} } ${page} } } } }`;
+/** The most recent `Done` cards by board position, a single page of 20 without comments, 1 point. */
+export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardSummaryFields} } ${page} } } } }`;
