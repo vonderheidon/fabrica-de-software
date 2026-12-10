@@ -4,7 +4,7 @@ import type { Static, TSchema } from '@sinclair/typebox';
 import {
   BoardItem, GitHubAccount, GitHubBranch, GitHubProject, GitHubProjectDetails, GitHubRepository,
   GitHubId, GitHubIssueReference, GitHubProjectOwner, GitHubProjectSelection,
-  IssueBlocker, IssueComment, IssueContext, IssueMembership, ProjectItem, RepositoryReference, StatusField,
+  IssueBlocker, IssueComment, IssueContext, IssueMembership, ProjectItem, RepositoryReference, StatusField, SubIssuesProgress,
   V3StatusMapping, type GitHubQueryResult,
 } from '#contracts';
 import { GraphQLReader, collect, object, result, string } from './transport.js';
@@ -52,7 +52,7 @@ function mapResponse<T>(response: GitHubQueryResult<Record<string, unknown>>, se
 export type ProjectSelection = GitHubProjectSelection;
 export type IssueReference = GitHubIssueReference;
 
-const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })) }, { additionalProperties: false });
+const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })), subIssues: Type.Optional(SubIssuesProgress) }, { additionalProperties: false });
 export type IssueQueueContext = Static<typeof QueueIssueContext>;
 /** Everything the authority check and the scope check of an attempt need, from a single GraphQL read. `project` is null when none was asked for or it is inaccessible. */
 export interface IssueObservation { identity: GitHubAccount; issue: IssueQueueContext; project: GitHubProjectDetails | null }
@@ -181,6 +181,7 @@ async function readIssueObservation(reader: GraphQLReader, id: string, projectId
       if (hasGlobalFailure(comments)) return projectionResult({ identity, issue, project: null }, parts);
     }
     if (agentBrief !== null) issue.agentBrief = agentBrief;
+    Object.assign(issue, subIssuesOf(header.data.subIssuesSummary));
   } catch { return result('unavailable', null, ['RESPONSE_INVALID'], response.retryAtMs); }
   const memberships = await readMembershipsWithValues(reader, id, connectionHeader);
   parts.push(...memberships.parts);
@@ -258,6 +259,12 @@ function inlineBrief(connection: unknown): { brief: string | null; hasOlder: boo
   const comments = raw.nodes.map((value) => { const comment = object(value); return { body: string(comment.body), authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : undefined }; });
   return { brief: agentBriefOf(comments), hasOlder: object(raw.pageInfo).hasPreviousPage === true };
 }
+/** The sub-issue progress of an issue, or nothing when it has no sub-issues. */
+function subIssuesOf(summary: unknown): { subIssues?: { total: number; completed: number } } {
+  if (summary === null || summary === undefined) return {};
+  const { total, completed } = object(summary);
+  return typeof total === 'number' && total > 0 ? { subIssues: { total, completed: completed as number } } : {};
+}
 function boardItem(node: Record<string, unknown>): BoardItem {
   const { item, content, kind } = decodeProjectItem(node);
   if (kind !== 'issue' || !content) return checked(BoardItem, item);
@@ -267,7 +274,8 @@ function boardItem(node: Record<string, unknown>): BoardItem {
   const { brief, hasOlder } = inlineBrief(content.comments);
   return checked(BoardItem, { ...item, issue: { number: content.number, body: content.body, state: content.state, repository: repository(content.repository),
     assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete, labels: labels.nodes, labelsComplete: labels.complete,
-    ...(brief !== null ? { agentBrief: brief } : hasOlder ? { agentBriefComplete: false } : {}) } });
+    ...(brief !== null ? { agentBrief: brief } : hasOlder ? { agentBriefComplete: false } : {}), ...subIssuesOf(content.subIssuesSummary),
+    ...(content.parent ? { parentNumber: object(content.parent).number } : {}) } });
 }
 
 export interface ClientOptions {

@@ -29,7 +29,8 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     const queue = rotation.order();
     const positions = rotation.positionsOf(queue);
     const adjusted = storage.listAdjustedIssues(projectId);
-    const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted }) : [];
+    const family = snapshot ? [...snapshot.items, ...(snapshot.done ?? [])] : [];
+    const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted, family }) : [];
     const columns: BoardView['columns'] = { triage: [], backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
       const column: Exclude<BoardColumnKey, 'done'> | 'triage' | null = card.triage ? 'triage' : card.column === 'done' ? null : card.column;
@@ -43,7 +44,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
       pipeline: { enabled: storage.getSettings().automation_enabled, busy: hasActiveAttempt(storage), project_automation: configuration.automation_enabled, queue_size: queue.length },
       columns,
       done: { expanded, loaded: snapshot?.done != null,
-        cards: snapshot?.done ? cards.cards(snapshot.done, configuration, { projectId, queue: positions, adjusted }).slice(0, Number(query.done ?? '20')) : [] },
+        cards: snapshot?.done ? cards.cards(snapshot.done, configuration, { projectId, queue: positions, adjusted, family }).slice(0, Number(query.done ?? '20')) : [] },
       event_cursor: storage.getGlobalConfiguration().view.event_cursor,
     };
   }

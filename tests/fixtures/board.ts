@@ -10,6 +10,13 @@ type ItemSource = {
 };
 const never = 2_147_483_647;
 
+/** What a seeded issue says about its place in a Spec: its own sub-issues, or the number of its parent. Not part of `IssueContext`, which the fixtures share. */
+export interface IssueRelations { subIssues?: { total: number; completed: number }; parentNumber?: number }
+const relationsOf = (issue: IssueContext): IssueRelations => {
+  const { subIssues, parentNumber } = issue as IssueContext & IssueRelations;
+  return { ...(subIssues ? { subIssues } : {}), ...(parentNumber ? { parentNumber } : {}) };
+};
+
 /**
  * The `GitHub` double of an attempt fixture seen as the Board reads it: the items of `listProjectItems`, each issue joined with
  * `getIssueContextById` (live, so a test that edits `f.issue` or replaces an answer still steers the Board) and its Status taken from
@@ -29,7 +36,8 @@ export function boardGitHub(source: ItemSource, doneOptionId = 'DELIVERED'): Boa
       const value = membership?.statusValues[0];
       const status = item.status ?? (value ? { fieldId: value.fieldId, optionId: value.optionId } : undefined);
       out.push({ ...item, ...(status ? { status } : {}), issue: { number: issue.number, body: issue.body, state: issue.state, repository: issue.repository,
-        assignees: issue.assignees, assigneesComplete: true, blockers: issue.blockers, blockersComplete: true, labels: issue.labels, labelsComplete: true } });
+        assignees: issue.assignees, assigneesComplete: true, blockers: issue.blockers, blockersComplete: true, labels: issue.labels, labelsComplete: true,
+        ...relationsOf(issue) } });
     }
     return { ...items, data: out.filter(item => (item.status?.optionId === doneOptionId) === Boolean(options.done)) };
   });

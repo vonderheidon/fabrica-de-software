@@ -73,6 +73,13 @@ describe('issue context projections by purpose', () => {
     expect(calls[0]?.query).not.toMatch(/references/i);
   });
 
+  it('AC-2: the observation of an issue reports its sub-issue progress in the same request', async () => {
+    const { client, calls } = fixture([http({ data: observationData({ subIssuesSummary: { total: 4, completed: 1 } }) }), http({ data: observationData({}) })]);
+    expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).toMatchObject({ subIssues: { total: 4, completed: 1 } });
+    expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).not.toHaveProperty('subIssues');
+    expect(calls).toHaveLength(2);
+  });
+
   describe('Agent Brief of the issue', () => {
     const comment = (body: string, authorAssociation: string) => ({ body, authorAssociation });
     const latest = (nodes: unknown[], hasPreviousPage = false) => ({ comments: { nodes, pageInfo: { hasPreviousPage } } });
