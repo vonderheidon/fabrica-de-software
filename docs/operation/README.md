@@ -111,6 +111,43 @@ A distribuição é a imagem Linux x64; não há empacotamento por sistema opera
 
 A tag `<major>` avança a cada release do mesmo major. Uma quebra de compatibilidade exige um major novo e um `compose.yaml` novo. Antes de publicar, rode `typecheck`, `lint`, `test` e `build` no contêiner de desenvolvimento.
 
+#### Escolher a versão
+
+A versão segue o SemVer pelos commits desde a última tag (`git log <última-tag>..main --oneline`):
+
+| Mudança desde a última release | Incremento | Exemplo |
+|---|---|---|
+| Quebra que exige novo `compose.yaml` ou reinstalação | major | `1.4.2` → `2.0.0` |
+| Algum commit `feat` | minor | `1.0.4` → `1.1.0` |
+| Só `fix`, `refactor`, `test`, `docs` ou `chore` | patch | `1.0.3` → `1.0.4` |
+
+Uma migração do banco ou a remoção de uma rota da API não exige major se o `compose.yaml` continua servindo; nesse caso, avise nas notas.
+
+#### Passos
+
+1. Na `main` atualizada, rode as verificações acima.
+2. Troque a `version` em `package.json` e nas duas ocorrências do topo de `package-lock.json`, sem outras mudanças no commit. Mensagem: `chore(release): <versão>`. Envie para a `main`.
+3. Publique a release com a tag `v<versão>` e o título `Fábrica <versão>`, lendo as notas de um arquivo UTF-8: `gh release create v<versão> --target main --title "Fábrica <versão>" --notes-file notas.md`. Leia de volta com `gh release view` e confira os acentos.
+4. Acompanhe o workflow (`gh run watch`) e confira na release o tarball e o `compose.yaml`.
+
+#### Modelo das notas
+
+As notas são para quem usa a Fábrica: descrevem o que muda no painel e na operação, sem detalhes de implementação. Cada item começa com o nome da mudança em negrito, seguido de dois-pontos e de uma ou duas frases; cite a issue entre parênteses quando houver. Use só as seções que se aplicam, nesta ordem:
+
+- `## Novidades`: funcionalidades novas (commits `feat`).
+- `## Correções`: defeitos corrigidos que o usuário percebia.
+- `## Manutenção`: limpeza, testes e documentação, num item curto cada.
+- `## Atenção ao atualizar`: migração do banco sem volta (para voltar à versão anterior é preciso restaurar um backup do volume `fabrica-data`), rotas da API removidas ou qualquer passo manual.
+- `## Atualizar`: sempre presente, por último, com este texto:
+
+```markdown
+## Atualizar
+
+Na pasta do `compose.yaml`: `docker compose pull` e `docker compose up -d`. Depois, reabra o Terminal-âncora e digite `fabrica`.
+```
+
+Uma release grande pode ganhar uma seção própria para um tema que atravessa várias issues (por exemplo, `## Menos chamadas ao GitHub` na 1.1.0).
+
 #### Tornar o pacote público (passo manual, depois do primeiro push)
 
 O primeiro push cria o pacote no GHCR como **privado**, e o `GITHUB_TOKEN` não consegue alterar essa visibilidade. Sem o passo abaixo, o `docker compose pull` pede login. Uma vez só, depois da primeira release:
