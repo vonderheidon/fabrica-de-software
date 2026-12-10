@@ -48,3 +48,36 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Frontier query**: list the map's open sub-issues with no assignee and no open blocker, in map order; the first wins. `gh api --paginate repos/{owner}/{repo}/issues/<map>/sub_issues --jq '.[] | select(.state == "open" and (.assignees | length) == 0 and .issue_dependencies_summary.blocked_by == 0) | "#\(.number) \(.title)"'`. Without sub-issues, read the children from the map's task list instead, and drop any with an assignee or an open issue in its `Blocked by` line.
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+
+## Ciclo de vida dos tickets
+
+Usado por `/to-tickets`, `/implement`, `/implement-spec` e `/code-review` neste repositório. O Project `fabrica-de-software` muda o Status sozinho só quando uma PR é ligada, quando uma PR é mergeada e quando o item é fechado. Por isso o ciclo abaixo é explícito.
+
+### Formato
+
+- Um ticket tem as seções `## O que construir` e `## Critérios de aceite`. Quando há pai, também `## Pai`. Os critérios são sempre checklist: `- [ ] …`.
+- Critério que só se prova num ambiente real (Maestri, OMP, imagem, GitHub) leva o prefixo `[homologação]`. Critério que depende de julgamento do operador leva `[manual]`.
+- Corpos são publicados a partir de arquivo UTF-8 com quebras de linha LF (`--body-file`) e lidos de volta depois de publicados: acentos, checklist e quebras de linha conferidos.
+
+### Quem escreve
+
+Só a sessão que coordena o trabalho escreve no tracker: Status, comentários, checklists e fechamento. Subagentes implementadores relatam o resultado e não escrevem no tracker.
+
+### Status
+
+1. **Início:** `gh issue edit <n> --add-assignee @me` e Status `In progress`.
+2. **Integração:** quando o trabalho entra na branch de integração, Status `In review`. Na mesma hora sai um comentário com o SHA, o veredito de cada critério e a evidência de cada um.
+3. **Conclusão:** com todos os critérios sem prefixo e os `[homologação]` provados, `gh issue close <n> --reason completed`, com comentário: "integrado em `<branch>` @`<sha>`; chega à main pela PR #N". O workflow do Project leva o item para `Done`, e o fechamento libera os tickets que ele bloqueava. Se a PR for abandonada, os tickets são reabertos.
+
+### Evidência dos critérios
+
+- Cada critério tem um teste com o identificador no nome (`AC-n: …`). O teste é escrito antes da implementação, falha antes e passa depois (`/tdd`).
+- O implementador relata, por critério, `passed`, `failed` ou `not_verified`, com a evidência.
+- Antes de marcar um critério, a sessão que coordena roda de novo os testes do ticket na branch de integração. Um critério só é marcado `- [x]` com esse resultado.
+- No `/code-review`, o eixo Spec confere se cada teste prova o critério. Um achado desmarca o critério afetado e reabre o ticket até a correção.
+- Critérios `[homologação]` são provados na Fábrica de homologação (contêiner `fabrica-homolog`, terminal-âncora `Homolog`), com captura ou saída como evidência. Critérios `[manual]` vão para a checklist "Validação manual" da PR.
+
+### Branch de integração e PR
+
+- Os tickets de uma spec convergem numa branch de integração `feat/<slug>`. A PR é aberta como rascunho depois do primeiro merge.
+- O corpo da PR segue a skill `pr` e o `AGENTS.md` do operador: tabela `Ticket | Entrega`, lista de correções vindas da revisão, checklist "Validação manual" e uma linha `Closes #N` por issue.
