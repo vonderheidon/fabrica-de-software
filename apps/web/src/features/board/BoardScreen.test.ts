@@ -386,3 +386,99 @@ it('AC-2: a map whose sub-issues were capped says the count is partial', async (
   await render();
   expect(mapsLane().textContent).toContain('leitura parcial');
 });
+
+it('AC-1: Triar com o Guia sends the triage request and Retomar triagem appears on needs-info, showing the toast for opened and instructed', async () => {
+  const newCard: BoardCard = { ...card(40, 'backlog', 'Ideia nova', { code: 'triage' }), triage: { reason: 'new', labels: ['needs-triage'] } };
+  const infoCard: BoardCard = { ...card(42, 'ready', 'Falta detalhe', { code: 'triage' }), triage: { reason: 'awaiting_info', labels: ['needs-info'] } };
+  let guideAction: 'opened' | 'instructed' = 'opened';
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: guideAction, session_id: 's-1', terminal_name: 'factory-g1' };
+    }
+    return view({ columns: { ...view().columns, triage: [newCard, infoCard] } });
+  });
+  await render();
+
+  const triageBtn = container.querySelector('button[aria-label="Triar com o Guia #40"]') as HTMLButtonElement;
+  expect(triageBtn.textContent).toBe('Triar com o Guia');
+  await act(async () => triageBtn.click());
+  await settle();
+  let guideCall = requestJson.mock.calls.find(call => call[0] === '/api/v1/projects/p1/guide')!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'triage', issue_number: 40 } });
+  expect(container.querySelector('.toast-title')?.textContent).toBe('Sessão do Guia aberta');
+
+  guideAction = 'instructed';
+  const resumeBtn = container.querySelector('button[aria-label="Retomar triagem #42"]') as HTMLButtonElement;
+  expect(resumeBtn.textContent).toBe('Retomar triagem');
+  await act(async () => resumeBtn.click());
+  await settle();
+  guideCall = requestJson.mock.calls.filter(call => call[0] === '/api/v1/projects/p1/guide')[1]!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'triage', issue_number: 42, resume: true } });
+  expect([...container.querySelectorAll('.toast-title')].at(-1)?.textContent).toBe('Instrução enviada ao Guia');
+});
+
+it('AC-2: ready-for-agent without criteria nor brief shows "Faltam critérios de aceite" and Triar com o Guia without Executar', async () => {
+  const missing = card(55, 'backlog', 'Sem critérios', { code: 'missing_criteria' });
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: 'opened', session_id: 's-1', terminal_name: 'factory-g1' };
+    }
+    return view({ columns: { ...view().columns, backlog: [missing] } });
+  });
+  await render();
+  const cardEl = cardOf('Sem critérios');
+  expect(cardEl.textContent).toContain('Faltam critérios de aceite');
+  expect(cardEl.textContent).not.toContain('Executar');
+  const btn = cardEl.querySelector('button[aria-label="Triar com o Guia #55"]') as HTMLButtonElement;
+  expect(btn.textContent).toBe('Triar com o Guia');
+  await act(async () => btn.click());
+  await settle();
+  const guideCall = requestJson.mock.calls.find(call => call[0] === '/api/v1/projects/p1/guide')!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'triage', issue_number: 55 } });
+});
+
+it('AC-3: Próximo ticket sends the map and the first ticket of the frontier, and disables when frontier is empty', async () => {
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: 'instructed', session_id: 's-1', terminal_name: 'factory-g1' };
+    }
+    return view({ columns: { ...view().columns, maps: [mapCard()] } });
+  });
+  await render();
+  const nextBtn = mapsLane().querySelector('button[aria-label="Próximo ticket #1"]') as HTMLButtonElement;
+  expect(nextBtn.textContent).toBe('Próximo ticket');
+  expect(nextBtn.disabled).toBe(false);
+  await act(async () => nextBtn.click());
+  await settle();
+  const guideCall = requestJson.mock.calls.find(call => call[0] === '/api/v1/projects/p1/guide')!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 } });
+
+  const emptyMap: BoardCard = { ...mapCard(), map: { ...mapCard().map!, frontier: [] } };
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, maps: [emptyMap] } }));
+  await act(async () => { await root.unmount(); root = createRoot(container); });
+  await render();
+  const disabledBtn = mapsLane().querySelector('button[aria-label="Próximo ticket #1"]') as HTMLButtonElement;
+  expect(disabledBtn.disabled).toBe(true);
+});
+
+it('AC-4: "em nova sessão" on a card action sends new_session: true with the target', async () => {
+  const newCard: BoardCard = { ...card(40, 'backlog', 'Ideia nova', { code: 'triage' }), triage: { reason: 'new', labels: ['needs-triage'] } };
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: 'opened', session_id: 's-2', terminal_name: 'factory-g2' };
+    }
+    return view({ columns: { ...view().columns, triage: [newCard], maps: [mapCard()] } });
+  });
+  await render();
+  const triageNew = container.querySelector('button[aria-label="Triar com o Guia #40 em nova sessão"]') as HTMLButtonElement;
+  await act(async () => triageNew.click());
+  await settle();
+  const mapNew = container.querySelector('button[aria-label="Próximo ticket #1 em nova sessão"]') as HTMLButtonElement;
+  await act(async () => mapNew.click());
+  await settle();
+  const bodies = requestJson.mock.calls.filter(call => call[0] === '/api/v1/projects/p1/guide').map(call => JSON.parse(String((call[1] as RequestInit).body)));
+  expect(bodies).toEqual([
+    { new_session: true, target: { kind: 'triage', issue_number: 40 } },
+    { new_session: true, target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 } },
+  ]);
+});

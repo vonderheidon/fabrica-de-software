@@ -1,4 +1,4 @@
-import type { BoardCard, BoardColumnKey, BoardMap, BoardSituation, BoardView, MapTicketType } from '#contracts';
+import type { BoardCard, BoardColumnKey, BoardMap, BoardSituation, BoardView, GuideSessionTarget, MapTicketType } from '#contracts';
 import { buildHash } from '../../app/hash-route.js';
 
 export type BadgeTone = 'run' | 'play' | 'queue' | 'rerun' | 'lock' | 'muted';
@@ -113,6 +113,31 @@ export function executeLabel(card: Runnable, pipelineBusy: boolean): 'Executar' 
     case 'last_outcome': return 'Reexecutar';
     default: return 'Executar';
   }
+}
+
+export interface GuideCardAction {
+  label: 'Triar com o Guia' | 'Retomar triagem' | 'Próximo ticket';
+  target: GuideSessionTarget;
+}
+
+/** Guide action of a card in Triagem, a `ready-for-agent` card missing criteria/brief, or a map with a frontier ticket. */
+export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situation' | 'triage' | 'map'>): GuideCardAction | null {
+  if (card.kind !== 'issue' || card.number === null) return null;
+  if (card.situation.code === 'triage') {
+    if (card.triage?.reason === 'awaiting_info') {
+      return { label: 'Retomar triagem', target: { kind: 'triage', issue_number: card.number, resume: true } };
+    }
+    return { label: 'Triar com o Guia', target: { kind: 'triage', issue_number: card.number } };
+  }
+  if (card.situation.code === 'missing_criteria') {
+    return { label: 'Triar com o Guia', target: { kind: 'triage', issue_number: card.number } };
+  }
+  if (card.situation.code === 'map') {
+    const first = card.map?.frontier[0];
+    if (!first) return null;
+    return { label: 'Próximo ticket', target: { kind: 'next_ticket', map_number: card.number, ticket_number: first.number } };
+  }
+  return null;
 }
 
 /** Only the cards Executar can run (free or the account's, no active attempt) are dragged, queued ones included, and never while GitHub rate limits. */
