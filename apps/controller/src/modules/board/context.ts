@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { BoardItem, ProjectConfiguration } from '#contracts';
+import type { BoardItem, MapChildren, ProjectConfiguration } from '#contracts';
 import type { Storage } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import type { ProjectRule } from './situation.js';
 
-export type BoardGitHub = Pick<GitHub, 'getProject' | 'listBoardItems' | 'invalidateProject' | 'isQuotaLow'> & Partial<Pick<GitHub, 'getIssueObservation' | 'mutateOperatorCommand'>>;
+export type BoardGitHub = Pick<GitHub, 'getProject' | 'listBoardItems' | 'listMapChildren' | 'invalidateProject' | 'isQuotaLow'> & Partial<Pick<GitHub, 'getIssueObservation' | 'mutateOperatorCommand'>>;
 export type Mapping = NonNullable<ProjectConfiguration['github_project']>;
 
 /** What the controller last read of one project: the open columns, Done once expanded, and how trustworthy it is. */
@@ -13,6 +13,8 @@ export interface Snapshot {
   fingerprint: string;
   items: BoardItem[];
   done: BoardItem[] | null;
+  /** The sub-issues of each open `wayfinder:map` of `items`, by issue id: read with the same sync, only in memory. */
+  maps: Map<string, MapChildren>;
   syncedAtMs: number | null;
   state: 'synced' | 'partial' | 'rate_limited' | 'unavailable';
   retryAtMs: number | null;
