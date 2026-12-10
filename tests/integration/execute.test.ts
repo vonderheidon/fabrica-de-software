@@ -282,21 +282,105 @@ describe('the trusted registry of the GitHub writer', () => {
 describe('Mover entre Backlog e Ready', () => {
   const statusOf = (w: Awaited<ReturnType<typeof setup>>, id: string) => w.issues.get(id)!.memberships[0]!.statusValues[0]!.optionId;
 
-  it('moves the Status both ways, registered first, and the card changes column only after the readback', async () => {
-    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+  it.each([{ automation: false, label: 'paused' }, { automation: true, label: 'on' }])('Backlog to Ready assigns the account and queues it in the Fila Ready without starting, with the esteira $label and free', async ({ automation }) => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }], { automation });
     const operationId = randomUUID();
-    expect(await w.move('I_test', 'Ready', operationId)).toEqual({ result: 'moved', operationId });
-    expect(w.writes).toEqual([{ kind: 'set_status', registered: true }]);
-    expect(w.mutate.mock.calls[0]![0].command).toMatchObject({ kind: 'set_status', to: 'ready', itemId: 'ITEM_test' });
+    const outcome = await w.move('I_test', 'Ready', operationId);
+    await w.pipeline.drain();
+    expect(outcome).toEqual({ result: 'moved', operationId, ...(automation ? {} : { pipelinePaused: true }) });
+    expect(w.writes).toEqual([{ kind: 'add_assignee', registered: true }, { kind: 'set_status', registered: true }]);
+    expect(w.mutate.mock.calls.map(([request]) => request.command)).toEqual([
+      { kind: 'add_assignee', issueId: 'I_test', assigneeId: ME }, { kind: 'set_status', projectId: 'PVT_test', itemId: 'ITEM_test', to: 'ready' }]);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME]);
     expect(statusOf(w, 'I_test')).toBe(STATUS.ready);
-    expect(w.card('I_test').column).toBe('ready');
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')).toMatchObject({ ready: true, consumedAttemptId: null });
+    expect(w.f.storage.getOperation(operationId)).toMatchObject({ kind: 'issue.status', state: 'succeeded' });
+    expect(w.card('I_test')).toMatchObject({ column: 'ready', situation: { code: 'queued' } });
+    // Dragging never starts by itself, even with the esteira free.
+    expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('with the esteira on, the next automatic tick starts the card that was dragged to Ready', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }], { automation: true });
+    expect((await w.move('I_test', 'Ready')).result).toBe('moved');
+    expect(attemptsOf(w.f)).toHaveLength(0);
+    await w.pipeline.tick(); await w.pipeline.drain();
+    expect(attemptsOf(w.f)).toHaveLength(1);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')).toMatchObject({ ready: true, consumedAttemptId: attemptsOf(w.f)[0]!.id });
+  });
+
+  it('Backlog to Ready with the card already the account\'s only queues it: nothing is assigned', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [ME] }]);
+    expect((await w.move('I_test', 'Ready')).result).toBe('moved');
+    expect(w.writes.map(write => write.kind)).toEqual(['set_status']);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')).toMatchObject({ ready: true });
+  });
+
+  it('Ready to Backlog closes the Fila Ready cycle and removes only the own assignment, making the card free again', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    expect((await w.move('I_test', 'Ready')).result).toBe('moved');
+    w.mutate.mockClear(); w.writes.length = 0;
+    const operationId = randomUUID();
+    expect(await w.move('I_test', 'Backlog', operationId)).toEqual({ result: 'moved', operationId });
+    expect(w.mutate.mock.calls.map(([request]) => request.command)).toEqual([
+      { kind: 'set_status', projectId: 'PVT_test', itemId: 'ITEM_test', to: 'backlog' }, { kind: 'remove_assignee', issueId: 'I_test', assigneeId: ME }]);
+    expect(w.writes.every(write => write.registered)).toBe(true);
+    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')).toMatchObject({ ready: false });
+    expect(w.card('I_test')).toMatchObject({ column: 'backlog', situation: { code: 'available' } });
+  });
+
+  it('Ready to Backlog of an unassigned card writes only the Status', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [] }]);
+    expect((await w.move('I_test', 'Backlog')).result).toBe('moved');
+    expect(w.writes.map(write => write.kind)).toEqual(['set_status']);
+  });
+
+  it('says so when the own assignment could not be removed after the card went back to Backlog', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }]);
+    w.hooks.failUndo = true;
+    const outcome = await w.move('I_test', 'Backlog');
+    expect(outcome).toMatchObject({ result: 'failed', message: expect.stringContaining('remover a sua atribuição') });
+    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME]);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')).toMatchObject({ ready: false });
+  });
+
+  it('lost race on a drag to Ready: removes only the own assignment, leaves the Status and queues nothing', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    w.hooks.afterAssign = issue => { issue.assignees.push({ id: 'OTHER', login: 'colega' }); };
+    const operationId = randomUUID();
+    expect(await w.move('I_test', 'Ready', operationId)).toEqual({ result: 'lost_race', operationId, teammate: 'colega' });
+    expect(w.mutate.mock.calls.map(([request]) => request.command)).toEqual([
+      { kind: 'add_assignee', issueId: 'I_test', assigneeId: ME }, { kind: 'remove_assignee', issueId: 'I_test', assigneeId: ME }]);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual(['OTHER']);
+    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')?.ready ?? false).toBe(false);
     expect(w.f.storage.getOperation(operationId)).toMatchObject({ kind: 'issue.status', state: 'succeeded' });
     expect(attemptsOf(w.f)).toHaveLength(0);
-    // The card that is the account's own moves back too, and the assignment is never touched.
-    expect((await w.move('I_test', 'Backlog')).result).toBe('moved');
+  });
+
+  it('refuses an unfixed local prerequisite of a drag to Ready before any write, but not a drag to Backlog', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] },
+      { id: 'I_back', number: 18, item: 'ITEM_back', status: STATUS.ready, assignees: [ME] },
+    ]);
+    vi.mocked(w.f.workspaces.inspectOrigin).mockResolvedValue({ ...structuredClone(w.f.observation), remote: null });
+    const operationId = randomUUID();
+    await expect(w.move('I_test', 'Ready', operationId)).rejects.toMatchObject({ code: 'REMOTE_UNCONFIRMED', statusCode: 409 });
+    expect(w.mutate).not.toHaveBeenCalled();
+    expect(w.f.storage.getOperation(operationId)).toBeNull();
+    expect((await w.move('I_back', 'Backlog')).result).toBe('moved');
+  });
+
+  it('a human taking the card after the snapshot stops the assignment of a drag in beforeSend: nothing is written', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const seen = w.card('I_test').issue_version!;
+    w.issues.get('I_test')!.assignees.push({ id: 'OTHER', login: 'colega' });
+    expect(await w.move('I_test', 'Ready', randomUUID(), seen)).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED' });
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual(['OTHER']);
     expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
-    expect(w.writes.map(write => write.kind)).toEqual(['set_status', 'set_status']);
-    expect(w.issues.get('I_test')!.assignees).toEqual([]);
   });
 
   it('fails without moving the card when GitHub does not confirm the Status', async () => {
@@ -375,7 +459,7 @@ describe('Mover entre Backlog e Ready', () => {
     expect(w.board.candidateSummary().nextCandidates.map(entry => entry.issueId)).not.toContain('I_p2');
     w.finish(attemptsOf(w.f)[0]!.id); await w.board.sync(w.f.projectId);
     expect(w.board.nextCandidate()).toBeNull();
-    expect(w.card('I_p2')).toMatchObject({ column: 'backlog', situation: { code: 'mine_available' } });
+    expect(w.card('I_p2')).toMatchObject({ column: 'backlog', situation: { code: 'available' } });
     // Dragged back to Ready it is queued again, as the same cycle: it never ran.
     expect((await w.move('I_p2', 'Ready')).result).toBe('moved');
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: true, consumedAttemptId: null });
@@ -393,21 +477,12 @@ describe('Mover entre Backlog e Ready', () => {
     expect(statusOf(w, 'I_test')).toBe(STATUS.ready);
   });
 
-  it('a change on GitHub after the snapshot stops the write in beforeSend', async () => {
-    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
-    const seen = w.card('I_test').issue_version!;
-    w.issues.get('I_test')!.assignees.push({ id: 'OTHER', login: 'colega' });
-    expect(await w.move('I_test', 'Ready', randomUUID(), seen)).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED' });
-    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
-    expect(w.writes).toEqual([{ kind: 'set_status', registered: true }]);
-  });
-
   it('replays the first answer for a repeated Idempotency-Key and conflicts on another target', async () => {
     const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
     const operationId = randomUUID(); const version = w.card('I_test').issue_version!;
     expect((await w.move('I_test', 'Ready', operationId, version)).result).toBe('moved');
     expect((await w.move('I_test', 'Ready', operationId, version)).result).toBe('moved');
-    expect(w.mutate).toHaveBeenCalledOnce();
+    expect(w.mutate).toHaveBeenCalledTimes(2);
     await expect(w.move('I_test', 'Backlog', operationId, version)).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   });
 });
@@ -485,7 +560,7 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     const body = response.json<IssueStatusAccepted>();
     expect(Value.Check(IssueStatusAccepted, body)).toBe(true);
     expect(body).toMatchObject({ operation_id: key, resource: { type: 'project', id: w.f.projectId }, result: 'moved' });
-    expect(w.mutate.mock.calls[0]![0].command).toMatchObject({ kind: 'set_status', to: 'ready' });
+    expect(w.mutate.mock.calls.map(([request]) => request.command.kind)).toEqual(['add_assignee', 'set_status']);
     const operation = await w.app.inject({ url: String(response.headers.location), headers: w.headers });
     expect(operation.json()).toMatchObject({ kind: 'issue.status', state: 'succeeded' });
   });

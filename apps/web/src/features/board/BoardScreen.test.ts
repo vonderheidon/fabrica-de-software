@@ -259,7 +259,7 @@ it('dropping shows "Conferindo no GitHub…" in place and the card changes colum
   await act(async () => answer({ data: { result: 'moved', operation_id: 'op' }, etag: null }));
   await settle();
   expect(column('Ready').contains(cardOf('Livre no backlog'))).toBe(true);
-  expect(container.textContent).toContain('#5 movida para Ready');
+  expect(container.textContent).toContain('#5 na Fila Ready');
 });
 
 it('a failed move keeps the card and shows why; dropping on a forbidden column sends nothing', async () => {

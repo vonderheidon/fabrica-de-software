@@ -76,14 +76,23 @@ it('enforces the registered operation and the configured account inside the auth
   const unregistered = createOperatorCommandWriter(f.reader, grant({ isRegistered: () => false }));
   const move = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', to: 'ready' } as const;
   for (const command of [assign, move]) expect(await unregistered({ command, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize })).toMatchObject({ sent: false, reason: 'OPERATION_NOT_REGISTERED' });
-  // An assignment needs an Executar; a Status move is also what a drag registers.
+  // An Executar or a drag registers the operation: the own assignment (and its removal) and the Status move accept either.
   const kinds: (readonly string[])[] = [];
   const spy = createOperatorCommandWriter(f.reader, grant({ isRegistered: (_id, wanted) => { kinds.push(wanted); return true; } }));
   await spy({ command: assign, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize });
+  await spy({ command: { ...assign, kind: 'remove_assignee' }, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize });
   await spy({ command: move, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize });
-  expect(kinds).toEqual([['execute'], ['execute', 'status']]);
+  expect(kinds).toEqual([['execute', 'status'], ['execute', 'status'], ['execute', 'status']]);
   // Another account than the configured one, even when it is the assignee of the command itself.
   const other = { kind: 'add_assignee', issueId: 'I_issue', assigneeId: 'ACCOUNT_other' } as const;
   expect(await createOperatorCommandWriter(f.reader, grant())({ command: other, operationId: f.operationId, accountId: 'ACCOUNT_other', authorize })).toMatchObject({ sent: false, reason: 'ACCOUNT_NOT_AUTHORIZED' });
-  expect(f.run).toHaveBeenCalledTimes(2);
+  expect(f.run).toHaveBeenCalledTimes(3);
+});
+
+it('refuses to remove a colleague even for a registered drag, sending nothing', async () => {
+  const f = fixture();
+  const registeredDrag = createOperatorCommandWriter(f.reader, grant({ isRegistered: (_id, wanted) => wanted.includes('status') }));
+  const result = await registeredDrag({ command: { kind: 'remove_assignee', issueId: 'I_issue', assigneeId: 'ACCOUNT_colleague' }, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow });
+  expect(result).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
+  expect(f.run).not.toHaveBeenCalled();
 });

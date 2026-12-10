@@ -46,11 +46,12 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
     return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.attemptId ? { attempt_id: outcome.attemptId } : {}), ...(outcome.alreadyQueued ? { already_queued: true } : {}), ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}),
       ...(outcome.teammate ? { teammate: outcome.teammate } : {}), ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
-  // Backlog ↔ Ready by dragging: the same operator command pipeline as Executar. `moved` only after GitHub confirmed the new Status.
+  // Backlog ↔ Ready by dragging: the same operator command pipeline as Executar (to Ready it also assigns the account and queues the card; back to Backlog it removes the own assignment). `moved` only after GitHub confirmed.
   app.post('/api/v1/projects/:projectId/issues/:issueId/status', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueStatus, response: { 202: IssueStatusAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
     const outcome = await board.move({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId }, request.body.to);
-    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
+    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}), ...(outcome.teammate ? { teammate: outcome.teammate } : {}),
+      ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Back to the project default. Idempotent: removing settings that do not exist succeeds.
   app.delete('/api/v1/projects/:projectId/issues/:issueId/settings', { schema: { params: IssueParams, querystring: EmptyQuery, body: EmptyBody, response: { 200: IssueSettingsSaved, ...errors } } }, async (request, reply) => {

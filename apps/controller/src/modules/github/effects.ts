@@ -27,7 +27,8 @@ export interface OperatorCommandRegistry {
 export interface OperatorCommandAuthorization extends OperatorCommandGrant { registry: OperatorCommandRegistry }
 /**
  * What an operator command may write. Add a new kind here (and its mutation below) to extend the authorization, never a free-form mutation:
- * Executar assigns the account to the issue, undoes that assignment in a lost race, and queues a card by moving it between Backlog and Ready.
+ * Executar and the drag to Ready assign the account to the issue (undone in a lost race); the drag back to Backlog removes the account's own assignment;
+ * both queue or unqueue a card by moving it between Backlog and Ready.
  * The Fábrica never assigns anyone else and never removes another assignee. The Status field and option written come from the registry.
  */
 export type OperatorCommand =
@@ -57,9 +58,9 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
     if (accountId !== registry.accountId()) return refused('ACCOUNT_NOT_AUTHORIZED');
     let query: string; let input: Record<string, unknown>;
     if (command.kind === 'add_assignee' || command.kind === 'remove_assignee') {
-      // Only the account itself, in both directions.
+      // Only the account itself, in both directions: Executar assigns it (and undoes a lost race); a drag to Ready assigns it and a drag back to Backlog removes it.
       if (command.assigneeId !== accountId || !Value.Check(GitHubId, command.issueId)) return refused('COMMAND_INPUT_INVALID');
-      if (!registry.isRegistered(operationId, ['execute'])) return refused('OPERATION_NOT_REGISTERED');
+      if (!registry.isRegistered(operationId, ['execute', 'status'])) return refused('OPERATION_NOT_REGISTERED');
       query = command.kind === 'add_assignee' ? assignMutation : unassignMutation;
       input = { assignableId: command.issueId, assigneeIds: [accountId], clientMutationId: operationId };
     } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready') && command.projectId && command.itemId) {

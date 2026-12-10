@@ -25,3 +25,17 @@ it('keeps the controller message of a refused HTTP command, whichever command it
   expect(operatorErrorMessage('ISSUE_CHANGED', 'A issue mudou, confira antes de executar.', 409)).toBe('A issue mudou, confira antes de executar.');
   expect(operatorErrorMessage('ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.', 409)).toBe('Esta issue já tem uma tentativa em andamento.');
 });
+
+it('a drag to Ready says the card is in the Fila Ready and assigned, warning when the esteira is paused', () => {
+  expect(moveToast(move, { operation_id: 'op', result: 'moved' } as never)).toMatchObject({ tone: 'success', title: '#17 na Fila Ready', detail: expect.stringContaining('Atribuída a você') });
+  expect(moveToast(move, { operation_id: 'op', result: 'moved', pipeline_paused: true } as never)).toMatchObject({ tone: 'attention', detail: expect.stringContaining('esteira está pausada') });
+});
+
+it('a drag back to Backlog says the own assignment was removed', () => {
+  expect(moveToast({ reference: '#17', to: 'Backlog' }, { operation_id: 'op', result: 'moved' } as never)).toMatchObject({ tone: 'success', title: '#17 movida para Backlog', detail: expect.stringContaining('atribuição foi removida') });
+});
+
+it('a lost race on a drag names the colleague and says only the own assignment was undone', () => {
+  const toast = moveToast(move, { operation_id: 'op', result: 'lost_race', teammate: 'colega' } as never);
+  expect(toast).toMatchObject({ tone: 'attention', title: '@colega assumiu #17', detail: expect.stringContaining('Só a sua atribuição foi desfeita') });
+});
