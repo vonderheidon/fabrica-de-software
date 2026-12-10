@@ -14,7 +14,9 @@ export function useGuide(projectId: string | null) {
       const outcome = await openGuideSession(projectId, newSession);
       toast.show(outcome.action === 'opened'
         ? { tone: 'success', title: 'Sessão do Guia aberta', detail: 'O terminal do Guia está no Maestri, na Pasta do projeto.' }
-        : { tone: 'success', title: 'Sessão do Guia em foco', detail: 'A sessão aberta do projeto foi colocada em foco no Maestri.' });
+        : outcome.focused === false
+          ? { tone: 'success', title: 'Sessão do Guia já aberta', detail: `A Sessão do Guia já está aberta no terminal «${outcome.terminal_name}». Use Nova sessão para abrir outra.` }
+          : { tone: 'success', title: 'Sessão do Guia em foco', detail: 'A sessão aberta do projeto foi colocada em foco no Maestri.' });
     } catch (error: unknown) {
       toast.show({ tone: 'attention', title: 'Não foi possível abrir o Guia',
         detail: error instanceof HttpError ? [error.message, error.recovery].filter(Boolean).join(' ') : 'O controlador não confirmou a abertura. Tente de novo.' });

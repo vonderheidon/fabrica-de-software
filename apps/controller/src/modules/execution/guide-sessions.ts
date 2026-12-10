@@ -101,9 +101,9 @@ export function createGuideSessions({ dataDirectory, resolve, run = runCli, poll
         if (reply.exitCode !== 0) throw new ExecutionError('CONTEXT_STALE');
         return { sessionId: session.id, terminalName: session.terminalName, action: 'instructed' };
       }
-      if (!host.openExistingTerminal) throw new ExecutionError('INTERACTION_UNAVAILABLE');
+      if (!host.openExistingTerminal) return { sessionId: session.id, terminalName: session.terminalName, action: 'focused', focused: false };
       await host.openExistingTerminal({ workspaceId: session.workspaceId, terminalId: session.terminalId });
-      return { sessionId: session.id, terminalName: session.terminalName, action: 'focused' };
+      return { sessionId: session.id, terminalName: session.terminalName, action: 'focused', focused: true };
     },
     /** The terminals stay on the canvas; only the observation stops. */
     close(): void { closed = true; for (const session of all) clearInterval(session.timer); all.clear(); current.clear(); },

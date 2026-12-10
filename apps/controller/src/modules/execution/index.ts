@@ -95,7 +95,8 @@ export interface GuideSessionRequest {
   /** Called once when the session this call opens ends. */
   onEnded: () => void;
 }
-export interface GuideSessionOutcome { sessionId: string; terminalName: string; action: 'opened' | 'focused' | 'instructed' }
+/** `focused` (only with action 'focused'): false when the host cannot bring a terminal to the front, so the session stays where it is. */
+export interface GuideSessionOutcome { sessionId: string; terminalName: string; action: 'opened' | 'focused' | 'instructed'; focused?: boolean }
 export interface ExecutionOptions {
   /** Polling of the end of the Sessões do Guia, in ms. Default 2000. */
   guidePollMs?: number;

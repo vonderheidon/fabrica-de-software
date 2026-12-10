@@ -9,6 +9,6 @@ export function installGuideRoutes(instance: FastifyInstance, guide: Guide): voi
   // "Conversar com o Guia": no GitHub write and no operation record, since a session creates no attempt, passage or result.
   app.post('/api/v1/projects/:projectId/guide', { schema: { params: ProjectParams, querystring: EmptyQuery, body: GuideSessionCommand, response: { 200: GuideSessionOpened, ...errors } } }, async request => {
     const outcome = await guide.open(request.params.projectId, { newSession: request.body.new_session === true });
-    return { action: outcome.action, session_id: outcome.sessionId, terminal_name: outcome.terminalName };
+    return { action: outcome.action, session_id: outcome.sessionId, terminal_name: outcome.terminalName, ...(outcome.focused === undefined ? {} : { focused: outcome.focused }) };
   });
 }

@@ -8,6 +8,8 @@ export type GuideSessionCommand = Static<typeof GuideSessionCommand>;
 /** What the call did: opened a Sessão do Guia, focused the open one or sent it the instruction. */
 export const GuideSessionOpened = Type.Object({
   action: Type.Union([Type.Literal('opened'), Type.Literal('focused'), Type.Literal('instructed')]),
+  /** Only with `focused`: false when the host cannot bring the terminal to the front. */
+  focused: Type.Optional(Type.Boolean()),
   session_id: Type.String({ minLength: 1, maxLength: 128 }),
   terminal_name: Type.String({ minLength: 1, maxLength: 128 }),
 }, closed);

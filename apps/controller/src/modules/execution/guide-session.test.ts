@@ -19,7 +19,7 @@ const until = async (condition: () => boolean, ms = 5000) => {
  * A Maestri double. The terminal runs a shell wrapper that records its own terminal id and, when OMP exits, an end marker;
  * subprocesses are forbidden here, so the double plays that wrapper: it writes the first file at once and `stop` writes the second.
  */
-function fixture() {
+function fixture(hostOptions: { focus?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-guide-session-'));
   const project = join(directory, 'project');
   mkdirSync(project);
@@ -45,7 +45,7 @@ function fixture() {
   const opened: Array<{ workspaceId: string; terminalId: string }> = [];
   const host: ExecutionHost = { maestriExecutable: '/maestri', ompExecutable: '/data/omp/bin/omp',
     inheritedEnvironment: { MAESTRI_HOST: 'h', MAESTRI_TOKEN: 't', MAESTRI_TERMINAL_ID: anchorId, MAESTRI_WORKSPACE_ID: workspaceId },
-    openExistingTerminal: async reference => { opened.push(reference); } };
+    ...(hostOptions.focus === false ? {} : { openExistingTerminal: async (reference: { workspaceId: string; terminalId: string }) => { opened.push(reference); } }) };
   const options: ExecutionOptions = { dataDirectory: join(directory, 'data'), persistence: {} as ExecutionPersistence, host, guidePollMs: 20 };
   mkdirSync(options.dataDirectory);
   const execution = createMaestriOmp(options, loadRoleResources(), { runCli: run });
@@ -72,7 +72,7 @@ describe('Sessão do Guia fora de tentativa', () => {
     const f = fixture();
     const first = await f.execution.openGuideSession(f.request());
     const again = await f.execution.openGuideSession(f.request());
-    expect(again).toMatchObject({ action: 'focused', sessionId: first.sessionId, terminalName: first.terminalName });
+    expect(again).toMatchObject({ action: 'focused', focused: true, sessionId: first.sessionId, terminalName: first.terminalName });
     expect(f.recruited).toHaveLength(1);
     expect(f.opened).toEqual([{ workspaceId: f.workspaceId, terminalId: f.terminals[0] }]);
 
@@ -83,6 +83,15 @@ describe('Sessão do Guia fora de tentativa', () => {
     // The new one is now the current session.
     expect((await f.execution.openGuideSession(f.request())).sessionId).toBe(fresh.sessionId);
     expect(f.opened.at(-1)).toEqual({ workspaceId: f.workspaceId, terminalId: f.terminals[1] });
+  });
+
+  it('AC-2: a host that cannot focus answers with the session\'s terminal, focused false, and opens nothing else', async () => {
+    const f = fixture({ focus: false });
+    const first = await f.execution.openGuideSession(f.request());
+    const again = await f.execution.openGuideSession(f.request());
+    expect(again).toMatchObject({ action: 'focused', focused: false, sessionId: first.sessionId, terminalName: first.terminalName });
+    expect(f.recruited).toHaveLength(1);
+    expect((await f.execution.openGuideSession(f.request({ newSession: true }))).action).toBe('opened');
   });
 
   it('keeps one current session per project', async () => {
