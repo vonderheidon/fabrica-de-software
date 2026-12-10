@@ -127,10 +127,16 @@ export const IssueStatusTarget = Type.Union([Type.Literal('Backlog'), Type.Liter
 export type IssueStatusTarget = Static<typeof IssueStatusTarget>;
 export const IssueStatus = Type.Object({ to: IssueStatusTarget, issue_version: IssueVersion }, closed);
 export type IssueStatus = Static<typeof IssueStatus>;
-/** `moved`: GitHub confirmed the new Status by readback. `failed`: nothing was confirmed; `code` and `message` say why. */
+/**
+ * `moved`: GitHub confirmed the new Status by readback; dragged to Ready it also assigned the account and queued the card in the Fila Ready (`pipeline_paused` when the esteira is off, so the queue waits),
+ * dragged back to Backlog it removed the account's own assignment. `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone and the Status was left alone (`teammate`).
+ * `failed`: nothing was confirmed; `code` and `message` say why.
+ */
 export const IssueStatusAccepted = Type.Object({
   ...OperationAccepted.properties,
-  result: Type.Union([Type.Literal('moved'), Type.Literal('failed')]),
+  result: Type.Union([Type.Literal('moved'), Type.Literal('lost_race'), Type.Literal('failed')]),
+  pipeline_paused: Type.Optional(Type.Boolean()),
+  teammate: Type.Optional(text(100)),
   code: Type.Optional(text(128)),
   message: Type.Optional(text(512)),
 }, closed);

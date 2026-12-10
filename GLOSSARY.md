@@ -41,11 +41,11 @@ Executar sobre uma issue cuja última tentativa terminou sem fechá-la; com a es
 _Avoid_: Nova tentativa automática, retry
 
 **Comando do operador**:
-Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição numa corrida ou mover a issue entre Backlog e Ready.
+Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição (numa corrida ou ao arrastar de volta para Backlog) ou mover a issue entre Backlog e Ready.
 _Avoid_: Sincronização, automação
 
 **Fila Ready**:
-Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila.
+Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila. Arrastar um card do Backlog para Ready o atribui à conta e o coloca na fila, sem iniciá-lo na hora (a esteira ligada o pega no rodízio; pausada, ele espera); arrastá-lo de volta para Backlog fecha o ciclo e remove só a atribuição da própria conta.
 _Avoid_: Evento de transição Ready, qualquer card em Ready
 
 **Ordem da fila**:
