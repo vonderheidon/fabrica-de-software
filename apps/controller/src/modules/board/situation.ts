@@ -60,11 +60,14 @@ export interface SituationFacts {
   queuePosition: number | null;
   /** Result of the last finished attempt of the issue, when the cycle was consumed or the issue ran before. */
   lastOutcome: NonNullable<BoardSituation['outcome']> | null;
+  /** The attempt in progress on the issue, from the Fábrica's records: it holds whatever the snapshot says. */
+  activeAttemptId: string | null;
 }
 
 export function situationOf(a: Assessment, facts: SituationFacts): BoardSituation {
   if (a.kind === 'draft') return { code: 'draft' };
   if (a.kind === 'pull_request') return { code: 'pull_request' };
+  if (a.kind === 'issue' && facts.activeAttemptId !== null) return { code: 'running', attempt_id: facts.activeAttemptId };
   if (a.kind !== 'issue' || a.incomplete) return { code: 'unreadable' };
   if (a.closed) return { code: 'unavailable' };
   if (a.assignees.length > 1) return { code: 'co_assigned' };

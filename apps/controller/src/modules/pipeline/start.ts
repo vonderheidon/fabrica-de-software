@@ -22,7 +22,7 @@ export interface PipelineDependencies {
   github?: Pick<GitHub, 'getIssueObservation'>;
   storage: Storage; preparations: Pick<Preparations, 'revalidateSummary' | 'prepareStart' | 'choicesFor'>; execution: Execution;
   /** Source of the next Fila Ready card; absent, nothing is dispatched automatically. */
-  board?: Pick<Board, 'nextCandidate' | 'consumed' | 'pollingIntervalMs'>;
+  board?: Pick<Board, 'nextCandidate' | 'consumed' | 'pollingIntervalMs' | 'attemptStarted' | 'statusProjected' | 'issueObserved'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
   observeTools: () => Promise<ToolObservation[]>;
   publication?: Pick<PublicationDependencies, 'github' | 'workspaces'>;
@@ -130,6 +130,12 @@ export function createPipeline(deps: PipelineDependencies) {
   const attemptSignals = new Map<string, AbortController>();
   /** The polling interval of the settings, slowed (as the Board's) while the GitHub quota is low. */
   const pollingIntervalMs = (): number => deps.board?.pollingIntervalMs() ?? storage.getSettings().time_defaults.polling_interval_ms;
+  /** The Quadro mirrors what the attempt itself did to its issue (its start, its Status writes, its watch read): no GitHub call, and a failure to tell it never disturbs the attempt. */
+  function mirrorToBoard(attemptId: string, tell: (board: NonNullable<PipelineDependencies['board']>, projectId: string) => void): void {
+    if (!deps.board) return;
+    try { tell(deps.board, storage.getAttemptCapture(attemptId).workspace.identity.project_id); }
+    catch { deps.logFailure('BOARD_MIRROR_FAILED'); }
+  }
   async function updateIssueProgress(attemptId: string, milestone: IssueProgressMilestone): Promise<void> {
     if (!workspaces.resolveAttemptProgressFile) return;
     try {
@@ -234,6 +240,7 @@ export function createPipeline(deps: PipelineDependencies) {
       const response = await (cycle ?? createObservationCycle(deps.github)).read(capture.issue.id, capture.configuration.configuration.github_project?.id ?? null);
       if (closed) return false;
       const observed = response.data?.issue;
+      if (response.state === 'complete' && response.data) mirrorToBoard(binding.attemptId, (board, projectId) => board.issueObserved(projectId, response.data!));
       if (response.state !== 'complete' || !observed || observed.id !== capture.issue.id || observed.repository.id !== capture.issue.repository.id) {
         const reason = response.state !== 'complete' ? 'github_state_not_complete' : !observed ? 'issue_data_missing'
           : observed.id !== capture.issue.id ? 'issue_id_mismatch' : 'repository_id_mismatch';
@@ -349,7 +356,11 @@ export function createPipeline(deps: PipelineDependencies) {
       : !predecessorRemoved;
     const accepted = storage.createAttempt({ command, capture, configurationETag: config.etag, preparationETag: current.etag,
       ...(workspaceAvailable ? {} : { workspaceAvailable: false }), ...(queueCycle ? { queueCycle } : {}), ...(requireFree ? { requireFree } : {}) });
-    if (accepted.created) schedule(accepted.operation.resource.id);
+    if (accepted.created) {
+      schedule(accepted.operation.resource.id);
+      // The Quadro shows the attempt from the Fábrica's records at once; the Board is not read again while it runs.
+      mirrorToBoard(accepted.operation.resource.id, (board, projectId) => board.attemptStarted(projectId));
+    }
     return accepted.operation;
   }
   async function dispatchQueueCandidate(): Promise<void> {
@@ -423,6 +434,8 @@ export function createPipeline(deps: PipelineDependencies) {
     attemptId => updateIssueProgress(attemptId, 'attempt_cancelled'));
   const publication = deps.publication ? createPublication({ ...deps.publication, storage, enqueue, isClosed: () => closed, logFailure: deps.logFailure,
     cleanupAfterDelivery: id => recovery.cleanupAfterDelivery(id),
+    observedIssue: (id, observation) => mirrorToBoard(id, (board, projectId) => board.issueObserved(projectId, observation)),
+    projectedStatus: (id, optionId) => mirrorToBoard(id, (board, projectId) => board.statusProjected(projectId, storage.getAttemptCapture(id).issue.id, optionId)),
     reconcileResources: async id => {
       if (!['delivered', 'interrupted'].includes(storage.getAttempt(id).result ?? '')) return;
       const resources = storage.getResources(id).entries;

@@ -122,7 +122,7 @@ function Card({ card, columnKey, onOpen, projectId, execution, dnd }: { card: Bo
     onDragEnd={dnd.end}>
     <div className="board-card-top">
       <span className="muted">{card.url ? <a href={card.url} target="_blank" rel="noreferrer">{cardReference(card)}</a> : cardReference(card)}{card.adjusted && <span className="board-adjusted" title="Esta issue tem ajustes guardados na Fábrica"> · ⚙ ajustada</span>}</span>
-      {badge && <span className={`board-badge board-b-${badge.tone}`}>{badge.text}</span>}
+      {badge && (badge.href ? <a className={`board-badge board-b-${badge.tone}`} href={badge.href}>{badge.text}</a> : <span className={`board-badge board-b-${badge.tone}`}>{badge.text}</span>)}
     </div>
     {card.kind === 'issue' && card.issue_id
       ? <button type="button" className="board-card-title board-card-link" onClick={event => onOpen(event.currentTarget)}>{label}</button>

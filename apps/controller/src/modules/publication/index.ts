@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canAdaptLocalCommitIntegration, canFinishLocalCommit, isLocalCommitFolderBlockReason, nextFreeBranch, suggestDeliveryBranch, type AttemptCapture, type AuthorizeUpgrade, type CompletePublication, type DeliveryBranchChoice, type DeliveryMode, type EffectIdentity, type EffectView, type GitHubMutationResult, type ReconcilePublication } from '#contracts';
-import { createObservationCycle, type GitHub, type GitHubBeforeSendContext, type GitHubClient, type GitHubEffectRequest, type ObservationCycle } from '../github/index.js';
+import { createObservationCycle, type GitHub, type GitHubBeforeSendContext, type GitHubClient, type GitHubEffectRequest, type IssueObservation, type ObservationCycle } from '../github/index.js';
 import { OperationError, type AuthorityObservation, type PublicationCommand, type Storage } from '../storage/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import type { DeliveryTargetPlan } from '../storage/index.js';
@@ -40,6 +40,10 @@ export interface PublicationDependencies {
   enqueue: (task: () => Promise<void>) => void;
   isClosed: () => boolean;
   logFailure: (code: string) => void;
+  /** The attempt's own read of its issue (the authority observation), for whoever mirrors the issue (the Quadro). Costs no GitHub call. */
+  observedIssue?: (attemptId: string, observation: IssueObservation) => void;
+  /** The attempt's confirmed Status write, for whoever mirrors the issue (the Quadro). Costs no GitHub call. */
+  projectedStatus?: (attemptId: string, optionId: string | null) => void;
   adaptIntegration?: (deliveryId: string, operationId: string, target: { baseSha: string; localPath: string; rootIdentity: string }) => Promise<void>;
 }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -86,6 +90,7 @@ export function createPublication(deps: PublicationDependencies) {
     let observation: AuthorityObservation = { reason: null, observedAccountId: null, expectedStatusId, observedStatusId: null };
     context?.assertActive();
     const observed = await (cycle ?? createObservationCycle(github)).read(capture.issue.id, mapping?.id ?? null);
+    if (observed.state === 'complete' && observed.data) deps.observedIssue?.(id, observed.data);
     context?.assertActive();
     const identity = observed.data?.identity;
     if (!identity) observation.reason = 'AUTHORITY_UNAVAILABLE';
@@ -292,7 +297,7 @@ export function createPublication(deps: PublicationDependencies) {
     const identity: EffectIdentity = old?.expectedIdentity ?? { repositoryId: snapshot.capture.issue.repository.id, issueId: snapshot.capture.issue.id,
       projectId: mapping.id, itemId: membership.itemId, fieldId: mapping.status_field_id, optionId,
       previousOptionId: snapshot.authority?.observed_status_id ?? null };
-    await send(id, 'project_status', scope, identity, sourceOperationId ?? snapshot.status.operationId);
+    if (await send(id, 'project_status', scope, identity, sourceOperationId ?? snapshot.status.operationId)) deps.projectedStatus?.(id, identity.optionId ?? null);
     // Projection failure preserves local work. send() prevents any later remote mutation until reconciliation.
     return storage.getAttempt(id).suspension === null;
   }

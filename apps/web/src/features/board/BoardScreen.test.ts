@@ -175,6 +175,17 @@ it('offers Executar on free cards and Reexecutar after a finished attempt, never
   expect([...container.querySelectorAll('.board-card-action')].map(item => item.getAttribute('aria-label'))).toEqual(['Executar #5', 'Reexecutar #11']);
 });
 
+it('a card whose attempt runs says Em execução with a link to it, and offers neither Executar nor dragging, even while the Status is still Backlog', async () => {
+  requestJson.mockResolvedValue(view({ pipeline: { enabled: false, busy: true, project_automation: true, queue_size: 0 },
+    columns: { backlog: [card(7, 'backlog', 'Em andamento', { code: 'running', attempt_id: 'att-7' }, [{ id: 'a', login: 'eu' }])], ready: [], in_progress: [], in_review: [] } }));
+  await render();
+  expect(container.querySelector('.board-card-action')).toBeNull();
+  const seal = container.querySelector('a.board-badge') as HTMLAnchorElement;
+  expect(seal.textContent).toBe('Em execução');
+  expect(seal.getAttribute('href')).toBe('#principal/tentativas?attemptId=att-7&dialog=detail');
+  expect(container.querySelector('.board-card')?.getAttribute('draggable')).toBe('false');
+});
+
 it('Executar posts the version of the card with an Idempotency-Key, shows the result in a toast and reads the Quadro again', async () => {
   requestJson.mockResolvedValue(view());
   requestJsonWithMetadata.mockResolvedValue({ data: { result: 'queued', pipeline_paused: true, operation_id: 'op' }, etag: null });

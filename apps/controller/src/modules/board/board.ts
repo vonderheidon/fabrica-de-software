@@ -6,6 +6,7 @@ import { createRotation } from './rotation.js';
 import { createCards } from './cards.js';
 import { createSync } from './sync.js';
 import { createView } from './view.js';
+import { createLocalUpdates } from './local-updates.js';
 import { createCommands, type IssueStarter } from './commands.js';
 
 export type { BoardGitHub } from './context.js';
@@ -37,7 +38,8 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
   const cards = createCards(ctx, rotation);
   const sync = createSync(ctx, tickMs);
   const view = createView(ctx, { rotation, cards, sync });
-  const commands = createCommands(ctx, { cards, sync, ...(preparations ? { preparations } : {}), ...(start ? { start } : {}) });
+  const updates = createLocalUpdates(ctx);
+  const commands = createCommands(ctx, { cards, sync, updates, ...(preparations ? { preparations } : {}), ...(start ? { start } : {}) });
 
   return {
     presence: sync.presence,
@@ -46,6 +48,12 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     changeIssueSettings: view.changeIssueSettings,
     execute: commands.execute,
     move: commands.move,
+    /** An attempt started: the Quadro shows it from the Fábrica's records at once, with no GitHub read. */
+    attemptStarted: updates.attemptStarted,
+    /** The attempt's publication wrote a Status on the issue: the card moves, with no GitHub read. */
+    statusProjected: updates.statusProjected,
+    /** The attempt's watch read the issue (Status, assignees): the card follows, with no GitHub read. */
+    issueObserved: updates.issueObserved,
     /** `Sincronizar`: reads again (Done too, when the screen shows it) and answers from the fresh snapshot. */
     async sync(projectId: string, query: BoardQuery = {}): Promise<BoardView> {
       if (query.done !== undefined) sync.wantDone(projectId);

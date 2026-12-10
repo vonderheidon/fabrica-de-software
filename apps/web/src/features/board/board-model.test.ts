@@ -52,6 +52,21 @@ describe('the action of a card', () => {
   });
 });
 
+describe('a card whose attempt is in progress', () => {
+  const running = (column: BoardCard['column']) => ({ kind: 'issue' as const, column, situation: { code: 'running', attempt_id: 'att-1' } as const, assignees: [], issue_version: 'a'.repeat(64) });
+
+  it.each(['backlog', 'ready', 'in_progress', 'in_review'] as const)('offers neither Executar nor dragging in %s, even with a stale Status', column => {
+    expect(executeLabel(running(column))).toBeNull();
+    expect(canDrag(running(column), false)).toBe(false);
+  });
+
+  it('says Em execução in any column and links to the attempt', () => {
+    for (const column of ['backlog', 'in_progress'] as const) {
+      expect(badgeOf(running(column))).toEqual({ text: 'Em execução', tone: 'run', href: '#principal/tentativas?attemptId=att-1&dialog=detail' });
+    }
+  });
+});
+
 describe('esteira and rate limit', () => {
   it('states the esteira from what the controller reports', () => {
     expect(pipelineLabel({ enabled: true, busy: true, project_automation: true, queue_size: 0 })).toBe('Ocupada');

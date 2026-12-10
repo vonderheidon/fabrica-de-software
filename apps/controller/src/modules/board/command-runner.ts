@@ -54,7 +54,8 @@ export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQui
     storage.finishIssueCommand(operationId, projectId, command.kind, outcome.result);
     outcomes.concluded.set(operationId, outcome);
     if (outcomes.concluded.size > RECENT_OUTCOMES) outcomes.concluded.delete(outcomes.concluded.keys().next().value!);
-    if (now() >= run.blockedUntilMs) await sync.syncQuietly(projectId, sync.scopeOf(projectId));
+    // A started attempt is followed by its own writes and watch (`attemptStarted`): the Board is not scanned while it runs.
+    if (outcome.result !== 'started' && now() >= run.blockedUntilMs) await sync.syncQuietly(projectId, sync.scopeOf(projectId));
     return outcome;
   }
 
