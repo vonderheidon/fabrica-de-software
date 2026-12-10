@@ -76,6 +76,8 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       return failed(stopped?.code ?? sent.reason ?? code, stopped?.message ?? message);
     };
     let observed: IssueObservation | null = null;
+    /** What the queueing confirmed on GitHub: the Status is Ready (from here a failure no longer leaves the card where it was). */
+    const progress = { statusReady: false };
 
     /** Assign (additive). An issue already assigned to the account is only confirmed, by a fresh read. */
     async function assign(): Promise<ExecuteOutcome | null> {
@@ -118,22 +120,37 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
     async function queueInReady(): Promise<ExecuteOutcome> {
       const membership = membershipOf(observed, mapping);
       const wasReady = statusOf(membership, mapping) === mapping.status_option_ids.ready;
+      // A drag to Ready undoes its own assignment when the Status does not move: its messages do not claim the card stayed assigned.
+      const stayed = strict ? '' : 'A issue ficou atribuída a você, mas ';
       if (!wasReady) {
         if (!membership) return failed('PROJECT_MEMBERSHIP_MISSING', 'A issue não está mais no GitHub Project deste projeto.');
         // The Status is written only while the card is still what Executar queues: a human may have moved or changed it since the readback.
         const moved = await write({ kind: 'set_status', projectId: mapping.id, itemId: membership.itemId, to: 'ready' }, { version: null, queueable: true });
-        if (!moved.sent) return notSent(moved, 'STATUS_NOT_SENT', 'A issue ficou atribuída a você, mas não foi possível movê-la para Ready.');
+        if (!moved.sent) return notSent(moved, 'STATUS_NOT_SENT', strict ? 'Não foi possível mover a issue para Ready no GitHub.' : `${stayed}não foi possível movê-la para Ready.`);
         const confirmed = await ports.readObservation(issueId, mapping.id);
         if (confirmed.state !== 'complete' || statusOf(membershipOf(confirmed.data, mapping), mapping) !== mapping.status_option_ids.ready) {
-          return failed('STATUS_NOT_CONFIRMED', 'A issue ficou atribuída a você, mas o GitHub não confirmou o Status Ready.');
+          return failed('STATUS_NOT_CONFIRMED', strict ? 'O GitHub não confirmou o Status Ready.' : `${stayed}o GitHub não confirmou o Status Ready.`);
         }
       }
+      progress.statusReady = true;
       const cycle = storage.openQueueCycle(accountId, projectId, issueId);
       const paused = !storage.getSettings().automation_enabled || !storage.getConfiguration(projectId).view.configuration.automation_enabled;
       return { result: 'queued', operationId, ...(wasReady && !cycle.opened && alreadyAssigned ? { alreadyQueued: true } : {}), ...(paused ? { pipelinePaused: true } : {}) };
     }
 
-    return { failed, assign, confirmAssignment, startNow, queueInReady };
+    /** Removes only the account's own assignment and reads it back: true when GitHub no longer lists the account. Never throws. */
+    async function undoAssignment(): Promise<boolean> {
+      try {
+        const undone = await write({ kind: 'remove_assignee', issueId, assigneeId: accountId }, { version: null, noActiveAttempt: false });
+        if (!undone.sent) return false;
+        const after = await ports.readObservation(issueId, mapping.id);
+        if (after.state !== 'complete' || !after.data) return false;
+        updates.issueObserved(projectId, after.data);
+        return !after.data.issue.assignees.some(assignee => assignee.id === accountId);
+      } catch { return false; }
+    }
+
+    return { failed, assign, confirmAssignment, startNow, queueInReady, undoAssignment, alreadyAssigned, progress };
   }
 
   async function concludeExecute(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts & { start: IssueStarter }): Promise<ExecuteOutcome> {
@@ -175,21 +192,42 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
     });
   }
 
-  /** Backlog → Ready: assign the account (the race), set Ready and open the Fila Ready cycle. It never starts the attempt: the automatic rotation does, when the esteira is on. */
+  /**
+   * Backlog → Ready: assign the account (the race), set Ready and open the Fila Ready cycle. It never starts the attempt: the automatic rotation does, when the esteira is on.
+   * An assignment THIS command made is undone when the Status does not reach Ready, so a failed drag leaves the card as it was; an issue already the account's is never unassigned.
+   */
   async function concludeMoveToReady(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts): Promise<MoveOutcome> {
+    const { operationId } = scope;
     const phases = executePhases(scope, item, issueVersion, ports, true);
-    try {
-      const outcome = await phases.assign() ?? await phases.confirmAssignment() ?? await phases.queueInReady();
-      const { operationId } = scope;
+    const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
+    const conclusion = (outcome: ExecuteOutcome): MoveOutcome => {
       switch (outcome.result) {
         case 'queued': return { result: 'moved', operationId, ...(outcome.pipelinePaused ? { pipelinePaused: true } : {}) };
         case 'lost_race': return { result: 'lost_race', operationId, ...(outcome.teammate ? { teammate: outcome.teammate } : {}) };
         default: return { result: 'failed', operationId, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) };
       }
+    };
+    const undoneOrKept = async (code: string, message: string): Promise<MoveOutcome> => await phases.undoAssignment()
+      ? failed(code, `${message} Nada foi alterado.`)
+      : failed('ASSIGNMENT_UNDO_FAILED', `${message} Não foi possível desfazer a sua atribuição no GitHub: a issue ficou atribuída a você. Remova-a manualmente.`);
+    let assignedByThisCommand = false;
+    try {
+      const refused = await phases.assign();
+      if (refused) return conclusion(refused);
+      assignedByThisCommand = !phases.alreadyAssigned;
+      const confirmation = await phases.confirmAssignment();
+      if (confirmation) return conclusion(confirmation);
+      const outcome = await phases.queueInReady();
+      if (outcome.result === 'failed' && assignedByThisCommand) return await undoneOrKept(outcome.code ?? 'MOVE_FAILED', outcome.message ?? moveNotSent);
+      return conclusion(outcome);
     } catch (error) {
-      if (error instanceof OperationError) return phases.failed(error.code, error.message) as MoveOutcome;
-      logFailure('BOARD_MOVE_FAILED');
-      return phases.failed('MOVE_FAILED', moveNotSent) as MoveOutcome;
+      const code = error instanceof OperationError ? error.code : 'MOVE_FAILED';
+      const message = error instanceof OperationError ? error.message : moveNotSent;
+      if (!(error instanceof OperationError)) logFailure('BOARD_MOVE_FAILED');
+      // The Status is already Ready: the card is where the operator wanted it, only the Fila Ready did not open.
+      if (phases.progress.statusReady) return failed(code, 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready. Arraste de novo ou use Iniciar agora.');
+      if (assignedByThisCommand) return undoneOrKept(code, message);
+      return failed(code, message);
     }
   }
 

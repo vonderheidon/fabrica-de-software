@@ -33,7 +33,7 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
   }
   vi.mocked(f.github.getIssueContextById).mockImplementation((async (id: string) => complete(structuredClone(issues.get(id)!))) as never);
   vi.mocked(f.github.listProjectItems).mockImplementation(async () => complete(structuredClone(items)));
-  const hooks: { afterAssign?: (issue: IssueContext) => void; failUndo?: boolean } = {};
+  const hooks: { afterAssign?: (issue: IssueContext) => void; failUndo?: boolean; failStatus?: boolean } = {};
   const writes: { kind: string; registered: boolean }[] = [];
   const mutate = vi.fn(async ({ command, authorize, accountId, operationId }: Mutation) => {
     // The operation exists before the write: what the `beforeSend` of the real writer asserts.
@@ -41,6 +41,7 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
     try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); }
     catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
     if (command.kind === 'remove_assignee' && hooks.failUndo) return { sent: false, reason: 'COMMAND_NOT_SENT', retryAtMs: null };
+    if (command.kind === 'set_status' && hooks.failStatus) return { sent: false, reason: 'COMMAND_NOT_SENT', retryAtMs: null };
     if (command.kind === 'set_status') issues.forEach(issue => { const membership = issue.memberships.find(entry => entry.itemId === command.itemId); if (membership) membership.statusValues[0]!.optionId = STATUS[command.to]; });
     else {
       const issue = issues.get(command.issueId)!;
@@ -415,6 +416,67 @@ describe('Mover entre Backlog e Ready', () => {
     w.mutate.mockImplementationOnce(async () => ({ sent: true, reason: null, retryAtMs: null }));
     expect(await w.move('I_test', 'Ready')).toMatchObject({ result: 'failed', code: 'STATUS_NOT_CONFIRMED' });
     expect(w.card('I_test').column).toBe('backlog');
+  });
+
+  it('a drag to Ready whose Status is not sent removes the own assignment it made: failed, nothing left', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    w.hooks.failStatus = true;
+    const outcome = await w.move('I_test', 'Ready');
+    expect(outcome).toMatchObject({ result: 'failed', message: expect.stringContaining('Nada foi alterado') });
+    expect(w.mutate.mock.calls.map(([request]) => request.command.kind)).toEqual(['add_assignee', 'set_status', 'remove_assignee']);
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_test')?.ready ?? false).toBe(false);
+  });
+
+  it('a drag to Ready whose Status is not confirmed removes the own assignment it made', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const real = w.mutate.getMockImplementation()!;
+    // The Status write is accepted by the writer but never lands on GitHub.
+    w.mutate.mockImplementation(async request => request.command.kind === 'set_status' ? { sent: true, reason: null, retryAtMs: null } : real(request));
+    const outcome = await w.move('I_test', 'Ready');
+    expect(outcome).toMatchObject({ result: 'failed', code: 'STATUS_NOT_CONFIRMED', message: expect.stringContaining('Nada foi alterado') });
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
+  });
+
+  it('says to remove the assignment by hand when its undo fails after the Status was not sent', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    w.hooks.failStatus = true; w.hooks.failUndo = true;
+    const outcome = await w.move('I_test', 'Ready');
+    expect(outcome).toMatchObject({ result: 'failed', message: expect.stringContaining('Remova-a manualmente') });
+    expect(outcome.message).not.toContain('Nada foi alterado');
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME]);
+  });
+
+  it('a card that was already the account\'s is not unassigned when the Status is not sent', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [ME] }]);
+    w.hooks.failStatus = true;
+    const outcome = await w.move('I_test', 'Ready');
+    expect(outcome.result).toBe('failed');
+    expect(w.writes.map(write => write.kind)).toEqual(['set_status']);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME]);
+  });
+
+  it('an exception opening the cycle after the Status moved says where the card is, never that nothing changed', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    vi.spyOn(w.f.storage, 'openQueueCycle').mockImplementation(() => { throw new Error('disk'); });
+    const outcome = await w.move('I_test', 'Ready');
+    expect(outcome).toMatchObject({ result: 'failed', message: expect.stringContaining('Fila Ready') });
+    expect(outcome.message).not.toContain('Nada foi alterado');
+    expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status']);
+    expect(statusOf(w, 'I_test')).toBe(STATUS.ready);
+    expect(w.issues.get('I_test')!.assignees.map(person => person.id)).toEqual([ME]);
+  });
+
+  it('an exception after the assignment and before the Status moved undoes the own assignment', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const real = w.mutate.getMockImplementation()!;
+    w.mutate.mockImplementation(async request => { if (request.command.kind === 'set_status') throw new Error('network'); return real(request); });
+    const outcome = await w.move('I_test', 'Ready');
+    expect(outcome).toMatchObject({ result: 'failed', message: expect.stringContaining('Nada foi alterado') });
+    expect(w.issues.get('I_test')!.assignees).toEqual([]);
+    expect(statusOf(w, 'I_test')).toBe(STATUS.backlog);
   });
 
   it('refuses a teammate, a co-assignment and the Status the card already has, with zero writes and no operation', async () => {
