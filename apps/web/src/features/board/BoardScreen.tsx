@@ -119,6 +119,18 @@ function Lane({ laneKey: columnKey, title, marker, cards, action, empty, status,
   </section>;
 }
 
+/** The progress of a Spec and, on demand, the tickets the Board knows of. */
+function SpecTickets({ spec }: { spec: NonNullable<BoardCard['spec']> }) {
+  const [open, setOpen] = useState(false);
+  return <div className="board-spec">
+    <small>{spec.closed} de {spec.total} fechados</small>
+    <button type="button" className="board-link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Ocultar tickets' : 'Ver tickets'}</button>
+    {open && <ul className="board-spec-tickets">
+      {spec.tickets.map(ticket => <li key={ticket.number} className={ticket.closed ? 'board-spec-closed' : undefined}>{ticket.url ? <a href={ticket.url} target="_blank" rel="noreferrer">#{ticket.number}</a> : `#${ticket.number}`} {ticket.title ?? 'Título indisponível'}{ticket.closed ? ' · fechado' : ''}</li>)}
+    </ul>}
+  </div>;
+}
+
 function Card({ card, onOpen, projectId, execution, dnd, pipelineBusy }: { card: BoardCard; onOpen: (trigger: HTMLElement) => void; projectId: string; execution: Execution; dnd: Dnd; pipelineBusy: boolean }) {
   const badge = badgeOf(card);
   const action = executeLabel(card, pipelineBusy);
@@ -137,6 +149,7 @@ function Card({ card, onOpen, projectId, execution, dnd, pipelineBusy }: { card:
       ? <button type="button" className="board-card-title board-card-link" onClick={event => onOpen(event.currentTarget)}>{label}</button>
       : <b className="board-card-title">{label}</b>}
     <small>{assigneesLabel(card)}</small>
+    {card.spec && <SpecTickets spec={card.spec} />}
     {card.issue_id && dnd.moving(card.issue_id) && <small className="board-card-checking" role="status">Conferindo no GitHub…</small>}
     {action && card.issue_id && card.issue_version && <button type="button" className="board-card-action" disabled={busy}
       aria-label={`${action} ${cardReference(card)}`}

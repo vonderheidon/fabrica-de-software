@@ -48,12 +48,13 @@ export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$pro
     labels(first:50) { nodes { name } ${page} }
     blockedBy(first:100) { nodes { id number title url state } ${page} }
     comments(last:${briefWindow}) { ${briefComments} }
+    subIssuesSummary { total completed }
     projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
   project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
 }`;
 const boardItemFields = `id isArchived status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } }
   content { __typename
-    ... on Issue { id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } comments(last:${briefWindow}) { ${briefComments} } }
+    ... on Issue { id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } comments(last:${briefWindow}) { ${briefComments} } subIssuesSummary { total completed } parent { number } }
     ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
 /** The board without `Done`: 100 cards per page with their assignees, blockers, labels, body and latest comments (for the Agent Brief), 4 points per page. */
 export const boardItemsQuery = `query FactoryBoardItems($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardItemFields} } ${page} } } } }`;

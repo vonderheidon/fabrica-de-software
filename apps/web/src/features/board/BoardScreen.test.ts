@@ -321,3 +321,20 @@ it('AC-1: shows the lanes of the tab kept in the URL and writes the chosen tab b
   await act(async () => { button('Descoberta')!.click(); });
   expect(window.location.hash).toBe('#principal/quadro?projectId=p1&view=discovery');
 });
+
+it('AC-1: shows the Spec with "fechados de total" and expands its tickets under "Ver tickets", with no Executar', async () => {
+  const spec: BoardCard = { ...card(60, 'ready', 'Guia e Quadro', { code: 'spec' }), spec: { closed: 3, total: 7, tickets: [
+    { number: 61, title: 'Primeiro ticket', url: 'https://github.com/o/r/issues/61', closed: true }, { number: 62, title: 'Segundo ticket', url: 'https://github.com/o/r/issues/62', closed: false }] } };
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, ready: [spec] } }));
+  await render();
+  const article = [...container.querySelectorAll('article')].find(item => item.textContent?.includes('Guia e Quadro'))!;
+  expect(article.textContent).toContain('3 de 7 fechados');
+  expect(article.textContent).not.toContain('Primeiro ticket');
+  expect([...article.querySelectorAll('button')].map(item => item.textContent)).toEqual(['Guia e Quadro', 'Ver tickets']);
+  await act(async () => [...article.querySelectorAll('button')].find(item => item.textContent === 'Ver tickets')!.click());
+  expect(article.textContent).toContain('#61');
+  expect(article.textContent).toContain('Primeiro ticket');
+  expect(article.textContent).toContain('Segundo ticket');
+  expect([...article.querySelectorAll('button')].map(item => item.textContent)).toContain('Ocultar tickets');
+  expect(article.querySelector('li.board-spec-closed')?.textContent).toContain('#61');
+});
