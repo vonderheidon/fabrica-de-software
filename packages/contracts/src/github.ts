@@ -82,7 +82,7 @@ export type IssueMembership = Static<typeof IssueMembership>;
 export const IssueContext = Type.Object({
   id: GitHubId, number: Type.Integer({ minimum: 1 }), url: text(), title: text(65536), body: Type.String({ maxLength: 1_000_000 }),
   state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
-  assignees: Type.Array(GitHubAccount), comments: Type.Array(IssueComment), blockers: Type.Array(IssueBlocker),
+  assignees: Type.Array(GitHubAccount), labels: Type.Array(text(100), { maxItems: 50 }), comments: Type.Array(IssueComment), blockers: Type.Array(IssueBlocker),
   memberships: Type.Array(IssueMembership), references: Type.Array(text(4096)),
 }, closed);
 export type IssueContext = Static<typeof IssueContext>;
@@ -92,6 +92,7 @@ export const BoardIssue = Type.Object({
   state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
   assignees: Type.Array(GitHubAccount), assigneesComplete: Type.Boolean(),
   blockers: Type.Array(IssueBlocker), blockersComplete: Type.Boolean(),
+  labels: Type.Array(text(100), { maxItems: 50 }), labelsComplete: Type.Boolean(),
 }, closed);
 export type BoardIssue = Static<typeof BoardIssue>;
 export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);

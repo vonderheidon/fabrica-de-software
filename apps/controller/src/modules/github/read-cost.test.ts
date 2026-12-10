@@ -58,8 +58,8 @@ describe('GraphQL point cost of the reads', () => {
     expect(graphqlCost('query { users(first:50) { nodes { repositories(first:10) { nodes { issues(first:20) { nodes { id } } } } } } }')).toBe(6);
   });
 
-  it('costs 2 points for a page of the board without Done and 1 point for the Done column', () => {
-    expect(graphqlCost(boardItemsQuery)).toBe(2);
+  it('costs 3 points for a page of the board without Done and 1 point for the Done column', () => {
+    expect(graphqlCost(boardItemsQuery)).toBe(3);
     expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
   });
 
@@ -71,7 +71,7 @@ describe('GraphQL point cost of the reads', () => {
 describe('board query', () => {
   const issueCard = (id: string, number: number, extra: Record<string, unknown> = {}) => ({ id: `ITEM_${id}`, isArchived: false,
     status: { optionId: 'READY', field: { id: 'STATUS' } },
-    content: { __typename: 'Issue', id, number, title: `Issue ${number}`, body: `Body ${number}`, state: 'OPEN', url: `https://github.com/operator/repo/issues/${number}`, updatedAt: '2026-12-08T00:00:00Z',
+    content: { __typename: 'Issue', id, number, title: `Issue ${number}`, body: `Body ${number}`, state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, url: `https://github.com/operator/repo/issues/${number}`, updatedAt: '2026-12-08T00:00:00Z',
       repository, assignees: page([account]), blockedBy: page([]), ...extra } });
 
   it('asks the server to drop Done and reads assignees, blockers and body with each card, one request per page', async () => {
@@ -90,7 +90,7 @@ describe('board query', () => {
     expect(calls[1]?.variables).toEqual({ id: 'PVT_1', cursor: 'next' });
     const [first, pull, draft, second] = response.data!;
     expect(first).toMatchObject({ kind: 'issue', position: 1, status: { fieldId: 'STATUS', optionId: 'READY' },
-      issue: { number: 1, body: 'Body 1', state: 'OPEN', assignees: [account], assigneesComplete: false, blockers: [], blockersComplete: true } });
+      issue: { number: 1, body: 'Body 1', state: 'OPEN', assignees: [account], assigneesComplete: false, blockers: [], blockersComplete: true, labels: ['ready-for-agent'], labelsComplete: true } });
     expect(pull).toMatchObject({ kind: 'pull_request', executable: false });
     expect(draft).toMatchObject({ kind: 'draft', executable: false });
     expect(pull).not.toHaveProperty('issue');

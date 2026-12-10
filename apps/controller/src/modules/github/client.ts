@@ -243,8 +243,9 @@ function boardItem(node: Record<string, unknown>): BoardItem {
   if (kind !== 'issue' || !content) return checked(BoardItem, item);
   const assignees = cappedConnection(content.assignees, (value) => checked(GitHubAccount, value));
   const blockers = cappedConnection(content.blockedBy, (value) => checked(IssueBlocker, value));
+  const labels = labelNames(content.labels);
   return checked(BoardItem, { ...item, issue: { number: content.number, body: content.body, state: content.state, repository: repository(content.repository),
-    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete } });
+    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete, labels: labels.nodes, labelsComplete: labels.complete } });
 }
 
 export interface ClientOptions {
@@ -360,7 +361,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
   }
   /**
-   * The cards of the board: everything but `Done` with 2 points per page of 100, or, with `done`, only the 20 most recent `Done` cards
+   * The cards of the board: everything but `Done` with 3 points per page of 100, or, with `done`, only the 20 most recent `Done` cards
    * for 1 point. Assignees, blockers and body come with each issue card, so the board needs no per-issue read.
    */
   async function listBoardItems(id: string, options: { done?: boolean } = {}): Promise<GitHubQueryResult<BoardItem[]>> {
@@ -481,8 +482,10 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
   return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
-  return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository) };
+  return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };
 }
+/** The names of the labels of an issue read inline, and whether GitHub has more than were read. */
+function labelNames(connection: unknown) { return cappedConnection(connection, (value) => string(object(value).name)); }
 
 export type ReadinessReason = 'READ_INCOMPLETE' | 'ACCOUNT_CHANGED' | 'NOT_AN_ISSUE' | 'ISSUE_CLOSED' | 'REPOSITORY_MISMATCH' | 'ASSIGNEE_MISMATCH' | 'PROJECT_MEMBERSHIP_MISSING' | 'STATUS_MISMATCH' | 'OPEN_BLOCKERS';
 /** A current observation for preparation, never a durable grant to dispatch or publish. */

@@ -131,7 +131,7 @@ export function projectDeletionHistory(db: Database.Database, beforeAuthorizatio
       issue: { id: issueId, number: 17, title: 'Historical issue', url: 'https://github.com/fixture/shared/issues/17',
         body: '', state: 'OPEN', repository: { id: 'shared-repository', owner: { id: accountId, login: 'fixture' },
           name: 'shared', url: 'https://github.com/fixture/shared', defaultBranch: 'main', isArchived: false, isPrivate: true },
-        assignees: [], comments: [], blockers: [], memberships: [], references: [] },
+        assignees: [], labels: [], comments: [], blockers: [], memberships: [], references: [] },
       configuration: { configuration, project_revision_id: projectRevisionId, settings_revision: settings.revision,
         implementer_profile: { id: profileId, revision: 1, created_at_ms: 0, updated_at_ms: 0,
           name: 'Shared', executor: 'maestri-omp', provider: 'fixture', model: 'fixture', effort: null, guidance: '' },

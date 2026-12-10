@@ -17,7 +17,7 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
     if (!mapping) return [];
     const rule = ruleOf(ctx, configuration, mapping);
     const repositoryId = rule.repositoryId;
-    return items.map((item): BoardCard => {
+    return items.flatMap((item): BoardCard[] => {
       const card = assess(item, rule);
       const position = queue.get(`${projectId}/${card.itemId}`) ?? null;
       let lastOutcome: NonNullable<BoardCard['situation']['outcome']> | null = null;
@@ -27,8 +27,11 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
       if (latest?.active) activeAttemptId = latest.id;
       else if (latest && wantsLastOutcome && position === null) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
       const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome, activeAttemptId });
-      return { item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
-        assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId), issue_version: versionOfItem(item, mapping) };
+      // The issue the operator closed as `wontfix` leaves the Board, unless an attempt of it is still running.
+      if (card.place.lane === 'hidden' && situation.code !== 'running') return [];
+      return [{ item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
+        assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId),
+        triage: card.place.lane === 'triage' && situation.code !== 'running' ? card.place.triage : null, issue_version: versionOfItem(item, mapping) }];
     });
   }
 

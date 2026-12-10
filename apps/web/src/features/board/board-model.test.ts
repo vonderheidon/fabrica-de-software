@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, canDrag, cardReference, executeLabel, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
-const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = []) => ({ column, situation, assignees });
+const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = [], triage: BoardCard['triage'] = null) => ({ column, situation, assignees, triage });
 
 describe('card seals', () => {
   it.each([
@@ -66,7 +66,7 @@ describe('the action of a card', () => {
 });
 
 describe('a card whose attempt is in progress', () => {
-  const running = (column: BoardCard['column']) => ({ kind: 'issue' as const, column, situation: { code: 'running', attempt_id: 'att-1' } as const, assignees: [], issue_version: 'a'.repeat(64) });
+  const running = (column: BoardCard['column']) => ({ kind: 'issue' as const, column, situation: { code: 'running', attempt_id: 'att-1' } as const, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
 
   it.each(['backlog', 'ready', 'in_progress', 'in_review'] as const)('offers neither Executar nor dragging in %s, even with a stale Status', column => {
     expect(executeLabel(running(column), false)).toBeNull();
@@ -99,5 +99,37 @@ describe('esteira and rate limit', () => {
     const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
     expect(unblockLabel(new Date(2026, 11, 8, 14, 37, 5).getTime(), now)).toBe(new Date(2026, 11, 8, 14, 37, 5).toLocaleTimeString('pt-BR'));
     expect(unblockLabel(new Date(2026, 11, 9, 1, 2, 3).getTime(), now)).toBe(new Date(2026, 11, 9, 1, 2, 3).toLocaleString('pt-BR'));
+  });
+});
+
+describe('abas do Quadro', () => {
+  it('AC-1: Tudo mostra todas as raias; Descoberta, Triagem, Mapas e Backlog; Esteira, de Backlog a Done', () => {
+    expect(boardTabs.map(tab => tab.label)).toEqual(['Tudo', 'Descoberta', 'Esteira']);
+    expect(lanesOfTab('all')).toEqual(['triage', 'maps', 'backlog', 'ready', 'in_progress', 'in_review', 'done']);
+    expect(lanesOfTab('discovery')).toEqual(['triage', 'maps', 'backlog']);
+    expect(lanesOfTab('pipeline')).toEqual(['backlog', 'ready', 'in_progress', 'in_review', 'done']);
+  });
+
+  it('AC-1: the tab comes from the URL and falls back to Tudo', () => {
+    expect(parseBoardTab('discovery')).toBe('discovery');
+    expect(parseBoardTab('pipeline')).toBe('pipeline');
+    expect(parseBoardTab(null)).toBe('all');
+    expect(parseBoardTab('qualquer')).toBe('all');
+  });
+});
+
+describe('marcações do fluxo', () => {
+  it.each([
+    [card({ code: 'triage' }, 'backlog', [], { reason: 'new', labels: ['needs-triage'] }), 'Nova'],
+    [card({ code: 'triage' }, 'backlog', [], { reason: 'unlabeled', labels: [] }), 'Sem rótulo do fluxo'],
+    [card({ code: 'triage' }, 'ready', [], { reason: 'awaiting_info', labels: ['needs-info'] }), 'Aguardando informação'],
+    [card({ code: 'triage' }, 'ready', [], { reason: 'conflict', labels: ['ready-for-agent', 'needs-info'] }), 'Rótulos em conflito: ready-for-agent, needs-info'],
+    [card({ code: 'human' }, 'ready'), 'Implementação humana'],
+  ] as const)('labels %#', (input, text) => expect(badgeOf(input)?.text).toBe(text));
+
+  it('has no Executar for Triagem and Implementação humana cards', () => {
+    const base = { kind: 'issue' as const, issue_version: 'a'.repeat(64) };
+    expect(executeLabel({ ...base, column: 'backlog', situation: { code: 'triage' } }, false)).toBeNull();
+    expect(executeLabel({ ...base, column: 'ready', situation: { code: 'human' } }, false)).toBeNull();
   });
 });

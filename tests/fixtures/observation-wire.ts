@@ -107,13 +107,14 @@ runtime = { createClient, GraphQLReader }) {
     else if (request.query.includes('query FactoryQueueIssue(') && issue) data = { node: {
       id: issue.id, number: issue.number, title: issue.title, body: issue.body, state: issue.state, url: issue.url, __typename: 'Issue',
       ...(/\bassignees\s*\(/u.test(request.query) ? { assignees: page(issue.assignees, undefined) } : {}),
+      ...(/\blabels\s*\(/u.test(request.query) ? { labels: page(issue.labels.map(name => ({ name })), undefined) } : {}),
       ...(/\bblockedBy\s*\(/u.test(request.query) ? { blockedBy: page(issue.blockers, undefined) } : {}),
       ...(/\bprojectItems\s*\(/u.test(request.query) ? { projectItems: page(issue.memberships.map(m => ({ id: m.itemId,
         isArchived: m.archived, project: { id: m.projectId } })), undefined) } : {}),
       repository: { ...issue.repository, defaultBranchRef: { name: issue.repository.defaultBranch } } } };
     else if (request.query.includes('query FactoryIssueReference(') && issue) data = { node: { __typename: 'Issue', id: issue.id, number: issue.number,
       repository: { name: issue.repository.name, owner: { login: issue.repository.owner.login } } } };
-    else if (request.query.includes('query FactoryIssue(') && issue) data = { repository: { issueOrPullRequest: { ...issue,
+    else if (request.query.includes('query FactoryIssue(') && issue) data = { repository: { issueOrPullRequest: { ...issue, labels: page(issue.labels.map(name => ({ name })), undefined),
       __typename: 'Issue', repository: { ...issue.repository,
         defaultBranchRef: { name: issue.repository.defaultBranch } } } } };
     else if (request.query.includes('query FactoryAssignees(') && issue) data = { node: { assignees: page(issue.assignees, cursor) } };

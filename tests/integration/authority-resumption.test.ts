@@ -191,7 +191,7 @@ it('costs one GraphQL request per watch cycle of an active attempt, counted at t
     const answer = { data: {
       viewer: account,
       node: { __typename: 'Issue', id: f.issue.id, number: f.issue.number, title: f.issue.title, body: f.issue.body, state: f.issue.state, url: f.issue.url, repository: wireRepository,
-        assignees: page(assignees), blockedBy: page([]),
+        assignees: page(assignees), labels: page(f.issue.labels.map(name => ({ name }))), blockedBy: page([]),
         projectItems: page([{ id: mapping.itemId, isArchived: false, project: { id: mapping.projectId }, fieldValues: page(mapping.statusValues.map(value => ({ id: `VALUE_${value.optionId}`,
           __typename: 'ProjectV2ItemFieldSingleSelectValue', field: { id: value.fieldId }, optionId: value.optionId, name: value.name }))) }]) },
       project: { __typename: 'ProjectV2', id: f.project.project.id, number: f.project.project.number, title: f.project.project.title, url: f.project.project.url, closed: false,
