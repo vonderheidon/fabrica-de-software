@@ -38,17 +38,30 @@ describe('the action of a card', () => {
 
   it('is Reexecutar for the card whose attempt ended without closing the issue, as after Trocar perfil (cancelled)', () => {
     for (const outcome of ['cancelled', 'failed', 'rejected', 'interrupted'] as const) {
-      expect(executeLabel(runnable({ code: 'last_outcome', outcome }))).toBe('Reexecutar');
+      expect(executeLabel(runnable({ code: 'last_outcome', outcome }), false)).toBe('Reexecutar');
     }
     expect(badgeOf(card({ code: 'last_outcome', outcome: 'cancelled' }))?.text).toBe('Último: Cancelada');
     expect(canDrag(runnable({ code: 'last_outcome', outcome: 'cancelled' }), false)).toBe(true);
   });
 
-  it('is Executar for free and queued cards and nothing for a card that cannot run', () => {
-    expect(executeLabel(runnable({ code: 'available' }, 'backlog'))).toBe('Executar');
-    expect(executeLabel(runnable({ code: 'queued', queue_position: 1 }))).toBe('Executar');
-    expect(executeLabel(runnable({ code: 'teammate', login: 'ana' }))).toBeNull();
-    expect(executeLabel(runnable({ code: 'last_outcome', outcome: 'cancelled' }, 'in_progress'))).toBeNull();
+  it('is Iniciar agora for a queued card while the esteira is free, even paused, and nothing while it is busy', () => {
+    const queued = runnable({ code: 'queued', queue_position: 2 });
+    expect(executeLabel(queued, false)).toBe('Iniciar agora');
+    expect(executeLabel(queued, true)).toBeNull();
+  });
+
+  it('keeps a queued card draggable back to Backlog whether or not it has a button, but not while GitHub rate limits', () => {
+    const queued = runnable({ code: 'queued', queue_position: 1 });
+    expect(executeLabel(queued, true)).toBeNull();
+    expect(canDrag(queued, false)).toBe(true);
+    expect(canDrag(queued, true)).toBe(false);
+  });
+
+  it('is Executar for free cards, busy or not, and nothing for a card that cannot run', () => {
+    expect(executeLabel(runnable({ code: 'mine_available' }), true)).toBe('Executar');
+    expect(executeLabel(runnable({ code: 'available' }, 'backlog'), false)).toBe('Executar');
+    expect(executeLabel(runnable({ code: 'teammate', login: 'ana' }), false)).toBeNull();
+    expect(executeLabel(runnable({ code: 'last_outcome', outcome: 'cancelled' }, 'in_progress'), false)).toBeNull();
   });
 });
 
@@ -56,7 +69,7 @@ describe('a card whose attempt is in progress', () => {
   const running = (column: BoardCard['column']) => ({ kind: 'issue' as const, column, situation: { code: 'running', attempt_id: 'att-1' } as const, assignees: [], issue_version: 'a'.repeat(64) });
 
   it.each(['backlog', 'ready', 'in_progress', 'in_review'] as const)('offers neither Executar nor dragging in %s, even with a stale Status', column => {
-    expect(executeLabel(running(column))).toBeNull();
+    expect(executeLabel(running(column), false)).toBeNull();
     expect(canDrag(running(column), false)).toBe(false);
   });
 

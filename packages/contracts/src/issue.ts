@@ -83,6 +83,8 @@ export const IssueView = Type.Object({
   issue_version: Type.Union([IssueVersion, Type.Null()]),
   assignees: Type.Array(Type.Object({ id: text(256), login: text(100) }, closed), { maxItems: 10 }),
   open_blockers: Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 }),
+  /** An attempt is in progress: a card already in the Fila Ready only waits, so the modal offers no start. */
+  pipeline_busy: Type.Boolean(),
   last_attempt: Type.Union([IssueLastAttempt, Type.Null()]),
   objective: Type.Union([Type.String({ maxLength: 1_000_000 }), Type.Null()]),
   criteria: Type.Union([Type.Array(Type.Object({ id: text(128), text: text(65536) }, closed), { maxItems: 1000 }), Type.Null()]),

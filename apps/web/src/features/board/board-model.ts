@@ -60,19 +60,30 @@ export function rateLimitedUntil(sync: Pick<BoardView['sync'], 'state' | 'retry_
   return sync.state === 'rate_limited' && sync.retry_at_ms !== null && sync.retry_at_ms > now ? sync.retry_at_ms : null;
 }
 
-/** The one action of a card: Executar, or Reexecutar when its last attempt ended without closing the issue. Null when the card cannot run. */
-export function executeLabel(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>): 'Executar' | 'Reexecutar' | null {
-  if (card.kind !== 'issue' || card.issue_version === null || (card.column !== 'backlog' && card.column !== 'ready')) return null;
+type Runnable = Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>;
+
+/** A card Executar could run, whether or not the esteira lets it start now: free or the account's, in Backlog or Ready, with no attempt in progress. */
+function runnable(card: Runnable): boolean {
+  if (card.kind !== 'issue' || card.issue_version === null || (card.column !== 'backlog' && card.column !== 'ready')) return false;
+  return ['available', 'mine_available', 'queued', 'last_outcome'].includes(card.situation.code);
+}
+
+/**
+ * The one action of a card: Executar, Reexecutar when its last attempt ended without closing the issue, or Iniciar agora for a card already in the
+ * Fila Ready while the esteira is free. A queued card with the esteira busy has none: it is already waiting, and Executar would change nothing.
+ */
+export function executeLabel(card: Runnable, pipelineBusy: boolean): 'Executar' | 'Reexecutar' | 'Iniciar agora' | null {
+  if (!runnable(card)) return null;
   switch (card.situation.code) {
-    case 'available': case 'mine_available': case 'queued': return 'Executar';
+    case 'queued': return pipelineBusy ? null : 'Iniciar agora';
     case 'last_outcome': return 'Reexecutar';
-    default: return null;
+    default: return 'Executar';
   }
 }
 
-/** Only the cards Executar can run (free or the account's, no active attempt) are dragged, and never while GitHub rate limits. */
-export function canDrag(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>, rateLimited: boolean): boolean {
-  return !rateLimited && executeLabel(card) !== null;
+/** Only the cards Executar can run (free or the account's, no active attempt) are dragged, queued ones included, and never while GitHub rate limits. */
+export function canDrag(card: Runnable, rateLimited: boolean): boolean {
+  return !rateLimited && runnable(card);
 }
 
 /** What a column is while a card is dragged: the other of Backlog and Ready accepts it; every other column is dimmed. */
