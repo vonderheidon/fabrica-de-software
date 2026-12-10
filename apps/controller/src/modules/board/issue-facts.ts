@@ -25,6 +25,8 @@ export interface IssueFacts {
   assignees: readonly { id: string; login: string }[];
   openBlockers: readonly number[];
   labels: readonly string[];
+  /** Progress of its sub-issues, or null: an issue with sub-issues is a Spec, and the pipeline runs its tickets, never the Spec. */
+  subIssues: { total: number; completed: number } | null;
   statusOptionId: string | null;
   /** False when the read capped a connection: the facts cannot be trusted. */
   complete: boolean;
@@ -36,14 +38,14 @@ const openBlockersOf = (blockers: readonly { number: number; state: string }[]):
 export function factsOfItem(item: BoardItem, mapping: Mapping): IssueFacts | null {
   const issue = item.issue;
   if (item.kind !== 'issue' || !issue) return null;
-  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels,
+  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null,
     statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete && issue.labelsComplete && issue.agentBriefComplete !== false };
 }
 
 /** The facts of the issue as GitHub says it now (the `beforeSend` of the writes and the readback). Whole by construction. */
 export function factsOfObservation(observation: IssueObservation, mapping: Mapping): IssueFacts {
   const { issue } = observation;
-  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels,
+  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null,
     statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
 }
 
@@ -52,10 +54,10 @@ export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBr
 
 /**
  * The rule of the automatic dispatch, independent of the Status: an open issue of the project repository, solely assigned to the account, labeled
- * `ready-for-agent` (the flow's only state the pipeline runs), with no open blocker, valid criteria and a complete read. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
+ * `ready-for-agent` (the flow's only state the pipeline runs), without sub-issues (a Spec runs through its tickets), with no open blocker, valid criteria and a complete read. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
  */
 export function isEligible(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
   return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId
     && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid
-    && isReadyForAgent(facts.labels);
+    && facts.subIssues === null && isReadyForAgent(facts.labels);
 }
