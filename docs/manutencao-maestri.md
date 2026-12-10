@@ -25,3 +25,12 @@ $terminals | Select-Object id, name, isRunning, isActive, needsAttention, previe
 Confirme o terminal e o prompt livre no feed antes de enviar comandos e preserve terminais ocupados. Após timeout, consulte feed e tela antes de repetir efeitos; ACK de parada não comprova término físico. Ausência de `MAESTRI_PIPE` no shell externo não indica que o Wire esteja indisponível.
 
 Em erro 401/403, confira a autorização do dispositivo. Em falha de pin, confira a chave nas configurações Wire do Maestri, sem desabilitar a verificação. Sem credencial válida, refaça o pareamento pela interface do Maestri.
+
+## Terminais pelo CLI `maestri`
+
+De um terminal com Maestro ligado, o CLI `maestri` cria e reinicia terminais no canvas sem a interface:
+
+- **Reiniciar um terminal no lugar:** `maestri recruit "<nome>" --preset "<preset>" --replace "<nome>"`. Reinicia o processo e mantém o nó, as conexões, a posição e a configuração de **Editar Terminal → Detalhes**, inclusive "Executa em: Contêiner Docker". É assim que se reabre um terminal-âncora depois que o contêiner dele foi recriado, por exemplo o `Homolog` depois de `docker compose -f compose.homolog.yaml up -d --build`. O contêiner precisa estar de pé com o mesmo nome.
+- **Terminal com Maestro ligado:** `maestri preset create "<preset>" --maestro on` cria um preset de shell com Maestro, exigido pelo terminal-âncora. Depois, `maestri recruit "<nome>" --preset "<preset>"` cria o terminal.
+- **Limite:** nem o CLI nem o Wire configuram o ambiente de um terminal ou de um workspace, porque o Wire só copia o ambiente de um workspace existente. Apontar um terminal para um contêiner novo exige, uma vez, **Editar Terminal → Detalhes** na interface. Um `docker exec` comum não serve como âncora, porque não tem a conexão Bridge nem o CLI `maestri`.
+- **Cuidado:** `maestri ask "<nome>" --raw '\x03'` manda Ctrl+C ao processo do terminal. Num terminal-âncora, isso encerra o controlador que roda nele.
