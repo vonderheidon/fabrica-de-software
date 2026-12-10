@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
 const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = [], triage: BoardCard['triage'] = null) => ({ column, situation, assignees, triage });
@@ -131,5 +131,36 @@ describe('marcações do fluxo', () => {
     const base = { kind: 'issue' as const, issue_version: 'a'.repeat(64) };
     expect(executeLabel({ ...base, column: 'backlog', situation: { code: 'triage' } }, false)).toBeNull();
     expect(executeLabel({ ...base, column: 'ready', situation: { code: 'human' } }, false)).toBeNull();
+  });
+
+  it('AC-1 & AC-2 & AC-3: assigns Triar com o Guia, Retomar triagem and Próximo ticket to the matching cards', () => {
+    const issue = (number: number, situation: BoardCard['situation'], triage: BoardCard['triage'] = null, map: BoardCard['map'] = null) =>
+      ({ kind: 'issue' as const, number, situation, triage, map });
+
+    expect(guideActionOf(issue(40, { code: 'triage' }, { reason: 'new', labels: ['needs-triage'] }))).toEqual({
+      label: 'Triar com o Guia', target: { kind: 'triage', issue_number: 40 },
+    });
+    expect(guideActionOf(issue(41, { code: 'triage' }, { reason: 'unlabeled', labels: [] }))).toEqual({
+      label: 'Triar com o Guia', target: { kind: 'triage', issue_number: 41 },
+    });
+    expect(guideActionOf(issue(42, { code: 'triage' }, { reason: 'awaiting_info', labels: ['needs-info'] }))).toEqual({
+      label: 'Retomar triagem', target: { kind: 'triage', issue_number: 42, resume: true },
+    });
+    expect(guideActionOf(issue(43, { code: 'triage' }, { reason: 'conflict', labels: ['ready-for-agent', 'needs-info'] }))).toEqual({
+      label: 'Triar com o Guia', target: { kind: 'triage', issue_number: 43 },
+    });
+    expect(guideActionOf(issue(44, { code: 'missing_criteria' }))).toEqual({
+      label: 'Triar com o Guia', target: { kind: 'triage', issue_number: 44 },
+    });
+    expect(guideActionOf(issue(1, { code: 'map' }, null, {
+      total: 3, decided: 1, complete: true,
+      frontier: [{ number: 12, title: 'Protótipo', url: 'https://x/12', type: 'prototype', blocked_by: [] }, { number: 14, title: 'Pesquisa', url: 'https://x/14', type: 'research', blocked_by: [] }],
+      blocked: [], decisions: [],
+    }))).toEqual({
+      label: 'Próximo ticket', target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 },
+    });
+    expect(guideActionOf(issue(2, { code: 'map' }, null, { total: 1, decided: 1, complete: true, frontier: [], blocked: [], decisions: [] }))).toBeNull();
+    expect(guideActionOf(issue(5, { code: 'available' }))).toBeNull();
+    expect(guideActionOf(issue(6, { code: 'human' }))).toBeNull();
   });
 });
