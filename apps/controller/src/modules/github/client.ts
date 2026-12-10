@@ -4,8 +4,8 @@ import type { Static, TSchema } from '@sinclair/typebox';
 import {
   BoardItem, GitHubAccount, GitHubBranch, GitHubProject, GitHubProjectDetails, GitHubRepository,
   GitHubId, GitHubIssueReference, GitHubProjectOwner, GitHubProjectSelection,
-  IssueBlocker, IssueComment, IssueContext, IssueMembership, ProjectItem, RepositoryReference, StatusField,
-  V3StatusMapping, type GitHubQueryResult,
+  IssueBlocker, IssueComment, IssueContext, IssueMembership, MapChild, ProjectItem, RepositoryReference, StatusField,
+  V3StatusMapping, type GitHubQueryResult, type MapChildren,
 } from '#contracts';
 import { GraphQLReader, collect, object, result, string } from './transport.js';
 import * as queries from './queries.js';
@@ -258,6 +258,12 @@ function inlineBrief(connection: unknown): { brief: string | null; hasOlder: boo
   const comments = raw.nodes.map((value) => { const comment = object(value); return { body: string(comment.body), authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : undefined }; });
   return { brief: agentBriefOf(comments), hasOlder: object(raw.pageInfo).hasPreviousPage === true };
 }
+/** A sub-issue of a map; its capped connections keep only what the card of the map reads. */
+function mapChild(node: Record<string, unknown>): MapChild {
+  const assignees = cappedConnection(node.assignees, (value) => checked(GitHubAccount, value));
+  const blockers = cappedConnection(node.blockedBy, (value) => { const blocker = object(value); return { number: blocker.number, state: blocker.state }; });
+  return checked(MapChild, { id: node.id, number: node.number, title: node.title, url: node.url, state: node.state, labels: labelNames(node.labels).nodes, assignees: assignees.nodes, blockers: blockers.nodes });
+}
 function boardItem(node: Record<string, unknown>): BoardItem {
   const { item, content, kind } = decodeProjectItem(node);
   if (kind !== 'issue' || !content) return checked(BoardItem, item);
@@ -407,6 +413,18 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (response.data?.some((item) => item.kind === 'inaccessible')) return result('partial', response.data, [...response.diagnostics.map((entry) => entry.code), 'REFERENCE_INACCESSIBLE'], response.retryAtMs);
     return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
   }
+  /** The sub-issues of the map issue `id` in one page of 50, for 2 points: the Board reads it with its own sync, once per open map. */
+  async function listMapChildren(id: string): Promise<GitHubQueryResult<MapChildren>> {
+    if (!Value.Check(GitHubId, id)) return invalid();
+    const page = await rootReader.scope().query(queries.mapChildrenQuery, { id });
+    if (!page.data) return { ...page, data: null };
+    try {
+      const connection = child(page.data, 'node', 'subIssues');
+      if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
+      const read = cappedConnection(connection, (node) => mapChild(object(node)));
+      return { ...page, data: { children: read.nodes, complete: read.complete } };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
+  }
   /** One request for the authority and the scope of the issue `id`, with the project `projectId` when given. */
   async function getIssueObservation(id: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> {
     if (!Value.Check(GitHubId, id) || (projectId !== null && !Value.Check(GitHubProject.properties.id, projectId))) return invalid();
@@ -501,7 +519,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, getIssueObservation, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, listMapChildren, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };

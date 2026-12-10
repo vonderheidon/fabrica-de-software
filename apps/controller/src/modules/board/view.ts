@@ -30,9 +30,9 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     const positions = rotation.positionsOf(queue);
     const adjusted = storage.listAdjustedIssues(projectId);
     const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted }) : [];
-    const columns: BoardView['columns'] = { triage: [], backlog: [], ready: [], in_progress: [], in_review: [] };
+    const columns: BoardView['columns'] = { triage: [], maps: [], backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
-      const column: Exclude<BoardColumnKey, 'done'> | 'triage' | null = card.triage ? 'triage' : card.column === 'done' ? null : card.column;
+      const column: Exclude<BoardColumnKey, 'done'> | 'triage' | 'maps' | null = card.triage ? 'triage' : card.situation.code === 'map' ? 'maps' : card.column === 'done' ? null : card.column;
       if (column) columns[column].push(card);
     }
     return {

@@ -21,7 +21,7 @@ export interface Assessment {
   closed: boolean;
   openBlockers: number[];
   criteriaInvalid: boolean;
-  /** Where the labels put the issue: Triagem, out of the Board, or the column of its Status. */
+  /** Where the labels put the issue: Triagem, Mapas, inside a map, out of the Board, or the column of its Status. */
   place: FlowPlace;
   incomplete: boolean;
   position: number | null;
@@ -48,7 +48,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const closed = facts.state !== 'OPEN';
   // Done and closed issues keep their column: only open issues still on the way are sorted by label.
   const labeled = placeOf(facts.labels);
-  const place = labeled.lane === 'triage' && (closed || column === 'done') ? pipeline : labeled;
+  const place = (labeled.lane === 'triage' || labeled.lane === 'maps') && (closed || column === 'done') ? pipeline : labeled;
   const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
   return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed,
@@ -79,7 +79,8 @@ export function situationOf(a: Assessment, facts: SituationFacts): BoardSituatio
   if (a.kind === 'issue' && facts.activeAttemptId !== null) return { code: 'running', attempt_id: facts.activeAttemptId };
   if (a.kind !== 'issue' || a.incomplete) return { code: 'unreadable' };
   if (a.closed) return { code: 'unavailable' };
-  if (a.place.lane === 'hidden') return { code: 'unavailable' };
+  if (a.place.lane === 'hidden' || a.place.lane === 'inmap') return { code: 'unavailable' };
+  if (a.place.lane === 'maps') return { code: 'map' };
   if (a.place.lane === 'triage') return { code: 'triage' };
   if (a.place.lane === 'pipeline' && a.place.human) return { code: 'human' };
   if (a.assignees.length > 1) return { code: 'co_assigned' };

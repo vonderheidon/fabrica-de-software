@@ -101,6 +101,17 @@ export const BoardIssue = Type.Object({
   agentBriefComplete: Type.Optional(Type.Boolean()),
 }, closed);
 export type BoardIssue = Static<typeof BoardIssue>;
+/** A sub-issue of a map as the extra read of the sync sees it: enough to place it in the frontier, the blocked or the decisions. */
+export const MapChild = Type.Object({
+  id: GitHubId, number: Type.Integer({ minimum: 1 }), title: text(65536), url: text(),
+  state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]),
+  labels: Type.Array(text(100), { maxItems: 20 }), assignees: Type.Array(GitHubAccount, { maxItems: 5 }),
+  blockers: Type.Array(Type.Object({ number: Type.Integer({ minimum: 1 }), state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]) }, closed), { maxItems: 20 }),
+}, closed);
+export type MapChild = Static<typeof MapChild>;
+/** The sub-issues of a map; `complete` is false when GitHub has more than the page read. */
+export const MapChildren = Type.Object({ children: Type.Array(MapChild, { maxItems: 50 }), complete: Type.Boolean() }, closed);
+export type MapChildren = Static<typeof MapChildren>;
 export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);
 export type BoardItem = Static<typeof BoardItem>;
 

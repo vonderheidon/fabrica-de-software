@@ -4,7 +4,7 @@ import { useAnnounceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
 import { CustomSelect } from '../../app/CustomSelect.js';
 import { useProjects } from '../projects/useProjects.js';
-import { assigneesLabel, badgeOf, canDrag, cardReference, dropTarget, executeLabel, columnTitles, boardTabs, laneTitles, lanesOfTab, type BoardTab, type LaneKey, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { assigneesLabel, badgeOf, canDrag, cardReference, dropTarget, executeLabel, columnTitles, boardTabs, laneTitles, lanesOfTab, mapFactsLabel, mapTicketTypeLabel, type BoardTab, type LaneKey, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 import { useBoard } from './useBoard.js';
 import { usePipelineSwitch } from './usePipelineSwitch.js';
 import { useExecute, type ExecuteTarget } from './useExecute.js';
@@ -75,7 +75,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
     </div>}
     {view && <div className="board-columns" role="tabpanel" aria-labelledby={`board-tab-${tab}`} style={{ '--lanes': lanes.length } as CSSProperties}>
       {lanes.map(lane => {
-        if (lane === 'maps') return <Lane key={lane} laneKey={lane} title={laneTitles.maps} marker="maps" cards={[]} empty="Nenhum mapa." onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} pipelineBusy={view.pipeline.busy} />;
+        if (lane === 'maps') return <Lane key={lane} laneKey={lane} title={laneTitles.maps} marker="maps" cards={view.columns.maps} empty="Nenhum mapa." onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} pipelineBusy={view.pipeline.busy} />;
         if (lane === 'triage') return <Lane key={lane} laneKey={lane} title={laneTitles.triage} marker="triage" cards={view.columns.triage} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} pipelineBusy={view.pipeline.busy} />;
         if (lane !== 'done') return <Lane key={lane} laneKey={lane} title={columnTitles[lane]} cards={view.columns[lane]} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} pipelineBusy={view.pipeline.busy} />;
         return done?.expanded
@@ -115,8 +115,42 @@ function Lane({ laneKey: columnKey, title, marker, cards, action, empty, status,
     onDrop={event => { if (target === 'allowed') { event.preventDefault(); dnd.drop(columnKey); } }}>
     <header className="line"><b>{marker && <span className={`board-lane-marker board-lane-${marker}`} aria-hidden="true" />}{title}</b>{action ?? <span className="muted">{cards.length}</span>}</header>
     {cards.length === 0 && empty && <p className="muted" role={status ? 'status' : undefined}>{empty}</p>}
-    {cards.map(card => <Card key={card.item_id} card={card} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} projectId={projectId} execution={execution} dnd={dnd} pipelineBusy={pipelineBusy} />)}
+    {cards.map(card => card.map
+      ? <MapCard key={card.item_id} card={card} map={card.map} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} />
+      : <Card key={card.item_id} card={card} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} projectId={projectId} execution={execution} dnd={dnd} pipelineBusy={pipelineBusy} />)}
   </section>;
+}
+
+/** A map of the wayfinder: progress, the counts of the frontier and of the blocked, and its tickets and decisions expanded inside the card. */
+function MapCard({ card, map, onOpen }: { card: BoardCard; map: NonNullable<BoardCard['map']>; onOpen: (trigger: HTMLElement) => void }) {
+  const [frontierOpen, setFrontierOpen] = useState(false);
+  const [decisionsOpen, setDecisionsOpen] = useState(false);
+  const badge = badgeOf(card);
+  return <article className="board-card board-map">
+    <div className="board-card-top">
+      <span className="muted">{card.url ? <a href={card.url} target="_blank" rel="noreferrer">{cardReference(card)}</a> : cardReference(card)}</span>
+      {badge && <span className={`board-badge board-b-${badge.tone}`}>{badge.text}</span>}
+    </div>
+    <button type="button" className="board-card-title board-card-link" onClick={event => onOpen(event.currentTarget)}>{card.title ?? 'Título indisponível'}</button>
+    <div className="board-map-bar" role="progressbar" aria-label="Tickets decididos" aria-valuemin={0} aria-valuenow={map.decided} aria-valuemax={map.total}>
+      <i style={{ width: `${map.total === 0 ? 0 : Math.round(map.decided / map.total * 100)}%` }} />
+    </div>
+    <small>{mapFactsLabel(map)}</small>
+    {frontierOpen && <ul className="board-map-list" aria-label="Fronteira">
+      {map.frontier.map(ticket => <li key={ticket.number}><span className="board-map-type">{mapTicketTypeLabel(ticket.type)}</span><a href={ticket.url} target="_blank" rel="noreferrer">#{ticket.number}</a> <span>{ticket.title}</span></li>)}
+      {map.blocked.map(ticket => <li key={ticket.number}><span className="board-map-type">{mapTicketTypeLabel(ticket.type)}</span><a href={ticket.url} target="_blank" rel="noreferrer">#{ticket.number}</a> <span>{ticket.title}</span>
+        <small>Bloqueado por {ticket.blocked_by.map(number => `#${number}`).join(', ')}</small></li>)}
+      {map.frontier.length + map.blocked.length === 0 && <li className="muted">Nada livre agora.</li>}
+    </ul>}
+    {decisionsOpen && <ul className="board-map-list" aria-label="Decisões">
+      {map.decisions.map(decision => <li key={decision.number}><a href={decision.url} target="_blank" rel="noreferrer">#{decision.number}</a> <b>{decision.title}</b>{decision.summary && <small>{decision.summary}</small>}</li>)}
+      {map.decisions.length === 0 && <li className="muted">Nenhum ticket decidido ainda.</li>}
+    </ul>}
+    <div className="row board-map-links">
+      <button type="button" className="board-link" aria-expanded={frontierOpen} onClick={() => setFrontierOpen(open => !open)}>{frontierOpen ? 'Ocultar fronteira' : 'Ver fronteira'}</button>
+      <button type="button" className="board-link" aria-expanded={decisionsOpen} onClick={() => setDecisionsOpen(open => !open)}>{decisionsOpen ? 'Ocultar decisões' : `Decisões (${map.decisions.length})`}</button>
+    </div>
+  </article>;
 }
 
 function Card({ card, onOpen, projectId, execution, dnd, pipelineBusy }: { card: BoardCard; onOpen: (trigger: HTMLElement) => void; projectId: string; execution: Execution; dnd: Dnd; pipelineBusy: boolean }) {

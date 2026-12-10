@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createClient, lowQuotaShare, projectCacheTtlMs } from './client.js';
-import { boardDoneItemsQuery, boardItemsQuery, issueObservationQuery } from './queries.js';
+import { boardDoneItemsQuery, boardItemsQuery, issueObservationQuery, mapChildrenQuery } from './queries.js';
 import { createGitHub, createObservationCycle } from './index.js';
 import { GraphQLReader, type CommandResponse, type GhRunner } from './transport.js';
 
@@ -61,6 +61,11 @@ describe('GraphQL point cost of the reads', () => {
   it('costs 4 points for a page of the board without Done and 1 point for the Done column', () => {
     expect(graphqlCost(boardItemsQuery)).toBe(4);
     expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
+  });
+
+  it('AC-5: the sub-issues of a map cost 2 points, and the board page stays at 4', () => {
+    expect(graphqlCost(mapChildrenQuery)).toBe(2);
+    expect(graphqlCost(boardItemsQuery)).toBe(4);
   });
 
   it('keeps the whole observation of an active attempt at 1 point', () => {
@@ -133,6 +138,34 @@ describe('board query', () => {
   it('refuses an invalid project id without querying', async () => {
     const { client, calls } = counted([]);
     expect(await client.listBoardItems('')).toMatchObject({ state: 'invalid_input', data: null });
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('map children', () => {
+  const subIssue = (number: number, extra: Record<string, unknown> = {}) => ({ id: `I_${number}`, number, title: `Ticket ${number}`, url: `https://github.com/operator/repo/issues/${number}`, state: 'OPEN',
+    labels: { nodes: [{ name: 'wayfinder:grilling' }], pageInfo: { hasNextPage: false, endCursor: null } }, assignees: page([]),
+    blockedBy: page([{ number: 9, state: 'CLOSED' }, { number: 10, state: 'OPEN' }]), ...extra });
+
+  it('reads the sub-issues of a map in one request with state, labels, assignees and blockers', async () => {
+    const { client, calls } = counted([http({ data: { node: { subIssues: page([subIssue(2, { state: 'CLOSED' }), subIssue(3, { assignees: page([account]) })]) } } })]);
+    const response = await client.listMapChildren('I_map');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.variables).toEqual({ id: 'I_map' });
+    expect(response.state).toBe('complete');
+    expect(response.data).toEqual({ complete: true, children: [
+      { id: 'I_2', number: 2, title: 'Ticket 2', url: 'https://github.com/operator/repo/issues/2', state: 'CLOSED', labels: ['wayfinder:grilling'], assignees: [], blockers: [{ number: 9, state: 'CLOSED' }, { number: 10, state: 'OPEN' }] },
+      { id: 'I_3', number: 3, title: 'Ticket 3', url: 'https://github.com/operator/repo/issues/3', state: 'OPEN', labels: ['wayfinder:grilling'], assignees: [account], blockers: [{ number: 9, state: 'CLOSED' }, { number: 10, state: 'OPEN' }] }] });
+  });
+
+  it('says the read is not complete when GitHub has more sub-issues than the page', async () => {
+    const { client } = counted([http({ data: { node: { subIssues: page([subIssue(2)], 'more') } } })]);
+    expect((await client.listMapChildren('I_map')).data).toMatchObject({ complete: false });
+  });
+
+  it('refuses an invalid issue id without querying', async () => {
+    const { client, calls } = counted([]);
+    expect(await client.listMapChildren('')).toMatchObject({ state: 'invalid_input', data: null });
     expect(calls).toHaveLength(0);
   });
 });
