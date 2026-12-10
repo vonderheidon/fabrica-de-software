@@ -19,7 +19,7 @@ interface Seed { id: string; number: number; item: string; status: string; assig
 type Mutation = Parameters<NonNullable<BoardGitHub['mutateOperatorCommand']>>[0];
 
 /** The Quadro of the fixture's project over a GitHub double that executes the operator commands on the issues it serves. */
-async function setup(seeds: Seed[], options: { automation?: boolean } = {}) {
+async function setup(seeds: Seed[], options: { automation?: boolean; publication?: boolean } = {}) {
   const f = await attemptFixture(); resources.push(f);
   f.composition.modules.board.close(); await f.pipeline.close();
   if (options.automation) f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: { automation_enabled: true } }, changes: { automation_enabled: true } });
@@ -53,19 +53,28 @@ async function setup(seeds: Seed[], options: { automation?: boolean } = {}) {
   // eslint-disable-next-line prefer-const -- the Board starts attempts through the pipeline, which reads the Board.
   let pipeline: Pipeline;
   const board: Board = createBoard({ storage: f.storage, github, preparations: f.composition.modules.preparations, tickMs: 2_147_483_647, start: request => pipeline.startIssue(request) });
-  pipeline = createPipeline({ ...f.dependencies, github: f.github, board });
+  // The attempt's publication: the authority observation and the Status writes it makes on the issues of this double, and a clock the watch cycle can step.
+  const clock = { t: Date.now() };
+  const projectedStatus = vi.fn(async ({ effect, authorize }: { effect: { expectedIdentity: { itemId?: string; optionId?: string } }; authorize: (context: { signal: AbortSignal; deadlineMonotonicMs: number; assertActive(): void }) => Promise<void> }) => {
+    await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined });
+    const { itemId, optionId } = effect.expectedIdentity;
+    issues.forEach(issue => { const membership = issue.memberships.find(entry => entry.itemId === itemId); if (membership) membership.statusValues[0]!.optionId = optionId!; });
+    return { state: 'confirmed', receipt: { id: itemId, optionId }, reason: null, retryAtMs: null };
+  });
+  const publication = options.publication ? { publication: { github: { ...f.github, mutateEffect: projectedStatus } as never, workspaces: f.workspaces as never }, now: () => clock.t } : {};
+  pipeline = createPipeline({ ...f.dependencies, github: f.github, board, ...publication });
   resources.push({ close: async () => { board.close(); await pipeline.close(); } });
   await board.sync(f.projectId);
   const card = (id: string) => {
     const view = board.view(f.projectId);
-    return [...view.columns.backlog, ...view.columns.ready, ...view.columns.in_progress].find(entry => entry.issue_id === id)!;
+    return [...view.columns.backlog, ...view.columns.ready, ...view.columns.in_progress, ...view.columns.in_review].find(entry => entry.issue_id === id)!;
   };
   /** Executar as the operator does: the version the Quadro shows, a fresh Idempotency-Key. */
   const run = (id: string, operationId = randomUUID(), version = card(id).issue_version!) => board.execute({ projectId: f.projectId, issueId: id, issueVersion: version, operationId });
   /** Arrastar: the version the Quadro shows, a fresh Idempotency-Key. */
   const move = (id: string, to: 'Backlog' | 'Ready', operationId = randomUUID(), version = card(id).issue_version!) => board.move({ projectId: f.projectId, issueId: id, issueVersion: version, operationId }, to);
   const finish = (attemptId: string) => { f.storage.interruptAttempts(); confirmTerminalStops(f, attemptId); };
-  return { f, board, pipeline, issues, mutate, writes, hooks, github, card, run, move, finish };
+  return { f, board, pipeline, issues, mutate, writes, hooks, github, card, run, move, finish, clock };
 }
 
 const attemptsOf = (f: AttemptFixture) => f.storage.listAttempts({ limit: '20' }).items;
@@ -563,5 +572,89 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     expect(w.mutate.mock.calls.map(([request]) => request.command.kind)).toEqual(['add_assignee', 'set_status']);
     const operation = await w.app.inject({ url: String(response.headers.location), headers: w.headers });
     expect(operation.json()).toMatchObject({ kind: 'issue.status', state: 'succeeded' });
+  });
+});
+
+describe('o Quadro acompanha a tentativa em andamento', () => {
+  const columnOf = (w: Awaited<ReturnType<typeof setup>>, id: string) => (['backlog', 'ready', 'in_progress', 'in_review'] as const).find(key => w.board.view(w.f.projectId).columns[key].some(entry => entry.issue_id === id));
+
+  it('Executar from Backlog with the esteira free: the card says Em execução at once and moves with the publication write, without reading the Board', async () => {
+    const w = await setup([{ id: 'I_test', number: 7, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }], { publication: true });
+    const updates = vi.spyOn(w.f.storage, 'recordBoardUpdate');
+    w.github.listBoardItems.mockClear();
+    const outcome = await w.run('I_test');
+    expect(outcome.result).toBe('started');
+    // The snapshot is old (Backlog, no assignee), yet the card says what the Fábrica knows: an attempt runs, assigned to the account.
+    expect(w.card('I_test')).toMatchObject({ column: 'backlog', situation: { code: 'running', attempt_id: outcome.attemptId }, assignees: [{ id: ME }] });
+    expect(w.board.view(w.f.projectId).pipeline.busy).toBe(true);
+    expect(updates).toHaveBeenCalled();
+    const announced = updates.mock.calls.length;
+    await w.pipeline.drain();
+    // Publication moved the Status on GitHub and the Quadro followed: out of Backlog, still running.
+    expect(w.issues.get('I_test')!.memberships[0]!.statusValues[0]!.optionId).toBe('PROGRESS');
+    expect(columnOf(w, 'I_test')).toBe('in_progress');
+    expect(w.card('I_test').situation.code).toBe('running');
+    expect(updates.mock.calls.length).toBeGreaterThan(announced);
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
+  });
+
+  it('the automatic dispatch of a Ready card is followed the same way', async () => {
+    const w = await setup([{ id: 'I_test', number: 7, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }], { publication: true, automation: true });
+    w.github.listBoardItems.mockClear();
+    await w.board.tick(); await w.pipeline.tick(); await w.pipeline.drain();
+    const attempt = attemptsOf(w.f)[0]!;
+    expect(w.card('I_test').situation).toMatchObject({ code: 'running', attempt_id: attempt.id });
+    expect(columnOf(w, 'I_test')).toBe('in_progress');
+  });
+
+  it('the card never offers Executar while the attempt runs, whatever the old snapshot says', async () => {
+    const w = await setup([{ id: 'I_test', number: 7, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }]);
+    const outcome = await w.run('I_test');
+    expect(w.card('I_test').situation).toMatchObject({ code: 'running', attempt_id: outcome.attemptId });
+    // Neither the Ajustes nor another Executar are open to a card whose attempt runs.
+    await expect(w.run('I_test', randomUUID(), w.card('I_test').issue_version!)).rejects.toMatchObject({ code: 'ATTEMPT_ACTIVE' });
+    w.finish(outcome.attemptId!);
+    expect(w.card('I_test').situation.code).toBe('last_outcome');
+  });
+
+  it("the watch of the attempt reports what it reads of the issue to the Quadro: the card follows the Status and the assignees, with no read of the Board", async () => {
+    const w = await setup([{ id: 'I_test', number: 7, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }], { publication: true });
+    const observed = vi.spyOn(w.board, 'issueObserved');
+    await w.run('I_test'); await w.pipeline.drain();
+    observed.mockClear(); w.github.listBoardItems.mockClear();
+    w.clock.t += 16_000;
+    await w.pipeline.tick(); await w.pipeline.drain();
+    expect(observed).toHaveBeenCalledWith(w.f.projectId, expect.objectContaining({ issue: expect.objectContaining({ id: 'I_test' }) }));
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
+  });
+
+  it('what the observation says moves the card and corrects its assignees, and an observation that changes nothing announces nothing', async () => {
+    const w = await setup([{ id: 'I_test', number: 7, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    await w.run('I_test'); await w.pipeline.drain();
+    w.github.listBoardItems.mockClear();
+    w.issues.get('I_test')!.memberships[0]!.statusValues[0]!.optionId = 'REVIEW';
+    const observation = (await w.github.getIssueObservation('I_test', 'PVT_test')).data!;
+    const revision = w.board.view(w.f.projectId).revision;
+    w.board.issueObserved(w.f.projectId, observation);
+    expect(columnOf(w, 'I_test')).toBe('in_review');
+    expect(w.board.view(w.f.projectId).revision).toBe(revision + 1);
+    w.board.issueObserved(w.f.projectId, observation);
+    expect(w.board.view(w.f.projectId).revision).toBe(revision + 1);
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
+  });
+
+  it('Sincronizar during the attempt still reads the project: it is the operator asking', async () => {
+    const w = await setup([{ id: 'I_test', number: 7, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const outcome = await w.run('I_test'); await w.pipeline.drain();
+    w.github.listBoardItems.mockClear();
+    // The automatic policy does not scan while the attempt runs…
+    await w.board.tick();
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
+    // …but the explicit request does, and the card shows the new Status with the attempt still running.
+    w.issues.get('I_test')!.memberships[0]!.statusValues[0]!.optionId = 'PROGRESS';
+    const view = await w.board.sync(w.f.projectId);
+    expect(w.github.listBoardItems).toHaveBeenCalled();
+    expect(view.columns.in_progress.map(entry => entry.issue_id)).toEqual(['I_test']);
+    expect(view.columns.in_progress[0]!.situation).toMatchObject({ code: 'running', attempt_id: outcome.attemptId });
   });
 });

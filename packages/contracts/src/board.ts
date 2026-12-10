@@ -12,11 +12,12 @@ export type IssueVersion = Static<typeof IssueVersion>;
 export const BoardColumnKey = Type.Union((['backlog', 'ready', 'in_progress', 'in_review', 'done'] as const).map(key => Type.Literal(key)));
 export type BoardColumnKey = Static<typeof BoardColumnKey>;
 
-/** The seal of a card, computed by the controller with the rule of the automatic dispatch. `outcome` and `queue_position` only appear with their codes. */
+/** The seal of a card, computed by the controller with the rule of the automatic dispatch (`running`: an attempt of the issue is in progress, whatever the snapshot says). `outcome`, `queue_position` and `attempt_id` only appear with their codes. */
 export const BoardSituation = Type.Object({
-  code: Type.Union((['available', 'mine_available', 'queued', 'last_outcome', 'teammate', 'co_assigned', 'blocked', 'missing_criteria',
+  code: Type.Union((['running', 'available', 'mine_available', 'queued', 'last_outcome', 'teammate', 'co_assigned', 'blocked', 'missing_criteria',
     'draft', 'pull_request', 'unreadable', 'unavailable'] as const).map(code => Type.Literal(code))),
   queue_position: Type.Optional(Type.Integer({ minimum: 1 })),
+  attempt_id: Type.Optional(text(256)),
   outcome: Type.Optional(Type.Union((['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code)))),
   login: Type.Optional(text(100)),
   blocked_by: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 })),

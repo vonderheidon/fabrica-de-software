@@ -21,11 +21,12 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
       const card = assess(item, rule);
       const position = queue.get(`${projectId}/${card.itemId}`) ?? null;
       let lastOutcome: NonNullable<BoardCard['situation']['outcome']> | null = null;
-      if (wantsLastOutcome && card.kind === 'issue' && card.issueId && repositoryId && position === null) {
-        const latest = storage.getLatestProjectIssueAttempt(projectId, repositoryId, card.issueId);
-        if (latest && !latest.active) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
-      }
-      const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome });
+      let activeAttemptId: string | null = null;
+      // The attempt in progress comes from the Fábrica's records, not from the snapshot: the Board is not read again while it runs.
+      const latest = card.kind === 'issue' && card.issueId && repositoryId ? storage.getLatestProjectIssueAttempt(projectId, repositoryId, card.issueId) : null;
+      if (latest?.active) activeAttemptId = latest.id;
+      else if (latest && wantsLastOutcome && position === null) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
+      const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome, activeAttemptId });
       return { item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
         assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId), issue_version: versionOfItem(item, mapping) };
     });

@@ -6,6 +6,7 @@ import { membershipOf, statusOf } from './issue-facts.js';
 import { hasActiveAttempt, type BoardContext } from './context.js';
 import type { Cards } from './cards.js';
 import type { Sync } from './sync.js';
+import type { LocalUpdates } from './local-updates.js';
 import { newOutcomes, createCommandRunner } from './command-runner.js';
 import { createCommandGuard, githubPortsOf, type CommandScope, type GitHubPorts, type WriteCheck } from './command-guard.js';
 import { moveNotSent, refuse, wording } from './command-wording.js';
@@ -26,7 +27,7 @@ export interface CommandDependencies {
 type Write = Parameters<GitHubPorts['mutate']>[0]['command'];
 
 /** The operator commands on an issue: Executar and the move between Backlog and Ready. One at a time, each registered before any GitHub write and concluded by a readback. */
-export function createCommands(ctx: BoardContext, { cards, sync, preparations, start }: { cards: Cards; sync: Sync } & CommandDependencies) {
+export function createCommands(ctx: BoardContext, { cards, sync, updates, preparations, start }: { cards: Cards; sync: Sync; updates: Pick<LocalUpdates, 'issueObserved'> } & CommandDependencies) {
   const { storage, github, logFailure, run } = ctx;
   const guard = createCommandGuard(ctx, cards);
   const runner = createCommandRunner(ctx, sync);
@@ -88,6 +89,8 @@ export function createCommands(ctx: BoardContext, { cards, sync, preparations, s
       const after = await ports.readObservation(issueId, mapping.id);
       if (after.state !== 'complete' || !after.data) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi enviada, mas não foi possível confirmá-la no GitHub. A issue pode ter ficado atribuída a você e parada.');
       observed = after.data;
+      // What the readback saw is the news of the card; the Board is not read again after a start (see `runCommand`).
+      updates.issueObserved(projectId, after.data);
       const { assignees } = after.data.issue;
       if (!assignees.some(assignee => assignee.id === accountId)) return failed('ASSIGNMENT_NOT_CONFIRMED', 'O GitHub não confirmou a atribuição da issue a você.');
       const others = assignees.filter(assignee => assignee.id !== accountId);

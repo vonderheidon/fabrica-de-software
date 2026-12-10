@@ -1,7 +1,9 @@
 import type { BoardCard, BoardColumnKey, BoardSituation, BoardView } from '#contracts';
+import { buildHash } from '../../app/hash-route.js';
 
-export type BadgeTone = 'play' | 'queue' | 'rerun' | 'lock' | 'muted';
-export interface Badge { text: string; tone: BadgeTone }
+export type BadgeTone = 'run' | 'play' | 'queue' | 'rerun' | 'lock' | 'muted';
+/** `href`: where the seal leads (the attempt in progress). */
+export interface Badge { text: string; tone: BadgeTone; href?: string }
 
 export const columnTitles: Record<Exclude<BoardColumnKey, 'done'>, string> = {
   backlog: 'Backlog', ready: 'Ready', in_progress: 'In Progress', in_review: 'In Review',
@@ -17,6 +19,7 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
   const { situation } = card;
   const open = card.column === 'backlog' || card.column === 'ready' || card.column === null;
   switch (situation.code) {
+    case 'running': return { text: 'Em execução', tone: 'run', ...(situation.attempt_id ? { href: buildHash('tentativas', new URLSearchParams({ attemptId: situation.attempt_id, dialog: 'detail' })) } : {}) };
     case 'available': return open ? { text: 'Disponível', tone: 'play' } : null;
     case 'mine_available': return open ? { text: 'Sua · Disponível', tone: 'play' } : null;
     case 'queued': return { text: `Fila Ready · ${situation.queue_position ?? 1}º`, tone: 'queue' };
