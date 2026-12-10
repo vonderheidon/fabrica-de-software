@@ -672,7 +672,7 @@ CREATE TABLE finding_disputes (
       AND responded_at_ms IS NOT NULL AND responded_at_ms>=created_at_ms))
 ) STRICT;
 
-CREATE TABLE attempt_decisions (
+CREATE TABLE "attempt_decisions" (
   id TEXT PRIMARY KEY,
   operation_id TEXT NOT NULL UNIQUE REFERENCES operation_requests(operation_id) ON DELETE RESTRICT,
   attempt_id TEXT NOT NULL REFERENCES attempts(id) ON DELETE RESTRICT,
@@ -690,7 +690,7 @@ CREATE TABLE attempt_decisions (
   FOREIGN KEY(successor_preparation_id,successor_preparation_revision)
     REFERENCES preparation_revisions(preparation_id,revision) ON DELETE RESTRICT,
   CHECK ((action='guidance' AND guidance_json IS NOT NULL AND successor_preparation_id IS NULL AND successor_preparation_revision IS NULL)
-    OR (action='change_profile' AND guidance_json IS NULL AND successor_preparation_id IS NOT NULL AND successor_preparation_revision IS NOT NULL)
+    OR (action='change_profile' AND guidance_json IS NULL AND (successor_preparation_id IS NULL) = (successor_preparation_revision IS NULL))
     OR (action='end' AND guidance_json IS NULL AND successor_preparation_id IS NULL AND successor_preparation_revision IS NULL))
 ) STRICT;
 
@@ -1726,22 +1726,10 @@ CREATE TRIGGER attempt_decision_binding BEFORE INSERT ON attempt_decisions WHEN 
     AND json_extract(b.block_json,'$.delivery_id')=(SELECT delivery_id FROM attempt_blocks WHERE attempt_id=a.id)
     AND (NEW.action<>'guidance' OR (NEW.block_reason<>'correction_limit' AND d.round_number-1<json_extract(a.capture_json,'$.configuration.configuration.correctionLimit')))
     AND (NEW.action<>'end' OR EXISTS (SELECT 1 FROM cancellation_requests c WHERE c.operation_id=NEW.operation_id AND c.attempt_id=a.id))
-    AND (NEW.action<>'change_profile' OR EXISTS (
-      SELECT 1 FROM preparations p JOIN preparation_revisions pr ON pr.preparation_id=p.id AND pr.revision=NEW.successor_preparation_revision
-      WHERE p.id=NEW.successor_preparation_id AND p.revision=NEW.successor_preparation_revision AND p.project_id=a.project_id
-        AND json_extract(pr.choices_json,'$.choices.issueId')=a.issue_id
-        AND json_extract(pr.choices_json,'$.choices.previousAttemptId')=a.id
-        AND json_extract(NEW.authorization_json,'$.profileId') IS NOT NULL
-        AND json_extract(NEW.authorization_json,'$.profileRevision') IS NOT NULL
-        AND ((json_extract(NEW.authorization_json,'$.role')='implementer'
-          AND json_extract(pr.choices_json,'$.choices.overrides.implementerProfile.kind')='reference'
-          AND json_extract(pr.choices_json,'$.choices.overrides.implementerProfile.id')=json_extract(NEW.authorization_json,'$.profileId')
-          AND json_extract(pr.choices_json,'$.choices.overrides.implementerProfile.revision')=json_extract(NEW.authorization_json,'$.profileRevision'))
-          OR (json_extract(NEW.authorization_json,'$.role')='reviewer'
-          AND json_extract(pr.choices_json,'$.choices.overrides.reviewerProfile.kind')='reference'
-          AND json_extract(pr.choices_json,'$.choices.overrides.reviewerProfile.id')=json_extract(NEW.authorization_json,'$.profileId')
-          AND json_extract(pr.choices_json,'$.choices.overrides.reviewerProfile.revision')=json_extract(NEW.authorization_json,'$.profileRevision')))
-    ))
+    AND (NEW.action<>'change_profile' OR (NEW.successor_preparation_id IS NULL AND NEW.successor_preparation_revision IS NULL
+      AND json_extract(NEW.authorization_json,'$.profileId') IS NOT NULL
+      AND json_extract(NEW.authorization_json,'$.profileRevision') IS NOT NULL
+      AND json_extract(NEW.authorization_json,'$.role') IN ('implementer','reviewer')))
 ) BEGIN SELECT RAISE(ABORT,'ATTEMPT_DECISION_BINDING_INVALID'); END;
 
 CREATE TRIGGER attempt_decision_immutable BEFORE UPDATE ON attempt_decisions
@@ -2252,3 +2240,17 @@ WHEN factory_project_deletion_row_allowed('project_imports',json_array(OLD.id),
   (SELECT json_object('operation_id',operation_id,'project_id',project_id,'worker_generation',worker_generation,
     'worker_token',worker_token,'state',state) FROM project_deletions WHERE operation_id=factory_project_deletion_operation())) IS NOT 1
 BEGIN SELECT RAISE(ABORT,'PROJECT_DELETION_AUTHORIZATION_REQUIRED'); END;
+
+CREATE TABLE issue_settings (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+  issue_id TEXT NOT NULL CHECK(length(issue_id) > 0),
+  delivery_mode TEXT CHECK(delivery_mode IS NULL OR delivery_mode IN ('icr', 'commit', 'pr')),
+  implementer_profile_id TEXT REFERENCES execution_profiles(id) ON DELETE RESTRICT,
+  reviewer_profile_id TEXT REFERENCES execution_profiles(id) ON DELETE RESTRICT,
+  delivery_branch_json TEXT CHECK(delivery_branch_json IS NULL OR json_valid(delivery_branch_json)),
+  guidance TEXT NOT NULL CHECK(length(guidance) <= 8192),
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  created_at_ms INTEGER NOT NULL CHECK(created_at_ms >= 0),
+  updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms >= created_at_ms),
+  PRIMARY KEY(project_id, issue_id)
+) STRICT;
