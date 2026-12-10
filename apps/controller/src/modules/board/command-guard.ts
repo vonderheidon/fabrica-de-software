@@ -25,7 +25,7 @@ function queueable(observation: IssueObservation, mapping: Mapping, accountId: s
   const facts = factsOfObservation(observation, mapping);
   const { backlog, ready } = mapping.status_option_ids;
   return (facts.statusOptionId === null || facts.statusOptionId === backlog || facts.statusOptionId === ready)
-    && isEligible(facts, { repositoryId: observation.issue.repository.id, accountId }, readCriteria(facts.title, facts.body).executable);
+    && isEligible(facts, { repositoryId: observation.issue.repository.id, accountId }, readCriteria(facts).executable);
 }
 
 /** The checks of a command before it writes: those before registering (`admit`) and those at the moment of each write (`writeGuard`). */

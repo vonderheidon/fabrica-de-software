@@ -4,7 +4,7 @@ import {
   type ConfigurationView, type DeliveryBranchChoice, type EffectiveConfiguration, type Preparation, type StartAttempt, type StoredExecutionProfile,
   type PreparationRecord, type Prerequisite, type IssueContext,
 } from '#contracts';
-import { assessIssueReadiness, type GitHub } from '../github/index.js';
+import { agentBriefOf, assessIssueReadiness, type GitHub } from '../github/index.js';
 import { OperationError, type PreparationCommand, type Storage } from '../storage/index.js';
 import { projectFolderBlocker, validBranch, type Workspaces } from '../workspaces/index.js';
 import { validateProjectConfiguration, type CommandContext } from './index.js';
@@ -219,7 +219,7 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
     }
     if (!issue || issue.id !== record.issue_id || issue.repository.id !== config.source.repository_id) reasons.push('ISSUE_CONTEXT_INVALID');
     if (issue?.repository.isArchived) reasons.push('REPOSITORY_ARCHIVED');
-    const criteria = interpretIssue(issue ?? { title: '', body: '' }); reasons.push(...criteria.reasons);
+    const criteria = interpretIssue(issue ? { title: issue.title, body: issue.body, agentBrief: agentBriefOf(issue.comments) } : { title: '', body: '' }); reasons.push(...criteria.reasons);
     // This sprint provides a reviewable preview, never an accepted start without an executor.
     reasons.push('EXECUTOR_REVALIDATION_REQUIRED');
     const diagnostics = [...identity.diagnostics, ...issueResult.diagnostics, ...(project?.diagnostics ?? []), ...origin.githubDiagnostics];

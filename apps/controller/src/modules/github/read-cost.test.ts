@@ -58,8 +58,8 @@ describe('GraphQL point cost of the reads', () => {
     expect(graphqlCost('query { users(first:50) { nodes { repositories(first:10) { nodes { issues(first:20) { nodes { id } } } } } } }')).toBe(6);
   });
 
-  it('costs 2 points for a page of the board without Done and 1 point for the Done column', () => {
-    expect(graphqlCost(boardItemsQuery)).toBe(2);
+  it('costs 3 points for a page of the board without Done and 1 point for the Done column', () => {
+    expect(graphqlCost(boardItemsQuery)).toBe(3);
     expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
   });
 
@@ -69,10 +69,11 @@ describe('GraphQL point cost of the reads', () => {
 });
 
 describe('board query', () => {
+  const comments = (nodes: unknown[] = [], hasPreviousPage = false) => ({ nodes, pageInfo: { hasPreviousPage } });
   const issueCard = (id: string, number: number, extra: Record<string, unknown> = {}) => ({ id: `ITEM_${id}`, isArchived: false,
     status: { optionId: 'READY', field: { id: 'STATUS' } },
     content: { __typename: 'Issue', id, number, title: `Issue ${number}`, body: `Body ${number}`, state: 'OPEN', url: `https://github.com/operator/repo/issues/${number}`, updatedAt: '2026-12-08T00:00:00Z',
-      repository, assignees: page([account]), blockedBy: page([]), ...extra } });
+      repository, assignees: page([account]), blockedBy: page([]), comments: comments(), ...extra } });
 
   it('asks the server to drop Done and reads assignees, blockers and body with each card, one request per page', async () => {
     const { client, calls } = counted([
@@ -95,6 +96,20 @@ describe('board query', () => {
     expect(draft).toMatchObject({ kind: 'draft', executable: false });
     expect(pull).not.toHaveProperty('issue');
     expect(second).toMatchObject({ position: 4, issue: { number: 2, blockers: [{ number: 9, state: 'OPEN' }] } });
+  });
+
+  it('AC-1: carries the latest brief of a writer with the card, ignoring a newer one from anyone else (AC-2, AC-3)', async () => {
+    const { client } = counted([http({ data: { node: { items: page([issueCard('I_1', 1, { comments: comments([
+      { body: '## Agent Brief\nantigo', authorAssociation: 'OWNER' }, { body: '## Agent Brief\nnovo', authorAssociation: 'MEMBER' }, { body: '## Agent Brief\nintruso', authorAssociation: 'NONE' }]) }), issueCard('I_2', 2)]) } } })]);
+    const [first, second] = (await client.listBoardItems('PVT_1')).data!;
+    expect(first?.issue).toMatchObject({ agentBrief: '## Agent Brief\nnovo' });
+    expect(second?.issue).not.toHaveProperty('agentBrief');
+    expect(second?.issue).not.toHaveProperty('agentBriefComplete');
+  });
+
+  it('marks the card incomplete when older comments were not read and the newest hold no brief', async () => {
+    const { client } = counted([http({ data: { node: { items: page([issueCard('I_1', 1, { comments: comments([{ body: 'conversa', authorAssociation: 'OWNER' }], true) })]) } } })]);
+    expect((await client.listBoardItems('PVT_1')).data![0]?.issue).toMatchObject({ agentBriefComplete: false });
   });
 
   it('reads the Done column as a single page of the 20 most recent cards, never following its cursor', async () => {

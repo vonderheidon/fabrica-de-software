@@ -8,7 +8,7 @@ import { composeController, type Composition, type CompositionInput, type Compos
 import type { ControllerConfiguration } from '../../apps/controller/src/config.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import type { Storage } from '../../apps/controller/src/modules/storage/index.js';
-import { createGitHub, type GitHub, type GitHubClient, type IssueCommentConfirmationContext, type IssueQueueContext, type IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
+import { agentBriefOf, createGitHub, type GitHub, type GitHubClient, type IssueCommentConfirmationContext, type IssueQueueContext, type IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
 import { createWorkspaces, type WorkspaceOptions, type Workspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { createExecution, type Execution } from '../../apps/controller/src/modules/execution/index.js';
 import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
@@ -102,8 +102,9 @@ export function observationFrom(source: Pick<GitHub, 'getIdentity' | 'getIssueCo
     const retryAtMs = Math.max(0, ...parts.map(part => part.retryAtMs ?? 0)) || null;
     const full = issue.data && 'body' in issue.data ? issue.data : null;
     if (!identity.data || !full) return { state: state === 'complete' ? 'unavailable' : state, data: null, diagnostics: [], retryAtMs };
-    const { comments: _comments, references: _references, ...queue } = full;
-    return { state, data: { identity: identity.data, issue: queue, project: project?.data ?? null }, diagnostics: [], retryAtMs };
+    const { comments, references: _references, ...queue } = full;
+    const agentBrief = agentBriefOf(comments);
+    return { state, data: { identity: identity.data, issue: agentBrief === null ? queue : { ...queue, agentBrief }, project: project?.data ?? null }, diagnostics: [], retryAtMs };
   };
 }
 

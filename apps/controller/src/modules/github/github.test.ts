@@ -28,7 +28,7 @@ function fixture(responses: CommandResponse[]) {
 /** The response of the single observation request for the issue `I_observed`; `issue` overrides connections of the issue. */
 function observationData(issue: Record<string, unknown>) {
   return { viewer: account, node: { __typename: 'Issue', id: 'I_observed', number: 7, title: 'Title', body: 'Body', state: 'OPEN', url: 'https://github.com/operator/actual-repo/issues/7',
-    repository: wireRepository, assignees: page([account]), blockedBy: page([]), projectItems: page([]), ...issue },
+    repository: wireRepository, assignees: page([account]), blockedBy: page([]), comments: { nodes: [], pageInfo: { hasPreviousPage: false } }, projectItems: page([]), ...issue },
     project: { ...wireProject, __typename: 'ProjectV2', fields: page([{ __typename: 'ProjectV2SingleSelectField', id: 'FIELD_status', name: 'Status', options: [{ id: 'OPTION_READY', name: 'Ready' }] }]) } };
 }
 
@@ -70,7 +70,30 @@ describe('issue context projections by purpose', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.query).toContain('query FactoryIssueObservation');
     expect(calls[0]?.variables).toEqual({ id: 'I_observed', projectId: 'PVT_1', withProject: true });
-    expect(calls[0]?.query).not.toMatch(/comments|references/i);
+    expect(calls[0]?.query).not.toMatch(/references/i);
+  });
+
+  describe('Agent Brief of the issue', () => {
+    const comment = (body: string, authorAssociation: string) => ({ body, authorAssociation });
+    const latest = (nodes: unknown[], hasPreviousPage = false) => ({ comments: { nodes, pageInfo: { hasPreviousPage } } });
+    it('AC-1: reads the latest brief of a writer among the newest comments in the same request', async () => {
+      const { client, calls } = fixture([http({ data: observationData(latest([comment('## Agent Brief\nantigo', 'OWNER'), comment('## Agent Brief\nnovo', 'COLLABORATOR'), comment('## Agent Brief\nintruso', 'NONE')])) })]);
+      const response = await client.getIssueObservation('I_observed', null);
+      expect(response.data?.issue.agentBrief).toBe('## Agent Brief\nnovo');
+      expect(calls).toHaveLength(1);
+    });
+    it('AC-4: an issue with no brief has none in the observation', async () => {
+      const { client } = fixture([http({ data: observationData(latest([comment('conversa', 'OWNER')])) })]);
+      expect((await client.getIssueObservation('I_observed', null)).data?.issue).not.toHaveProperty('agentBrief');
+    });
+    it('AC-3: looks for an older brief in the whole thread when the newest comments hold none', async () => {
+      const full = http({ data: { node: { comments: { nodes: [
+        { id: 'C_1', body: '## Agent Brief\nantigo', url: 'https://github.com/c/1', author: { login: 'operator' }, updatedAt: '2026-12-01T00:00:00Z', authorAssociation: 'OWNER' },
+        { id: 'C_2', body: 'conversa', url: 'https://github.com/c/2', author: null, updatedAt: '2026-12-02T00:00:00Z', authorAssociation: 'NONE' }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+      const { client } = fixture([http({ data: observationData(latest([comment('conversa', 'OWNER')], true)) }), full]);
+      const response = await client.getIssueObservation('I_observed', null);
+      expect(response).toMatchObject({ state: 'complete', data: { issue: { agentBrief: '## Agent Brief\nantigo' } } });
+    });
   });
 
   it('asks for no project when none is mapped and keeps the cost of the single request', async () => {
