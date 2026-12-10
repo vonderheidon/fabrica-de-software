@@ -49,6 +49,7 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'human': return { text: 'Implementação humana', tone: 'lock' };
     case 'triage': return triageBadge(card.triage);
     case 'map': return card.map ? { text: mapProgressLabel(card.map), tone: 'queue' } : null;
+    case 'spec': return { text: 'Spec', tone: 'muted' };
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
   }
 }

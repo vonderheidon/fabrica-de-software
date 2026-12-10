@@ -112,6 +112,21 @@ describe('board query', () => {
     expect(second?.issue).not.toHaveProperty('agentBriefComplete');
   });
 
+  it('AC-1: carries the sub-issue progress and the parent of the card without raising the read cost', async () => {
+    const { client } = counted([http({ data: { node: { items: page([
+      issueCard('I_1', 1, { subIssuesSummary: { total: 7, completed: 3 } }), issueCard('I_2', 2, { parent: { number: 1 } }), issueCard('I_3', 3, { subIssuesSummary: { total: 0, completed: 0 }, parent: null })]) } } })]);
+    const [spec, child, plain] = (await client.listBoardItems('PVT_1')).data!;
+    expect(spec?.issue).toMatchObject({ subIssues: { total: 7, completed: 3 } });
+    expect(spec?.issue).not.toHaveProperty('parentNumber');
+    expect(child?.issue).toMatchObject({ parentNumber: 1 });
+    expect(child?.issue).not.toHaveProperty('subIssues');
+    expect(plain?.issue).not.toHaveProperty('subIssues');
+    expect(plain?.issue).not.toHaveProperty('parentNumber');
+    expect(boardItemsQuery).toContain('subIssuesSummary { total completed }');
+    expect(graphqlCost(boardItemsQuery)).toBe(4);
+    expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
+  });
+
   it('marks the card incomplete when older comments were not read and the newest hold no brief', async () => {
     const { client } = counted([http({ data: { node: { items: page([issueCard('I_1', 1, { comments: comments([{ body: 'conversa', authorAssociation: 'OWNER' }], true) })]) } } })]);
     expect((await client.listBoardItems('PVT_1')).data![0]?.issue).toMatchObject({ agentBriefComplete: false });
