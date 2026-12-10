@@ -45,7 +45,7 @@ function IssueBody({ view, reload, onOpenAttempt }: { view: IssueView; reload: (
   const [dirty, setDirty] = useState(false);
   const action = view.known_from === 'snapshot' && view.situation ? executeLabel({ kind: view.kind, column: view.column, situation: view.situation, issue_version: view.issue_version }, view.pipeline_busy) : null;
   const running = execution.pending.has(view.issue_id);
-  const badge = view.situation ? badgeOf({ column: view.column, situation: view.situation, assignees: view.assignees }) : null;
+  const badge = view.situation ? badgeOf({ column: view.column, situation: view.situation, assignees: view.assignees, triage: view.triage }) : null;
   const reference = view.number !== null ? `#${view.number}` : cardReference({ kind: view.kind, number: null });
   return <section className="issue-dialog" aria-labelledby="issue-title">
     <div className="line">

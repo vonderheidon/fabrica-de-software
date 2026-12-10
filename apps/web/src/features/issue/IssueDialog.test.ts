@@ -21,7 +21,7 @@ const section = (change: Partial<IssueSettingsSection> = {}): IssueSettingsSecti
 });
 const view = (change: Partial<IssueView> = {}): IssueView => ({
   project: { id: 'p1', name: 'Fábrica Web' }, issue_id: 'I_30', known_from: 'snapshot', kind: 'issue', number: 30, title: 'Primeira da fila', url: 'https://github.com/o/r/issues/30',
-  column: 'ready', situation: { code: 'mine_available' }, adjusted: false, issue_version: 'a'.repeat(64), assignees: [{ id: 'a', login: 'eu' }], open_blockers: [], pipeline_busy: false, last_attempt: null,
+  column: 'ready', situation: { code: 'mine_available' }, triage: null, adjusted: false, issue_version: 'a'.repeat(64), assignees: [{ id: 'a', login: 'eu' }], open_blockers: [], pipeline_busy: false, last_attempt: null,
   objective: 'Fazer **algo** útil.', criteria: [{ id: 'ac-1', text: 'Funciona' }], criteria_valid: true, settings: section(), event_cursor: '1', ...change,
 });
 

@@ -8,6 +8,21 @@ export interface Badge { text: string; tone: BadgeTone; href?: string }
 export const columnTitles: Record<Exclude<BoardColumnKey, 'done'>, string> = {
   backlog: 'Backlog', ready: 'Ready', in_progress: 'In Progress', in_review: 'In Review',
 };
+/** The lanes of the Quadro, left to right: Triagem and Mapas come before the columns of the Status. Done is the last, collapsed by default. */
+export type LaneKey = 'triage' | 'maps' | BoardColumnKey;
+const allLanes = ['triage', 'maps', 'backlog', 'ready', 'in_progress', 'in_review', 'done'] as const satisfies readonly LaneKey[];
+export const laneTitles: Record<'triage' | 'maps', string> = { triage: 'Triagem', maps: 'Mapas' };
+
+export type BoardTab = 'all' | 'discovery' | 'pipeline';
+export const boardTabs: readonly { key: BoardTab; label: string; lanes: readonly LaneKey[] }[] = [
+  { key: 'all', label: 'Tudo', lanes: allLanes },
+  { key: 'discovery', label: 'Descoberta', lanes: ['triage', 'maps', 'backlog'] },
+  { key: 'pipeline', label: 'Esteira', lanes: ['backlog', 'ready', 'in_progress', 'in_review', 'done'] },
+];
+export const lanesOfTab = (tab: BoardTab): readonly LaneKey[] => boardTabs.find(candidate => candidate.key === tab)!.lanes;
+/** The tab kept in the URL (`view`); anything else is Tudo. */
+export const parseBoardTab = (value: string | null): BoardTab => boardTabs.find(tab => tab.key === value)?.key ?? 'all';
+
 export const columnOrder = ['backlog', 'ready', 'in_progress', 'in_review'] as const satisfies readonly Exclude<BoardColumnKey, 'done'>[];
 
 const outcomeLabels: Record<NonNullable<BoardSituation['outcome']>, string> = {
@@ -15,7 +30,7 @@ const outcomeLabels: Record<NonNullable<BoardSituation['outcome']>, string> = {
 };
 
 /** The seal of a card. "Available" says nothing once the card has left Backlog and Ready: the Status already tells where it is. */
-export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees'>): Badge | null {
+export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees' | 'triage'>): Badge | null {
   const { situation } = card;
   const open = card.column === 'backlog' || card.column === 'ready' || card.column === null;
   switch (situation.code) {
@@ -31,8 +46,16 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'draft': return { text: 'Rascunho', tone: 'muted' };
     case 'pull_request': return { text: 'Pull request', tone: 'muted' };
     case 'unreadable': return { text: 'Leitura incompleta', tone: 'muted' };
+    case 'human': return { text: 'Implementação humana', tone: 'lock' };
+    case 'triage': return triageBadge(card.triage);
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
   }
+}
+
+const triageTexts = { new: 'Nova', unlabeled: 'Sem rótulo do fluxo', awaiting_info: 'Aguardando informação' } as const;
+function triageBadge(triage: BoardCard['triage']): Badge | null {
+  if (!triage) return null;
+  return triage.reason === 'conflict' ? { text: `Rótulos em conflito: ${triage.labels.join(', ')}`, tone: 'lock' } : { text: triageTexts[triage.reason], tone: triage.reason === 'new' ? 'queue' : 'muted' };
 }
 
 export function cardReference(card: Pick<BoardCard, 'kind' | 'number'>): string {
@@ -87,7 +110,7 @@ export function canDrag(card: Runnable, rateLimited: boolean): boolean {
 }
 
 /** What a column is while a card is dragged: the other of Backlog and Ready accepts it; every other column is dimmed. */
-export function dropTarget(column: BoardColumnKey, from: BoardColumnKey | null): 'allowed' | 'forbidden' | 'origin' {
+export function dropTarget(column: LaneKey, from: BoardColumnKey | null): 'allowed' | 'forbidden' | 'origin' {
   if (column === from) return 'origin';
   return column === 'backlog' || column === 'ready' ? 'allowed' : 'forbidden';
 }

@@ -11,9 +11,9 @@ const repository = { id: 'R_1', name: 'repo', owner: account, url: 'https://gith
 const brief = '## Agent Brief\n\n**Summary:** Fazer.\n\n**Acceptance criteria:**\n- [ ] Resultado observável';
 const item = (agentBrief?: string): BoardItem => ({ id: 'ITEM_1', archived: false, kind: 'issue', contentId: 'I_1', title: 'Tarefa', url: 'https://x/1', executable: true,
   status: { fieldId: 'STATUS', optionId: 'READY' },
-  issue: { number: 1, body: 'Sem critérios.', state: 'OPEN', repository, assignees: [account], assigneesComplete: true, blockers: [], blockersComplete: true, ...(agentBrief === undefined ? {} : { agentBrief }) } });
+  issue: { number: 1, body: 'Sem critérios.', state: 'OPEN', repository, assignees: [account], assigneesComplete: true, blockers: [], blockersComplete: true, labels: ['ready-for-agent'], labelsComplete: true, ...(agentBrief === undefined ? {} : { agentBrief }) } });
 const observation = (agentBrief?: string): IssueObservation => ({ identity: account, project: null, issue: { id: 'I_1', number: 1, url: 'https://x/1', title: 'Tarefa', body: 'Sem critérios.', state: 'OPEN', repository,
-  assignees: [account], blockers: [], memberships: [{ itemId: 'ITEM_1', projectId: 'PVT_1', archived: false, statusValues: [{ fieldId: 'STATUS', optionId: 'READY', name: 'Ready' }] }], ...(agentBrief === undefined ? {} : { agentBrief }) } });
+  assignees: [account], labels: ['ready-for-agent'], blockers: [], memberships: [{ itemId: 'ITEM_1', projectId: 'PVT_1', archived: false, statusValues: [{ fieldId: 'STATUS', optionId: 'READY', name: 'Ready' }] }], ...(agentBrief === undefined ? {} : { agentBrief }) } });
 
 describe('Agent Brief in the issue preview and version', () => {
   it('AC-1: the preview shows the criteria of the brief when the body has none', () => {

@@ -2,6 +2,7 @@ import type { BoardItem } from '#contracts';
 import { interpretIssue } from '../pipeline/index.js';
 import type { IssueObservation } from '../github/index.js';
 import type { Mapping } from './context.js';
+import { isReadyForAgent } from './flow.js';
 
 type Membership = IssueObservation['issue']['memberships'][number];
 /** The membership of the issue in the project of the mapping, as GitHub says it now. */
@@ -23,6 +24,7 @@ export interface IssueFacts {
   repositoryId: string;
   assignees: readonly { id: string; login: string }[];
   openBlockers: readonly number[];
+  labels: readonly string[];
   statusOptionId: string | null;
   /** False when the read capped a connection: the facts cannot be trusted. */
   complete: boolean;
@@ -34,14 +36,14 @@ const openBlockersOf = (blockers: readonly { number: number; state: string }[]):
 export function factsOfItem(item: BoardItem, mapping: Mapping): IssueFacts | null {
   const issue = item.issue;
   if (item.kind !== 'issue' || !issue) return null;
-  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
-    statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete && issue.agentBriefComplete !== false };
+  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels,
+    statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete && issue.labelsComplete && issue.agentBriefComplete !== false };
 }
 
 /** The facts of the issue as GitHub says it now (the `beforeSend` of the writes and the readback). Whole by construction. */
 export function factsOfObservation(observation: IssueObservation, mapping: Mapping): IssueFacts {
   const { issue } = observation;
-  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
+  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels,
     statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
 }
 
@@ -49,10 +51,11 @@ export function factsOfObservation(observation: IssueObservation, mapping: Mappi
 export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBrief'>): ReturnType<typeof interpretIssue> => interpretIssue({ title: facts.title ?? '', body: facts.body, agentBrief: facts.agentBrief });
 
 /**
- * The rule of the automatic dispatch, independent of the Status: an open issue of the project repository, solely assigned to the account, with no
- * open blocker, valid criteria and a complete read. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
+ * The rule of the automatic dispatch, independent of the Status: an open issue of the project repository, solely assigned to the account, labeled
+ * `ready-for-agent` (the flow's only state the pipeline runs), with no open blocker, valid criteria and a complete read. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
  */
 export function isEligible(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
   return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId
-    && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid;
+    && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid
+    && isReadyForAgent(facts.labels);
 }

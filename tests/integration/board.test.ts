@@ -16,7 +16,7 @@ const fixtures: AttemptFixture[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)) { await f.pipeline.close(); await f.close(); } });
 
 const STATUS = { fieldId: 'FIELD_test', ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' };
-interface Seed { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string }
+interface Seed { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string; labels?: string[] }
 
 /** Two projects with automation on — "Project" (the fixture's) and "Alpha", registered later but first in the rotation — and the issues each Board shows. */
 async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?: string } = {}) {
@@ -44,7 +44,7 @@ async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?
   const items = new Map<string, ProjectItem[]>();
   function seed(entry: Seed): void {
     issues.set(entry.id, { ...structuredClone(f.issue), id: entry.id, number: entry.number, url: `${f.issue.repository.url}/issues/${entry.number}`, title: `Issue ${entry.number}`,
-      ...(entry.body ? { body: entry.body } : {}),
+      ...(entry.body ? { body: entry.body } : {}), ...(entry.labels ? { labels: entry.labels } : {}),
       assignees: (entry.assignees ?? ['ACCOUNT_test']).map(id => ({ id, login: id === 'ACCOUNT_test' ? 'test-user' : id.toLowerCase() })), blockers: entry.blockers ?? [],
       memberships: [{ itemId: entry.item, projectId: entry.project, archived: false, statusValues: [{ fieldId: STATUS.fieldId, optionId: entry.status ?? STATUS.ready, name: 'x' }] }] });
     const list = items.get(entry.project) ?? [];
@@ -312,6 +312,63 @@ describe('snapshot', () => {
     expect(updates()).toHaveLength(3);
     expect(f.db.prepare("SELECT count(*) AS n FROM operation_requests WHERE operation_kind='board.update' AND resource_id=?").get(f.projectId)).toEqual({ n: 1 });
     expect(f.db.prepare("SELECT count(DISTINCT operation_id) AS n FROM events WHERE event_type='board.updated' AND project_id=?").get(f.projectId)).toEqual({ n: 1 });
+  });
+});
+
+describe('fluxo do Matt (rótulos)', () => {
+  const FLOW = [
+    { id: 'I_new', number: 40, item: 'ITEM_new', project: 'PVT_test', status: STATUS.backlog, labels: ['needs-triage'] },
+    { id: 'I_none', number: 41, item: 'ITEM_none', project: 'PVT_test', status: STATUS.backlog, labels: [] },
+    { id: 'I_info', number: 42, item: 'ITEM_info', project: 'PVT_test', status: STATUS.ready, labels: ['needs-info'] },
+    { id: 'I_clash', number: 43, item: 'ITEM_clash', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent', 'needs-info'] },
+    { id: 'I_cat', number: 44, item: 'ITEM_cat', project: 'PVT_test', status: STATUS.backlog, labels: ['bug'] },
+    { id: 'I_human', number: 45, item: 'ITEM_human', project: 'PVT_test', status: STATUS.ready, labels: ['ready-for-human', 'enhancement'] },
+    { id: 'I_wont', number: 46, item: 'ITEM_wont', project: 'PVT_test', status: STATUS.backlog, labels: ['wontfix'] },
+    { id: 'I_agent', number: 47, item: 'ITEM_agent', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent', 'bug'] },
+    { id: 'I_agent_ready', number: 49, item: 'ITEM_agent_ready', project: 'PVT_test', status: STATUS.ready, labels: ['ready-for-agent'] },
+    { id: 'I_old_done', number: 48, item: 'ITEM_old_done', project: 'PVT_test', status: STATUS.done, labels: [] },
+  ];
+  async function flowView() {
+    const { f } = await world({ automation: false, seeds: FLOW });
+    const board = dispatchBoard(f, { now });
+    await board.sync(f.projectId);
+    return { f, board, view: board.view(f.projectId) };
+  }
+  const numbers = (cards: { number: number | null }[]) => cards.map(card => card.number).sort();
+
+  it('AC-3: puts needs-triage, needs-info, unlabeled and conflicting issues only in Triagem, each with its marking', async () => {
+    const { view } = await flowView();
+    expect(numbers(view.columns.triage)).toEqual([40, 41, 42, 43, 44]);
+    const byNumber = Object.fromEntries(view.columns.triage.map(card => [card.number, card.triage]));
+    expect(byNumber).toEqual({
+      40: { reason: 'new', labels: ['needs-triage'] }, 41: { reason: 'unlabeled', labels: [] }, 42: { reason: 'awaiting_info', labels: ['needs-info'] },
+      43: { reason: 'conflict', labels: ['ready-for-agent', 'needs-info'] }, 44: { reason: 'unlabeled', labels: [] },
+    });
+    const pipeline = [...view.columns.backlog, ...view.columns.ready, ...view.columns.in_progress, ...view.columns.in_review];
+    expect(numbers(pipeline).filter(number => [40, 41, 42, 43, 44].includes(number!))).toEqual([]);
+  });
+
+  it('AC-4: an issue with valid criteria and no ready-for-agent is not Disponível', async () => {
+    const { board, f, view } = await flowView();
+    const unlabeled = view.columns.triage.find(card => card.number === 41)!;
+    expect(['available', 'mine_available']).not.toContain(unlabeled.situation.code);
+    expect(board.candidateSummary(f.projectId).candidateObservation.availableCount).toBe(1);
+    expect(board.candidateSummary(f.projectId).nextCandidates.map(candidate => candidate.number)).toEqual([49]);
+  });
+
+  it('AC-5: ready-for-human sits in the column of its Status as Implementação humana, without Executar', async () => {
+    const { board, f, view } = await flowView();
+    const human = view.columns.ready.find(card => card.number === 45)!;
+    expect(human.situation).toEqual({ code: 'human' });
+    expect(board.issue(f.projectId, 'I_human').view.settings.locked_reason).toBe('not_executable');
+  });
+
+  it('AC-6: ready-for-agent with valid criteria keeps its Disponível, category labels do not move it, and wontfix does not appear', async () => {
+    const { board, f, view } = await flowView();
+    expect(view.columns.backlog.find(card => card.number === 47)!.situation.code).toBe('mine_available');
+    expect(Object.values(view.columns).flat().map(card => card.number)).not.toContain(46);
+    board.view(f.projectId, { done: '20' });
+    await vi.waitFor(() => expect(board.view(f.projectId, { done: '20' }).done.cards.map(card => card.number)).toEqual([48]));
   });
 });
 
