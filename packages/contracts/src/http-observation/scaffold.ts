@@ -19,7 +19,7 @@ export const ScaffoldInput = Type.Object({
 export type ScaffoldInput = Static<typeof ScaffoldInput>;
 export const ScaffoldFile = Type.Object({ path: text(1024), bytes: Type.Integer({ minimum: 0, maximum: 65536 }), sha256: digest }, closed);
 export const ScaffoldAccount = Type.Object({ state: text(128), id: nullable, login: nullable }, closed);
-export const ScaffoldEngineering = Type.Object({ tracker: Type.Literal('github'), domain: Type.Literal('single-context'), instruction_file: Type.Literal('AGENTS.md'), triage_enabled: Type.Boolean(), installs_skills: Type.Literal(false), creates_labels: Type.Literal(false) }, closed);
+export const ScaffoldEngineering = Type.Object({ tracker: Type.Literal('github'), domain: Type.Literal('single-context'), instruction_file: Type.Union([Type.Literal('AGENTS.md'), Type.Literal('CLAUDE.md')]), triage_enabled: Type.Boolean(), installs_skills: Type.Literal(false), creates_labels: Type.Boolean() }, closed);
 const scaffoldPlanFields = {
     format_version: Type.Literal(1), installation_id: OperationId, settings_e_tag: text(256),
     projects_root: text(), destination: text(), parent_identity: digest, template_digest: digest,

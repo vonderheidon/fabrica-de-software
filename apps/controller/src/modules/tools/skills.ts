@@ -33,7 +33,8 @@ export interface RequiredSkills {
   check(): Promise<RequiredSkillsReport>;
 }
 
-async function installPaths(pluginsDirectory: string): Promise<string[]> {
+/** The install folders of the required plugin that the OMP registry in `pluginsDirectory` lists; empty when the registry is missing or unreadable. */
+export async function installedPluginPaths(pluginsDirectory: string): Promise<string[]> {
   try {
     const registry = JSON.parse(await readFile(join(pluginsDirectory, 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, { installPath?: unknown }[]> };
     const entries = Object.entries(registry.plugins ?? {}).filter(([id]) => id.startsWith(`${list.plugin}@`)).flatMap(([, installs]) => installs);
@@ -58,7 +59,7 @@ export function createRequiredSkills({ pluginsDirectory }: RequiredSkillsDepende
   return {
     async check() {
       const present = new Set<string>();
-      for (const installPath of await installPaths(pluginsDirectory)) for (const name of await presentSkills(installPath)) present.add(name);
+      for (const installPath of await installedPluginPaths(pluginsDirectory)) for (const name of await presentSkills(installPath)) present.add(name);
       const missing = list.skills.filter(name => !present.has(name));
       if (missing.length === 0) return { state: 'complete', list_version: list.version, missing: [], recovery: null };
       return { state: 'missing', list_version: list.version, missing,
