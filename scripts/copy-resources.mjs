@@ -23,6 +23,8 @@ mkdirSync(distributedRoles, { recursive: true });
 for (const name of ['implementer.v1.json', 'reviewer.v1.json']) {
   copyFileSync(new URL(name, roles), new URL(name, distributedRoles));
 }
+mkdirSync(new URL('../dist/resources/skills/', import.meta.url), { recursive: true });
+copyFileSync(new URL('../resources/skills/required-skills.v1.json', import.meta.url), new URL('../dist/resources/skills/required-skills.v1.json', import.meta.url));
 cpSync(new URL('../resources/templates/', import.meta.url), new URL('../dist/resources/templates/', import.meta.url), { recursive: true });
 mkdirSync(new URL('../dist/resources/execution/', import.meta.url), { recursive: true });
 copyFileSync(new URL('../resources/execution/passage-launcher.mjs', import.meta.url), new URL('../dist/resources/execution/passage-launcher.mjs', import.meta.url));

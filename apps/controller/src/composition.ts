@@ -10,7 +10,7 @@ import * as pipelines from './modules/pipeline/index.js';
 import { createBoard, createOperatorCommandRegistry, type Board } from './modules/board/index.js';
 import type { Pipeline } from './modules/pipeline/index.js';
 import { createDiagnostics, type Diagnostics } from './modules/diagnostics/index.js';
-import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
+import { createRequiredSkills, createToolObserver, observeToolsForCapture, resolvePluginsDirectory, resolveToolPaths, type RequiredSkills, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 import { createUpdates, fetchLatestReleaseTag, readInstalledVersion, type Updates } from './modules/updates/index.js';
 
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
@@ -28,6 +28,8 @@ export interface CompositionPorts {
   execution?: Execution;
   executionFactory?: typeof createExecution;
   toolObserver?: ToolObserver;
+  /** Check of the skills the roles call by name. Without it, the composition reads the plugins directory of the OMP user scope. */
+  skills?: RequiredSkills;
   panelPortal?: PanelPortal;
   githubLogin?: GitHubLogin;
   aiLogin?: AiLogin;
@@ -129,6 +131,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const host = ports.host;
     const toolPaths = host?.toolPaths ?? resolveToolPaths();
     const toolObserver = ports.toolObserver ?? createToolObserver({ paths: toolPaths, ompUpdateFailed: environment.FABRICA_OMP_UPDATE === 'failed' });
+    const skills = ports.skills ?? createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory(environment) });
     const githubAccess = host?.githubAccess ?? (host?.github ? { kind: host.github.kind, cwd: host.github.cwd } : undefined);
     // The gh path and the Git path are fixed by the image: the capability comes only from the trusted composition, never from a binary on disk.
     const githubContext = host?.github ?? (githubAccess ? { ...githubAccess, executable: toolPaths.gh } : undefined);
@@ -190,7 +193,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
       } }));
 
     // 9. Explicit dependencies: nothing is left to a default of the module.
-    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver });
+    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver, skills });
 
     // 10. Deletion (the cycle with the pipeline goes through `pipelineRef`), imports and scaffold.
     const deletionCoordinator: DeletionCoordinator = register(overrides.deletionCoordinator ?? createDeletionCoordinator({ storage, workspaces,
@@ -210,6 +213,9 @@ export async function composeController(input: CompositionInput): Promise<Compos
     else {
       pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, board, publication: { github, workspaces },
         observeTools: async () => {
+          // A role calls skills by name (ADR-0003): without them no agent is launched, whoever asks (Executar, retry, automatic dispatch).
+          const required = await skills.check();
+          if (required.state === 'missing') throw new OperationError(409, 'REQUIRED_SKILLS_MISSING', `Faltam skills obrigatórias do plugin mattpocock-skills: ${required.missing.join(', ')}.`, { facts: { missing_skills: required.missing.join(',') }, ...(required.recovery ? { recovery: required.recovery } : {}) });
           const [tools, preflight] = await Promise.all([observeToolsForCapture(toolObserver), execution.preflight()]);
           if (!preflight.ready) throw new OperationError(503, preflight.code ?? 'MAESTRI_CONNECTION_UNAVAILABLE',
             'Não foi possível confirmar a conexão nativa com o Maestri/OMP.', {

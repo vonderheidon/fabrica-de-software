@@ -12,7 +12,7 @@ import type { GitHub } from '../github/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
 import { ExecutionError, type Execution } from '../execution/index.js';
-import { createToolObserver, type ToolObserver } from '../tools/index.js';
+import { createRequiredSkills, createToolObserver, resolvePluginsDirectory, type RequiredSkills, type ToolObserver } from '../tools/index.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
@@ -31,6 +31,8 @@ export interface ProjectDependencies {
   workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
   projectsFolder: ProjectsFolder;
   toolObserver?: ToolObserver;
+  /** The check of the required skills shown beside the tools. Default: the plugins directory of the OMP user scope. */
+  skills?: RequiredSkills;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
 export { matchesObservedV3StatusMapping } from './status-mapping.js';
@@ -56,7 +58,7 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
 }
 
 export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder,
-  toolObserver = createToolObserver() }: ProjectDependencies) {
+  toolObserver = createToolObserver(), skills = createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory() }) }: ProjectDependencies) {
   const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
     recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
   async function settingsView() {
@@ -268,7 +270,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       } catch (error) { connection = { state: 'unavailable', diagnostic: error instanceof ExecutionError ? error.code : 'MAESTRI_CONNECTION_UNAVAILABLE' }; }
     }
     const result: ToolOptions = { tools: { git: byTool('git'), gh: byTool('gh'), omp: byTool('omp'), maestri: byTool('maestri') },
-      maestri_connection: connection, observed_at_ms: Date.now() };
+      maestri_connection: connection, skills: await skills.check(), observed_at_ms: Date.now() };
     if (!Value.Check(ToolOptions, result)) fail(503, 'TOOL_OPTIONS_INVALID', 'Tool observations could not be projected.');
     return result;
   }

@@ -135,6 +135,45 @@ else
 fi
 export FABRICA_OMP_UPDATE
 
+# Plugin obrigatório (ADR-0003): os papéis chamam as skills do Matt Pocock pelo nome. O OMP guarda o escopo de usuário em
+# ~/.omp/plugins, fora do volume; o link leva essa pasta para $omp_dir/plugins, e o plugin sobrevive à recriação do contêiner.
+# O `omp update` acima não inclui plugins: quem atualiza o plugin é o operador (docs/operation/README.md).
+# Falha aqui não impede o início: o controlador confere as skills exigidas e bloqueia os agentes se alguma faltar.
+plugin_marketplace=mattpocock
+plugin_source=mattpocock/skills
+plugin_id=mattpocock-skills@mattpocock
+plugins_volume="$omp_dir/plugins"
+plugins_home="${HOME:-}/.omp/plugins"
+
+link_plugins() {
+  [[ -n "${HOME:-}" ]] || return 1
+  mkdir -p "$plugins_volume" "${HOME}/.omp" || return 1
+  if [[ -d "$plugins_home" && ! -L "$plugins_home" ]]; then rmdir "$plugins_home" 2>/dev/null || return 1; fi
+  ln -sfn "$plugins_volume" "$plugins_home"
+}
+
+omp_plugin() {
+  PATH="$omp_dir/bin:$PATH" timeout "${FABRICA_OMP_PLUGIN_TIMEOUT:-300}" "$omp_bin" plugin "$@" </dev/null
+}
+
+install_plugin() {
+  [[ -x "$omp_bin" ]] || { warn "o plugin $plugin_id não foi instalado: $omp_bin não existe ou não é executável."; return 1; }
+  if omp_plugin marketplace list 2>/dev/null | grep -qw "$plugin_marketplace"; then :
+  else omp_plugin marketplace add "$plugin_source" >&2 || warn "não foi possível adicionar o marketplace $plugin_source (a instalação segue se ele já existir)."
+  fi
+  if omp_plugin list 2>/dev/null | grep -qF "$plugin_id"; then return 0; fi
+  printf 'fabrica: instalando o plugin %s...\n' "$plugin_id" >&2
+  omp_plugin install "$plugin_id" >&2 || { warn "não foi possível instalar o plugin $plugin_id; as skills obrigatórias ficam ausentes e os agentes, bloqueados."; return 1; }
+}
+
+if link_plugins; then FABRICA_OMP_PLUGINS_DIR="$plugins_volume"
+else
+  warn "não foi possível ligar $plugins_home ao volume ($plugins_volume); o plugin ficará fora do volume."
+  FABRICA_OMP_PLUGINS_DIR="$plugins_home"
+fi
+export FABRICA_OMP_PLUGINS_DIR
+install_plugin || true
+
 rm -f "$restart_flag"
 while :; do
   node "$entry"

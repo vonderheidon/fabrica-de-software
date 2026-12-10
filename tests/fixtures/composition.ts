@@ -11,7 +11,7 @@ import type { Storage } from '../../apps/controller/src/modules/storage/index.js
 import { agentBriefOf, createGitHub, type GitHub, type GitHubClient, type IssueCommentConfirmationContext, type IssueQueueContext, type IssueStatusConfirmationContext } from '../../apps/controller/src/modules/github/index.js';
 import { createWorkspaces, type WorkspaceOptions, type Workspaces } from '../../apps/controller/src/modules/workspaces/index.js';
 import { createExecution, type Execution } from '../../apps/controller/src/modules/execution/index.js';
-import type { ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
+import type { RequiredSkills, ToolObserver } from '../../apps/controller/src/modules/tools/index.js';
 import type { Updates } from '../../apps/controller/src/modules/updates/index.js';
 
 // Test-only defaults of the composition. Every one of them is visible here, replaceable by an argument of `composeForTest`,
@@ -25,6 +25,11 @@ export function fixtureTool(tool: ToolObservation['tool']): ToolObservation {
 /** Default `ports.toolObserver`: observes `git`, `gh`, `maestri` and `omp`. `node` comes from `observeToolsForCapture`, never from an observer. */
 export function defaultToolObserver(): ToolObserver {
   return { observe: async () => (['git', 'gh', 'maestri', 'omp'] as const).map(fixtureTool) };
+}
+
+/** Default `ports.skills`: the plugin is installed and every required skill present, so no launch is blocked. */
+export function completeSkills(): RequiredSkills {
+  return { check: async () => ({ state: 'complete', list_version: 1, missing: [], recovery: null }) };
 }
 
 /** Default `ports.updates`: inert, no network. The real URL of `package.json` does not resolve from the sources. */
@@ -137,7 +142,7 @@ export function configurationForTest(directory: string): ControllerConfiguration
 
 /**
  * The production composition with explicit test defaults: `logFailure` and `logNotice` are `vi.fn()`, `environment` is `{}`, there is
- * no `host` (so no authorization of any kind), `ports.updates` is inert and `ports.toolObserver` observes git, gh, maestri and omp.
+ * no `host` (so no authorization of any kind), `ports.updates` is inert, `ports.skills` finds every required skill and `ports.toolObserver` observes git, gh, maestri and omp.
  * What is not passed is the real module, never a partial one.
  */
 export async function composeForTest(options: ComposeForTestOptions): Promise<Composition> {
@@ -147,7 +152,7 @@ export async function composeForTest(options: ComposeForTestOptions): Promise<Co
     logFailure: options.logFailure ?? vi.fn<CompositionInput['logFailure']>(),
     logNotice: options.logNotice ?? vi.fn<CompositionInput['logNotice']>(),
     environment: options.environment ?? {},
-    ports: { toolObserver: defaultToolObserver(), updates: inertUpdates(), ...options.ports },
+    ports: { toolObserver: defaultToolObserver(), skills: completeSkills(), updates: inertUpdates(), ...options.ports },
     ...(options.overrides ? { overrides: options.overrides } : {}),
   });
 }
