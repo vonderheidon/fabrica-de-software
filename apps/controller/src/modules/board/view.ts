@@ -65,7 +65,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
         project: { id: project.id, name: project.name }, issue_id: issueId, known_from: card ? 'snapshot' : 'history',
         kind: card?.kind ?? 'issue', number: card?.number ?? history?.number ?? null, title: card?.title ?? history?.title ?? null, url: card?.url ?? history?.url ?? null,
         column: card?.column ?? null, situation: card?.situation ?? null, adjusted: settings.saved !== null, issue_version: card?.issue_version ?? null,
-        assignees: card?.assignees ?? [], open_blockers: assessed?.openBlockers.slice(0, 20) ?? [], last_attempt: attempt,
+        assignees: card?.assignees ?? [], open_blockers: assessed?.openBlockers.slice(0, 20) ?? [], pipeline_busy: hasActiveAttempt(storage), last_attempt: attempt,
         ...contentOf(item), settings, event_cursor: storage.getGlobalConfiguration().view.event_cursor,
       },
     };

@@ -122,6 +122,24 @@ describe('Executar', () => {
     expect(attemptsOf(w.f)).toHaveLength(1);
   });
 
+  it('Iniciar agora: a queued card with the esteira free starts at once, consumes its cycle and writes nothing to GitHub', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
+    ]);
+    const first = await w.run('I_test'); await w.pipeline.drain();
+    expect(await w.run('I_p2')).toMatchObject({ result: 'queued' });
+    w.mutate.mockClear();
+    w.finish(first.attemptId!); await w.board.sync(w.f.projectId);
+    expect(w.card('I_p2').situation).toMatchObject({ code: 'queued' });
+    expect(w.board.view(w.f.projectId).pipeline.busy).toBe(false);
+    const outcome = await w.run('I_p2'); await w.pipeline.drain();
+    expect(outcome).toMatchObject({ result: 'started', attemptId: expect.any(String) });
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ cycleNumber: 1, consumedAttemptId: outcome.attemptId });
+    expect(w.mutate).not.toHaveBeenCalled();
+    expect(w.card('I_p2').situation).toMatchObject({ code: 'running', attempt_id: outcome.attemptId });
+  });
+
   it('Reexecutar: a rerun starts from the previous attempt, a busy one opens cycle + 1 and an open cycle is idempotent', async () => {
     const w = await setup([
       { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
@@ -595,6 +613,24 @@ describe('o Quadro acompanha a tentativa em andamento', () => {
     expect(columnOf(w, 'I_test')).toBe('in_progress');
     expect(w.card('I_test').situation.code).toBe('running');
     expect(updates.mock.calls.length).toBeGreaterThan(announced);
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
+  });
+
+  it('the delivery of an issue releases the cards it blocked at once, from the snapshot, without reading the Board', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 9, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 10, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
+    ]);
+    w.issues.get('I_p2')!.blockers = [{ id: 'I_test', number: 9, url: 'https://github.com/o/r/issues/9', title: 'Issue 9', state: 'OPEN' }];
+    await w.board.sync(w.f.projectId);
+    expect(w.card('I_p2').situation).toEqual({ code: 'blocked', blocked_by: [9] });
+    const updates = vi.spyOn(w.f.storage, 'recordBoardUpdate');
+    w.github.listBoardItems.mockClear();
+    // What the attempt's publication reports when it moves the issue to Done.
+    w.board.statusProjected(w.f.projectId, 'I_test', 'DELIVERED');
+    expect(w.card('I_p2').situation.code).toBe('available');
+    expect(w.board.issue(w.f.projectId, 'I_p2').view.open_blockers).toEqual([]);
+    expect(updates).toHaveBeenCalled();
     expect(w.github.listBoardItems).not.toHaveBeenCalled();
   });
 

@@ -69,9 +69,9 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
     </div>
     {board.error && !view && <section className="card read-state" role="alert"><h2>Não foi possível carregar o Quadro</h2><p>{board.error}</p><button type="button" onClick={board.reload}>Tentar novamente</button></section>}
     {view && <div className={`board-columns${done?.expanded ? ' board-columns-done-open' : ''}`}>
-      {columnOrder.map(key => <Column key={key} columnKey={key} title={columnTitles[key]} cards={view.columns[key]} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} />)}
+      {columnOrder.map(key => <Column key={key} columnKey={key} title={columnTitles[key]} cards={view.columns[key]} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} pipelineBusy={view.pipeline.busy} />)}
       {done?.expanded
-        ? <Column columnKey="done" title="Done" cards={done.cards} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
+        ? <Column columnKey="done" title="Done" cards={done.cards} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} dnd={dnd} pipelineBusy={view.pipeline.busy} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
           empty={done.loaded ? 'Nenhum card concluído.' : blockedUntil !== null ? `Done indisponível até ${unblockLabel(blockedUntil)}.` : 'Consultando Done…'} status={!done.loaded && blockedUntil === null} />
         : <section className={`board-column board-done${drag ? ' board-drop-no' : ''}`} aria-label="Done recolhida">
           <header className="line"><b>Done</b><button type="button" className="board-link" onClick={() => setDoneExpanded(true)} disabled={blockedUntil !== null}>Mostrar</button></header>
@@ -97,7 +97,7 @@ interface Dnd {
   start: (card: BoardCard, from: BoardColumnKey) => void; end: () => void;
   enter: (column: BoardColumnKey) => void; leave: (column: BoardColumnKey) => void; drop: (column: BoardColumnKey) => void;
 }
-function Column({ columnKey, title, cards, action, empty, status, onOpen, projectId, execution, dnd }: { columnKey: BoardColumnKey; title: string; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean; onOpen: (projectId: string, issueId: string, trigger: HTMLElement) => void; projectId: string; execution: Execution; dnd: Dnd }) {
+function Column({ columnKey, title, cards, action, empty, status, onOpen, projectId, execution, dnd, pipelineBusy }: { columnKey: BoardColumnKey; title: string; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean; onOpen: (projectId: string, issueId: string, trigger: HTMLElement) => void; projectId: string; execution: Execution; dnd: Dnd; pipelineBusy: boolean }) {
   const target = dnd.drag ? dropTarget(columnKey, dnd.drag.from) : null;
   const dropClass = target === 'allowed' ? ` board-drop-ok${dnd.over === columnKey ? ' board-drop-over' : ''}` : target === 'forbidden' ? ' board-drop-no' : '';
   return <section className={`board-column${dropClass}`} aria-label={title}
@@ -106,13 +106,13 @@ function Column({ columnKey, title, cards, action, empty, status, onOpen, projec
     onDrop={event => { if (target === 'allowed') { event.preventDefault(); dnd.drop(columnKey); } }}>
     <header className="line"><b>{title}</b>{action ?? <span className="muted">{cards.length}</span>}</header>
     {cards.length === 0 && empty && <p className="muted" role={status ? 'status' : undefined}>{empty}</p>}
-    {cards.map(card => <Card key={card.item_id} card={card} columnKey={columnKey} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} projectId={projectId} execution={execution} dnd={dnd} />)}
+    {cards.map(card => <Card key={card.item_id} card={card} columnKey={columnKey} onOpen={trigger => card.issue_id && onOpen(projectId, card.issue_id, trigger)} projectId={projectId} execution={execution} dnd={dnd} pipelineBusy={pipelineBusy} />)}
   </section>;
 }
 
-function Card({ card, columnKey, onOpen, projectId, execution, dnd }: { card: BoardCard; columnKey: BoardColumnKey; onOpen: (trigger: HTMLElement) => void; projectId: string; execution: Execution; dnd: Dnd }) {
+function Card({ card, columnKey, onOpen, projectId, execution, dnd, pipelineBusy }: { card: BoardCard; columnKey: BoardColumnKey; onOpen: (trigger: HTMLElement) => void; projectId: string; execution: Execution; dnd: Dnd; pipelineBusy: boolean }) {
   const badge = badgeOf(card);
-  const action = executeLabel(card);
+  const action = executeLabel(card, pipelineBusy);
   const label = card.title ?? 'Título indisponível';
   const busy = card.issue_id !== null && dnd.busy(card.issue_id);
   const draggable = canDrag(card, dnd.rateLimited) && !busy;
@@ -132,6 +132,6 @@ function Card({ card, columnKey, onOpen, projectId, execution, dnd }: { card: Bo
     {action && card.issue_id && card.issue_version && <button type="button" className="board-card-action" disabled={busy}
       aria-label={`${action} ${cardReference(card)}`}
       onClick={() => void execution.run({ projectId, issueId: card.issue_id!, issueVersion: card.issue_version!, reference: cardReference(card), rerun: action === 'Reexecutar' } satisfies ExecuteTarget)}>
-      {card.issue_id && execution.pending.has(card.issue_id) ? 'Executando…' : action}</button>}
+      {card.issue_id && execution.pending.has(card.issue_id) ? (action === 'Iniciar agora' ? 'Iniciando…' : 'Executando…') : action}</button>}
   </article>;
 }

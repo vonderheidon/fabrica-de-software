@@ -8,6 +8,8 @@ import { fingerprintOf, hasActiveAttempt, pollingIntervalMs, projectList, ruleOf
 const MINIMUM_PAUSED_INTERVAL_MS = 60_000;
 /** A request for Done keeps the column in the reads of its project for this long; each new request renews it, so two tabs in different states do not flip it. */
 const DONE_INTEREST_MS = 10 * 60_000;
+/** GitHub's Project query and issue state are eventually consistent: a read right after an attempt ends is confirmed by one more read after this delay. */
+const CONFIRMATION_DELAY_MS = 10_000;
 export interface SyncScope { queue: boolean; done: boolean }
 
 /** The sync policy: GitHub is read only by the controller, only when a project is due, and never while the pipeline is paused with no screen watching. */
@@ -19,6 +21,8 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   const doneInterestUntilMs = new Map<string, number>();
   /** Projects whose snapshot must be refreshed before the next automatic start, after an attempt ended. */
   const awaiting = new Set<string>();
+  /** When the one confirmation read of each project is due, after the read that followed the end of an attempt. */
+  const confirmations = new Map<string, number>();
   const presence: Presence = createPresence(now);
   let wasActive = false;
   let finishedPending = false;
@@ -167,7 +171,15 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       if (screen.view === 'main') for (const project of automated) target(project.id, watchedInterval);
     }
     for (const id of [...awaiting]) if (!targets.has(id)) awaiting.delete(id);
-    if (finishedPending) { finishedPending = false; for (const id of targets.keys()) { dueAtMs.set(id, 0); awaiting.add(id); } }
+    if (finishedPending) {
+      finishedPending = false;
+      for (const id of targets.keys()) { dueAtMs.set(id, 0); awaiting.add(id); confirmations.set(id, t + CONFIRMATION_DELAY_MS); }
+    }
+    // The confirmation is owed only to a project still watched: nobody watching, no read.
+    for (const [id, at] of confirmations) {
+      if (!targets.has(id)) confirmations.delete(id);
+      else if (at <= t) { confirmations.delete(id); dueAtMs.set(id, 0); }
+    }
     if (t < run.blockedUntilMs) return;
     for (const [id, cadence] of targets) {
       if (run.closed || (dueAtMs.get(id) ?? 0) > t) continue;

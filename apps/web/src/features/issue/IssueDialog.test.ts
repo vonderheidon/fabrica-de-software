@@ -21,7 +21,7 @@ const section = (change: Partial<IssueSettingsSection> = {}): IssueSettingsSecti
 });
 const view = (change: Partial<IssueView> = {}): IssueView => ({
   project: { id: 'p1', name: 'Fábrica Web' }, issue_id: 'I_30', known_from: 'snapshot', kind: 'issue', number: 30, title: 'Primeira da fila', url: 'https://github.com/o/r/issues/30',
-  column: 'ready', situation: { code: 'mine_available' }, adjusted: false, issue_version: 'a'.repeat(64), assignees: [{ id: 'a', login: 'eu' }], open_blockers: [], last_attempt: null,
+  column: 'ready', situation: { code: 'mine_available' }, adjusted: false, issue_version: 'a'.repeat(64), assignees: [{ id: 'a', login: 'eu' }], open_blockers: [], pipeline_busy: false, last_attempt: null,
   objective: 'Fazer **algo** útil.', criteria: [{ id: 'ac-1', text: 'Funciona' }], criteria_valid: true, settings: section(), event_cursor: '1', ...change,
 });
 
@@ -173,4 +173,14 @@ it('does not offer Executar for a card a teammate holds, nor for an issue only t
   readIssue.mockResolvedValue(view({ situation: { code: 'teammate', login: 'ana-dev' }, assignees: [{ id: 'b', login: 'ana-dev' }] }));
   await render();
   expect(button('Executar')).toBeUndefined(); expect(button('Reexecutar')).toBeUndefined();
+});
+
+it('a queued card offers Iniciar agora while the esteira is free, and no button while it is busy', async () => {
+  readIssue.mockResolvedValue(view({ situation: { code: 'queued', queue_position: 1 } }));
+  await render();
+  expect(button('Iniciar agora')).toBeDefined(); expect(button('Executar')).toBeUndefined();
+  readIssue.mockResolvedValue(view({ situation: { code: 'queued', queue_position: 1 }, pipeline_busy: true }));
+  await act(async () => root.unmount()); root = createRoot(container);
+  await render();
+  expect(button('Iniciar agora')).toBeUndefined(); expect(button('Executar')).toBeUndefined();
 });

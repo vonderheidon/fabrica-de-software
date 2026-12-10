@@ -157,6 +157,58 @@ describe('sync policy', () => {
     expect(board.nextCandidate()).not.toBeNull();
   });
 
+  it('reads right after the attempt ends and once more 10 s later to absorb GitHub lag, then goes back to the cadence', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
+    await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
+    const active = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
+    await board.tick(); // the Quadro sees the attempt running
+    f.storage.interruptAttempts(); confirmTerminalStops(f, active.id);
+    const before = reads(board);
+    // The first tick after the end reads at once, with no wait for the cadence.
+    await step(board, 1_000); expect(reads(board)).toBe(before + 2);
+    await step(board, 4_000); expect(reads(board)).toBe(before + 2);
+    await step(board, 4_000); expect(reads(board)).toBe(before + 2);
+    // 10 s after the first read: the confirmation, once.
+    await step(board, 2_000); expect(reads(board)).toBe(before + 4);
+    await step(board, 1_000); expect(reads(board)).toBe(before + 4);
+  });
+
+  it('a confirmation read that meets the rate limit pauses the reads until the unlock time', async () => {
+    const { f } = await world();
+    const board = dispatchBoard(f, { now });
+    f.pipeline = createPipeline({ ...f.dependencies, github: f.github, board, now });
+    await board.tick(); await f.pipeline.tick(); await f.pipeline.drain();
+    const active = f.storage.listAttempts({ result: 'active', limit: '1' }).items[0]!;
+    await board.tick(); // the Quadro sees the attempt running
+    f.storage.interruptAttempts(); confirmTerminalStops(f, active.id);
+    await step(board, 1_000);
+    const limited = { state: 'rate_limited' as const, data: null, diagnostics: [], retryAtMs: clock.t + 60_000 };
+    board.github.listBoardItems.mockResolvedValue(limited);
+    await step(board, 10_000); // confirmation due: hits the limit
+    board.github.listBoardItems.mockClear();
+    await step(board, 20_000); expect(reads(board)).toBe(0);
+  });
+
+  it('the delivery closes the issue in every project snapshot: the cards it blocked are available at once, with no read of the Board', async () => {
+    const { f, alphaId } = await world({ seeds: [
+      { id: 'I_test', number: 9, item: 'ITEM_test', project: 'PVT_test' },
+      { id: 'I_a1', number: 10, item: 'ITEM_a1', project: 'PVT_alpha', status: STATUS.backlog, assignees: [],
+        blockers: [{ id: 'I_test', number: 9, url: 'https://github.com/o/r/issues/9', title: 'Issue 9', state: 'OPEN' }] },
+    ] });
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    const dependent = () => Object.values(board.view(alphaId).columns).flat().find(card => card.number === 10)!;
+    expect(dependent().situation).toEqual({ code: 'blocked', blocked_by: [9] });
+    const revision = board.view(alphaId).revision;
+    board.github.listBoardItems.mockClear();
+    board.statusProjected(f.projectId, 'I_test', STATUS.done);
+    expect(dependent().situation.code).toBe('available');
+    expect(board.view(alphaId).revision).toBe(revision + 1);
+    expect(board.github.listBoardItems).not.toHaveBeenCalled();
+  });
+
   it('reads at once when the esteira is turned on, even right after a read of the paused cadence', async () => {
     const { f } = await world({ automation: false });
     const board = dispatchBoard(f, { now });

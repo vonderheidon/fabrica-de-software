@@ -175,6 +175,21 @@ it('offers Executar on free cards and Reexecutar after a finished attempt, never
   expect([...container.querySelectorAll('.board-card-action')].map(item => item.getAttribute('aria-label'))).toEqual(['Executar #5', 'Reexecutar #11']);
 });
 
+it('a queued card offers Iniciar agora while the esteira is free, and nothing while it is busy, yet stays draggable back to Backlog', async () => {
+  const queued = card(30, 'ready', 'Primeira da fila', { code: 'queued', queue_position: 1 }, [{ id: 'a', login: 'eu' }]);
+  requestJson.mockResolvedValue(view({ columns: { backlog: [], ready: [queued], in_progress: [], in_review: [] } }));
+  await render();
+  expect([...container.querySelectorAll('.board-card-action')].map(item => item.getAttribute('aria-label'))).toEqual(['Iniciar agora #30']);
+  expect(container.querySelector('.board-card')?.getAttribute('draggable')).toBe('true');
+  expect(container.querySelector('.board-badge')?.textContent).toBe('Fila Ready · 1º');
+  requestJson.mockResolvedValue(view({ pipeline: { enabled: true, busy: true, project_automation: true, queue_size: 1 }, columns: { backlog: [], ready: [queued], in_progress: [], in_review: [] } }));
+  await act(async () => { await root.unmount(); root = createRoot(container); });
+  await render();
+  expect(container.querySelector('.board-card-action')).toBeNull();
+  expect(container.querySelector('.board-card')?.getAttribute('draggable')).toBe('true');
+  expect(container.querySelector('.board-badge')?.textContent).toBe('Fila Ready · 1º');
+});
+
 it('a card whose attempt runs says Em execução with a link to it, and offers neither Executar nor dragging, even while the Status is still Backlog', async () => {
   requestJson.mockResolvedValue(view({ pipeline: { enabled: false, busy: true, project_automation: true, queue_size: 0 },
     columns: { backlog: [card(7, 'backlog', 'Em andamento', { code: 'running', attempt_id: 'att-7' }, [{ id: 'a', login: 'eu' }])], ready: [], in_progress: [], in_review: [] } }));
