@@ -10,6 +10,7 @@ import { openChannel, type ChannelFactory, type Hello, type PassageChannel } fro
 import { writeBootstrap, type Bootstrap, type BootstrapWriter } from './bootstrap.js';
 import { executionLimits } from './wire.js';
 import { observeTerminalAvailability } from '../../terminal-observation.js';
+import { createGuideSessions } from '../../guide-sessions.js';
 
 const Call = Type.Object({
   type: Type.Literal('call'), id: OperationId,
@@ -113,6 +114,9 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
     if (!options.host) throw new ExecutionError('CONTEXT_MISSING');
     return createNative(options.host, options.dataDirectory, dependencies.runCli);
   };
+  const guides = createGuideSessions({ dataDirectory: options.dataDirectory, ...(dependencies.runCli ? { run: dependencies.runCli } : {}),
+    ...(options.guidePollMs ? { pollMs: options.guidePollMs } : {}),
+    resolve: async () => { const runtime = await native(); if (!options.host) throw new ExecutionError('CONTEXT_MISSING'); return { host: options.host, native: runtime }; } });
   const handleOf = (passageId: string): PassageHandle => ({ passageId });
   const persistState = (entry: LivePassage, state: PassageRecord['state'], code: ExecutionCode | null, event: Parameters<typeof store.record>[3]) => {
     try { store.record(handleOf(entry.request.binding.passageId), state, code, event); }
@@ -627,9 +631,10 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
           await open({ terminalId: session.terminalId, workspaceId: session.workspaceId });
         } : null };
     },
+    openGuideSession: request => guides.open(request),
     close: () => {
       if (closing) return closing;
-      closed = true;
+      closed = true; guides.close();
       closing = (async () => {
         const outcomes = await Promise.allSettled([...live.values()].map(async entry => {
           try { interrupt(entry, 'TRACKING_LOST'); }

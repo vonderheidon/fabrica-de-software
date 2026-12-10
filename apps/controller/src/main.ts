@@ -29,6 +29,7 @@ const failureMessages: Readonly<Record<FailureScope, string>> = {
   'github-login': 'GitHub login failed.',
   'ai-login': 'AI provider login failed.',
   'update-check': 'Update check failed.',
+  'guide': 'Guide session follow-up failed.',
 };
 
 /** The pipeline ticks every second, so a persistent failure would repeat the same line continuously.

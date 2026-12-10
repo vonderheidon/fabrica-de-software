@@ -38,6 +38,7 @@ const executionDouble = (): Execution & { close: Mock<() => Promise<void>> } => 
     startPassage: unexpected('startPassage'), observe: () => [], getResult: () => null, answerQuestion: unexpected('answerQuestion'),
     cancelAttempt: async () => [],
     interactionSurface: () => ({ kind: 'terminal', reference: 'test', available: false, reason: null, open: null }),
+    openGuideSession: unexpected('openGuideSession'),
     close: vi.fn(async () => { events.push('execution.close'); }),
   };
 };

@@ -9,6 +9,7 @@ import { useBoard } from './useBoard.js';
 import { usePipelineSwitch } from './usePipelineSwitch.js';
 import { useExecute, type ExecuteTarget } from './useExecute.js';
 import { useMove } from './useMove.js';
+import { useGuide } from './useGuide.js';
 
 export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { projectId: string | null; tab: BoardTab; onOpenIssue: (projectId: string, issueId: string, trigger: HTMLElement) => void }) {
   const catalog = useProjects('', true);
@@ -20,6 +21,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
   const pipelineSwitch = usePipelineSwitch(board.reload);
   const execution = useExecute(board.reload);
   const movement = useMove(board.reload);
+  const guide = useGuide(projectId);
   const [drag, setDrag] = useState<{ card: BoardCard; from: BoardColumnKey } | null>(null);
   const [over, setOver] = useState<LaneKey | null>(null);
   useEffect(() => { setDoneExpanded(false); setDrag(null); setOver(null); }, [projectId]);
@@ -57,6 +59,8 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
           </CustomSelect></span>
           <button type="button" onClick={() => void board.sync()} disabled={board.syncing || blockedUntil !== null || !projectId}>{board.syncing ? 'Sincronizando…' : 'Sincronizar'}</button>
+          <button type="button" className="primary" onClick={() => void guide.open(false)} disabled={guide.pending || !projectId}>Conversar com o Guia</button>
+          <button type="button" onClick={() => void guide.open(true)} disabled={guide.pending || !projectId} title="Abre outro terminal do Guia, mesmo com uma sessão aberta">Nova sessão</button>
         </div>
       </div>
       {view && <div className="row board-facts">
