@@ -12,7 +12,7 @@ let sequence = 0;
 const emptyDiagnostics: HttpDiagnosticsView = { context: { scope: 'host' }, supported_checks: ['configuration', 'maestri_context', 'github_identity'], event_cursor: '1', reports: [], diagnostics: [] };
 const toolOptions = {
   tools: { git: { state: 'observed', version: '2.45.1', diagnostic: null }, gh: { state: 'observed', version: '2.50.0', diagnostic: null }, omp: { state: 'observed', version: '3.0.0', diagnostic: null }, maestri: { state: 'observed', version: '1.2.3', diagnostic: null } },
-  maestri_connection: { state: 'connected', diagnostic: null }, observed_at_ms: 1,
+  maestri_connection: { state: 'connected', diagnostic: null }, skills: { state: 'complete', list_version: 1, missing: [], recovery: null }, observed_at_ms: 1,
 };
 
 async function mount(notificationSettings?: ReactNode, tools: unknown = toolOptions) {
