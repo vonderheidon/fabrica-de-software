@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Delivery, DeliveryBranchChoice, EffectView, GitHubQueryResult } from '#contracts';
@@ -241,6 +241,18 @@ it('an index.lock owned by another tool blocks and is preserved byte for byte', 
   expect(blocked).toMatchObject({ state:'failed_known',reason:'PROJECT_FOLDER_BUSY',block:{ paths:['index.lock'] } });
   expect(await readFile(lock,'utf8')).toBe('held by the IDE');
   expect(await f.git(f.folder,'rev-parse','HEAD')).toBe(f.baseSha);
+}, 120_000);
+
+it('lands when only the stat data cached in the index is stale, as after a bind mount or another tool touches a file', async () => {
+  const f = await fixture();
+  // Same content, new timestamps: `git status` still reports clean, but `read-tree -m -u` refuses an index entry that is not up to date.
+  const tracked = join(f.folder,'tracked.txt');
+  await writeFile(tracked,await readFile(tracked,'utf8'));
+  await utimes(tracked,new Date(Date.now() + 60_000),new Date(Date.now() + 60_000));
+  const result = await f.land();
+  expect(result).toMatchObject({ state:'confirmed',reason:null });
+  expect(await readFile(tracked,'utf8')).toBe('approved change\n');
+  expect(await f.git(f.folder,'status','--porcelain','--untracked-files=all')).toBe('');
 }, 120_000);
 
 it('reads the operator CRLF configuration so CRLF files are not dirty, and writes delivered files with that EOL', async () => {
