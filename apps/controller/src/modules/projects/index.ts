@@ -1,17 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import {
   ConfigurationOptionsQuery, ConfigurationUpdate, ProjectConfiguration, ProjectRegistration, SettingsUpdate, ToolOptions,
   ExecutionCatalog, GitHubSetupOptions, ProfileChanges, StorageTransitionCommand, type StorageTransitionCommand as StorageTransitionCommandValue,
   V3StatusMapping, type CatalogQuery, type ConfigurationOptions, type GlobalChanges, type OriginInspection,
-  type OnboardingChanges, type Prerequisite, type ProjectFolder, type StoredExecutionProfile,
+  type AiConnectionState, type OnboardingChanges, type Prerequisite, type ProfileType, type ProjectFolder, type StoredExecutionProfile,
   type ToolObservation, type ToolStatus,
 } from '#contracts';
 import { OperationError, type ConfigurationCommand, type Storage, type StoredOperation } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
-import { ExecutionError, type Execution } from '../execution/index.js';
+import { defaultProfileGuidance, ExecutionError, ompProviderOf, type Execution } from '../execution/index.js';
 import { createToolObserver, type ToolObserver } from '../tools/index.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
@@ -468,11 +468,11 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
         let onboardingValidation: { accountId: string; projectsRoot: string } | undefined;
         if (onboardingChanges.complete === true && current.view.onboarding.completed_at_ms === null) {
           const { settings, profile_counts: counts, onboarding } = current.view;
-          if (counts.implementer === 0 || counts.reviewer === 0) {
-            throw new OperationError(409, 'ONBOARDING_PROFILES_REQUIRED', 'Crie pelo menos um perfil Implementador e um perfil Revisor antes de concluir.', {
-              facts: { implementer_profiles: counts.implementer, reviewer_profiles: counts.reviewer },
+          if (counts.implementer === 0 || counts.reviewer === 0 || counts.guide === 0) {
+            throw new OperationError(409, 'ONBOARDING_PROFILES_REQUIRED', 'Crie pelo menos um perfil Implementador, um Revisor e um Guia antes de concluir.', {
+              facts: { implementer_profiles: counts.implementer, reviewer_profiles: counts.reviewer, guide_profiles: counts.guide },
               affected_requirements: ['RF-23', 'RF-24'],
-              recovery: 'Abra Configuração > Perfis, crie os dois tipos e tente novamente.',
+              recovery: 'Abra Configuração > Perfis, crie os três papéis e tente novamente.',
             });
           }
           if (settings.account_id === null) {
@@ -513,7 +513,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
           const latest = storage.getGlobalConfiguration();
           precondition(latest.etag, context.expectedRevision);
           if (latest.view.settings.account_id !== settings.account_id || latest.view.settings.projects_root !== settings.projects_root ||
-            latest.view.onboarding.completed_at_ms !== null || latest.view.profile_counts.implementer === 0 || latest.view.profile_counts.reviewer === 0) {
+            latest.view.onboarding.completed_at_ms !== null || latest.view.profile_counts.implementer === 0 || latest.view.profile_counts.reviewer === 0 || latest.view.profile_counts.guide === 0) {
             throw new OperationError(412, 'ONBOARDING_CONTEXT_CHANGED', 'A configuração inicial mudou durante a validação. Releia as definições e tente novamente.');
           }
           onboardingValidation = { accountId: settings.account_id, projectsRoot: verifiedRoot };
@@ -545,6 +545,45 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       const changes = await normalizedGlobals(body.changes);
       await validateProfileChanges(body.profile_changes, storage.getGlobalConfiguration().view.profiles);
       return settingsResponse(storage.saveSettings({ ...context, body, changes }));
+    },
+    /**
+     * Creates the Implementador, Revisor and Guia profiles that are still missing for the connected AI account, so the operator
+     * only chooses the model and the effort. The suggestion is the first model the account unlocks; the Guia copies the
+     * Implementador's choice. Roles that already have a profile are left alone, which makes repeating it harmless.
+     */
+    async seedDefaultProfiles(connection: AiConnectionState): Promise<void> {
+      const ompProvider = ompProviderOf(connection);
+      if (ompProvider === null) return;
+      const guidance = defaultProfileGuidance();
+      const roles: readonly ProfileType[] = ['implementer', 'reviewer', 'guide'];
+      const names: Record<ProfileType, string> = { implementer: 'Implementador', reviewer: 'Revisor', guide: 'Guia' };
+      for (let attempt = 1; ; attempt += 1) {
+        const current = storage.getGlobalConfiguration();
+        const missing = roles.filter(role => current.view.profile_counts[role] === 0);
+        if (missing.length === 0) return;
+        const catalog = await getExecutionOptions();
+        if (catalog.state !== 'loaded') fail(503, 'OMP_CATALOG_UNAVAILABLE', 'The current OMP model catalog is unavailable.');
+        const suggested = catalog.models.find(model => model.provider === ompProvider);
+        if (!suggested) fail(409, 'AI_MODELS_UNAVAILABLE', 'The connected AI account unlocks no model in the OMP catalog.');
+        // "high" when the model offers it, else its strongest listed level; a model with no levels takes none.
+        const suggestedChoice = { provider: suggested.provider, model: suggested.model,
+          effort: suggested.efforts.length === 0 ? null : suggested.efforts.includes('high') ? 'high' : suggested.efforts[suggested.efforts.length - 1]! };
+        const existingImplementer = current.view.profiles.find(profile => profile.profile_type === 'implementer');
+        const implementerChoice = existingImplementer
+          ? { provider: existingImplementer.provider, model: existingImplementer.model, effort: existingImplementer.effort }
+          : suggestedChoice;
+        const profile_changes: ProfileChanges = missing.map(role => ({ action: 'create' as const, profile: {
+          name: names[role], profile_type: role, executor: 'maestri-omp' as const, guidance: guidance[role],
+          ...(role === 'guide' ? implementerChoice : suggestedChoice),
+        } }));
+        try {
+          storage.saveSettings({ operationId: randomUUID(), expectedRevision: current.etag, body: { changes: {}, profile_changes }, changes: {} });
+          return;
+        } catch (error) {
+          // The operator saved something between the read and the write: read again once.
+          if (!(error instanceof OperationError && error.code === 'REVISION_CONFLICT') || attempt >= 2) throw error;
+        }
+      }
     },
     async saveConfiguration(projectId: string, body: ConfigurationUpdate, context: CommandContext) {
       if (!Value.Check(ConfigurationUpdate, body)) fail(400, 'CONFIGURATION_INVALID', 'Configuration changes are invalid.');

@@ -307,7 +307,9 @@ function openStorageWithSchema(options: StorageOptions): Storage {
     } else assertNoOrphanedDatabaseSidecars(filename);
     mkdirSync(directory, { recursive: true });
     db = new Database(filename, { timeout });
-    db.pragma('foreign_keys = ON');
+    // An upgrade migration may rebuild a table that others reference, which SQLite only allows with foreign keys off (the upgrade
+    // itself ends with foreign_key_check). They are on again before anything else uses the connection.
+    db.pragma(`foreign_keys = ${preflight?.kind === 'previous-direct' || preflight?.kind === 'previous-ledger' ? 'OFF' : 'ON'}`);
     const connection = db;
     let recognition = connection.transaction(() => {
       const current = inspectHistory(connection, resources);
@@ -317,6 +319,7 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       if (current.kind !== 'previous-direct' && current.kind !== 'previous-ledger') return current;
       return upgradeRecognizedSchema(connection, resources);
     }).immediate();
+    db.pragma('foreign_keys = ON');
     if (recognition.kind === 'empty') {
       recognition = initializeSchema(connection, () => seedSettings(connection), resources);
     }

@@ -150,7 +150,7 @@ export function loadSchemaRecognitionResources(): SchemaRecognitionResources {
     const document = readRecognitionDocument(JSON.parse(
       readFileSync(new URL('schema-recognition.v1.json', resourceDirectory), 'utf8'),
     ) as unknown);
-    const schemaSql = readFileSync(new URL('initial-schema.v64.sql', resourceDirectory), 'utf8');
+    const schemaSql = readFileSync(new URL('initial-schema.v65.sql', resourceDirectory), 'utf8');
     if (sha256(schemaSql) !== document.schema_sql_sha256) throw new StorageError('MIGRATION_RESOURCES_INVALID');
     const upgradeMigration = document.historical_ledger.at(-1);
     if (!upgradeMigration) throw new StorageError('MIGRATION_RESOURCES_INVALID');
@@ -345,20 +345,28 @@ export function inspectHistory(
 export function upgradeRecognizedSchema(db: Database.Database, resources: SchemaRecognitionResources = loadSchemaRecognitionResources()): DatabaseRecognition {
   const before = inspectHistory(db, resources);
   if (before.kind !== 'previous-direct' && before.kind !== 'previous-ledger') return before;
-  db.transaction(() => {
-    db.exec(resources.upgradeMigrationSql);
-    if (before.kind === 'previous-ledger') {
-      db.prepare('INSERT INTO schema_migrations(version,name,checksum,applied_at_ms) VALUES (?,?,?,?)')
-        .run(resources.upgradeMigration.version, resources.upgradeMigration.name, resources.upgradeMigration.checksum, Date.now());
-      db.pragma(`user_version = ${resources.currentLedgerUserVersion}`);
-    } else {
-      db.pragma(`user_version = ${resources.directInstallUserVersion}`);
-    }
-    const upgraded = inspectHistory(db, resources);
-    if (upgraded.kind !== (before.kind === 'previous-direct' ? 'direct' : 'historical-ledger')) {
-      throw new StorageError('MIGRATION_HISTORY_INVALID');
-    }
-  }).immediate();
+  // A migration may rebuild a table that others reference, which SQLite only allows with foreign keys off (the check below
+  // still runs). A caller already inside a transaction has switched them off beforehand.
+  const restoreForeignKeys = !db.inTransaction && db.pragma('foreign_keys', { simple: true }) === 1;
+  if (restoreForeignKeys) db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec(resources.upgradeMigrationSql);
+      if (before.kind === 'previous-ledger') {
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum,applied_at_ms) VALUES (?,?,?,?)')
+          .run(resources.upgradeMigration.version, resources.upgradeMigration.name, resources.upgradeMigration.checksum, Date.now());
+        db.pragma(`user_version = ${resources.currentLedgerUserVersion}`);
+      } else {
+        db.pragma(`user_version = ${resources.directInstallUserVersion}`);
+      }
+      const upgraded = inspectHistory(db, resources);
+      if (upgraded.kind !== (before.kind === 'previous-direct' ? 'direct' : 'historical-ledger')) {
+        throw new StorageError('MIGRATION_HISTORY_INVALID');
+      }
+    }).immediate();
+  } finally {
+    if (restoreForeignKeys) db.pragma('foreign_keys = ON');
+  }
   return inspectHistory(db, resources);
 }
 

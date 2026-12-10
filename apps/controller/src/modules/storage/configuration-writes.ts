@@ -297,8 +297,8 @@ function writeOnboarding(db: Database.Database, view: SettingsView, changes: Onb
   const completing = changes.complete === true && current.onboarding_completed_at_ms === null;
   if (completing) {
     const { settings, profile_counts: counts } = view;
-    if (counts.implementer === 0 || counts.reviewer === 0) {
-      throw new OperationError(409, 'ONBOARDING_PROFILES_REQUIRED', 'Both execution profile types are required before completion.');
+    if (counts.implementer === 0 || counts.reviewer === 0 || counts.guide === 0) {
+      throw new OperationError(409, 'ONBOARDING_PROFILES_REQUIRED', 'All three execution profile roles are required before completion.');
     }
     if (settings.account_id === null || settings.projects_root === null || current.projects_root_confirmed_at_ms === null ||
       validation?.accountId !== settings.account_id || validation.projectsRoot !== settings.projects_root) {

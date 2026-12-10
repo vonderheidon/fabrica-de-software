@@ -243,6 +243,8 @@ export async function composeController(input: CompositionInput): Promise<Compos
       relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host,
       ...(panelPortal ? { portal: panelPortal } : {}), logFailure: code => logFailure(code, 'ai-login') }) : undefined);
     if (aiLogin) register(aiLogin);
+    // The profiles of the first setup come with the AI connection: the operator only picks model and effort.
+    aiLogin?.onConnected(connection => projects.seedDefaultProfiles(connection));
     // The panel tells when a newer release exists. A failed lookup only reaches the log (code), never the student.
     let updates = ports.updates;
     if (!updates) {

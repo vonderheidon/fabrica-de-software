@@ -17,7 +17,8 @@ export const V3StatusMapping = [
   { key: 'in_review', name: 'In review' },
   { key: 'delivered', name: 'Done' },
 ] as const;
-export const ProfileType = Type.Union([Type.Literal('implementer'), Type.Literal('reviewer')]);
+/** Papel do perfil: Implementador e Revisor no ciclo de uma tentativa, Guia fora dela. */
+export const ProfileType = Type.Union([Type.Literal('implementer'), Type.Literal('reviewer'), Type.Literal('guide')]);
 export type ProfileType = Static<typeof ProfileType>;
 /** Versioned value used by existing snapshots and the private executor protocol. */
 export const ExecutionProfileValue = Type.Object({
@@ -70,6 +71,7 @@ export const ProfileCounts = Type.Object({
   all: Type.Integer({ minimum: 0, maximum: 100 }),
   implementer: Type.Integer({ minimum: 0, maximum: 100 }),
   reviewer: Type.Integer({ minimum: 0, maximum: 100 }),
+  guide: Type.Integer({ minimum: 0, maximum: 100 }),
 }, closed);
 export type ProfileCounts = Static<typeof ProfileCounts>;
 export const Prerequisite = Type.Object({ code: text(128), message: text(), recovery: text() }, closed);
@@ -80,7 +82,7 @@ export const OnboardingView = Type.Object({
   suppressed: Type.Boolean(),
   completed_at_ms: Type.Union([timestamp, Type.Null()]),
   first_incomplete_step: Type.Union([OnboardingStep, Type.Null()]),
-  prerequisites: Type.Array(Prerequisite, { maxItems: 4 }),
+  prerequisites: Type.Array(Prerequisite, { maxItems: 5 }),
 }, closed);
 export type OnboardingView = Static<typeof OnboardingView>;
 export const OnboardingChanges = Type.Object({

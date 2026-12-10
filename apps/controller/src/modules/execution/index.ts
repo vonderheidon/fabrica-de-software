@@ -119,9 +119,14 @@ export function createExecution(options: ExecutionOptions): Execution {
   options.logRejection ??= createToolRejectionLog(options.dataDirectory);
   return createMaestriOmp(options, loadRoleResources(options.roleDirectory));
 }
+/** The orientation each profile role starts with: the role instructions of the attempt cycle; the Guia has none of its own yet. */
+export function defaultProfileGuidance(): Record<'implementer' | 'reviewer' | 'guide', string> {
+  const roles = loadRoleResources();
+  return { implementer: roles.get('implementer')!.instructions, reviewer: roles.get('reviewer')!.instructions, guide: '' };
+}
 export type {       PassageRequest,  RoleResourceReference };
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
-export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, type AiLogin,  type AiLoginErrorCode,   type AiLoginRelayStarter } from './ai-login.js';
+export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, ompProviderOf, type AiLogin, type AiConnectedListener,  type AiLoginErrorCode,   type AiLoginRelayStarter } from './ai-login.js';
 export { createFileAiConnection,    } from './ai-connection.js';
 export { createPanelPortal,  PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';
