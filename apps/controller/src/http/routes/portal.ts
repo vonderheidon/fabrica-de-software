@@ -7,10 +7,10 @@ import { OperationError } from '../../modules/storage/index.js';
 const failures: Record<PortalErrorCode, { message: string; recovery: string }> = {
   PORTAL_CONTEXT_UNAVAILABLE: { message: 'O controlador não está no Terminal-âncora do Maestri.',
     recovery: 'Abra o terminal conectado ao contêiner "fabrica" no Maestri e digite fabrica ali.' },
-  PORTAL_UNCERTAIN: { message: 'Não foi possível confirmar se o portal "Fábrica" existe no canvas.',
-    recovery: 'Confira a conexão com o Maestri e o portal "Fábrica" no canvas; tente de novo depois.' },
-  PORTAL_REJECTED: { message: 'O Maestri recusou a operação no portal "Fábrica".',
-    recovery: 'Confira o portal "Fábrica" no canvas e tente de novo.' },
+  PORTAL_UNCERTAIN: { message: 'Não foi possível confirmar se o portal do painel existe no canvas.',
+    recovery: 'Confira a conexão com o Maestri e o portal do painel no canvas; tente de novo depois.' },
+  PORTAL_REJECTED: { message: 'O Maestri recusou a operação no portal do painel.',
+    recovery: 'Confira o portal do painel no canvas e tente de novo.' },
   PORTAL_ADDRESS_INVALID: { message: 'O endereço do portal é inválido.', recovery: 'Use um endereço http ou https.' },
 };
 
