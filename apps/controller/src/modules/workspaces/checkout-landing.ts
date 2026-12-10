@@ -296,10 +296,19 @@ export function createCheckoutLanding(deps: CheckoutLandingDeps) {
     await assertClean(plan.root,config,touched);
     return { config,touched };
   }
+  /**
+   * Updates only the stat data the index caches, as `git status` does: `read-tree -m -u` refuses an entry whose timestamps changed even when
+   * its content did not (a bind mount, an editor or an antivirus touching the file). Content changes stay modified, so the barrier still refuses them.
+   */
+  async function refreshStat(root: string,config: readonly string[]): Promise<void> {
+    const refreshed = await run(root,['update-index','-q','--refresh'],config);
+    if (refreshed.exitCode !== 0 && refreshed.exitCode !== 1) throw new LandingBlocked('PROJECT_FOLDER_REFUSED');
+  }
   /** Second barrier and last look: a dry-run two-tree checkout, then the cheap checks again right before the write. */
   async function beforeWrite(plan: LandingPlan,config: readonly string[],sha: string): Promise<void> {
     await assertIdle(plan.root,plan.branchRef);
     await assertHead(plan.root,plan.branchRef,plan.baseSha);
+    await refreshStat(plan.root,config);
     const barrier = await run(plan.root,['read-tree','-n','-m','-u',plan.baseSha,sha],config);
     if (barrier.exitCode !== 0) throw new LandingBlocked('PROJECT_FOLDER_REFUSED');
   }
@@ -608,6 +617,7 @@ export function createCheckoutLanding(deps: CheckoutLandingDeps) {
     const now = await switchOrigin(plan.root,plan.branchRef);
     if (now.branchRef !== origin.branchRef) throw new LandingBlocked('PROJECT_FOLDER_BRANCH_CHANGED',blockOf([],{ expected: origin.branchRef,current: now.branchRef }));
     if (now.head !== origin.head) throw new LandingBlocked('PROJECT_FOLDER_CHANGED');
+    await refreshStat(plan.root,config);
     const barrier = await run(plan.root,['read-tree','-n','-m','-u',origin.head,commit],config);
     if (barrier.exitCode !== 0) throw new LandingBlocked('PROJECT_FOLDER_REFUSED');
   }
