@@ -20,6 +20,13 @@ const details = `query FactoryCreationRepository($id:ID!) { viewer { id } node(i
 const mutation = `mutation FactoryCreateRepository($input:CreateRepositoryInput!) {
   createRepository(input:$input) { clientMutationId repository { id } }
 }`;
+const repositoryLabels = `query FactoryRepositoryLabels($id:ID!,$after:String) { viewer { id } node(id:$id) {
+  ... on Repository { id labels(first:100,after:$after) { nodes { name } pageInfo { hasNextPage endCursor } } }
+} }`;
+const createLabel = `mutation FactoryCreateLabel($input:CreateLabelInput!) {
+  createLabel(input:$input) { clientMutationId label { id name } }
+}`;
+export interface RepositoryLabel { name: string; color: string; description: string }
 const updateDescription = `mutation FactoryDescribeRepository($input:UpdateRepositoryInput!) {
   updateRepository(input:$input) { clientMutationId repository { id } }
 }`;
@@ -122,6 +129,53 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
       const observed = await scope.query(details, { id: effect.receipt.id },undefined,1,options);
       if (observed.state !== 'complete' || !observed.data || object(observed.data.node).description !== description) return denied('CREATION_REMOTE_DESCRIPTION_UNCONFIRMED','unknown');
       return confirm(effect, accountId, effect.receipt.id, scope, options);
+    },
+    /**
+     * Creates the labels the confirmed repository lacks (names compare without case, as on GitHub) and confirms by reading them back.
+     * Idempotent: a repeat after a lost response only creates what is still missing.
+     */
+    async ensureScaffoldLabels(effect: EffectView, accountId: string, wanted: readonly RepositoryLabel[], authorize: (context?: GitHubBeforeSendContext) => Promise<void>): Promise<GitHubMutationResult> {
+      if (effect.state !== 'confirmed' || !effect.receipt || !allowed(remoteOf(effect) ?? undefined, accountId)) return denied('CREATION_REMOTE_IDENTITY_CONFLICT','unknown');
+      const repositoryId = effect.receipt.id;
+      const scope = reader.scope();
+      const options: GitHubQueryOptions = {};
+      const verified = await confirm(effect, accountId, repositoryId, scope, options);
+      if (verified.state !== 'confirmed') return verified;
+      const present = async (): Promise<Set<string> | null> => {
+        const names = new Set<string>(); const cursors = new Set<string>(); let after: string | null = null;
+        for (let page = 0; page < 100; page++) {
+          const response = await scope.query(repositoryLabels,{ id: repositoryId,after },undefined,1,options);
+          if (response.state !== 'complete' || !response.data) return null;
+          try {
+            if (object(response.data.viewer).id !== accountId) return null;
+            const node = object(response.data.node); const connection = object(node.labels); const info = object(connection.pageInfo);
+            if (node.id !== repositoryId || !Array.isArray(connection.nodes) || typeof info.hasNextPage !== 'boolean') return null;
+            for (const label of connection.nodes) { const name = object(label).name; if (typeof name !== 'string') return null; names.add(name.toLowerCase()); }
+            if (!info.hasNextPage) return names;
+            if (typeof info.endCursor !== 'string' || !info.endCursor || cursors.has(info.endCursor)) return null;
+            cursors.add(info.endCursor); after = info.endCursor;
+          } catch { return null; }
+        }
+        return null;
+      };
+      const before = await present();
+      if (!before) return denied('CREATION_LABELS_READ_INCOMPLETE','unknown');
+      let authorizationRejected = false;
+      const beforeSend = async (context: GitHubBeforeSendContext) => {
+        try { await authorize(context); context.assertActive(); }
+        catch (error) { if (!context.signal.aborted) authorizationRejected = true; throw error; }
+      };
+      for (const label of wanted.filter(item => !before.has(item.name.toLowerCase()))) {
+        let sent = false;
+        const operationId = `${effect.operationId}:label:${label.name}`;
+        const created = await scope.query(createLabel,{ input: { repositoryId,name: label.name,color: label.color,description: label.description,clientMutationId: operationId } },
+          () => { sent = true; },1,{ ...options,beforeSend });
+        if (authorizationRejected || (!sent && created.diagnostics.some(item => item.code === 'QUERY_LIMIT' || item.code === 'QUERY_FAILED'))) return denied('CREATION_AUTHORITY_CHANGED','unknown');
+        if (created.state !== 'complete') return denied('CREATION_LABEL_UNCONFIRMED','unknown');
+      }
+      const after = await present();
+      if (!after || wanted.some(label => !after.has(label.name.toLowerCase()))) return denied('CREATION_LABELS_UNCONFIRMED','unknown');
+      return verified;
     },
     async createScaffoldRepository(effect: EffectView, accountId: string, authorize: (context?: GitHubBeforeSendContext) => Promise<void>): Promise<GitHubMutationResult> {
       const remote = remoteOf(effect);

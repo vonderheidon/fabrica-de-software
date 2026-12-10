@@ -6,16 +6,19 @@ import type { GitHub, GitHubBeforeSendContext } from '../github/index.js';
 import { ScaffoldWorkspaceError, validateScaffoldBranch, type Workspaces } from '../workspaces/index.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { engineeringSummary, fileDigest, loadScaffoldCatalog, renderEngineering, renderScaffoldReadme, scaffoldDigest } from './scaffold-resources.js';
+import { loadSetupTemplates, setupLabels } from './matt-setup.js';
 
 export interface ScaffoldDependencies {
   storage: Storage;
-  github: Pick<GitHub, 'getIdentity'> & Partial<Pick<GitHub, 'scaffoldRemoteCapability' | 'inspectScaffoldRemote' | 'createScaffoldRepository' | 'reconcileScaffoldRepository' | 'describeScaffoldRepository' | 'scaffoldBoardCapability' | 'createBoardOperation' | 'reconcileBoardOperation'>>;
+  github: Pick<GitHub, 'getIdentity'> & Partial<Pick<GitHub, 'scaffoldRemoteCapability' | 'inspectScaffoldRemote' | 'createScaffoldRepository' | 'reconcileScaffoldRepository' | 'describeScaffoldRepository' | 'scaffoldBoardCapability' | 'ensureScaffoldLabels' | 'createBoardOperation' | 'reconcileBoardOperation'>>;
   workspaces: Pick<Workspaces, 'scaffoldCapability' | 'inspectScaffoldDestination' | 'createLocalScaffold'> & Partial<Pick<Workspaces, 'executeScaffoldGit' | 'reconcileScaffoldGit'>>;
   projectsFolder: Pick<ProjectsFolder, 'path' | 'status'>;
   logFailure: (code: string) => void;
   resourcesDirectory?: string;
+  /** The user plugins directory of OMP, where the setup templates of the Matt Pocock skills are read from (ADR-0003). */
+  pluginsDirectory: string;
 }
-export function createScaffold({ storage, github, workspaces, projectsFolder, logFailure, resourcesDirectory }: ScaffoldDependencies) {
+export function createScaffold({ storage, github, workspaces, projectsFolder, logFailure, resourcesDirectory, pluginsDirectory }: ScaffoldDependencies) {
   const jobs = new Set<Promise<void>>(); let closing = false;
   const account = async (context?: GitHubBeforeSendContext) => {
     const observed = await github.getIdentity();
@@ -35,7 +38,7 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
     }
     input = { ...input, triageEnabled: true };
     if (!github.inspectScaffoldRemote || !github.createScaffoldRepository || !github.reconcileScaffoldRepository ||
-        !github.scaffoldBoardCapability || !github.createBoardOperation || !github.reconcileBoardOperation || !workspaces.executeScaffoldGit || !workspaces.reconcileScaffoldGit) {
+        !github.scaffoldBoardCapability || !github.ensureScaffoldLabels || !github.createBoardOperation || !github.reconcileBoardOperation || !workspaces.executeScaffoldGit || !workspaces.reconcileScaffoldGit) {
       throw new OperationError(409,'CREATION_MODE_UNAVAILABLE','The authorized remote scaffold adapters are unavailable.');
     }
     try { validateScaffoldBranch(input.baseBranch); }
@@ -49,7 +52,7 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
     const destination = await workspaces.inspectScaffoldDestination(projectsFolder.path, input.destinationRelative).catch(error => {
       throw new OperationError(409, error instanceof ScaffoldWorkspaceError ? error.code : 'SCAFFOLD_DESTINATION_UNAVAILABLE', 'The new destination is unavailable, exists or redirects outside the configured root.');
     });
-    const files = renderEngineering(template.id === 'engineering.v1' ? renderScaffoldReadme(template.files, input) : template.files, catalog.engineering, input.triageEnabled);
+    const { files, instructionFile } = renderEngineering(template.id === 'engineering.v1' ? renderScaffoldReadme(template.files, input) : template.files, await loadSetupTemplates(pluginsDirectory));
     const observed = await account();
     let ownerLogin: string | undefined;
     if (observed.state !== 'complete' || !s.account_id || observed.id !== s.account_id) throw new OperationError(409,'SCAFFOLD_ACCOUNT_CHANGED','Observe the configured account before remote creation.');
@@ -62,9 +65,9 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
     if (configuration.etag !== storage.getGlobalConfiguration().etag) throw new OperationError(409, 'SCAFFOLD_PLAN_CHANGED', 'Configuration changed while planning. Review a new plan.');
     const value: ScaffoldPlan = { formatVersion: 1, input, installationId: s.installation_id, settingsETag: configuration.etag,
       ...destination, templateDigest: template.digest, files: files.map(f => ({ path: f.path, bytes: Buffer.byteLength(f.content), sha256: fileDigest(f.content) })),
-      engineering: engineeringSummary(input.triageEnabled), account: observed, ownerId: input.remote.ownerId, ...(ownerLogin ? { ownerLogin } : {}),
+      engineering: engineeringSummary(instructionFile), account: observed, ownerId: input.remote.ownerId, ...(ownerLogin ? { ownerLogin } : {}),
       effects: ['create_directory', 'write_template_and_engineering', 'initialize_git', 'create_conventional_baseline',
-        'create_repository','associate_origin','baseline_push','create_board','configure_status','link_repository','configure_view','verify_board','register_local_project'] };
+        'create_repository','associate_origin','baseline_push','create_labels','create_board','configure_status','link_repository','configure_view','verify_board','register_local_project'] };
     return { planHash: scaffoldDigest(value), plan: value, prerequisites: prerequisites() };
   }
   async function revalidate(body: CreateScaffold) {
@@ -79,12 +82,14 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
       if (closing) throw new OperationError(409, 'CREATION_INTERRUPTED', 'Controller is closing.');
       const catalog = await loadScaffoldCatalog(resourcesDirectory); const template = catalog.templates.find(t => t.id === current.plan.input.templateId);
       if (!template || template.digest !== current.plan.templateDigest) throw new OperationError(409, 'SCAFFOLD_TEMPLATE_CHANGED', 'Scaffold resources changed.');
-      const files = renderEngineering(template.id === 'engineering.v1' ? renderScaffoldReadme(template.files, current.plan.input) : template.files, catalog.engineering, current.plan.input.triageEnabled);
+      const { files } = renderEngineering(template.id === 'engineering.v1' ? renderScaffoldReadme(template.files, current.plan.input) : template.files, await loadSetupTemplates(pluginsDirectory));
+      if (files.length !== current.plan.files.length || files.some((file, index) => file.path !== current.plan.files[index]!.path || fileDigest(file.content) !== current.plan.files[index]!.sha256)) throw new OperationError(409, 'SCAFFOLD_TEMPLATE_CHANGED', 'Scaffold resources changed.');
       await workspaces.createLocalScaffold({ plan: current.plan, files, record: (step, state, sha) => {
         if (closing && state === 'running') throw new OperationError(409, 'CREATION_INTERRUPTED', 'Controller is closing.');
         storage.recordCreationStep(id,step,state,sha);
       } });
       await executeRemote(id,current.plan);
+      await executeLabels(id,current.plan);
       await executeBoard(id,current.plan);
       storage.completeCreation(id);
     } catch (error) {
@@ -152,6 +157,24 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
     });
     if (described && described.state !== 'confirmed') throw new OperationError(409,described.reason ?? 'CREATION_REMOTE_DESCRIPTION_UNCONFIRMED','The repository description could not be confirmed.');
   }
+  /** Creates the triage and wayfinder labels the new repository lacks. Idempotent, so a reconciliation simply asks again. */
+  async function executeLabels(id: string, plan: ScaffoldPlan): Promise<void> {
+    const repository = storage.getCreation(id).effects.find(effect => effect.kind === 'create_repository' && effect.state === 'confirmed');
+    if (!plan.account.id || !github.ensureScaffoldLabels || !github.reconcileScaffoldRepository) throw new OperationError(409,'CREATION_MODE_UNAVAILABLE','The authorized remote scaffold adapters are unavailable.');
+    if (!repository?.receipt?.repositoryId) throw new OperationError(409,'CREATION_REMOTE_IDENTITY_REQUIRED','Confirm the repository before creating its labels.');
+    await currentAuthority(id,plan);
+    const result = await github.ensureScaffoldLabels(repository,plan.account.id,setupLabels,async (context) => {
+      context?.assertActive();
+      await currentAuthority(id,plan,context);
+      context?.assertActive();
+      const observed = await github.reconcileScaffoldRepository!(repository,plan.account.id!);
+      context?.assertActive();
+      if (observed.state !== 'confirmed' || observed.receipt?.repositoryId !== repository.receipt?.repositoryId) throw new OperationError(409,'CREATION_REMOTE_IDENTITY_CONFLICT','The confirmed repository identity changed.');
+      await currentAuthority(id,plan,context);
+      context?.assertActive();
+    });
+    if (result.state !== 'confirmed') throw new OperationError(409,result.reason ?? 'CREATION_LABELS_UNCONFIRMED','The repository labels could not be confirmed. Inspect the preserved creation.');
+  }
   const boardKinds: readonly CreationBoardOperationKind[] = ['create_board','configure_status','link_repository','configure_view','verify_board'];
   async function executeBoard(id: string, plan: ScaffoldPlan): Promise<void> {
     if (!plan.account.id || !github.createBoardOperation || !github.reconcileBoardOperation) {
@@ -213,6 +236,8 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
     async getOptions(): Promise<ScaffoldOptions> {
       const catalog = await loadScaffoldCatalog(resourcesDirectory); const configuration = storage.getGlobalConfiguration();
       const pending = prerequisites(); const projectsRoot = configuration.view.settings.projects_root;
+      try { await loadSetupTemplates(pluginsDirectory); }
+      catch { pending.push({ code: 'SETUP_TEMPLATES_UNAVAILABLE', message: 'Os modelos de setup do plugin mattpocock-skills não estão instalados.', recovery: 'Reinicie a Fábrica digitando fabrica no Terminal-âncora, que reinstala o plugin ausente.' }); }
       if (projectsRoot) {
         const folder = await projectsFolder.status();
         if (folder.diagnostic) pending.push(folder.diagnostic);
@@ -223,7 +248,7 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
       }
       const observed = await account();
       return { catalog: { id: catalog.id, version: catalog.version, digest: catalog.digest },
-        templates: catalog.templates.map(t => ({ id: t.id, digest: t.digest, label: t.label, engineeringSummary: 'Tracker GitHub, regras de domínio, instruções AGENTS.md e vocabulário opcional de triagem. Nenhuma skill ou label será instalada.' })),
+        templates: catalog.templates.map(t => ({ id: t.id, digest: t.digest, label: t.label, engineeringSummary: 'Tracker GitHub, regras de domínio e instruções copiados do plugin mattpocock-skills, com os rótulos de triagem e do wayfinder criados no repositório. Nenhuma skill será instalada.' })),
         projectsRoot, creationModes: [{ mode: 'remote_push', capability: {
           available: pending.length === 0 && observed.state === 'complete' && observed.id === configuration.view.settings.account_id &&
             Boolean(workspaces.executeScaffoldGit && github.scaffoldRemoteCapability?.(undefined,observed.id!,true).available && github.scaffoldBoardCapability),
@@ -285,7 +310,7 @@ export function createScaffold({ storage, github, workspaces, projectsFolder, lo
           if (!unresolvedRemoteEffects) await executeRemote(id,current.creation.plan);
           current = storage.getCreation(id);
           const remoteEffectsConfirmed = required.every(kind => current.effects.some(effect => effect.kind === kind && effect.state === 'confirmed'));
-          if (remoteEffectsConfirmed) await executeBoard(id,current.creation.plan);
+          if (remoteEffectsConfirmed) { await executeLabels(id,current.creation.plan); await executeBoard(id,current.creation.plan); }
           else diagnostic ??= 'CREATION_REMOTE_EFFECTS_PENDING';
           current = storage.getCreation(id);
           const boardComplete = current.board_operations.length === boardKinds.length && boardKinds.every(kind => current.board_operations.some(item => item.kind === kind && item.state === 'confirmed'));
