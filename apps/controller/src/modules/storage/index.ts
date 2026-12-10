@@ -267,7 +267,7 @@ export interface Storage {
   openQueueCycle(accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number };
   /** Ends the open Fila Ready cycle of an issue the operator moved out of Ready. */
   closeQueueCycle(accountId: string, projectId: string, issueId: string): void;
-  /** Ajustes da issue (migração 064). */
+  /** Ajustes da issue (migração 063). */
   getIssueSettings(projectId: string, issueId: string): StoredIssueSettings;
   changeIssueSettings(command: IssueSettingsCommand): StoredOperation;
   listAdjustedIssues(projectId: string): Set<string>;
