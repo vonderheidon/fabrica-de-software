@@ -22,6 +22,8 @@ function seedDirect(db: Database.Database, version: 63 | 64 | 65): void {
   db.pragma(`user_version = ${version}`);
   seedSettings(db);
 }
+const schemaObjects = (db: Database.Database, name: string) => db.prepare<[string, string], { type: string; name: string; sql: string | null }>(
+  'SELECT type,name,sql FROM sqlite_schema WHERE name=? OR tbl_name=? ORDER BY type,name').all(name, name);
 afterEach(() => {
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
@@ -97,6 +99,38 @@ describe('migration 063 Quadro: content', () => {
       expect(ledger[63]).toMatchObject({ version: 64, name: '064_guide_profile.sql' });
       expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
       expect(legacy.pragma('foreign_keys', { simple: true })).toBe(1);
+    } finally { legacy.close(); }
+  });
+
+  it('upgrades a direct schema 63 through 063 and 064 to the same issue_settings, attempt_decisions and profiles as a fresh install, without ledger rows', () => {
+    const upgraded = new Database(':memory:'); const fresh = new Database(':memory:');
+    try {
+      seedDirect(upgraded, 63);
+      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 65 });
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(65);
+      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v65.sql'), 'utf8'));
+      for (const name of ['issue_settings', 'attempt_decisions', 'execution_profiles']) expect(schemaObjects(upgraded, name)).toEqual(schemaObjects(fresh, name));
+      expect(schemaObjects(upgraded, 'issue_settings')).toHaveLength(2);
+      expect(schemaObjects(upgraded, 'attempt_decisions').filter(item => item.type === 'trigger')).toHaveLength(3);
+      expect(upgraded.prepare('SELECT * FROM schema_migrations').all()).toEqual([]);
+      expect(upgraded.pragma('foreign_key_check')).toEqual([]);
+      expect(upgraded.pragma('foreign_keys', { simple: true })).toBe(1);
+    } finally { upgraded.close(); fresh.close(); }
+  });
+
+  it('advances the schema 62 ledger through migrations 063 and 064 without losing earlier entries', () => {
+    const legacy = new Database(':memory:');
+    legacy.pragma('foreign_keys = ON');
+    applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 62), () => seedSettings(legacy));
+    const before = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
+    try {
+      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 64 });
+      expect(legacy.pragma('user_version', { simple: true })).toBe(64);
+      const ledger = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
+      expect(ledger).toHaveLength(64);
+      expect(ledger.slice(0, 62)).toEqual(before);
+      expect(ledger.slice(62)).toMatchObject([{ version: 63, name: '063_quadro.sql' }, { version: 64, name: '064_guide_profile.sql' }]);
+      expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { legacy.close(); }
   });
 

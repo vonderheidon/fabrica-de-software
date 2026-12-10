@@ -309,14 +309,14 @@ function openStorageWithSchema(options: StorageOptions): Storage {
     db = new Database(filename, { timeout });
     // An upgrade migration may rebuild a table that others reference, which SQLite only allows with foreign keys off (the upgrade
     // itself ends with foreign_key_check). They are on again before anything else uses the connection.
-    db.pragma(`foreign_keys = ${preflight?.kind === 'previous-direct' || preflight?.kind === 'previous-ledger' ? 'OFF' : 'ON'}`);
+    db.pragma(`foreign_keys = ${preflight && ['previous-direct', 'previous-ledger', 'older-direct', 'older-ledger'].includes(preflight.kind) ? 'OFF' : 'ON'}`);
     const connection = db;
     let recognition = connection.transaction(() => {
       const current = inspectHistory(connection, resources);
       if (preflight && (current.kind !== preflight.kind || current.schemaVersion !== preflight.schemaVersion)) {
         throw new StorageError('DATABASE_CHANGED_DURING_OPEN');
       }
-      if (current.kind !== 'previous-direct' && current.kind !== 'previous-ledger') return current;
+      if (current.kind === 'empty' || current.kind === 'direct' || current.kind === 'historical-ledger') return current;
       return upgradeRecognizedSchema(connection, resources);
     }).immediate();
     db.pragma('foreign_keys = ON');

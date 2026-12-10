@@ -6,6 +6,8 @@
   "current_ledger_user_version": 64,
   "current_schema_sha256": "f7ab9e76114ebaf3b19e156a76fc8c1cddc592add7a6da4f1e7f63b04ec80841",
   "previous_schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60",
+  "older_direct_install_user_version": 63,
+  "older_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
     {
       "version": 1,
