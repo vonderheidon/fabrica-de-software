@@ -34,8 +34,17 @@ async function render(): Promise<void> {
   await settle();
 }
 const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name) as HTMLButtonElement | undefined;
-const select = (label: string) => [...container.querySelectorAll('label')].find(item => item.textContent?.startsWith(label))!.querySelector('select')!;
-const choose = (element: HTMLSelectElement, value: string) => act(async () => { element.value = value; element.dispatchEvent(new Event('change', { bubbles: true })); });
+const select = (label: string) => container.querySelector<HTMLButtonElement>(`#${[...container.querySelectorAll('label')].find(item => item.textContent === label)!.htmlFor}`)!;
+const choose = async (trigger: HTMLButtonElement, value: string) => {
+  await act(async () => trigger.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(`.custom-select-popup button[data-value="${value}"]`)!.click());
+};
+const offered = async (trigger: HTMLButtonElement) => {
+  await act(async () => trigger.click());
+  const values = [...container.querySelectorAll<HTMLButtonElement>('.custom-select-popup button')].map(option => option.dataset.value);
+  await act(async () => trigger.click());
+  return values;
+};
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -105,8 +114,8 @@ it('shows a deleted profile as a warning in Como executar and does not offer it'
   await render();
   const warning = container.querySelector('#issue-exec-title')!.parentElement!.querySelector('[role="alert"]')!;
   expect(warning.textContent).toContain('Antigo'); expect(warning.textContent).toContain('excluído');
-  expect(select('Perfil do Implementador').value).toBe('');
-  expect([...select('Perfil do Implementador').options].map(option => option.value)).not.toContain('gone');
+  expect(select('Perfil do Implementador').dataset.value).toBe('');
+  expect(await offered(select('Perfil do Implementador'))).not.toContain('gone');
   expect(button('Salvar ajustes')!.disabled).toBe(false);
 });
 
@@ -118,7 +127,7 @@ it('is read-only while the attempt runs, explaining why and still showing the sa
   expect(container.textContent).toContain('tentativa em andamento');
   expect(container.textContent).toContain('Sonnet'); expect(container.textContent).toContain('cuidado');
   expect(button('Salvar ajustes')).toBeUndefined();
-  expect(container.querySelector('select')).toBeNull();
+  expect(container.querySelector('[role="combobox"]')).toBeNull();
 });
 
 it('says the issue is not in the Quadro when only the history knows it', async () => {

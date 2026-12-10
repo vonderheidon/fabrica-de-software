@@ -9,6 +9,7 @@ import { useBoardEvents } from '../board/board-events.js';
 import { useExecute } from '../board/useExecute.js';
 import { Markdown } from './Markdown.js';
 import { draftOf, inputOf, isDirty, lastAttemptLabel, lockedMessage, statusLabel, type SettingsDraft } from './issue-model.js';
+import { CustomSelect } from '../../app/CustomSelect.js';
 
 const modes: DeliveryMode[] = ['icr', 'commit', 'pr'];
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; view: IssueView };
@@ -118,17 +119,17 @@ function ExecutionSettings({ view, onChanged, onDirty }: { view: IssueView; onCh
         <label className="issue-radio"><input type="radio" name="issue-exec-mode" checked={draft.mode === 'project'} disabled={busy} onChange={() => set({ mode: 'project' })} /> Padrão do projeto <small>({summaryOf(section)})</small></label>
         <label className="issue-radio"><input type="radio" name="issue-exec-mode" checked={draft.mode === 'custom'} disabled={busy} onChange={() => set({ mode: 'custom' })} /> Ajustes só para esta issue</label>
         {draft.mode === 'custom' && <fieldset className="issue-fields" disabled={busy}>
-          <label>Modo de entrega <select value={draft.deliveryMode} onChange={event => set({ deliveryMode: event.currentTarget.value as DeliveryMode | '' })}>
+          <div className="issue-field"><label htmlFor="issue-delivery-mode">Modo de entrega</label><CustomSelect id="issue-delivery-mode" searchable={false} disabled={busy} value={draft.deliveryMode} onChange={event => set({ deliveryMode: event.currentTarget.value as DeliveryMode | '' })}>
             <option value="">Padrão do projeto ({deliveryModeLabel[section.project_default.delivery_mode]})</option>
-            {modes.map(mode => <option key={mode} value={mode}>{deliveryModeLabel[mode]}</option>)}</select></label>
-          <label>Perfil do Implementador <select value={draft.implementer} onChange={event => set({ implementer: event.currentTarget.value })}>
+            {modes.map(mode => <option key={mode} value={mode}>{deliveryModeLabel[mode]}</option>)}</CustomSelect></div>
+          <div className="issue-field"><label htmlFor="issue-implementer">Perfil do Implementador</label><CustomSelect id="issue-implementer" searchable={false} disabled={busy} value={draft.implementer} onChange={event => set({ implementer: event.currentTarget.value })}>
             <option value="">Padrão do projeto ({section.project_default.implementer_profile?.name ?? 'não definido'})</option>
-            {section.profiles.implementer.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
-          <label>Perfil do Revisor <select value={draft.reviewer} onChange={event => set({ reviewer: event.currentTarget.value })}>
+            {section.profiles.implementer.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</CustomSelect></div>
+          <div className="issue-field"><label htmlFor="issue-reviewer">Perfil do Revisor</label><CustomSelect id="issue-reviewer" searchable={false} disabled={busy} value={draft.reviewer} onChange={event => set({ reviewer: event.currentTarget.value })}>
             <option value="">Padrão do projeto ({section.project_default.reviewer_profile?.name ?? 'não definido'})</option>
-            {section.profiles.reviewer.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
-          <label>Branch de entrega <select value={draft.branch} onChange={event => set({ branch: event.currentTarget.value as SettingsDraft['branch'] })}>
-            <option value="">Padrão do projeto</option><option value="new">Branch nova</option><option value="existing">Branch em checkout</option></select></label>
+            {section.profiles.reviewer.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</CustomSelect></div>
+          <div className="issue-field"><label htmlFor="issue-branch">Branch de entrega</label><CustomSelect id="issue-branch" searchable={false} disabled={busy} value={draft.branch} onChange={event => set({ branch: event.currentTarget.value as SettingsDraft['branch'] })}>
+            <option value="">Padrão do projeto</option><option value="new">Branch nova</option><option value="existing">Branch em checkout</option></CustomSelect></div>
           {draft.branch === 'new' && <label>Nome da branch nova <input value={draft.branchName} maxLength={1024} placeholder="Sugerido a partir da issue" onChange={event => set({ branchName: event.currentTarget.value })} /></label>}
           <label>Orientação adicional <textarea rows={3} maxLength={8192} value={draft.guidance} placeholder="Opcional" onChange={event => set({ guidance: event.currentTarget.value })} /></label>
         </fieldset>}

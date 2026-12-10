@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { BoardCard, BoardColumnKey, BoardView, IssueStatusTarget } from '#contracts';
 import { useAnnounceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
+import { CustomSelect } from '../../app/CustomSelect.js';
 import { useProjects } from '../projects/useProjects.js';
 import { assigneesLabel, badgeOf, canDrag, cardReference, columnOrder, dropTarget, executeLabel, columnTitles, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
 import { useBoard } from './useBoard.js';
@@ -51,9 +52,9 @@ export function BoardScreen({ projectId: routeProjectId, onOpenIssue }: { projec
       <div className="line">
         <div><span className="eyebrow">GitHub Project · espelho</span><h2 id="board-title">Quadro</h2></div>
         <div className="row">
-          <label className="board-select">Projeto <select value={projectId ?? ''} onChange={event => { window.location.hash = buildHash('quadro', new URLSearchParams({ projectId: event.currentTarget.value })); }}>
+          <span className="board-select"><label htmlFor="board-project">Projeto</label><CustomSelect id="board-project" searchable={false} value={projectId ?? ''} onChange={event => { window.location.hash = buildHash('quadro', new URLSearchParams({ projectId: event.currentTarget.value })); }}>
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select></label>
+          </CustomSelect></span>
           <button type="button" onClick={() => void board.sync()} disabled={board.syncing || blockedUntil !== null || !projectId}>{board.syncing ? 'Sincronizando…' : 'Sincronizar'}</button>
         </div>
       </div>

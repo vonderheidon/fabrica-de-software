@@ -18,8 +18,9 @@
 .issue-exec .issue-radio { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 13px; }
 .issue-exec .issue-radio input { width: auto; flex: 0 0 auto; margin: 0; }
 .issue-fields { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
-.issue-fields label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
-.issue-fields select, .issue-fields textarea, .issue-fields input { padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--fg, inherit); font: inherit; }
+.issue-fields label, .issue-field { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+.issue-field .custom-select { margin-top: 0; }
+.issue-fields textarea, .issue-fields input { padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--fg, inherit); font: inherit; }
 .issue-exec-note { font-size: 12px; }
 .issue-actions { display: flex; gap: 12px; align-items: center; justify-content: flex-end; }
 .issue-link { font-size: 13px; font-weight: 600; }
