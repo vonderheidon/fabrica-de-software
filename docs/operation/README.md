@@ -72,19 +72,19 @@ Em seguida, a configuração inicial confirma a pasta dos projetos (`/projetos`,
 
 ## Ciclo do mantenedor
 
-O mantenedor edita o código no computador e executa tudo no **contêiner de desenvolvimento** (Linux x64, `node:24-trixie-slim`). O estágio `dev` do `Dockerfile` traz as dependências de desenvolvimento e o Chromium do Playwright; o `compose.dev.yaml` monta o checkout em `/app` e mantém o `node_modules` num volume próprio, para não misturar binários do computador com os do Linux. Os comandos `npm` do projeto rodam **dentro dele**:
+O mantenedor edita o código no computador e executa tudo no **contêiner de desenvolvimento** (Linux x64, `node:24-trixie-slim`). O estágio `dev` do `Dockerfile` traz as dependências de desenvolvimento e o Chromium do Playwright; o `compose.dev.yaml` monta o checkout em `/app` e mantém o `node_modules` em volume, para não misturar binários do computador com os do Linux. O `scripts/dev.sh` roda os comandos `npm` do projeto **dentro dele**, a partir de qualquer worktree:
 
 ```bash
 docker compose -f compose.dev.yaml build
-docker compose -f compose.dev.yaml run --rm dev npm run build
-docker compose -f compose.dev.yaml run --rm dev npm run typecheck
-docker compose -f compose.dev.yaml run --rm dev npm run lint
-docker compose -f compose.dev.yaml run --rm dev npm test
-docker compose -f compose.dev.yaml run --rm dev npm run test:browser
+scripts/dev.sh npm run build
+scripts/dev.sh npm run typecheck
+scripts/dev.sh npm run lint
+scripts/dev.sh npm test
+scripts/dev.sh npm run test:browser
 ```
 
 - O `typecheck` lê `dist/` (`tests/native/persistence-controller.mjs` importa o controlador compilado): rode o `build` antes dele num checkout sem `dist/`. O `test:browser` usa a interface compilada em `dist/web`.
-- Depois de alterar `package.json` ou `package-lock.json`: `docker compose -f compose.dev.yaml run --rm dev npm ci` (reinstala no volume). Uma troca da versão do `playwright` exige `docker compose -f compose.dev.yaml build`, porque o Chromium vem na imagem.
+- **Dependências por versão:** o `scripts/dev.sh` usa um volume de `node_modules` para cada versão do `package-lock.json`. Todos os worktrees com o mesmo lockfile compartilham esse volume, e a instalação roda uma única vez, sob trava. Um lockfile novo ganha um volume próprio, instalado sozinho no primeiro uso. O cache de downloads do npm é um volume só. `scripts/dev.sh prune` remove os volumes de versões que nenhum worktree usa mais. Uma troca da versão do `playwright` exige `docker compose -f compose.dev.yaml build`, porque o Chromium vem na imagem.
 - A imagem não tem toolchain de compilação: o `better-sqlite3` usa o binário `linux-x64` do pacote, e `allowScripts` no `package.json` desliga os scripts de instalação só dele. Ao atualizar o `better-sqlite3`, atualize também essa chave. Detalhes em [docs/desenvolvimento-conteiner.md](../desenvolvimento-conteiner.md).
 - Outros scripts conforme a superfície alterada: `test:http` (precisa de `bash`, ou seja, Linux), `test:acceptance`, `test:persistence`, `test:compiled` e `test:execution-compiled` (depois do `build`). A suíte padrão não chama provedores, não recruta terminais e não publica nada.
 - **Smoke da imagem:** `npm run test:container` sobe o compose real num projeto próprio (`fabrica-smoke`); exige Docker no ambiente que o executa e que não exista um contêiner `fabrica`. É local e opt-in; veja a descrição em [Fábrica em contêiner](#fábrica-em-contêiner).
@@ -336,7 +336,7 @@ Não apagar WAL/SHM, substituir banco incompatível por vazio, editar ledger/che
 
 ## Provas locais e opt-in real
 
-No repositório de desenvolvimento, dentro do contêiner de desenvolvimento (`docker compose -f compose.dev.yaml run --rm dev npm run <script>`), executar os comandos efetivamente configurados: `typecheck`, `lint`, `test`, `test:http`, `test:acceptance`, `build`, `test:compiled`, `test:execution-compiled`, `test:persistence` e `proof:persistence`. `test:maintenance-native` faz build e processos Node de prova local. Comandos de smoke são opt-in **locais**, usam loopback/processos próprios e não provam Maestri/GitHub. A suíte padrão bloqueia rede/subprocessos de produto. Esses checks exigem o repositório, devDependencies e autorização de execução correspondentes.
+No repositório de desenvolvimento, dentro do contêiner de desenvolvimento (`scripts/dev.sh npm run <script>`), executar os comandos efetivamente configurados: `typecheck`, `lint`, `test`, `test:http`, `test:acceptance`, `build`, `test:compiled`, `test:execution-compiled`, `test:persistence` e `proof:persistence`. `test:maintenance-native` faz build e processos Node de prova local. Comandos de smoke são opt-in **locais**, usam loopback/processos próprios e não provam Maestri/GitHub. A suíte padrão bloqueia rede/subprocessos de produto. Esses checks exigem o repositório, devDependencies e autorização de execução correspondentes.
 
 Prova Maestri/OMP/Git/GitHub real exige alvo, conta, host, perfis, orçamento e efeitos previamente autorizados; o acesso de manutenção ao Maestri por shell externo está em [manutencao-maestri.md](../manutencao-maestri.md). Não executar providers, recrutar ou publicar como efeito de build/instalação/health. Preflight Maestri é não pago, mas é consulta nativa real. Para AC-24, `test:execution-compiled` exercita frames/UTF-8/malformed/oversize/EOF com transporte local; TUI/MCP real exige observação separada.
 

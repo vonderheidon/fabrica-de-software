@@ -23,14 +23,14 @@ Os projetos ficam em `./projetos`, ao lado do `compose.yaml`; logins, banco e hi
 
 ## Mantenedor
 
-O código é editado no computador e executado no contêiner de desenvolvimento (Linux x64, `compose.dev.yaml`). Os comandos `npm` abaixo rodam **dentro dele**:
+O código é editado no computador e executado no contêiner de desenvolvimento (Linux x64, `compose.dev.yaml`). O `scripts/dev.sh` roda os comandos `npm` **dentro dele**, de qualquer worktree:
 
 ```bash
 docker compose -f compose.dev.yaml build
-docker compose -f compose.dev.yaml run --rm dev npm run build
-docker compose -f compose.dev.yaml run --rm dev npm run typecheck
-docker compose -f compose.dev.yaml run --rm dev npm run lint
-docker compose -f compose.dev.yaml run --rm dev npm test
+scripts/dev.sh npm run build
+scripts/dev.sh npm run typecheck
+scripts/dev.sh npm run lint
+scripts/dev.sh npm test
 ```
 
 Também existem `npm run test:http`, `npm run test:acceptance`, `npm run test:browser` (Chromium do Playwright, na imagem de desenvolvimento) e, depois do build, `npm run test:compiled` e `npm run test:execution-compiled`. Os scripts estão em [package.json](package.json). Testes locais não substituem provas reais de Maestri/OMP, interface, publicação ou aceite do usuário. O ciclo completo (dependências, validação no ambiente real, smoke da imagem e release) está em [Ciclo do mantenedor](docs/operation/README.md#ciclo-do-mantenedor); detalhes do contêiner de desenvolvimento em [docs/desenvolvimento-conteiner.md](docs/desenvolvimento-conteiner.md).
