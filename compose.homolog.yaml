@@ -1,0 +1,33 @@
+# Segunda Fábrica, de homologação, ao lado da do operador (`fabrica`, porta 4320). Usa a imagem `fabrica:local`
+# (construída pelo compose.yaml) e lê /app/dist do volume fabrica-homolog-dist, onde `scripts/test-deploy.sh --homolog`
+# publica o build da branch de integração.
+# Uma vez:  FABRICA_HOMOLOG_PROJECTS_DIR=<pasta> docker compose -f compose.homolog.yaml up -d
+# Depois, num terminal do Maestri conectado ao contêiner `fabrica-homolog` (o terminal-âncora `Homolog`), digite `fabrica`.
+# Não publica as portas de callback do login da IA (54545 e 1455): a Fábrica do operador as ocupa; use "colar endereço".
+name: fabrica-homolog
+services:
+  fabrica-homolog:
+    container_name: fabrica-homolog
+    image: fabrica:local
+    platform: linux/amd64
+    init: true
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      FACTORY_BIND_HOST: "0.0.0.0"
+      FACTORY_PORT: "4330"
+      # Nome do portal do painel no canvas: distinto de "Fábrica", para nunca reapontar o portal do operador.
+      FACTORY_PORTAL_NAME: "Homolog"
+      FACTORY_PROJECTS_HOST_PATH: "${FABRICA_HOMOLOG_PROJECTS_DIR:-${PWD:-.}/projetos-homolog}"
+    ports:
+      - "127.0.0.1:4330:4330"
+    volumes:
+      - ${FABRICA_HOMOLOG_PROJECTS_DIR:-./projetos-homolog}:/projetos
+      - fabrica-homolog-data:/data
+      - fabrica-homolog-dist:/app/dist:ro
+volumes:
+  fabrica-homolog-data:
+    name: fabrica-homolog-data
+  fabrica-homolog-dist:
+    name: fabrica-homolog-dist

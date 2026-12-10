@@ -399,6 +399,21 @@ describe('manual attempt composition and HTTP', () => {
     expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'ATTEMPT_ACTIVE', resource: { type: 'attempt' } } });
     await f.pipeline.drain(); expect(f.workspaces.prepareAttempt).toHaveBeenCalledTimes(1); expect(f.execution.startPassage).toHaveBeenCalledTimes(1);
   });
+  it('AC-1: starts an attempt on the criteria of the Agent Brief when the body has none', async () => {
+    const f = await fixture();
+    f.issue.body = 'Contexto sem lista de critérios.';
+    f.issue.comments = [{ id: 'C_1', url: 'https://github.com/c/1', body: '## Agent Brief\n\n**Summary:** Entregar o recurso.\n\n**Acceptance criteria:**\n- [ ] Primeiro resultado\n- [ ] Segundo resultado', author: { login: 'test-user' }, updatedAt: '2026-12-01T00:00:00Z', authorAssociation: 'OWNER' }];
+    const a = await start(f);
+    expect(a.capture.criteria.map(c => c.text)).toEqual(['Primeiro resultado', 'Segundo resultado']);
+  });
+  it('AC-2: refuses to start from an Agent Brief whose author cannot write to the repository', async () => {
+    const f = await fixture();
+    f.issue.body = 'Contexto sem lista de critérios.';
+    f.issue.comments = [{ id: 'C_1', url: 'https://github.com/c/1', body: '## Agent Brief\n\n**Summary:** Entregar.\n\n**Acceptance criteria:**\n- [ ] Resultado', author: { login: 'intruso' }, updatedAt: '2026-12-01T00:00:00Z', authorAssociation: 'NONE' }];
+    const command = await f.prepare();
+    await expect(f.pipeline.startAttempt(command.body, command.context)).rejects.toMatchObject({ code: expect.stringMatching(/CRITERIA_LIST_INVALID|ISSUE_OBJECTIVE_REQUIRED/) });
+    expect(f.storage.listAttempts({}).items).toHaveLength(0);
+  });
   it('returns the concrete ticket error and recovery before creating an attempt', async () => {
     const f = await fixture();
     f.issue.body = '## Parent\n#23\n## Acceptance criteria\n- Observable result';

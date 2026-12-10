@@ -1,0 +1,16 @@
+# Confere toda issue ready-for-agent quando é aberta, editada ou recebe o rótulo.
+# A regra mora na action reutilizável; outros projetos a usam com
+#   uses: vonderheidon/fabrica-de-software/.github/actions/check-ready-for-agent@<ref>
+name: check-ready-for-agent
+on:
+  issues:
+    types: [opened, edited, labeled]
+permissions:
+  issues: write
+jobs:
+  check:
+    if: contains(github.event.issue.labels.*.name, 'ready-for-agent') && github.event.issue.pull_request == null
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-ready-for-agent

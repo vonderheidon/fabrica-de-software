@@ -9,6 +9,7 @@ import {
 } from '#contracts';
 import { GraphQLReader, collect, object, result, string } from './transport.js';
 import * as queries from './queries.js';
+import { agentBriefOf } from './agent-brief.js';
 
 const CommitIdentitySource = Type.Object({ ...GitHubAccount.properties, databaseId: Type.Integer({ minimum: 1 }) }, { additionalProperties: false });
 export type CommitIdentitySource = Static<typeof CommitIdentitySource>;
@@ -51,7 +52,7 @@ function mapResponse<T>(response: GitHubQueryResult<Record<string, unknown>>, se
 export type ProjectSelection = GitHubProjectSelection;
 export type IssueReference = GitHubIssueReference;
 
-const QueueIssueContext = Type.Omit(IssueContext, ['comments', 'references']);
+const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })) }, { additionalProperties: false });
 export type IssueQueueContext = Static<typeof QueueIssueContext>;
 /** Everything the authority check and the scope check of an attempt need, from a single GraphQL read. `project` is null when none was asked for or it is inaccessible. */
 export interface IssueObservation { identity: GitHubAccount; issue: IssueQueueContext; project: GitHubProjectDetails | null }
@@ -169,6 +170,18 @@ async function readIssueObservation(reader: GraphQLReader, id: string, projectId
   parts.push(blockers);
   issue.blockers = blockers.data ?? [];
   if (hasGlobalFailure(blockers)) return projectionResult({ identity, issue, project: null }, parts);
+  try {
+    const { brief, hasOlder } = inlineBrief(header.data.comments);
+    let agentBrief = brief;
+    // The newest comments hold no brief: look for an older one in the whole thread.
+    if (brief === null && hasOlder) {
+      const comments = await collect(reader, queries.commentsQuery, { id }, (value) => child(value, 'node', 'comments'), (node) => checked(IssueComment, node));
+      parts.push(comments);
+      agentBrief = agentBriefOf(comments.data ?? []);
+      if (hasGlobalFailure(comments)) return projectionResult({ identity, issue, project: null }, parts);
+    }
+    if (agentBrief !== null) issue.agentBrief = agentBrief;
+  } catch { return result('unavailable', null, ['RESPONSE_INVALID'], response.retryAtMs); }
   const memberships = await readMembershipsWithValues(reader, id, connectionHeader);
   parts.push(...memberships.parts);
   issue.memberships = memberships.memberships;
@@ -238,14 +251,23 @@ function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T):
   if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
   return { nodes: raw.nodes.map(decode), complete: object(raw.pageInfo).hasNextPage === false };
 }
+/** The Agent Brief among the newest comments read inline, and whether older comments exist that were not read. */
+function inlineBrief(connection: unknown): { brief: string | null; hasOlder: boolean } {
+  const raw = object(connection);
+  if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
+  const comments = raw.nodes.map((value) => { const comment = object(value); return { body: string(comment.body), authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : undefined }; });
+  return { brief: agentBriefOf(comments), hasOlder: object(raw.pageInfo).hasPreviousPage === true };
+}
 function boardItem(node: Record<string, unknown>): BoardItem {
   const { item, content, kind } = decodeProjectItem(node);
   if (kind !== 'issue' || !content) return checked(BoardItem, item);
   const assignees = cappedConnection(content.assignees, (value) => checked(GitHubAccount, value));
   const blockers = cappedConnection(content.blockedBy, (value) => checked(IssueBlocker, value));
   const labels = labelNames(content.labels);
+  const { brief, hasOlder } = inlineBrief(content.comments);
   return checked(BoardItem, { ...item, issue: { number: content.number, body: content.body, state: content.state, repository: repository(content.repository),
-    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete, labels: labels.nodes, labelsComplete: labels.complete } });
+    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete, labels: labels.nodes, labelsComplete: labels.complete,
+    ...(brief !== null ? { agentBrief: brief } : hasOlder ? { agentBriefComplete: false } : {}) } });
 }
 
 export interface ClientOptions {
@@ -361,7 +383,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
   }
   /**
-   * The cards of the board: everything but `Done` with 3 points per page of 100, or, with `done`, only the 20 most recent `Done` cards
+   * The cards of the board: everything but `Done` with 4 points per page of 100, or, with `done`, only the 20 most recent `Done` cards
    * for 1 point. Assignees, blockers and body come with each issue card, so the board needs no per-issue read.
    */
   async function listBoardItems(id: string, options: { done?: boolean } = {}): Promise<GitHubQueryResult<BoardItem[]>> {

@@ -49,7 +49,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   // Done and closed issues keep their column: only open issues still on the way are sorted by label.
   const labeled = placeOf(facts.labels);
   const place = labeled.lane === 'triage' && (closed || column === 'done') ? pipeline : labeled;
-  const criteriaInvalid = !readCriteria(facts.title, facts.body).executable;
+  const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
   return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed,
     openBlockers: [...facts.openBlockers], criteriaInvalid, place, incomplete: !facts.complete };

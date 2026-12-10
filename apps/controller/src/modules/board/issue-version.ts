@@ -4,9 +4,9 @@ import type { IssueObservation } from '../github/index.js';
 import type { Mapping } from './context.js';
 import { factsOfItem, factsOfObservation, type IssueFacts } from './issue-facts.js';
 
-/** What the operator sees of an issue and what Executar must find unchanged: title, body, assignees, Status and open blockers. */
+/** What the operator sees of an issue and what Executar must find unchanged: title, body, Agent Brief, assignees, Status and open blockers. */
 function hashOf(facts: IssueFacts): IssueVersion {
-  return createHash('sha256').update(JSON.stringify([facts.title, facts.body, facts.assignees.map(assignee => assignee.id).sort(), facts.statusOptionId, [...facts.openBlockers].sort((a, b) => a - b)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([facts.title, facts.body, facts.agentBrief, facts.assignees.map(assignee => assignee.id).sort(), facts.statusOptionId, [...facts.openBlockers].sort((a, b) => a - b)])).digest('hex');
 }
 
 /** The version of a card in the Board snapshot; null for items that are not issues (or whose connections were read only partially). */
