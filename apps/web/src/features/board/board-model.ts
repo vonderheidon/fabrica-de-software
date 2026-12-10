@@ -48,6 +48,7 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'unreadable': return { text: 'Leitura incompleta', tone: 'muted' };
     case 'human': return { text: 'Implementação humana', tone: 'lock' };
     case 'triage': return triageBadge(card.triage);
+    case 'spec': return { text: 'Spec', tone: 'muted' };
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
   }
 }

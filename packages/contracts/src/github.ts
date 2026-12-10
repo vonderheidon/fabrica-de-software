@@ -88,6 +88,9 @@ export const IssueContext = Type.Object({
   memberships: Type.Array(IssueMembership), references: Type.Array(text(4096)),
 }, closed);
 export type IssueContext = Static<typeof IssueContext>;
+/** Sub-issues of an issue as GitHub summarizes them: how many exist and how many are closed. */
+export const SubIssuesProgress = Type.Object({ total: Type.Integer({ minimum: 1 }), completed: Type.Integer({ minimum: 0 }) }, closed);
+export type SubIssuesProgress = Static<typeof SubIssuesProgress>;
 /** An issue as the board query reads it: connections are capped, and `*Complete` is false when GitHub has more than were read. */
 export const BoardIssue = Type.Object({
   number: Type.Integer({ minimum: 1 }), body: Type.String({ maxLength: 1_000_000 }),
@@ -99,6 +102,10 @@ export const BoardIssue = Type.Object({
   agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })),
   /** False when the card read only the latest comments and none of them is a brief: an older brief may exist. Absent means complete. */
   agentBriefComplete: Type.Optional(Type.Boolean()),
+  /** Progress of the sub-issues of the issue (closed of total); absent when it has none. An issue with sub-issues is a Spec. */
+  subIssues: Type.Optional(SubIssuesProgress),
+  /** The number of the parent issue, when the issue is a sub-issue. */
+  parentNumber: Type.Optional(Type.Integer({ minimum: 1 })),
 }, closed);
 export type BoardIssue = Static<typeof BoardIssue>;
 export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);
