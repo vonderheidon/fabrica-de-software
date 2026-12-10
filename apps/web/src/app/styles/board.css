@@ -24,7 +24,7 @@
 .board-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 8px 14px; font-size: 12.5px; font-weight: 600; color: var(--muted); min-height: 0; }
 .board-tab-on { color: var(--accent); border-bottom-color: var(--accent); }
 /* Every lane, Done collapsed included, takes an equal share of the width, down to a common minimum; narrower screens scroll inside the Quadro. */
-.board-columns { display: grid; grid-template-columns: repeat(var(--lanes, 5), minmax(190px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; min-width: 0; }
+.board-columns { display: grid; grid-template-columns: repeat(var(--lanes, 5), minmax(150px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; min-width: 0; }
 .board-column { background: #f0f2f4; border-radius: 10px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
 .board-column > header { padding: 4px 4px 6px; font-size: 12px; }
 .board-column > p { margin: 0; padding: 0 4px; font-size: 11px; }
