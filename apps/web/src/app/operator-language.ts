@@ -42,7 +42,7 @@ const codeLabels: Readonly<Record<string, string>> = {
   PROJECT_FOLDER_UNAVAILABLE: 'Pasta do projeto indisponível', PROJECTS_FOLDER_NOT_MOUNTED: 'Pasta dos projetos não montada',
   PROJECTS_FOLDER_NOT_WRITABLE: 'Pasta dos projetos sem permissão de escrita', PROJECT_FOLDER_INVALID: 'Pasta fora da lista de /projetos',
   CONFIGURATION_RECORDED: 'Configuração consultada', EXECUTION_REVALIDATION_REQUIRED: 'Nova validação necessária antes de iniciar',
-  IMPLEMENTER_PROFILE_REQUIRED: 'Perfil de Implementador necessário', REVIEWER_PROFILE_REQUIRED: 'Perfil de Revisor necessário',
+  IMPLEMENTER_PROFILE_REQUIRED: 'Perfil de Implementador necessário', REVIEWER_PROFILE_REQUIRED: 'Perfil de Revisor necessário', GUIDE_PROFILE_REQUIRED: 'Perfil de Guia necessário',
   PROFILE_REQUIRED: 'Perfil de execução necessário', PROFILE_TYPE_CHANGE_BLOCKED: 'Perfil ainda usado por projetos',
   PROFILE_DELETE_BLOCKED: 'Perfil ainda usado por projetos', PROFILE_ACTIVE_ATTEMPT_BLOCKED: 'Tentativa ativa usa este perfil',
   ACCOUNT_SWITCH_ATTEMPT_ACTIVE: 'Tentativa ativa impede a troca de conta', KANBAN_DIVERGENCE: 'Status do quadro divergente',

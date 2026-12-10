@@ -818,7 +818,7 @@ describe('OMP execution catalog observation', () => {
     expect(response.statusCode).toBe(200);
     const saved = response.json<SettingsSaved>();
     expect(saved.profiles[0]).toMatchObject({ name: 'Plain reviewer', profile_type: 'reviewer', guidance: '', effort: null });
-    expect(saved.profile_counts).toEqual({ all: 1, implementer: 0, reviewer: 1 });
+    expect(saved.profile_counts).toEqual({ all: 1, implementer: 0, reviewer: 1, guide: 0 });
     expect(saved.profiles[0]).not.toHaveProperty('name_key');
     expect(saved.profiles[0]).not.toHaveProperty('deleted_at_ms');
     if (!f.execution) throw new Error('EXECUTION_FIXTURE_MISSING');
@@ -933,10 +933,11 @@ describe('onboarding facts and durable completion', () => {
     expect(directory.statusCode).toBe(200);
     expect(f.storage.getGlobalConfiguration().view.onboarding.first_incomplete_step).toBe('profiles');
     const reviewer: ExecutionProfile = { ...profile, name: 'Test exact reviewer', profile_type: 'reviewer' };
-    const profiles = await putSettings(f, headers, { changes: {}, profile_changes: [profile, reviewer] });
+    const guide: ExecutionProfile = { ...profile, name: 'Test exact guide', profile_type: 'guide' };
+    const profiles = await putSettings(f, headers, { changes: {}, profile_changes: [profile, reviewer, guide] });
     expect(profiles.statusCode).toBe(200);
     expect(f.storage.getGlobalConfiguration().view).toMatchObject({
-      profile_counts: { all: 2, implementer: 1, reviewer: 1 }, onboarding: { first_incomplete_step: null },
+      profile_counts: { all: 3, implementer: 1, reviewer: 1, guide: 1 }, onboarding: { first_incomplete_step: null },
     });
     expect(f.storage.getGlobalConfiguration().view.onboarding.prerequisites).toEqual([]);
   }
@@ -948,13 +949,13 @@ describe('onboarding facts and durable completion', () => {
     expect(response.statusCode).toBe(200);
     expect(Value.Check(SettingsView, response.json())).toBe(true);
     expect(response.json<SettingsView>()).toMatchObject({
-      profile_counts: { all: 0, implementer: 0, reviewer: 0 },
+      profile_counts: { all: 0, implementer: 0, reviewer: 0, guide: 0 },
       onboarding: { suppressed: false, completed_at_ms: null, first_incomplete_step: 'github' },
       projects_folder: { container_path: f.projectsRoot, host_path: null, state: 'ready', diagnostic: null },
       event_cursor: expect.any(String),
     });
     expect(response.json<SettingsView>().onboarding.prerequisites.map(({ code }) => code)).toEqual([
-      'ACCOUNT_UNOBSERVED', 'PROJECTS_ROOT_REQUIRED', 'IMPLEMENTER_PROFILE_REQUIRED', 'REVIEWER_PROFILE_REQUIRED',
+      'ACCOUNT_UNOBSERVED', 'PROJECTS_ROOT_REQUIRED', 'IMPLEMENTER_PROFILE_REQUIRED', 'REVIEWER_PROFILE_REQUIRED', 'GUIDE_PROFILE_REQUIRED',
     ]);
     expect(f.github.getIdentity).not.toHaveBeenCalled();
     expect(f.githubSetup.observeExecutable).not.toHaveBeenCalled();
@@ -977,7 +978,7 @@ describe('onboarding facts and durable completion', () => {
     expect(suppressed.statusCode).toBe(200);
     expect(suppressed.json<SettingsSaved>().onboarding).toMatchObject({ suppressed: true, completed_at_ms: null, first_incomplete_step: 'github' });
     expect(suppressed.json<SettingsSaved>().onboarding.prerequisites.map(({ code }) => code)).toEqual([
-      'ACCOUNT_UNOBSERVED', 'PROJECTS_ROOT_REQUIRED', 'IMPLEMENTER_PROFILE_REQUIRED', 'REVIEWER_PROFILE_REQUIRED',
+      'ACCOUNT_UNOBSERVED', 'PROJECTS_ROOT_REQUIRED', 'IMPLEMENTER_PROFILE_REQUIRED', 'REVIEWER_PROFILE_REQUIRED', 'GUIDE_PROFILE_REQUIRED',
     ]);
     const operationCount = f.db.prepare('SELECT count(*) AS count FROM operation_requests').get() as { count: number };
     const eventCount = f.db.prepare('SELECT count(*) AS count FROM events').get() as { count: number };
@@ -1116,7 +1117,7 @@ describe('onboarding facts and durable completion', () => {
     f.storage.saveSettings({ operationId: randomUUID(), expectedRevision: f.storage.getGlobalConfiguration().etag, body: { changes: rootChanges }, changes: rootChanges });
     const current = await f.app.inject({ url: '/api/v1/settings', headers });
     expect(current.json<SettingsView>().onboarding).toEqual({ suppressed: false, completed_at_ms: completionTime, first_incomplete_step: null, prerequisites: [] });
-    expect(current.json<SettingsView>().profile_counts).toEqual({ all: 0, implementer: 0, reviewer: 0 });
+    expect(current.json<SettingsView>().profile_counts).toEqual({ all: 0, implementer: 0, reviewer: 0, guide: 0 });
 
     const diagnostics = await f.app.inject({ url: '/api/v1/diagnostics?scope=host', headers });
     expect(diagnostics.statusCode).toBe(200);

@@ -1,11 +1,13 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 64,
-  "previous_direct_install_user_version": 63,
-  "current_ledger_user_version": 63,
-  "current_schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60",
-  "previous_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
+  "direct_install_user_version": 65,
+  "previous_direct_install_user_version": 64,
+  "current_ledger_user_version": 64,
+  "current_schema_sha256": "f7ab9e76114ebaf3b19e156a76fc8c1cddc592add7a6da4f1e7f63b04ec80841",
+  "previous_schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60",
+  "older_direct_install_user_version": 63,
+  "older_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
     {
       "version": 1,
@@ -321,7 +323,12 @@
       "version": 63,
       "name": "063_quadro.sql",
       "checksum": "f1afb5c08ef31e3cde2084c6d1b719c88f55974267f059be12f01507229ed934"
+    },
+    {
+      "version": 64,
+      "name": "064_guide_profile.sql",
+      "checksum": "679bdee54a6b4509b54b775df3aefa86dcf8075b4cab24a5b5704e4a9f9ab62e"
     }
   ],
-  "schema_sql_sha256": "634827a57597f36bdb4a2a8b4a100fe64b439d6bfdededebf83bf5c8a8160894"
+  "schema_sql_sha256": "f8528fc5d8edf047bfb8846c41d63366fde793e68f04314f74216f0ee7aa3e88"
 }

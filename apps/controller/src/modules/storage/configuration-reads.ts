@@ -40,7 +40,8 @@ export function readSettingsView(db: Database.Database): SettingsView {
     all: counts.all + 1,
     implementer: counts.implementer + Number(profile.profile_type === 'implementer'),
     reviewer: counts.reviewer + Number(profile.profile_type === 'reviewer'),
-  }), { all: 0, implementer: 0, reviewer: 0 });
+    guide: counts.guide + Number(profile.profile_type === 'guide'),
+  }), { all: 0, implementer: 0, reviewer: 0, guide: 0 });
   const settings = readSettings(db);
   const linkedAccount = settings.account_id === null ? null : db.prepare<[string], { id: string }>(
     'SELECT github_account_id AS id FROM accounts WHERE github_account_id = ?',
@@ -62,7 +63,7 @@ export function readSettingsView(db: Database.Database): SettingsView {
   const firstIncompleteStep = completedAt !== null ? null
     : !linkedAccount ? 'github'
       : settings.projects_root === null || rootConfirmedAt === null ? 'projects_root'
-        : profileCounts.implementer === 0 || profileCounts.reviewer === 0 ? 'profiles' : null;
+        : profileCounts.implementer === 0 || profileCounts.reviewer === 0 || profileCounts.guide === 0 ? 'profiles' : null;
   const onboardingPrerequisites: Prerequisite[] = [];
   if (completedAt === null) {
     if (!linkedAccount) onboardingPrerequisites.push({ code: 'ACCOUNT_UNOBSERVED',
@@ -75,6 +76,8 @@ export function readSettingsView(db: Database.Database): SettingsView {
       message: 'Falta um perfil Implementador ativo.', recovery: 'Crie um perfil Implementador em Configuração > Perfis.' });
     if (profileCounts.reviewer === 0) onboardingPrerequisites.push({ code: 'REVIEWER_PROFILE_REQUIRED',
       message: 'Falta um perfil Revisor ativo.', recovery: 'Crie um perfil Revisor em Configuração > Perfis.' });
+    if (profileCounts.guide === 0) onboardingPrerequisites.push({ code: 'GUIDE_PROFILE_REQUIRED',
+      message: 'Falta um perfil Guia ativo.', recovery: 'Crie um perfil Guia em Configuração > Perfis.' });
   }
   // The folder is observed on the filesystem by the projects module, which replaces this placeholder.
   const projectsFolder = { container_path: containerProjectsDirectory, host_path: null, state: 'not_mounted', diagnostic: null } as const;

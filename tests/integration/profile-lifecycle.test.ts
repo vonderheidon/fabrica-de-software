@@ -359,7 +359,7 @@ describe('execution profile lifecycle and serialized references', () => {
       saveProfileChanges(missing, [{ action: 'delete', id: missing.profile.id }]);
       expect(missing.db.prepare("SELECT onboarding_completed_at_ms FROM factory_settings WHERE id='local'").get())
         .toEqual({ onboarding_completed_at_ms: completedAt });
-      expect(missing.storage.getGlobalConfiguration().view.profile_counts).toEqual({ all: 0, implementer: 0, reviewer: 0 });
+      expect(missing.storage.getGlobalConfiguration().view.profile_counts).toEqual({ all: 0, implementer: 0, reviewer: 0, guide: 0 });
       await expect(missing.pipeline.startAttempt({
         preparationId: prepared.view.preparation.id, preparationRevision: prepared.view.preparation.revision,
         authorizedSummaryHash: prepared.view.preparation.summary_hash, authorized: true,

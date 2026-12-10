@@ -22,7 +22,7 @@ async function mount(notificationSettings?: ReactNode, tools: unknown = toolOpti
       projects_root: '/projetos', automation_enabled: false, revision: 1, created_at_ms: 1, updated_at_ms: 1,
       time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } },
       artifact_policy: { format_version: 1, automatic_deletion: false } },
-    profiles: [], profile_counts: { all: 2, implementer: 1, reviewer: 1 }, event_cursor: '1',
+    profiles: [], profile_counts: { all: 3, implementer: 1, reviewer: 1, guide: 1 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
     projects_folder: { container_path: '/projetos', host_path: '/home/aluno/projetos', state: 'ready', diagnostic: null },
   };
