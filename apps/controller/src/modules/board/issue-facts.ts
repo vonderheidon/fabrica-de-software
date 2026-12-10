@@ -17,6 +17,8 @@ export function statusOf(membership: Membership | undefined, mapping: Mapping): 
 export interface IssueFacts {
   title: string | null;
   body: string;
+  /** The Agent Brief in force (the whole comment), or null: the contract of the issue when present. */
+  agentBrief: string | null;
   state: 'OPEN' | 'CLOSED';
   repositoryId: string;
   assignees: readonly { id: string; login: string }[];
@@ -32,19 +34,19 @@ const openBlockersOf = (blockers: readonly { number: number; state: string }[]):
 export function factsOfItem(item: BoardItem, mapping: Mapping): IssueFacts | null {
   const issue = item.issue;
   if (item.kind !== 'issue' || !issue) return null;
-  return { title: item.title, body: issue.body, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
-    statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete };
+  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
+    statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete && issue.agentBriefComplete !== false };
 }
 
 /** The facts of the issue as GitHub says it now (the `beforeSend` of the writes and the readback). Whole by construction. */
 export function factsOfObservation(observation: IssueObservation, mapping: Mapping): IssueFacts {
   const { issue } = observation;
-  return { title: issue.title, body: issue.body, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
+  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers),
     statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
 }
 
-/** Objetivo and Critérios de aceite as the attempt will read them from the issue. The one reading of the criteria rule. */
-export const readCriteria = (title: string | null, body: string): ReturnType<typeof interpretIssue> => interpretIssue({ title: title ?? '', body });
+/** Objetivo and Critérios de aceite as the attempt will read them from the issue: from the Agent Brief when it has one, else from the body. The one reading of the criteria rule. */
+export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBrief'>): ReturnType<typeof interpretIssue> => interpretIssue({ title: facts.title ?? '', body: facts.body, agentBrief: facts.agentBrief });
 
 /**
  * The rule of the automatic dispatch, independent of the Status: an open issue of the project repository, solely assigned to the account, with no

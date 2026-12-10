@@ -38,7 +38,7 @@ async function wireFixture(scenario: WireScenario, meter: BackendMeasurement, co
   function getIssueContextById(id: string): Promise<GitHubQueryResult<IssueContext | ProjectItem>>;
   function getIssueContextById(id: string, options: { purpose: 'queue' }): Promise<GitHubQueryResult<IssueQueueContext | ProjectItem>>;
   function getIssueContextById(id: string, options?: { purpose: 'queue' }): Promise<GitHubQueryResult<IssueContext | IssueQueueContext | ProjectItem>> {
-    return traced('issue', () => options ? remote.getIssueContextById(id, options) : remote.getIssueContextById(id));
+    return traced<IssueContext | IssueQueueContext | ProjectItem>('issue', () => options ? remote.getIssueContextById(id, options) : remote.getIssueContextById(id));
   }
   return {
     github: { getIdentity: () => traced('identity', () => remote.getIdentity()), listProjectItems: (id: string) => traced('items', () => remote.listProjectItems(id)), getIssueContextById },

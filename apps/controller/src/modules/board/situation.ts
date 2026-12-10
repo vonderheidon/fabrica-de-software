@@ -40,7 +40,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   if (!facts) {
     return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
   }
-  const criteriaInvalid = !readCriteria(facts.title, facts.body).executable;
+  const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
   return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed: facts.state !== 'OPEN',
     openBlockers: [...facts.openBlockers], criteriaInvalid, incomplete: !facts.complete };

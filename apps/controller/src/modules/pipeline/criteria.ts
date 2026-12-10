@@ -26,7 +26,7 @@ export function issueContentPrerequisite(code: string): Prerequisite | null {
 }
 
 /** Walks the body once; `lines` holds the source line index where each entry starts. */
-function scanBody(source: string): { entries: string[]; lines: number[]; objective: string[] } {
+function scanBody(source: string, labels = false): { entries: string[]; lines: number[]; objective: string[] } {
   const entries: string[] = []; const lines: number[] = []; const objective: string[] = [];
   let section: 'criteria' | 'objective' | 'other' = 'objective'; let sectionDepth = 7;
   let fence: { character: string; length: number } | null = null; let comment = false;
@@ -49,11 +49,13 @@ function scanBody(source: string): { entries: string[]; lines: number[]; objecti
       if (!comment) line += rest.slice(0, start);
       rest = rest.slice(start + (comment ? 3 : 4)); comment = !comment;
     }
-    const heading = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    // A brief may name its sections with a bold label alone on the line (`**Acceptance criteria:**`), one level under the brief heading.
+    const label = labels ? /^\s{0,3}\*\*([^*\n]+?)\*\*:?\s*$/.exec(line) : null;
+    const heading = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line) ?? (label ? ['', '###', label[1]!] : null);
     if (heading) {
       const name = normalized(heading[2] ?? ''); const depth = heading[1]!.length;
       if (/^(?:criterios de aceite|criterios de aceitacao|acceptance criteria)$/.test(name)) { section = 'criteria'; sectionDepth = depth; }
-      else if (/^(?:objetivo|escopo|objetivo e escopo|objetivo escopo|descricao|o que construir|o que implementar|objective|scope|objective and scope|description|what to build|what to implement)$/.test(name)) { section = 'objective'; sectionDepth = depth; }
+      else if (/^(?:objetivo|escopo|objetivo e escopo|objetivo escopo|descricao|o que construir|o que implementar|objective|scope|objective and scope|description|what to build|what to implement|resumo|comportamento desejado|summary|desired behavior)$/.test(name)) { section = 'objective'; sectionDepth = depth; }
       else if (depth <= sectionDepth) { section = 'other'; sectionDepth = depth; }
       active = -1; continue;
     }
@@ -67,10 +69,13 @@ function scanBody(source: string): { entries: string[]; lines: number[]; objecti
   return { entries, lines, objective };
 }
 
-/** Only the issue body introduces criteria. Comments and task-list check marks are not authority. */
-export function interpretIssue(input: { title: string; body: string }): CriteriaPreview {
+/**
+ * The issue body introduces the criteria, unless the issue has an Agent Brief (the latest one by a writer, already chosen by the caller): then the brief is the contract.
+ * Other comments and task-list check marks are not authority.
+ */
+export function interpretIssue(input: { title: string; body: string; agentBrief?: string | null | undefined }): CriteriaPreview {
   const reasons: string[] = [];
-  const { entries, objective } = scanBody(input.body);
+  const { entries, objective } = input.agentBrief ? scanBody(input.agentBrief.replace(/^## Agent Brief[ \t]*\r?\n?/, ''), true) : scanBody(input.body);
   if (!input.title.trim()) reasons.push('ISSUE_TITLE_REQUIRED');
   const scope = objective.join('\n').trim();
   if (!scope) reasons.push('ISSUE_OBJECTIVE_REQUIRED');

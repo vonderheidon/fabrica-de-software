@@ -6,7 +6,7 @@ export const identityQuery = `query FactoryIdentity { viewer { ${accountFields} 
 export const commitIdentityQuery = `query FactoryCommitIdentity { viewer { ${accountFields} databaseId } }`;
 export const issueReferenceQuery = 'query FactoryIssueReference($id:ID!) { node(id:$id) { __typename ... on Issue { id number repository { name owner { login } } } } }';
 export const queueIssueQuery = `query FactoryQueueIssue($id:ID!) { node(id:$id) { __typename ... on Issue { id number title body state url repository { ${repositoryFields} } assignees(first:100) { nodes { ${accountFields} } ${page} } blockedBy(first:100) { nodes { id number title url state } ${page} } projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } } ${page} } } } }`;
-export const issueCommentConfirmationQuery = `query FactoryIssueCommentConfirmation($id:ID!) { node(id:$id) { __typename ... on Issue { id repository { id } comments(first:100) { nodes { id body url author { login ... on User { id } ... on Bot { id } } updatedAt } ${page} } } } }`;
+export const issueCommentConfirmationQuery = `query FactoryIssueCommentConfirmation($id:ID!) { node(id:$id) { __typename ... on Issue { id repository { id } comments(first:100) { nodes { id body url author { login ... on User { id } ... on Bot { id } } updatedAt authorAssociation } ${page} } } } }`;
 export const issueStatusConfirmationQuery = `query FactoryIssueStatusConfirmation($id:ID!) { node(id:$id) { __typename ... on Issue { id repository { id } projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } } ${page} } } } }`;
 export const projectOwnerQuery = 'query FactoryProjectOwner($id:ID!) { node(id:$id) { __typename ... on User { id login } ... on Organization { id login } } }';
 export const repositoriesQuery = `query FactoryRepositories($cursor:String) { viewer { repositories(first:100,after:$cursor,affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER]) { nodes { ${repositoryFields} } ${page} } } }`;
@@ -22,7 +22,7 @@ export const itemsQuery = `query FactoryProjectItems($id:ID!,$cursor:String) { n
 export const issueQuery = `query FactoryIssue($owner:String!,$name:String!,$number:Int!) { repository(owner:$owner,name:$name) { issueOrPullRequest(number:$number) { __typename ... on Issue { id number title body state url repository { ${repositoryFields} } } ... on PullRequest { id number title url } } } }`;
 const issueConnection = (operation: string, connection: string, fields: string) => `query ${operation}($id:ID!,$cursor:String) { node(id:$id) { ... on Issue { ${connection}(first:100,after:$cursor) { nodes { ${fields} } ${page} } } } }`;
 export const assigneesQuery = issueConnection('FactoryAssignees', 'assignees', accountFields);
-export const commentsQuery = issueConnection('FactoryComments', 'comments', 'id body url author { login ... on User { id } ... on Bot { id } } updatedAt');
+export const commentsQuery = issueConnection('FactoryComments', 'comments', 'id body url author { login ... on User { id } ... on Bot { id } } updatedAt authorAssociation');
 export const blockersQuery = issueConnection('FactoryBlockers', 'blockedBy', 'id number title url state');
 export const membershipsQuery = `query FactoryMemberships($id:ID!,$cursor:String) { node(id:$id) { ... on Issue { projectItems(first:100,after:$cursor,includeArchived:true) { nodes { id isArchived project { id } } ${page} } } } }`;
 // Numeric value IDs remain in the connection only for cursor deduplication; numeric values are not fetched.
@@ -32,6 +32,9 @@ export const groupedValuesQuery = valuesQuery
   .replace('node(id:$id)', 'nodes(ids:$ids)')
   .replace('... on ProjectV2Item {', 'id __typename ... on ProjectV2Item {')
   .replace('first:100,after:$cursor', 'first:100');
+/** The newest comments, enough to find the latest Agent Brief of an issue without reading its whole thread. */
+const briefWindow = 30;
+const briefComments = 'nodes { body authorAssociation } pageInfo { hasPreviousPage }';
 const statusValueFields = 'nodes { __typename ... on ProjectV2ItemFieldSingleSelectValue { id name optionId field { ... on ProjectV2SingleSelectField { id } } } ... on ProjectV2ItemFieldNumberValue { id } }';
 const fieldNodes = 'nodes { __typename ... on ProjectV2Field { id } ... on ProjectV2IterationField { id } ... on ProjectV2MultiSelectField { id } ... on ProjectV2SingleSelectField { id name options { id name } } }';
 /**
@@ -43,14 +46,15 @@ export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$pro
   node(id:$id) { __typename ... on Issue { id number title body state url repository { ${repositoryFields} }
     assignees(first:100) { nodes { ${accountFields} } ${page} }
     blockedBy(first:100) { nodes { id number title url state } ${page} }
+    comments(last:${briefWindow}) { ${briefComments} }
     projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
   project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
 }`;
 const boardItemFields = `id isArchived status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } }
   content { __typename
-    ... on Issue { id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } }
+    ... on Issue { id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } comments(last:${briefWindow}) { ${briefComments} } }
     ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
-/** The board without `Done`: 100 cards per page with their assignees, blockers and body, 2 points per page. */
+/** The board without `Done`: 100 cards per page with their assignees, blockers, body and latest comments (for the Agent Brief), 3 points per page. */
 export const boardItemsQuery = `query FactoryBoardItems($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,query:"-status:Done",orderBy:{field:POSITION,direction:ASC}) { nodes { ${boardItemFields} } ${page} } } } }`;
 /** The most recent `Done` cards by board position, a single page of 20, 1 point. */
 export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardItemFields} } ${page} } } } }`;
