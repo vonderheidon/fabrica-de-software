@@ -118,3 +118,10 @@ export function markCriteria(input: { title: string; body: string }, wanted: rea
   result.body = parts.join('');
   return result;
 }
+
+/** Criteria items written as plain list items (`- text`) instead of checklist items (`- [ ] text`). */
+export function criteriaWithoutCheckbox(body: string): string[] {
+  const { entries, lines } = scanBody(body);
+  const source = body.split(/\r?\n/);
+  return entries.filter((_entry, position) => !checkbox.test(source[lines[position] ?? -1] ?? '')).map(entry => entry.split('\n')[0]!);
+}
