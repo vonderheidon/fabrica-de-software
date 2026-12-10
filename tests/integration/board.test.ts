@@ -370,6 +370,17 @@ describe('fluxo do Matt (rótulos)', () => {
     board.view(f.projectId, { done: '20' });
     await vi.waitFor(() => expect(board.view(f.projectId, { done: '20' }).done.cards.map(card => card.number)).toEqual([48]));
   });
+
+  it('AC-2: ready-for-agent without criteria nor Agent Brief gets missing_criteria in its Status column', async () => {
+    const { f } = await world({ automation: false, seeds: [
+      { id: 'I_bare_agent', number: 55, item: 'ITEM_bare_agent', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], body: 'Sem critérios.' },
+    ] });
+    const board = dispatchBoard(f, { now });
+    await board.sync(f.projectId);
+    const card = board.view(f.projectId).columns.backlog.find(item => item.number === 55)!;
+    expect(card.situation).toEqual({ code: 'missing_criteria' });
+    expect(board.issue(f.projectId, 'I_bare_agent').view.settings.locked_reason).toBe('not_executable');
+  });
 });
 
 describe('Spec', () => {

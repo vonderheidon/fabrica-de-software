@@ -2,8 +2,15 @@ import { Type, type Static } from '@sinclair/typebox';
 
 const closed = { additionalProperties: false } as const;
 
-/** `POST /api/v1/projects/:projectId/guide`: "Conversar com o Guia". `new_session` is "Nova sessão". */
-export const GuideSessionCommand = Type.Object({ new_session: Type.Optional(Type.Boolean()) }, closed);
+/** Target of a card action on the Quadro ("Triar com o Guia", "Retomar triagem" or "Próximo ticket"). */
+export const GuideSessionTarget = Type.Union([
+  Type.Object({ kind: Type.Literal('triage'), issue_number: Type.Integer({ minimum: 1 }), resume: Type.Optional(Type.Boolean()) }, closed),
+  Type.Object({ kind: Type.Literal('next_ticket'), map_number: Type.Integer({ minimum: 1 }), ticket_number: Type.Integer({ minimum: 1 }) }, closed),
+]);
+export type GuideSessionTarget = Static<typeof GuideSessionTarget>;
+
+/** `POST /api/v1/projects/:projectId/guide`: "Conversar com o Guia", or a card action (`target`). `new_session` is "Nova sessão". */
+export const GuideSessionCommand = Type.Object({ new_session: Type.Optional(Type.Boolean()), target: Type.Optional(GuideSessionTarget) }, closed);
 export type GuideSessionCommand = Static<typeof GuideSessionCommand>;
 /** What the call did: opened a Sessão do Guia, focused the open one or sent it the instruction. */
 export const GuideSessionOpened = Type.Object({

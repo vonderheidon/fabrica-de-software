@@ -17,25 +17,40 @@ export interface GuideDependencies {
 const briefing = [
   'Você é o Guia da Fábrica, nesta Sessão do Guia com o operador, na Pasta do projeto.',
   'Leia o estado real do projeto (Quadro, issues, rótulos, GLOSSARY.md e ADRs), use o /ask-matt como mapa dos fluxos para indicar a skill adequada e rode a skill escolhida nesta mesma sessão.',
+  'No /wayfinder, resolva mais de um ticket na mesma sessão enquanto o contexto estiver folgado; só sugira uma sessão nova quando o contexto ficar pesado.',
   'Não comande outros agentes nem guarde estado próprio: a verdade fica nas issues e nos documentos do repositório.',
   'Só faça commit quando o operador pedir, e avise que mudanças sem commit não chegam às tentativas.',
 ].join(' ');
 
+export type GuideTarget =
+  | { kind: 'triage'; issueNumber: number; resume?: boolean }
+  | { kind: 'next_ticket'; mapNumber: number; ticketNumber: number };
+
+function instructionFor(target: GuideTarget | undefined): string | undefined {
+  if (!target) return undefined;
+  if (target.kind === 'triage') {
+    return target.resume ? `Retome /triage na issue #${target.issueNumber}.` : `Use /triage na issue #${target.issueNumber}.`;
+  }
+  return `Use /wayfinder no mapa #${target.mapNumber} para resolver o ticket #${target.ticketNumber} da fronteira.`;
+}
+
 export function createGuide({ storage, execution, board, requireSkills, logFailure }: GuideDependencies) {
   return {
     /**
-     * "Conversar com o Guia": focuses the current Sessão do Guia of the project, or opens one; `newSession` opens another.
+     * "Conversar com o Guia" or a card action (`target`): focuses or instructs the current Sessão do Guia of the project, or opens one; `newSession` opens another.
      * Refused, with nothing opened, without the required skills, a guide profile or a Pasta do projeto. No attempt, passage or result exists for a session.
      */
-    async open(projectId: string, { newSession = false }: { newSession?: boolean }): Promise<GuideSessionOutcome> {
+    async open(projectId: string, { newSession = false, target }: { newSession?: boolean; target?: GuideTarget }): Promise<GuideSessionOutcome> {
       const { project } = storage.getProject(projectId).view;
       await requireSkills();
       const stored = storage.getGlobalConfiguration().view.profiles.find(profile => profile.profile_type === 'guide');
       if (!stored) throw new OperationError(409, 'GUIDE_PROFILE_MISSING', 'Falta o perfil do Guia.', { recovery: 'Crie um perfil com o papel Guia em Configuração, na tela de Perfis.' });
       if (project.source.kind !== 'local') throw new OperationError(409, 'GUIDE_PROJECT_FOLDER_MISSING', 'Este projeto não tem Pasta do projeto: o Guia trabalha nela.', { recovery: 'Importe o projeto de novo para que ele ganhe uma Pasta do projeto.' });
       const profile: ExecutionProfileValue = { id: stored.id, name: stored.name, executor: stored.executor, provider: stored.provider, model: stored.model, effort: stored.effort, guidance: stored.guidance };
+      const instruction = instructionFor(target);
       return execution.openGuideSession({ projectId, cwd: project.source.location, profile, newSession,
         briefing: [briefing, profile.guidance].filter(Boolean).join('\n\n'),
+        ...(instruction ? { instruction } : {}),
         onEnded: () => { void board.sync(projectId).catch(() => logFailure('GUIDE_BOARD_SYNC_FAILED')); } });
     },
   };
