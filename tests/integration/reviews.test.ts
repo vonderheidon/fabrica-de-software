@@ -37,6 +37,7 @@ async function fixture(limit = 2, beforeStart?: (fixture: AttemptFixture) => Pro
     const passage = producer(); const previous = f.storage.getOpenFindings(attemptId, passage.binding.round);
     const result: ImplementerResult = { formatVersion: 1, summary: 'Implemented captured scope', writesStopped: true, additionalChangesJustification,
       criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed integration result'] })), checks,
+      tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })),
       ...(passage.binding.round > 1 ? { findingResponses: previous.map(x => ({ findingId: x.id, responseType, response: responseType === 'disputed' ? 'The captured criterion requires this behavior.' : 'Corrected behavior', evidence: ['New check evidence'] })) } : {}) };
     return f.persistence.acceptResult({ binding: passage.binding, result, sha256: digest(result) });
   }
@@ -48,6 +49,8 @@ async function fixture(limit = 2, beforeStart?: (fixture: AttemptFixture) => Pro
     const { review, passage } = reviewer();
     const prior = f.storage.getOpenFindings(attemptId, passage.binding.round);
     return { formatVersion: 1, summary: approved ? 'Independent review passed' : 'Endpoint returns the wrong value', verdict: approved ? 'approved' : 'rejected',
+      standardsAssessment: { checkedRules: ['AGENTS.md: símbolos em inglês'], findings: [] },
+      tddProofReview: { verdict: 'verified', notes: 'Prova vermelho-verde conferida.' },
       assessments: prior.map(finding => ({ findingId: finding.id, progress: 'not_assessable', evidence: [], justification: 'No independent evidence is available to assess progress on this finding.' })),
       criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: approved ? 'passed' : 'failed', evidence: ['Observed exact captured version ' + review.contentIdentity] })),
       findings: approved ? [] : [{ key: 'response-value', criterionIds: ['ac-1'], category: 'correctness', problem: 'Response value is incorrect', evidence: ['GET returned 2 instead of 3'], expectedResult: 'GET returns 3', priority: 'high', blocking: true }],
@@ -112,7 +115,8 @@ it('keeps predecessor findings as history rather than current-attempt result obl
   const status = f.storage.getAttempt(next.resource.id);
   const binding = f.persistence.getPassage({ passageId: status.passageId }).binding;
   const result: ImplementerResult = { formatVersion: 1, summary: 'Inherited work checked', writesStopped: true,
-    checks: [], findingResponses: [], criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'not_verified', evidence: ['Requires independent review of the new version'] })) };
+    checks: [], findingResponses: [], criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'not_verified', evidence: ['Requires independent review of the new version'] })),
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'non_code', justification: 'Aguarda revisão independente da versão herdada.' })) };
   expect(f.persistence.acceptResult({ binding, result, sha256: digest(result) }).result).toEqual(result);
   expect(f.storage.getOpenFindings(f.attemptId, 2).map(finding => finding.id)).toEqual(prior.map(finding => finding.id));
 });
@@ -355,7 +359,8 @@ it('starts independent review for producer gaps and isolated technical failures 
   const f = await fixture(); const p = f.producer();
   const result: ImplementerResult = { formatVersion: 1, summary: 'Partial implementation', writesStopped: true,
     criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId, verdict: 'not_verified', evidence: ['Browser unavailable; independent review required'] })),
-    checks: [{ id: 'browser', outcome: 'technical_error', evidence: 'Browser could not start' }] };
+    checks: [{ id: 'browser', outcome: 'technical_error', evidence: 'Browser could not start' }],
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'non_code', justification: 'Browser indisponível para execução do teste.' })) };
   f.persistence.acceptResult({ binding:p.binding,result,sha256:digest(result) }); await f.pipeline.drain();
   const review = f.reviewer().review;
   expect(review).toMatchObject({ state: 'pending', implementerPassageId: p.binding.passageId });
@@ -368,6 +373,7 @@ it('requires an explicit nullable justification in corrections before issuing a 
   const binding = f.producer().binding;
   const result: ImplementerResult = { formatVersion: 1, summary: 'Corrected the supplied findings', writesStopped: true,
     criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Checked'] })), checks: [],
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })),
     findingResponses: f.storage.getOpenFindings(f.attemptId, 2).map(finding => ({ findingId: finding.id, responseType: 'corrected' as const, response: 'Corrected', evidence: ['Observed'] })) };
   expect(() => f.persistence.acceptResult({ binding, result, sha256: digest(result) })).toThrow('RESULT_INVALID');
   expect(f.persistence.getResult({ passageId: binding.passageId })).toBeNull();
@@ -381,7 +387,8 @@ it('passes a producer technical validation failure to review without executing s
   const passage = f.producer();
   const result: ImplementerResult = { formatVersion: 1, summary: 'Validation could not run', writesStopped: true,
     criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'not_verified', evidence: ['The environment did not provide the required runtime'] })),
-    checks: [{ id: 'node test.js', outcome: 'technical_error: command unavailable', evidence: 'The shell returned command-not-found before the test started' }] };
+    checks: [{ id: 'node test.js', outcome: 'technical_error: command unavailable', evidence: 'The shell returned command-not-found before the test started' }],
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'non_code', justification: 'Runtime indisponível para executar o teste.' })) };
   f.persistence.acceptResult({ binding: passage.binding, result, sha256: digest(result) }); await f.pipeline.drain();
   expect(f.status()).toMatchObject({ suspension: null, phase: 'reviewing' });
   expect(f.storage.getOpenFindings(f.attemptId, 2)).toEqual([]);
@@ -688,7 +695,8 @@ it('interrupts a correction when its continuous reviewer conversation is lost be
 it('requires Implementer responses for the exact prior finding IDs without letting them resolve the findings', async () => {
   const f = await fixture(); f.implement(); await f.pipeline.drain(); f.accept(f.result(false)); await f.pipeline.drain();
   const p = f.producer();
-  const base: ImplementerResult = { formatVersion: 1, summary: 'Corrections', writesStopped: true, criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })), checks: [] };
+  const base: ImplementerResult = { formatVersion: 1, summary: 'Corrections', writesStopped: true, criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })), checks: [],
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
   for (const value of [base, { ...base, findingResponses: [{ findingId: randomUUID(), response: 'Claimed fixed', evidence: ['Claim'] }] }]) {
     expect(() => f.persistence.acceptResult({ binding: p.binding, result: value, sha256: digest(value) })).toThrow('RESULT_INVALID');
   }
@@ -985,7 +993,8 @@ it.each(['uncaptured','revoked','finished'] as const)('rejects structural review
 it('approves complete independent evidence without a manual verification or producer check list', async () => {
   const f=await fixture(); const p=f.producer();
   const value: ImplementerResult={formatVersion:1,summary:'Await independent evaluation',writesStopped:true,checks:[],
-    criteria:['ac-1','ac-2'].map(criterionId=>({criterionId,verdict:'not_verified',evidence:['Independent evaluation required']}))};
+    criteria:['ac-1','ac-2'].map(criterionId=>({criterionId,verdict:'not_verified',evidence:['Independent evaluation required']})),
+    tddProofs:['ac-1','ac-2'].map(criterionId=>({criterionId,kind:'non_code',justification:'Aguardando avaliação independente.'}))};
   f.persistence.acceptResult({binding:p.binding,result:value,sha256:digest(value)}); await f.pipeline.drain();
   for(const evidence of [[],[' '],['a'.repeat(40)],['artifact:'+randomUUID()]]) {
     const invalid=f.result(); invalid.criteria[0]!.evidence=evidence;

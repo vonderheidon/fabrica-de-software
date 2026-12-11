@@ -22,7 +22,8 @@ async function fixture(ttl: number | null = null, active = 100_000) {
   const command = (questionId: string): AnswerCommand => ({ attemptId: id, questionId, operationId: randomUUID(),
     expectedRevision: f.storage.getQuestion(id, questionId).etag, body: { answer: 'First behavior 😀' } });
   const result: ImplementerResult = { formatVersion: 1, summary: 'Implemented', writesStopped: true, checks: [],
-    criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })) };
+    criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })),
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
   return { ...f, id, handle, binding, question, raise, command, result };
 }
 

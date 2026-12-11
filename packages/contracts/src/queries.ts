@@ -67,7 +67,7 @@ export const PassageSummary = Type.Object({ id: OperationId, attemptId: Operatio
 }, closed);
 export const CriterionDetail = Type.Object({ ...Criterion.properties, producer: nullable(Type.Object({ verdict: CriterionOutcome.properties.verdict, evidence: CriterionOutcome.properties.evidence }, closed)),
   reviewer: nullable(Type.Object({ verdict: CriterionOutcome.properties.verdict, evidence: CriterionOutcome.properties.evidence }, closed)) }, closed);
-export const ReviewSummary = Type.Omit(Review, ['criteria','findings','resolutions','commandRepetitions']);
+export const ReviewSummary = Type.Omit(Review, ['criteria','findings','resolutions','commandRepetitions','standardsAssessment','tddProofReview']);
 export const QuestionSummary = Type.Object({ id: OperationId, attemptId: OperationId, passageId: OperationId, deliveryId: OperationId,
   state: Question.properties.state, revision: Type.Integer(), createdAtMs: Type.Integer(), expiresAtMs: nullable(Type.Integer()), deliveryReceipt: Question.properties.deliveryReceipt }, closed);
 export const FindingDetail = Type.Object({ ...Finding.properties, resolutions: Type.Array(Type.Object({ reviewId: OperationId, deliveryId: OperationId,

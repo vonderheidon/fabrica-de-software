@@ -113,7 +113,8 @@ it('keeps producer validation evidence bound to the captured version', async () 
   const attemptId = f.attemptId; const status = f.storage.getAttempt(attemptId); const passage = f.persistence.getPassage({ passageId: status.passageId });
   const checks = [{ id: 'npm.cmd run typecheck', outcome: 'passed', evidence: 'TypeScript reported no diagnostics for the captured workspace' }];
   const result = { formatVersion: 1 as const,summary: 'Controlled implementation',writesStopped: true as const,
-    criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId,verdict: 'passed' as const,evidence: ['Observed'] })),checks };
+    criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId,verdict: 'passed' as const,evidence: ['Observed'] })),checks,
+    tddProofs: ['ac-1','ac-2'].map(criterionId => ({ criterionId, kind: 'tdd' as const, testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
   f.persistence.acceptResult({ binding: passage.binding,result,sha256: digest(result) }); await f.pipeline.drain();
   const deliveryId = f.storage.getAttempt(attemptId).deliveryId!;
   expect(f.storage.getProducerResult(deliveryId)).toMatchObject({ binding: { deliveryVersion: deliveryId }, result: { checks } });

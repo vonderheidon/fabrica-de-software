@@ -266,7 +266,16 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
       const required = db.prepare<[string], { id: string }>('SELECT criterion_id AS id FROM attempt_criteria WHERE attempt_id=? ORDER BY criterion_id').all(p.attempt_id).map(c => c.id);
       if (new Set(ids).size !== ids.length) throw new ResultValidationError([{ path: '/criteria', rule: 'criterion_ids_must_be_unique' }]);
       if (digest([...ids].sort()) !== digest(required)) throw new ResultValidationError([{ path: '/criteria', rule: 'must_match_captured_criterion_ids' }]);
-      if ('checks' in result && new Set(result.checks.map(c => c.id)).size !== result.checks.length) throw new ResultValidationError([{ path: '/checks', rule: 'check_ids_must_be_unique' }]);
+      if ('checks' in result) {
+        if (new Set(result.checks.map(c => c.id)).size !== result.checks.length) throw new ResultValidationError([{ path: '/checks', rule: 'check_ids_must_be_unique' }]);
+        if (!result.tddProofs?.length) throw new ResultValidationError([{ path: '/tddProofs', rule: 'required' }]);
+        const proofIds = result.tddProofs.map(proof => proof.criterionId);
+        if (new Set(proofIds).size !== proofIds.length) throw new ResultValidationError([{ path: '/tddProofs', rule: 'tdd_proof_criterion_ids_must_be_unique' }]);
+        const unknownProof = result.tddProofs.findIndex(proof => !required.includes(proof.criterionId));
+        if (unknownProof !== -1) throw new ResultValidationError([{ path: `/tddProofs/${unknownProof}/criterionId`, rule: 'must_use_captured_criterion_ids' }]);
+        const proofSet = new Set(proofIds);
+        if (result.criteria.some(c => c.verdict === 'passed' && !proofSet.has(c.criterionId))) throw new ResultValidationError([{ path: '/tddProofs', rule: 'passed_criteria_require_tdd_proof' }]);
+      }
       if ('checks' in result && p.round_number > 1) {
         const requiredFindings = openFindings(db, p.attempt_id, p.round_number).map(f => f.id).sort();
         const responses = (result.findingResponses ?? []).map(f => f.findingId).sort();
@@ -274,6 +283,8 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
         if (digest(requiredFindings) !== digest(responses)) throw new ResultValidationError([{ path: '/findingResponses', rule: 'must_match_open_finding_ids' }]);
       }
       if ('findings' in result) {
+        if (!result.standardsAssessment) throw new ResultValidationError([{ path: '/standardsAssessment', rule: 'required' }]);
+        if (!result.tddProofReview) throw new ResultValidationError([{ path: '/tddProofReview', rule: 'required' }]);
         const blockingKeys = new Set(openFindings(db, p.attempt_id, p.round_number).filter(f => f.blocking).map(f => f.id));
         if (new Set(result.findings.map(f => f.key)).size !== result.findings.length) throw new ResultValidationError([{ path: '/findings', rule: 'finding_keys_must_be_unique' }]);
         if (new Set(result.resolutions.map(r => r.findingKey)).size !== result.resolutions.length) throw new ResultValidationError([{ path: '/resolutions', rule: 'finding_keys_must_be_unique' }]);
@@ -283,6 +294,7 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
           if (result.criteria.some(c => c.verdict !== 'passed')) throw new ResultValidationError([{ path: '/criteria', rule: 'must_be_passed_for_approval' }]);
           if (result.findings.some(f => f.blocking)) throw new ResultValidationError([{ path: '/findings', rule: 'must_not_be_blocking_for_approval' }]);
           if (result.resolutions.some(r => r.verdict !== 'resolved' && blockingKeys.has(r.findingKey))) throw new ResultValidationError([{ path: '/resolutions', rule: 'prior_blocking_findings_must_be_resolved' }]);
+          if (result.tddProofReview.verdict === 'insufficient') throw new ResultValidationError([{ path: '/tddProofReview/verdict', rule: 'tdd_proof_must_not_be_insufficient_for_approval' }]);
         }
       }
       const previous = getResult({ passageId: p.id });

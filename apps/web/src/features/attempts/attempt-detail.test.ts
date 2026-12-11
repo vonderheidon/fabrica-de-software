@@ -217,3 +217,58 @@ it('opens the issue modal from the issue link and from Abrir issue, replacing No
   expect(open).toHaveBeenCalledTimes(2);
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ id, project_id: id, issue: expect.objectContaining({ id: 'issue' }) }));
 });
+
+it('displays implementer TDD proofs and reviewer Standards and TDD review fields', async () => {
+  await mount();
+  const previousRequest = request.getMockImplementation()!;
+  const previousMetadata = metadata.getMockImplementation()!;
+  const reviewerPassageId = '00000000-0000-4000-8000-000000000009';
+  request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.endsWith('/producer-result')) {
+      return {
+        binding: { attempt_id: id, passage_id: a, role: 'implementer', round: 1, delivery_version: a },
+        result: {
+          format_version: 1, summary: 'Result', writes_stopped: true, criteria: [], checks: [],
+          tdd_proofs: [
+            { criterion_id: 'ac-1', kind: 'tdd', test_command: 'npx vitest run ac1', red_output: 'FAIL ac-1 expected 2', green_output: '1 passed' },
+            { criterion_id: 'ac-2', kind: 'non_code', justification: 'Critério apenas documental.' },
+          ],
+          additional_changes_justification: null,
+        },
+        sha256: 'a'.repeat(64), receipt_id: id,
+      };
+    }
+    if (path.endsWith('/review')) {
+      return {
+        dispute_details_url: `/api/v1/attempts/${id}?section=finding_disputes`,
+        id: '00000000-0000-4000-8000-000000000010', delivery_id: a, attempt_id: id, passage_id: reviewerPassageId,
+        implementer_passage_id: a, content_identity: 'a'.repeat(40), state: 'approved', declared_verdict: 'approved',
+        reason: 'Aprovado', independence_state: 'valid', diagnostic: null, created_at_ms: 1, completed_at_ms: 2,
+        criteria: [], findings: [], resolutions: [], command_repetitions: [],
+        standards_assessment: { checked_rules: ['AGENTS.md: símbolos em inglês'], findings: [] },
+        tdd_proof_review: { verdict: 'verified', notes: 'Ciclo vermelho-verde comprovado.' },
+      };
+    }
+    return previousRequest(path, init);
+  });
+  metadata.mockImplementation(async (path: string, init?: RequestInit) => {
+    const response = await previousMetadata(path, init);
+    const section = new URL(path, 'http://local').searchParams.get('section');
+    if (section === 'passages' && response.data.details) {
+      response.data.details.items = [
+        { id: a, attempt_id: id, delivery_id: a, round: 1, role: 'implementer', state: 'ready', tracking: 'tracked', diagnostic: null, result_receipt_id: id, created_at_ms: 1 },
+        { id: reviewerPassageId, attempt_id: id, delivery_id: a, round: 1, role: 'reviewer', state: 'ready', tracking: 'tracked', diagnostic: null, result_receipt_id: id, created_at_ms: 2 },
+      ] as NonNullable<HttpAttemptDetail['details']>['items'];
+    }
+    return response;
+  });
+  await show(a);
+  await act(async () => button('Atualizar tentativa').click());
+  await act(async () => button('Atualizar recursos').click());
+  expect(container.textContent).toContain('npx vitest run ac1');
+  expect(container.textContent).toContain('FAIL ac-1 expected 2');
+  expect(container.textContent).toContain('1 passed');
+  expect(container.textContent).toContain('Critério apenas documental.');
+  expect(container.textContent).toContain('AGENTS.md: símbolos em inglês');
+  expect(container.textContent).toContain('Ciclo vermelho-verde comprovado.');
+});

@@ -158,6 +158,7 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     const passage = f.persistence.getPassage({ passageId: status().passageId });
     const result: ImplementerResult = { formatVersion: 1, summary: 'Implemented captured scope', writesStopped: true, additionalChangesJustification: null,
        criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed version behavior'] })), checks,
+      tddProofs: ['ac-1','ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })),
       ...(passage.binding.round > 1 ? { findingResponses: f.storage.getOpenFindings(attemptId,passage.binding.round).map(x => ({ findingId: x.id,response: 'Corrected the finding',evidence: ['New version evidence'] })) } : {}) };
     f.persistence.acceptResult({ binding: passage.binding, result, sha256: digest(result) }); await pipeline.drain();
   }
@@ -167,6 +168,8 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     f.storage.recordReviewIntegrity(passage.binding,true);
     const prior = f.storage.getOpenFindings(attemptId,passage.binding.round);
     const result: ReviewerResult = { formatVersion: 1, summary: approved ? 'Independent approval' : 'Concrete endpoint failure', verdict: approved ? 'approved' : 'rejected',
+      standardsAssessment: { checkedRules: ['AGENTS.md: símbolos em inglês'], findings: [] },
+      tddProofReview: { verdict: 'verified', notes: 'Prova vermelho-verde conferida.' },
       assessments: prior.map(finding => ({ findingId:finding.id,progress:'not_assessable',evidence:[],justification:'The fixture has no independent evidence of progress for this version.' })),
       criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId, verdict: approved ? 'passed' : 'failed', evidence: ['Checked immutable tree'] })),
       findings: [...(approved ? [] : [{ key: 'endpoint',criterionIds: ['ac-1'],category: 'correctness',problem: 'Incorrect endpoint response',evidence: ['Observed wrong value'],expectedResult: 'Correct response',priority: 'high' as const,blocking: true }]),...extraFindings],

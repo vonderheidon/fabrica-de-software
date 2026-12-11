@@ -21,7 +21,7 @@ for (const name of storageResourceNames) {
 const roles = new URL('../resources/roles/', import.meta.url);
 const distributedRoles = new URL('../dist/resources/roles/', import.meta.url);
 mkdirSync(distributedRoles, { recursive: true });
-for (const name of ['implementer.v1.json', 'reviewer.v1.json']) {
+for (const name of ['implementer.v2.json', 'reviewer.v2.json']) {
   copyFileSync(new URL(name, roles), new URL(name, distributedRoles));
 }
 mkdirSync(new URL('../dist/resources/skills/', import.meta.url), { recursive: true });
