@@ -45,7 +45,11 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     presence: sync.presence,
     view: view.view,
     issue: view.issue,
-    changeIssueSettings: view.changeIssueSettings,
+    changeIssueSettings(projectId: string, issueId: string, input: Parameters<typeof view.changeIssueSettings>[2], operationId: string, expectedRevision: string | undefined) {
+      const outcome = view.changeIssueSettings(projectId, issueId, input, operationId, expectedRevision);
+      sync.resetCadence(projectId);
+      return outcome;
+    },
     execute: commands.execute,
     move: commands.move,
     /** An attempt started: the Quadro shows it from the Fábrica's records at once, with no GitHub read. */
