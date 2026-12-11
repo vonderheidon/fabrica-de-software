@@ -526,6 +526,13 @@ describe('manual attempt composition and HTTP', () => {
     const passage = f.persistence.getPassage({ passageId: second.status.passageId });
     expect(passage.executorVersion).toBe('18.11.1'); expect(passage.effectiveProfile).toMatchObject({ model: 'model', effort: 'high' });
   });
+  it('keeps attempts captured with the retired v1 role contracts readable', async () => {
+    const f = await fixture();
+    for (const role of f.roles) Object.assign(role, { version: 1, path: `resources/roles/${role.role}.v1.json` });
+    const attempt = await start(f);
+    expect(f.storage.getAttemptCapture(attempt.id).roleResources).toEqual(f.roles);
+    expect(f.storage.getAttempt(attempt.id)).toMatchObject({ id: attempt.id });
+  });
   it('refuses a retired four-value mapping without rewriting it or the captured attempt', async () => {
     const f = await fixture(); const attempt = await start(f);
     const captureBefore = JSON.stringify(f.storage.getAttemptCapture(attempt.id));

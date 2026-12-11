@@ -18,9 +18,10 @@ export const PassageBinding = Type.Object({
   round: Type.Integer({ minimum: 1, maximum: 6 }), deliveryVersion: OperationId,
 }, closed);
 export type PassageBinding = Static<typeof PassageBinding>;
+// Version 2 is the only distributed role contract; version 1 stays readable in attempts captured before the cutover.
 export const RoleResourceReference = Type.Object({
   id: Type.Union([Type.Literal('factory.implementer'), Type.Literal('factory.reviewer')]),
-  role: PassageRole, version: Type.Literal(2), path: text(256), sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+  role: PassageRole, version: Type.Union([Type.Literal(1), Type.Literal(2)]), path: text(256), sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
 }, closed);
 export type RoleResourceReference = Static<typeof RoleResourceReference>;
 export const ExecutionQuestion = Type.Object({

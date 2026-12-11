@@ -304,8 +304,8 @@ describe('distributed role contracts', () => {
     await expect(f.execution.startPassage({
       ...f.request,
       binding: { ...f.request.binding, passageId: randomUUID() },
-      roleResource: { ...f.request.roleResource, version: 1 as never, path: 'resources/roles/implementer.v1.json' },
-    })).rejects.toMatchObject({ code: 'INPUT_INVALID' });
+      roleResource: { ...f.request.roleResource, version: 1, path: 'resources/roles/implementer.v1.json' },
+    })).rejects.toMatchObject({ code: 'RESOURCE_INVALID' });
     await expect(f.execution.startPassage({
       ...f.request,
       binding: { ...f.request.binding, passageId: randomUUID() },
