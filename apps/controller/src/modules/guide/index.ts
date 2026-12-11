@@ -24,12 +24,16 @@ const briefing = [
 
 export type GuideTarget =
   | { kind: 'triage'; issueNumber: number; resume?: boolean }
-  | { kind: 'next_ticket'; mapNumber: number; ticketNumber: number };
+  | { kind: 'next_ticket'; mapNumber: number; ticketNumber: number }
+  | { kind: 'start_project' };
 
 function instructionFor(target: GuideTarget | undefined): string | undefined {
   if (!target) return undefined;
   if (target.kind === 'triage') {
     return target.resume ? `Retome /triage na issue #${target.issueNumber}.` : `Use /triage na issue #${target.issueNumber}.`;
+  }
+  if (target.kind === 'start_project') {
+    return 'Use /grill-with-docs para entrevistar o operador sobre a ideia do projeto, começando pela entrevista inicial. Quando a ideia não couber numa sessão, proponha passar ao /wayfinder.';
   }
   return `Use /wayfinder no mapa #${target.mapNumber} para resolver o ticket #${target.ticketNumber} da fronteira.`;
 }

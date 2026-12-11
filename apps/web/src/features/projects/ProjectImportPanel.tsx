@@ -6,6 +6,7 @@ import { clearDraft, getDraft, setDraft as persistDraft, type DraftValue } from 
 import { OperatorDiagnosticCard, OperatorState } from '../../app/OperatorSupport.js';
 import { projectImportStepLabels } from '../../app/operator-language.js';
 import { BranchSelector } from './BranchSelector.js';
+import { StartProjectButton } from './StartProjectButton.js';
 import { FieldHelp } from './FieldHelp.js';
 import {
   clearProjectImportSession, destinationPreview, readProjectImportSession, suggestedFolderName, writeProjectImportSession, type ProjectImportSession,
@@ -276,6 +277,7 @@ function ProjectImportProgress({ tracking, onRetry, onOpenProject, onRefresh }: 
     <div className="form-actions dialog-actions">
       {view.state === 'failed' && <button type="button" className="primary" onClick={onRetry}>Tentar novamente</button>}
       {view.state === 'completed' && view.project_id && <button type="button" className="primary" onClick={() => onOpenProject(view.project_id!)}>Abrir configuração do projeto</button>}
+      {view.state === 'completed' && view.project_id && <StartProjectButton projectId={view.project_id} />}
     </div>
   </section>;
 }

@@ -8,14 +8,20 @@ import {
   BranchOptionsRequest, BranchOptions,
   ProjectsFolderView, SettingsSaved, SettingsUpdate, SettingsView, ToolOptions,
 } from '#contracts';
+import type { Board } from '../../modules/board/index.js';
 import type { Projects } from '../../modules/projects/index.js';
 import { commandHeaders } from '../security/index.js';
 
-export function installProjectRoutes(instance: FastifyInstance, projects: Projects): void {
+export function installProjectRoutes(instance: FastifyInstance, projects: Projects, board: Pick<Board, 'hasIssues'>): void {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>();
   const errors = { '4xx': ErrorResponse, '5xx': ErrorResponse };
   app.post('/api/v1/branches', { schema:{querystring:EmptyQuery,body:BranchOptionsRequest,response:{200:BranchOptions,...errors}} },async request => projects.listBranches(request.body.source));
-  app.get('/api/v1/projects', { schema: { querystring: CatalogQuery, response: { 200: ProjectPage, ...errors } } }, async (request) => projects.listProjects(request.query));
+  app.get('/api/v1/projects', { schema: { querystring: CatalogQuery, response: { 200: ProjectPage, ...errors } } }, async (request) => {
+    const page = await projects.listProjects(request.query);
+    const items = [];
+    for (const item of page.items) items.push({ ...item, has_issues: item.deletion ? null : await board.hasIssues(item.id) });
+    return { ...page, items };
+  });
   app.post('/api/v1/projects', { schema: { querystring: EmptyQuery, body: ProjectRegistration, response: { 201: ProjectRegistered, ...errors } } }, async (request, reply) => {
     const result = await projects.registerProject(request.body, commandHeaders(request));
     return reply.code(201).header('ETag', result.etag).header('Location', `/api/v1/projects/${result.view.project.id}`).send({ ...result.view, operation_id: result.operationId });

@@ -94,7 +94,7 @@ export function createApp(composition: Composition, options: { logDestination?: 
   if (modules.updates) installUpdateNoticeRoutes(app, modules.updates);
   if (modules.githubLogin) installGitHubLoginRoutes(app, modules.githubLogin);
   if (aiLogin) installAiLoginRoutes(app, aiLogin);
-  installProjectRoutes(app, modules.projects);
+  installProjectRoutes(app, modules.projects, modules.board);
   installProjectImportRoutes(app, modules.projectImports, storage);
   installProjectDeletionRoutes(app, storage, modules.projectDeletions, modules.deletionCoordinator);
   installBoardRoutes(app, modules.board, storage);

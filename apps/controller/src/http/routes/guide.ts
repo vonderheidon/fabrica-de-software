@@ -10,7 +10,8 @@ export function installGuideRoutes(instance: FastifyInstance, guide: Guide): voi
   app.post('/api/v1/projects/:projectId/guide', { schema: { params: ProjectParams, querystring: EmptyQuery, body: GuideSessionCommand, response: { 200: GuideSessionOpened, ...errors } } }, async request => {
     const rawTarget = request.body.target;
     const target: GuideTarget | undefined = rawTarget
-      ? rawTarget.kind === 'triage'
+      ? rawTarget.kind === 'start_project' ? { kind: 'start_project' }
+      : rawTarget.kind === 'triage'
         ? { kind: 'triage', issueNumber: rawTarget.issue_number, ...(rawTarget.resume === undefined ? {} : { resume: rawTarget.resume }) }
         : { kind: 'next_ticket', mapNumber: rawTarget.map_number, ticketNumber: rawTarget.ticket_number }
       : undefined;
