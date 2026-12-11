@@ -23,6 +23,7 @@ const foreignKeysOff = new Set([
   '052_review_producer.sql',
   '053_retire_manual_verification.sql',
   '064_guide_profile.sql',
+  '065_project_import_setup.sql',
 ]);
 
 function recreateEmptyProfileLifecycleTable(db: Database.Database, sql: string): void {

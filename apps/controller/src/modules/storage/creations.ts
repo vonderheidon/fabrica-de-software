@@ -11,6 +11,7 @@ import { OperationError, readOperation, type StoredOperation } from './operation
 import { StorageError } from './errors.js';
 import { effectView, finishEffect } from './effects.js';
 import { interruptCreationBoardOperations, listCreationBoardOperations, markRunningCreationBoardOperationsUnknown } from './creation-board.js';
+import { interruptImportBoardOperations } from './import-board.js';
 
 export interface CreationCommand { operationId: string; body: CreateScaffold }
 interface Row { id: string; operation_id: string; project_id: string | null; plan_hash: string; plan_json: string; state: ProjectCreation['state']; baseline_sha: string | null; baseline_ref: string | null; diagnostic: string | null; revision: number; created_at_ms: number }
@@ -144,6 +145,7 @@ export function failCreation(db: Database.Database, id: string, diagnostic: stri
 }
 export function interruptCreations(db: Database.Database): void {
   interruptCreationBoardOperations(db);
+  interruptImportBoardOperations(db);
   db.prepare("UPDATE creation_reconciliations SET state='unknown',diagnostic='CREATION_INTERRUPTED' WHERE state='accepted'").run();
   for (const { id } of db.prepare<[], { id: string }>("SELECT id FROM project_creations WHERE state IN ('pending','running')").all()) failCreation(db,id,'CREATION_INTERRUPTED');
 }

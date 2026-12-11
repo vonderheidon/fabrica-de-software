@@ -16,6 +16,7 @@ export const branchesQuery = `query FactoryBranches($owner:String!,$name:String!
 export function projectsQuery(kind: 'user' | 'organization'): string {
   return `query FactoryProjects($login:String!,$cursor:String) { ${kind}(login:$login) { projectsV2(first:100,after:$cursor) { nodes { ${projectFields} } ${page} } } }`;
 }
+export const repositoryProjectsQuery = `query FactoryRepositoryProjects($id:ID!,$cursor:String) { node(id:$id) { ... on Repository { id projectsV2(first:100,after:$cursor) { nodes { ${projectFields} } ${page} } } } }`;
 export const projectQuery = `query FactoryProject($id:ID!) { node(id:$id) { __typename ... on ProjectV2 { ${projectFields} } } }`;
 export const fieldsQuery = `query FactoryProjectFields($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { fields(first:100,after:$cursor) { nodes { __typename ... on ProjectV2Field { id } ... on ProjectV2IterationField { id } ... on ProjectV2MultiSelectField { id } ... on ProjectV2SingleSelectField { id name options { id name } } } ${page} } } } }`;
 export const itemsQuery = `query FactoryProjectItems($id:ID!,$cursor:String) { node(id:$id) { ... on ProjectV2 { items(first:100,after:$cursor,orderBy:{field:POSITION,direction:ASC}) { nodes { id isArchived status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } } content { __typename ... on Issue { id title url updatedAt } ... on PullRequest { id title url } ... on DraftIssue { id title } } } ${page} } } } }`;

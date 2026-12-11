@@ -28,7 +28,7 @@ export interface ProjectDependencies {
   github: Pick<GitHub, 'getIdentity' | 'getProjectOwner' | 'listProjects' | 'getProject' | 'validateProjectSelection' | 'listProjectItems' | 'getIssueContextById'>;
   githubSetup?: Pick<GitHub, 'observeExecutable' | 'getAuthenticationAccounts'>;
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
-  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
+  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition' | 'hasPendingBasePush'>>;
   projectsFolder: ProjectsFolder;
   toolObserver?: ToolObserver;
   /** The check of the required skills shown beside the tools. Default: the plugins directory of the OMP user scope. */
@@ -61,6 +61,11 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
   toolObserver = createToolObserver(), skills = createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory() }) }: ProjectDependencies) {
   const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
     recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
+  const localCommitPendingPush = (branch: string): Prerequisite => ({
+    code: 'LOCAL_COMMIT_PENDING_PUSH',
+    message: `Commit local pendente de push na branch ${branch}`,
+    recovery: `Envie os arquivos de engenharia para o remoto executando \`git push\` na pasta do projeto.`,
+  });
   async function settingsView() {
     const editable = storage.getGlobalConfiguration();
     return { ...editable, view: { ...editable.view, projects_folder: await projectsFolder.status() } };
@@ -89,19 +94,32 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
             recovery: 'Confira a pasta gerenciada e consulte novamente antes de autorizar a transição.' } } };
       }
     }
-    const folder = editable.view.configuration.source.kind === 'local' ? await projectsFolder.describe(editable.view.configuration.source.location) : undefined;
-    return { ...editable, view: { ...editable.view, storage: storageView, projects_folder: await projectsFolder.status(), ...(folder ? { folder } : {}) } };
+    const rawFolder = editable.view.configuration.source.kind === 'local' ? await projectsFolder.describe(editable.view.configuration.source.location) : undefined;
+    const pendingPush = rawFolder?.available && editable.view.configuration.source.kind === 'local'
+      ? await workspaces.hasPendingBasePush?.(editable.view.configuration.source.location, editable.view.configuration.base_branch) ?? false
+      : false;
+    const folder = rawFolder ? { ...rawFolder, ...(pendingPush ? { pending_push: true } : {}) } : undefined;
+    const prerequisites = pendingPush
+      ? [...editable.view.prerequisites, localCommitPendingPush(editable.view.configuration.base_branch)]
+      : editable.view.prerequisites;
+    return { ...editable, view: { ...editable.view, prerequisites, storage: storageView, projects_folder: await projectsFolder.status(), ...(folder ? { folder } : {}) } };
   }
   /** The folder fact is observed now: a project whose folder vanished reads as unavailable, without touching its stored record. */
-  async function withFolder<T extends { source: { kind: 'local' | 'github'; location: string }; prerequisites: Prerequisite[] }>(summary: T): Promise<T & { folder?: ProjectFolder }> {
+  async function withFolder<T extends { source: { kind: 'local' | 'github'; location: string }; base_branch: string; prerequisites: Prerequisite[] }>(summary: T): Promise<T & { folder?: ProjectFolder }> {
     if (summary.source.kind !== 'local') return summary;
-    const folder = await projectsFolder.describe(summary.source.location);
-    return folder.available ? { ...summary, folder } : { ...summary, folder, prerequisites: [...summary.prerequisites, folderUnavailable] };
+    const rawFolder = await projectsFolder.describe(summary.source.location);
+    if (!rawFolder.available) return { ...summary, folder: rawFolder, prerequisites: [...summary.prerequisites, folderUnavailable] };
+    const pendingPush = await workspaces.hasPendingBasePush?.(summary.source.location, summary.base_branch) ?? false;
+    const folder: ProjectFolder = pendingPush ? { ...rawFolder, pending_push: true } : rawFolder;
+    return pendingPush
+      ? { ...summary, folder, prerequisites: [...summary.prerequisites, localCommitPendingPush(summary.base_branch)] }
+      : { ...summary, folder };
   }
   async function projectDetail(id: string) {
     const current = storage.getProject(id);
     const project = await withFolder(current.view.project);
-    return { ...current, view: { ...current.view, project, prerequisites: [...current.view.prerequisites, ...project.prerequisites.filter(item => item.code === folderUnavailable.code)] } };
+    const extraCodes = new Set([folderUnavailable.code, 'LOCAL_COMMIT_PENDING_PUSH']);
+    return { ...current, view: { ...current.view, project, prerequisites: [...current.view.prerequisites, ...project.prerequisites.filter(item => extraCodes.has(item.code))] } };
   }
   async function normalizedGlobals(changes: GlobalChanges): Promise<GlobalChanges> {
     const supplied = changes.projects_root;

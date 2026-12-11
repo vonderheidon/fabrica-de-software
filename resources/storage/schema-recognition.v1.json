@@ -1,11 +1,11 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 65,
-  "previous_direct_install_user_version": 64,
-  "current_ledger_user_version": 64,
-  "current_schema_sha256": "f7ab9e76114ebaf3b19e156a76fc8c1cddc592add7a6da4f1e7f63b04ec80841",
-  "previous_schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60",
+  "direct_install_user_version": 66,
+  "previous_direct_install_user_version": 65,
+  "current_ledger_user_version": 65,
+  "current_schema_sha256": "8ba2ffea800883c4eaa2706853ae89982296a1925e93f01c540cc57a0a47c6fd",
+  "previous_schema_sha256": "f7ab9e76114ebaf3b19e156a76fc8c1cddc592add7a6da4f1e7f63b04ec80841",
   "older_direct_install_user_version": 63,
   "older_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
@@ -328,7 +328,18 @@
       "version": 64,
       "name": "064_guide_profile.sql",
       "checksum": "679bdee54a6b4509b54b775df3aefa86dcf8075b4cab24a5b5704e4a9f9ab62e"
+    },
+    {
+      "version": 65,
+      "name": "065_project_import_setup.sql",
+      "checksum": "efd17521e67c643f20fa187a7d3739bd264fd64aa89fd1bee15c06b68044cdba"
     }
   ],
-  "schema_sql_sha256": "f8528fc5d8edf047bfb8846c41d63366fde793e68f04314f74216f0ee7aa3e88"
+  "schema_sql_sha256": "8debe7435092dd2a2e44f1ae5071f2f19296c6f70246a4aa2b1ec30d63bd1771",
+  "intermediate_direct_versions": [
+    {
+      "version": 64,
+      "schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60"
+    }
+  ]
 }

@@ -39,6 +39,7 @@ export function ProjectImportPanel({ identity, onRegistered, kindField }: { iden
   const [projectsRoot, setProjectsRoot] = useState<{ status: 'loading' } | { status: 'ready'; value: string | null } | { status: 'error' }>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [pollTrigger, setPollTrigger] = useState(0);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -61,7 +62,7 @@ export function ProjectImportPanel({ identity, onRegistered, kindField }: { iden
         if (!active) return;
         setTracking((current) => current?.status === 'tracking' && current.importId === importId ? { ...current, view, error: null } : current);
         if (view.state === 'completed') { clearProjectImportSession(); clearDraft(identity, importDraftKey); }
-        else if (view.state !== 'failed') timer = setTimeout(() => void load(), pollMs);
+        else if (view.state !== 'failed' && view.state !== 'awaiting_choice') timer = setTimeout(() => void load(), pollMs);
       } catch (error: unknown) {
         if (!active) return;
         if (error instanceof HttpError && error.status === 404) {
@@ -77,7 +78,7 @@ export function ProjectImportPanel({ identity, onRegistered, kindField }: { iden
     };
     void load();
     return () => { active = false; clearTimeout(timer); };
-  }, [importId, identity]);
+  }, [importId, identity, pollTrigger]);
 
   const root = projectsRoot.status === 'ready' ? projectsRoot.value : null;
   const folderValue = form.folderEdited ? form.folderName : suggestedFolderName(form.url);
@@ -149,7 +150,7 @@ export function ProjectImportPanel({ identity, onRegistered, kindField }: { iden
   }
 
   if (tracking?.status === 'tracking') {
-    return <ProjectImportProgress tracking={tracking} onRetry={retry} onOpenProject={onRegistered} />;
+    return <ProjectImportProgress tracking={tracking} onRetry={retry} onOpenProject={onRegistered} onRefresh={() => setPollTrigger((value) => value + 1)} />;
   }
 
   const missingFields = [!form.name.trim() && 'nome do projeto', !form.url.trim() && 'url do repositório github', !folderValue.trim() && 'nome da pasta'].filter(Boolean);
@@ -197,21 +198,80 @@ const cleanupNotice = {
   failed: 'A pasta criada por esta operação não pôde ser removida. Confira e remova-a manualmente antes de tentar novamente.',
 } as const;
 
-function ProjectImportProgress({ tracking, onRetry, onOpenProject }: { tracking: Extract<Tracking, { status: 'tracking' }>; onRetry: () => void; onOpenProject: (projectId: string) => void }) {
+function ProjectImportProgress({ tracking, onRetry, onOpenProject, onRefresh }: { tracking: Extract<Tracking, { status: 'tracking' }>; onRetry: () => void; onOpenProject: (projectId: string) => void; onRefresh: () => void }) {
   const { view, body, error } = tracking;
+  const [selectedBoardId, setSelectedBoardId] = useState<string>('');
+  const [choiceBusy, setChoiceBusy] = useState(false);
+  const [choiceError, setChoiceError] = useState<string | null>(null);
+  const choiceKeyRef = useRef<{ boardId: string; key: string } | null>(null);
+
+  useEffect(() => {
+    if (view?.state === 'awaiting_choice' && view.setup.board_candidates.length > 0 && !selectedBoardId) {
+      setSelectedBoardId(view.setup.board_candidates[0]!.id);
+    }
+  }, [view, selectedBoardId]);
+
   if (!view) return <section className="creation-flow" aria-busy="true"><p role="status">Consultando o cadastro de <code>{body.repository_url}</code>…</p>{error && <div role="alert">{error}</div>}</section>;
   const done = view.steps.filter((step) => step.state === 'confirmed' || step.state === 'skipped').length;
-  const heading = view.state === 'completed' ? 'Cadastro concluído' : view.state === 'failed' ? 'Cadastro não concluído' : 'Cadastro em andamento';
+  const heading = view.state === 'completed'
+    ? 'Cadastro concluído'
+    : view.state === 'failed'
+      ? 'Cadastro não concluído'
+      : view.state === 'awaiting_choice'
+        ? 'Escolha o GitHub Project'
+        : 'Cadastro em andamento';
+
+  async function submitProjectChoice(): Promise<void> {
+    if (!view || !selectedBoardId || choiceBusy) return;
+    setChoiceBusy(true); setChoiceError(null);
+    const key = choiceKeyRef.current?.boardId === selectedBoardId ? choiceKeyRef.current.key : crypto.randomUUID();
+    choiceKeyRef.current = { boardId: selectedBoardId, key };
+    try {
+      await requestJson<OperationAccepted>(`/api/v1/projects/imports/${encodeURIComponent(view.id)}/project`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ github_project_id: selectedBoardId }),
+      });
+      onRefresh();
+    } catch (err: unknown) {
+      setChoiceError(err instanceof HttpError ? err.message : 'Não foi possível associar o Project selecionado. Tente novamente.');
+    } finally {
+      setChoiceBusy(false);
+    }
+  }
+
   return <section className="creation-flow" aria-labelledby="project-import-title">
     {error && <div role="alert">{error}<p>Resultado anterior; a consulta será repetida automaticamente.</p></div>}
     <div className={`creation-result-banner ${view.state === 'completed' ? 'is-complete' : view.state === 'failed' ? 'is-problem' : ''}`}>
       <span className="eyebrow">{view.name}</span><h3 id="project-import-title">{heading}</h3>
-      <p>{view.state === 'completed' ? 'O repositório está na Pasta do projeto e o projeto foi cadastrado. Abra a configuração para conferir os pré-requisitos.' : view.state === 'failed' ? 'O cadastro parou antes de terminar. Veja a causa abaixo e tente novamente.' : 'Acompanhe as etapas abaixo. O andamento é atualizado automaticamente e continua se você recarregar a página.'}</p>
+      <p>{view.state === 'completed'
+        ? 'O repositório está na Pasta do projeto e o projeto foi cadastrado. Abra a configuração para conferir os pré-requisitos.'
+        : view.state === 'failed'
+          ? 'O cadastro parou antes de terminar. Veja a causa abaixo e tente novamente.'
+          : view.state === 'awaiting_choice'
+            ? 'Encontramos mais de um GitHub Project ligado a este repositório. Escolha qual quadro será configurado e associado ao projeto.'
+            : 'Acompanhe as etapas abaixo. O andamento é atualizado automaticamente e continua se você recarregar a página.'}</p>
     </div>
     <div className="creation-progress" aria-label="Progresso do cadastro"><div><b>{done} de {view.steps.length} etapas confirmadas</b></div><progress max={view.steps.length} value={done} aria-label="Etapas confirmadas" /></div>
     <dl className="creation-result-grid"><div><dt>Repositório</dt><dd><code>{view.repository_url}</code></dd></div><div><dt>Pasta do projeto</dt><dd><code>{view.destination}</code></dd></div><div><dt>Branch base</dt><dd>{view.base_branch ?? 'Padrão do repositório'}</dd></div></dl>
     <div className="creation-effect-list"><h4>Etapas</h4>{view.steps.map((step) => <div key={step.step} className="creation-effect-row"><b>{projectImportStepLabels[step.step]}</b><span className={`pill ${step.state === 'confirmed' || step.state === 'skipped' ? '' : 'warn'}`}><OperatorState value={step.state} /></span></div>)}</div>
     {view.adopted && <div className="notice" role="status"><b>Pasta reaproveitada</b><p>Esta pasta já era um clone do mesmo repositório. Ela foi cadastrada sem clonar de novo e seus arquivos foram preservados.</p></div>}
+    {view.setup.pending_push && <div className="notice" role="status"><b>Commit local pendente de push</b><p>Os arquivos iniciais de engenharia foram gravados em um commit local na branch base <code>{view.base_branch ?? 'base'}</code>, sem push automático. Execute <code>git push</code> na pasta do projeto quando quiser publicar esse commit.</p></div>}
+    {view.state === 'awaiting_choice' && view.setup.board_candidates.length > 0 && <fieldset className="notice" role="radiogroup" aria-label="GitHub Projects vinculados ao repositório">
+      <legend><b>Selecione um GitHub Project</b></legend>
+      {view.setup.board_candidates.map((candidate) => (
+        <label key={candidate.id} className="import-board-option">
+          <input type="radio" name="import-github-project" value={candidate.id} checked={selectedBoardId === candidate.id} onChange={() => setSelectedBoardId(candidate.id)} />
+          <span>#{candidate.number} · {candidate.title}</span> <small className="muted">(@{candidate.owner_login})</small>
+        </label>
+      ))}
+      {choiceError && <p className="error" role="alert">{choiceError}</p>}
+      <div className="form-actions">
+        <button type="button" className="primary" disabled={choiceBusy || !selectedBoardId} onClick={() => void submitProjectChoice()}>
+          {choiceBusy ? 'Associando…' : 'Associar Project escolhido'}
+        </button>
+      </div>
+    </fieldset>}
     {view.state === 'failed' && <div className="read-state" role="alert"><b>O cadastro precisa de atenção</b>{view.diagnostic && <OperatorDiagnosticCard code={view.diagnostic} state="blocked" />}{view.cleanup !== 'not_needed' && <p>{cleanupNotice[view.cleanup]}</p>}</div>}
     <div className="form-actions dialog-actions">
       {view.state === 'failed' && <button type="button" className="primary" onClick={onRetry}>Tentar novamente</button>}

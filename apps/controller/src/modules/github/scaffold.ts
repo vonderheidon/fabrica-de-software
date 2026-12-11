@@ -27,6 +27,7 @@ const createLabel = `mutation FactoryCreateLabel($input:CreateLabelInput!) {
   createLabel(input:$input) { clientMutationId label { id name } }
 }`;
 export interface RepositoryLabel { name: string; color: string; description: string }
+export interface RepositoryLabelsTarget { operationId: string; repositoryId: string; remote: Remote }
 const updateDescription = `mutation FactoryDescribeRepository($input:UpdateRepositoryInput!) {
   updateRepository(input:$input) { clientMutationId repository { id } }
 }`;
@@ -99,6 +100,55 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
         url: node.url as string,operationId: effect.operationId },reason: null,retryAtMs: null };
     } catch { return denied('CREATION_REMOTE_RESPONSE_INVALID','unknown'); }
   }
+  async function ensureLabelsOnRepository(
+    scope: GraphQLReader,
+    options: GitHubQueryOptions,
+    repositoryId: string,
+    operationPrefix: string,
+    accountId: string,
+    wanted: readonly RepositoryLabel[],
+    authorize: (context?: GitHubBeforeSendContext) => Promise<void>,
+  ): Promise<{ ok: true } | { ok: false; reason: string; state: GitHubMutationResult['state'] }> {
+    const present = async (): Promise<Set<string> | null> => {
+      const names = new Set<string>(); const cursors = new Set<string>(); let after: string | null = null;
+      for (let page = 0; page < 100; page++) {
+        const response = await scope.query(repositoryLabels,{ id: repositoryId,after },undefined,1,options);
+        if (response.state !== 'complete' || !response.data) return null;
+        try {
+          if (object(response.data.viewer).id !== accountId) return null;
+          const node = object(response.data.node); const connection = object(node.labels); const info = object(connection.pageInfo);
+          if (node.id !== repositoryId || !Array.isArray(connection.nodes) || typeof info.hasNextPage !== 'boolean') return null;
+          for (const label of connection.nodes) { const name = object(label).name; if (typeof name !== 'string') return null; names.add(name.toLowerCase()); }
+          if (!info.hasNextPage) return names;
+          if (typeof info.endCursor !== 'string' || !info.endCursor || cursors.has(info.endCursor)) return null;
+          cursors.add(info.endCursor); after = info.endCursor;
+        } catch { return null; }
+      }
+      return null;
+    };
+    const before = await present();
+    if (!before) return { ok: false, reason: 'CREATION_LABELS_READ_INCOMPLETE', state: 'unknown' };
+    let authorizationRejected = false;
+    const beforeSend = async (context: GitHubBeforeSendContext) => {
+      try { await authorize(context); context.assertActive(); }
+      catch (error) { if (!context.signal.aborted) authorizationRejected = true; throw error; }
+    };
+    for (const label of wanted.filter(item => !before.has(item.name.toLowerCase()))) {
+      let sent = false;
+      const operationId = `${operationPrefix}:label:${label.name}`;
+      const created = await scope.query(createLabel,{ input: { repositoryId,name: label.name,color: label.color,description: label.description,clientMutationId: operationId } },
+        () => { sent = true; },1,{ ...options,beforeSend });
+      if (authorizationRejected || (!sent && created.diagnostics.some(item => item.code === 'QUERY_LIMIT' || item.code === 'QUERY_FAILED'))) {
+        return { ok: false, reason: 'CREATION_AUTHORITY_CHANGED', state: 'unknown' };
+      }
+      if (created.state !== 'complete') return { ok: false, reason: 'CREATION_LABEL_UNCONFIRMED', state: 'unknown' };
+    }
+    const after = await present();
+    if (!after || wanted.some(label => !after.has(label.name.toLowerCase()))) {
+      return { ok: false, reason: 'CREATION_LABELS_UNCONFIRMED', state: 'unknown' };
+    }
+    return { ok: true };
+  }
   return {
     scaffoldRemoteCapability(remote: Remote | undefined, accountId: string, push = false) { return { available: allowed(remote, accountId, push), reason_code: 'CREATION_TARGET_NOT_AUTHORIZED' }; },
     inspectScaffoldRemote: inspect,
@@ -141,41 +191,18 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
       const options: GitHubQueryOptions = {};
       const verified = await confirm(effect, accountId, repositoryId, scope, options);
       if (verified.state !== 'confirmed') return verified;
-      const present = async (): Promise<Set<string> | null> => {
-        const names = new Set<string>(); const cursors = new Set<string>(); let after: string | null = null;
-        for (let page = 0; page < 100; page++) {
-          const response = await scope.query(repositoryLabels,{ id: repositoryId,after },undefined,1,options);
-          if (response.state !== 'complete' || !response.data) return null;
-          try {
-            if (object(response.data.viewer).id !== accountId) return null;
-            const node = object(response.data.node); const connection = object(node.labels); const info = object(connection.pageInfo);
-            if (node.id !== repositoryId || !Array.isArray(connection.nodes) || typeof info.hasNextPage !== 'boolean') return null;
-            for (const label of connection.nodes) { const name = object(label).name; if (typeof name !== 'string') return null; names.add(name.toLowerCase()); }
-            if (!info.hasNextPage) return names;
-            if (typeof info.endCursor !== 'string' || !info.endCursor || cursors.has(info.endCursor)) return null;
-            cursors.add(info.endCursor); after = info.endCursor;
-          } catch { return null; }
-        }
-        return null;
-      };
-      const before = await present();
-      if (!before) return denied('CREATION_LABELS_READ_INCOMPLETE','unknown');
-      let authorizationRejected = false;
-      const beforeSend = async (context: GitHubBeforeSendContext) => {
-        try { await authorize(context); context.assertActive(); }
-        catch (error) { if (!context.signal.aborted) authorizationRejected = true; throw error; }
-      };
-      for (const label of wanted.filter(item => !before.has(item.name.toLowerCase()))) {
-        let sent = false;
-        const operationId = `${effect.operationId}:label:${label.name}`;
-        const created = await scope.query(createLabel,{ input: { repositoryId,name: label.name,color: label.color,description: label.description,clientMutationId: operationId } },
-          () => { sent = true; },1,{ ...options,beforeSend });
-        if (authorizationRejected || (!sent && created.diagnostics.some(item => item.code === 'QUERY_LIMIT' || item.code === 'QUERY_FAILED'))) return denied('CREATION_AUTHORITY_CHANGED','unknown');
-        if (created.state !== 'complete') return denied('CREATION_LABEL_UNCONFIRMED','unknown');
+      const ensured = await ensureLabelsOnRepository(scope, options, repositoryId, effect.operationId, accountId, wanted, authorize);
+      return ensured.ok ? verified : denied(ensured.reason, ensured.state);
+    },
+    /** Creates the missing labels on an existing repository idempotently and confirms by reading them back. */
+    async ensureRepositoryLabels(target: RepositoryLabelsTarget, accountId: string, wanted: readonly RepositoryLabel[], authorize: (context?: GitHubBeforeSendContext) => Promise<void>): Promise<GitHubMutationResult> {
+      if (!Value.Check(GitHubId, target.repositoryId) || !Value.Check(GitHubId, accountId) || !allowed(target.remote, accountId)) {
+        return denied('IMPORT_LABELS_NOT_AUTHORIZED');
       }
-      const after = await present();
-      if (!after || wanted.some(label => !after.has(label.name.toLowerCase()))) return denied('CREATION_LABELS_UNCONFIRMED','unknown');
-      return verified;
+      const ensured = await ensureLabelsOnRepository(reader.scope(), {}, target.repositoryId, target.operationId, accountId, wanted, authorize);
+      return ensured.ok
+        ? { state: 'confirmed', receipt: null, reason: null, retryAtMs: null }
+        : denied(ensured.reason, ensured.state);
     },
     async createScaffoldRepository(effect: EffectView, accountId: string, authorize: (context?: GitHubBeforeSendContext) => Promise<void>): Promise<GitHubMutationResult> {
       const remote = remoteOf(effect);

@@ -111,6 +111,7 @@ export type ProjectsFolderView = Static<typeof ProjectsFolderView>;
 /** Observed by the controller when the project is read: where it lives and whether its folder still exists. */
 export const ProjectFolder = Type.Object({
   container_path: text(32768), host_path: nullable(32768), available: Type.Boolean(),
+  pending_push: Type.Optional(Type.Boolean()),
 }, closed);
 export type ProjectFolder = Static<typeof ProjectFolder>;
 export const GlobalConfiguration = Type.Object({
