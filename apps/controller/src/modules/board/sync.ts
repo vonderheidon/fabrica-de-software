@@ -2,7 +2,6 @@ import type { BoardIssue, BoardItem, GitHubProjectDetails, GitHubQueryResult, Ma
 import { OperationError } from '../storage/index.js';
 import { matchesObservedV3StatusMapping } from '../projects/index.js';
 import { isReadyForAgent, placeOf } from './flow.js';
-import { readCriteria } from './issue-facts.js';
 import { assess, orderWithinProject } from './situation.js';
 import { createPresence, type Presence } from './presence.js';
 import { fingerprintOf, hasActiveAttempt, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
@@ -34,14 +33,16 @@ function probeMatches(previous: readonly BoardItem[], current: readonly BoardIte
   return previous.length === current.length && previous.every((item, index) => sameItemHeader(item, current[index]!));
 }
 
-/** Comments are read only for open `ready-for-agent` issues that lack valid criteria in their body. */
-function needsAgentBrief(item: Pick<BoardItem, 'kind' | 'title'> & { issue?: Pick<BoardIssue, 'state' | 'body' | 'labels'> }): boolean {
+/** Comments are read for every open `ready-for-agent` issue: the Agent Brief in force prevails over the body, in the criteria and in the version Executar compares. */
+function needsAgentBrief(item: Pick<BoardItem, 'kind'> & { issue?: Pick<BoardIssue, 'state' | 'labels'> }): boolean {
   if (item.kind !== 'issue' || !item.issue || item.issue.state !== 'OPEN') return false;
-  if (placeOf(item.issue.labels).lane !== 'pipeline' || !isReadyForAgent(item.issue.labels)) return false;
-  return !readCriteria({ title: item.title ?? '', body: item.issue.body, agentBrief: null }).executable;
+  return placeOf(item.issue.labels).lane === 'pipeline' && isReadyForAgent(item.issue.labels);
 }
 
-function applyBrief(issue: BoardIssue, brief: { agentBrief?: string; agentBriefComplete?: boolean }): BoardIssue {
+/** Whether a list of cards has any issue (not a draft, a pull request or an unreadable item). */
+const hasAnyIssue = (items: readonly BoardItem[]): boolean => items.some(item => item.kind === 'issue');
+
+function applyBrief(issue: BoardIssue, brief: { agentBriefComplete?: boolean; agentBrief?: string }): BoardIssue {
   const next = { ...issue };
   delete next.agentBrief;
   delete next.agentBriefComplete;
@@ -145,13 +146,64 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     return true;
   }
 
+  /**
+   * The open cards after a probe that found a change: what is unchanged comes from memory, what changed is read again, and so is what GitHub may not
+   * have stamped as changed when a neighbor did: the dependents of an issue that vanished from the open columns, was added or changed state (the
+   * issues it blocks, its parent Spec or map). Null when a read did not complete.
+   */
+  async function resolveIncremental(projectId: string, snapshot: Snapshot, probed: readonly BoardItem[], cache: Map<string, CachedIssue>, results: GitHubQueryResult<unknown>[], changedIssues: Set<string>,
+    getBoardIssue: NonNullable<BoardContext['github']['getBoardIssue']>): Promise<BoardItem[] | null> {
+    const reread = async (entry: BoardItem): Promise<BoardItem | null> => {
+      changedIssues.add(entry.contentId!);
+      const single = await getBoardIssue(entry.contentId!).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+      results.push(single);
+      if (single.state !== 'complete' || !single.data) return null;
+      const hydrated: BoardItem[] = [{ ...entry, title: single.data.title, url: single.data.url, ...(single.data.updatedAt ? { updatedAt: single.data.updatedAt } : {}), issue: single.data.issue }];
+      return (await hydrateBriefs(projectId, snapshot, hydrated, results, cache)) ? hydrated[0]! : null;
+    };
+    /** Numbers of the issues whose state or presence changed, and of the parents whose sub-issues changed. */
+    const moved = new Set<number>();
+    const parents = new Set<number>();
+    const touch = (issue: BoardIssue | undefined, stateChanged: boolean): void => {
+      if (!issue) return;
+      if (stateChanged) moved.add(issue.number);
+      if (issue.parentNumber !== undefined) parents.add(issue.parentNumber);
+    };
+    const present = new Set(probed.map(entry => entry.contentId));
+    for (const item of snapshot.items) if (item.kind === 'issue' && item.contentId !== null && !present.has(item.contentId)) touch(item.issue, true);
+    const resolved: BoardItem[] = [];
+    const reused: number[] = [];
+    for (const [index, entry] of probed.entries()) {
+      if (entry.kind !== 'issue' || entry.contentId === null) { resolved[index] = entry; continue; }
+      const cached = cache.get(entry.contentId);
+      if (cached && typeof entry.updatedAt === 'string' && cached.updatedAt === entry.updatedAt) {
+        resolved[index] = { ...entry, title: cached.title, url: cached.url, issue: cached.issue };
+        reused.push(index);
+        continue;
+      }
+      const fresh = await reread(entry);
+      if (!fresh) return null;
+      resolved[index] = fresh;
+      const stateChanged = !cached || cached.issue.state !== fresh.issue?.state;
+      touch(fresh.issue, stateChanged); touch(cached?.issue, stateChanged);
+    }
+    for (const index of reused) {
+      const issue = resolved[index]!.issue!;
+      if (!parents.has(issue.number) && !issue.blockers.some(blocker => moved.has(blocker.number))) continue;
+      const fresh = await reread(probed[index]!);
+      if (!fresh) return null;
+      resolved[index] = fresh;
+    }
+    return resolved;
+  }
+
   /** Reads what GitHub says about one project and replaces the snapshot only with a complete answer. */
   async function read(projectId: string, scope: SyncScope): Promise<void> {
     const project = projectList(storage).find(entry => entry.id === projectId);
     if (!project) { snapshots.delete(projectId); issueMemory.delete(projectId); return; }
     const configuration = storage.getConfiguration(projectId).view.configuration;
     const mapping = configuration.github_project;
-    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, maps: new Map<string, MapChildren>(), syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
+    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, maps: new Map<string, MapChildren>(), specs: new Map<string, MapChildren>(), hasIssues: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
     snapshots.set(projectId, snapshot);
     if (!mapping) { snapshot.state = 'unavailable'; snapshot.mappingValid = false; awaiting.delete(projectId); return; }
     const cache = memoryFor(projectId);
@@ -176,7 +228,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       if (probe.state === 'complete' && probe.data && (!done || (done.state === 'complete' && done.data))) {
         if (probeMatches(snapshot.items, probe.data)) {
           const wasSynced = snapshot.state === 'synced';
-          if (done?.data) snapshot.done = done.data;
+          if (done?.data) { snapshot.done = done.data; if (hasAnyIssue(done.data)) snapshot.hasIssues = true; }
           snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now(); snapshot.stale = false;
           recordCycles(project, configuration, mapping, snapshot.items, snapshot.items);
           awaiting.delete(projectId);
@@ -195,25 +247,9 @@ export function createSync(ctx: BoardContext, tickMs: number) {
           details = await github.getProject(mapping.id).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
           results.push(details);
           if (details.state === 'complete' && details.data) {
-            const resolved: BoardItem[] = [];
-            for (const entry of probe.data) {
-              if (entry.kind !== 'issue' || entry.contentId === null) { resolved.push(entry); continue; }
-              const cached = cache.get(entry.contentId);
-              if (cached && typeof entry.updatedAt === 'string' && cached.updatedAt === entry.updatedAt) {
-                resolved.push({ ...entry, title: cached.title, url: cached.url, issue: cached.issue });
-                continue;
-              }
-              changedIssues.add(entry.contentId);
-              const single = await github.getBoardIssue(entry.contentId).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
-              results.push(single);
-              if (single.state !== 'complete' || !single.data) break;
-              const hydrated: BoardItem[] = [{ ...entry, title: single.data.title, url: single.data.url,
-                ...(single.data.updatedAt ? { updatedAt: single.data.updatedAt } : {}), issue: single.data.issue }];
-              if (!(await hydrateBriefs(projectId, snapshot, hydrated, results, cache))) break;
-              resolved.push(hydrated[0]!);
-            }
+            const resolved = await resolveIncremental(projectId, snapshot, probe.data, cache, results, changedIssues, github.getBoardIssue);
             if (run.closed || snapshots.get(projectId) !== snapshot) return;
-            if (resolved.length === probe.data.length) items = { ...probe, data: resolved };
+            if (resolved) items = { ...probe, data: resolved };
           }
         } else {
           // A minimal double without single-issue reads falls back to a full board read.
@@ -236,8 +272,10 @@ export function createSync(ctx: BoardContext, tickMs: number) {
         if (run.closed || snapshots.get(projectId) !== snapshot) return;
       }
     }
-    // The sub-issues of the open maps come with the same sync, one read per map, only when the open columns were read.
+    // The sub-issues of the open maps and Specs come with the same sync, one read each, only when the open columns were read.
     const maps = new Map<string, MapChildren>();
+    const specs = new Map<string, MapChildren>();
+    let hasIssues: boolean | null = null;
     if (items?.data && !results.some(result => result.state !== 'complete')) {
       const rule = ruleOf(ctx, configuration, mapping);
       const currentIds = new Set(items.data.map(item => item.contentId).filter((id): id is string => id !== null));
@@ -246,15 +284,27 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       const wayfinderChanged = !incremental || scope.full || removedWayfinder || items.data.some(item => item.contentId !== null && changedIssues.has(item.contentId) &&
         item.issue?.labels.some(label => label.startsWith('wayfinder:')));
       for (const item of items.data) {
-        if (item.kind !== 'issue' || item.contentId === null || assess(item, rule).place.lane !== 'maps') continue;
-        const previousMap = snapshot.maps.get(item.contentId);
-        if (!wayfinderChanged && previousMap) { maps.set(item.contentId, previousMap); continue; }
+        if (item.kind !== 'issue' || item.contentId === null) continue;
+        const card = assess(item, rule);
+        const isMap = card.place.lane === 'maps';
+        if (!isMap && !(card.spec !== null && card.place.lane === 'pipeline' && !card.closed)) continue;
+        const target = isMap ? maps : specs;
+        const previous = (isMap ? snapshot.maps : snapshot.specs).get(item.contentId);
+        if (previous && (isMap ? !wayfinderChanged : incremental && !scope.full && !changedIssues.has(item.contentId))) { target.set(item.contentId, previous); continue; }
         const read = await github.listMapChildren(item.contentId).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
         results.push(read);
         if (!read.data) break;
-        maps.set(item.contentId, read.data);
+        target.set(item.contentId, read.data);
       }
       if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      // The project has issues when any card of the open columns is one; only a project showing none asks GitHub, for the closed ones too.
+      hasIssues = snapshot.hasIssues === true || hasAnyIssue(items.data) || hasAnyIssue(done?.data ?? snapshot.done ?? []);
+      if (!hasIssues && github.countProjectIssues && !results.some(result => result.state !== 'complete')) {
+        const count = await github.countProjectIssues(mapping.id).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+        results.push(count);
+        if (count.data !== null) hasIssues = count.data > 0;
+        if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      }
     }
     const limited = results.find(result => result.state === 'rate_limited');
     const incomplete = results.find(result => result.state !== 'complete' || result.data === null);
@@ -267,14 +317,16 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       return;
     }
     const previousItems = snapshot.items;
-    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; snapshot.maps = maps; }
+    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; snapshot.maps = maps; snapshot.specs = specs; }
     if (done?.data) snapshot.done = done.data;
+    if (hasIssues || (done?.data && hasAnyIssue(done.data))) snapshot.hasIssues = true;
+    else if (hasIssues === false && snapshot.hasIssues === null) snapshot.hasIssues = false;
     snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now();
     if (items) snapshot.stale = false;
     if (items && snapshot.mappingValid) recordCycles(project, configuration, mapping, snapshot.items, previousItems);
     if (scope.queue) unchangedCycles.set(projectId, 0);
     awaiting.delete(projectId);
-    const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid, [...snapshot.maps]]);
+    const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid, [...snapshot.maps], [...snapshot.specs]]);
     if (fingerprint === snapshot.fingerprint) return;
     snapshot.fingerprint = fingerprint; snapshot.revision += 1;
     storage.recordBoardUpdate(projectId);

@@ -18,9 +18,7 @@ export function installProjectRoutes(instance: FastifyInstance, projects: Projec
   app.post('/api/v1/branches', { schema:{querystring:EmptyQuery,body:BranchOptionsRequest,response:{200:BranchOptions,...errors}} },async request => projects.listBranches(request.body.source));
   app.get('/api/v1/projects', { schema: { querystring: CatalogQuery, response: { 200: ProjectPage, ...errors } } }, async (request) => {
     const page = await projects.listProjects(request.query);
-    const items = [];
-    for (const item of page.items) items.push({ ...item, has_issues: item.deletion ? null : await board.hasIssues(item.id) });
-    return { ...page, items };
+    return { ...page, items: page.items.map(item => ({ ...item, has_issues: item.deletion ? null : board.hasIssues(item.id) })) };
   });
   app.post('/api/v1/projects', { schema: { querystring: EmptyQuery, body: ProjectRegistration, response: { 201: ProjectRegistered, ...errors } } }, async (request, reply) => {
     const result = await projects.registerProject(request.body, commandHeaders(request));

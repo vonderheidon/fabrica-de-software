@@ -68,10 +68,12 @@ export const boardIssueQuery = `query FactoryBoardIssue($id:ID!) { node(id:$id) 
 /** Newest comments of a single issue to find its latest Agent Brief, 1 point. */
 export const issueBriefCommentsQuery = `query FactoryIssueBriefComments($id:ID!) { node(id:$id) { __typename ... on Issue { comments(last:${briefWindow}) { ${briefComments} } } } }`;
 /**
- * The sub-issues of one map, a single page of 50 with what the card of the map needs (state, labels, assignees and blockers) and nothing else:
- * 3 connections per sub-issue, so 2 points per map, read with the sync of the Board and only for the open maps it found.
+ * The sub-issues of one map or Spec, a single page of 50 with what its card needs (state, labels, assignees and blockers) and nothing else:
+ * 3 connections per sub-issue, so 2 points per issue, read with the sync of the Board and only for the open maps and Specs it found.
  */
 export const mapChildrenQuery = `query FactoryMapChildren($id:ID!) { node(id:$id) { ... on Issue { subIssues(first:50) { nodes { id number title url state labels(first:20) { nodes { name } ${page} } assignees(first:5) { nodes { ${accountFields} } ${page} } blockedBy(first:20) { nodes { number state } ${page} } } ${page} } } } }`;
+/** How many issues the Project has, open or closed, whichever their Status: only the total, 1 point. */
+export const projectIssueCountQuery = `query FactoryProjectIssueCount($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:1,query:"is:issue") { totalCount } } } }`;
 /** The most recent `Done` cards by board position, a single page of 20 without comments, 1 point. */
 export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardSummaryFields} } ${page} } } } }`;
 /** Open issues of a repository, read by Configurar fluxo to offer batch `ready-for-agent` confirmation. */

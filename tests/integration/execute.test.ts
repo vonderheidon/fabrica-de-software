@@ -222,6 +222,18 @@ describe('Executar', () => {
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')?.ready ?? false).toBe(false);
   });
 
+  it('Agent Brief prevails over a valid body: the card shows the brief criteria and Executar does not find the issue changed', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const issue = w.issues.get('I_test')!;
+    issue.labels = ['ready-for-agent'];
+    issue.comments.push({ id: 'C_brief', url: `${issue.url}#issuecomment-1`, author: { login: 'test-user' }, updatedAt: '2026-12-08T00:01:00Z', authorAssociation: 'OWNER',
+      body: '## Agent Brief\n\n**Summary:** Fazer.\n\n**Acceptance criteria:**\n- [ ] Critério do brief' });
+    await w.board.sync(w.f.projectId);
+    expect(w.card('I_test').situation.code).toBe('available');
+    expect(w.board.issue(w.f.projectId, 'I_test').view).toMatchObject({ criteria_valid: true, criteria: [{ id: 'ac-1', text: 'Critério do brief' }] });
+    expect(await w.run('I_test')).toMatchObject({ result: 'started' });
+  });
+
   it('refuses an issue_version that no longer matches, before and after the snapshot, without writing to GitHub', async () => {
     const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
     const seen = w.card('I_test').issue_version!;
