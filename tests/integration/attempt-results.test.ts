@@ -15,7 +15,11 @@ async function fixture() {
   const status = f.storage.getAttempt(op.resource.id); const handle = { passageId: status.passageId };
   const binding = f.persistence.getPassage(handle).binding;
   const result: ImplementerResult = { formatVersion: 1, summary: 'Implementação concluída 😀', writesStopped: true,
-    criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed check'] })), checks: [] };
+    criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed check'] })), checks: [],
+    tddProofs: [
+      { criterionId: 'ac-1', kind: 'tdd', testCommand: 'npx vitest run ac1', redOutput: 'FAIL ac-1', greenOutput: 'PASS ac-1' },
+      { criterionId: 'ac-2', kind: 'non_code', justification: 'Critério documental sem código.' },
+    ] };
   const accept = (value: PassageResult = result, link: PassageBinding = binding) => f.persistence.acceptResult({ binding: link, result: value, sha256: digest(value) });
   return { ...f, status, handle, binding, result, accept };
 }
@@ -124,10 +128,26 @@ describe('durable official results', () => {
     f.persistence.confirmReady(handle, profile, '18.11.1');
     f.storage.recordReviewIntegrity(binding, true);
     const result = { formatVersion: 1 as const, summary: 'Review complete', verdict: 'approved' as const, criteria: f.result.criteria,
+      standardsAssessment: { checkedRules: ['AGENTS.md: símbolos em inglês'], findings: [] },
+      tddProofReview: { verdict: 'verified' as const, notes: 'Provas conferidas.' },
       findings: [{ key: 'finding-1', criterionIds: ['ac-1'], category: 'correctness', problem: 'Wrong behavior', evidence: ['Observed'], expectedResult: 'Correct behavior', priority: 'high', blocking: true }], resolutions: [] };
     expect(() => f.accept(result, binding)).toThrow('RESULT_INVALID');
+    const { standardsAssessment: _noStandards, ...withoutStandards } = { ...result, findings: [] };
+    const { tddProofReview: _noTddReview, ...withoutTddReview } = { ...result, findings: [] };
+    expect(() => f.accept(withoutStandards, binding)).toThrow('RESULT_INVALID');
+    expect(() => f.accept(withoutTddReview, binding)).toThrow('RESULT_INVALID');
+    expect(() => f.accept({ ...result, findings: [], tddProofReview: { verdict: 'insufficient', notes: 'Sem falha.' } }, binding)).toThrow('RESULT_INVALID');
     expect(f.persistence.getResult(handle)).toBeNull();
     const accepted = f.accept({ ...result, findings: [] }, binding); expect(f.persistence.getResult(handle)).toEqual(accepted);
+  });
+  it('AC-4/AC-6 storage boundary: refuses implementer result without tddProofs at SQL persistence', async () => {
+    const f = await fixture();
+    const { tddProofs: _omitted, ...missing } = f.result;
+    expect(() => f.accept(missing)).toThrow(expect.objectContaining({ code: 'RESULT_INVALID',
+      issues: [expect.objectContaining({ path: '/tddProofs' })] }));
+    expect(() => f.accept({ ...f.result, tddProofs: [f.result.tddProofs![0]!] })).toThrow(expect.objectContaining({ code: 'RESULT_INVALID',
+      issues: [expect.objectContaining({ path: '/tddProofs', rule: 'passed_criteria_require_tdd_proof' })] }));
+    expect(f.persistence.getResult(f.handle)).toBeNull();
   });
   it('rejects cross-links between two existing attempts through composite foreign keys', async () => {
     const f = await fixture(); f.issue.id = 'I_second'; f.issue.number = 18;
@@ -183,7 +203,8 @@ describe('private adapter with real SQL persistence', () => {
       await callbacks.frame({ type: 'task-submitted' }); await f.pipeline.drain();
       const result = { formatVersion: 1, summary: 'Resultado oficial 😀', writesStopped: true,
         additionalChangesJustification: null,
-        criteria: request.criterionIds.map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })), checks: [] };
+        criteria: request.criterionIds.map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })), checks: [],
+        tddProofs: request.criterionIds.map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
       const call = async (payload: unknown) => { await callbacks.frame({ type: 'call', id: randomUUID(), tool: 'execution_complete', payload }); return frames.at(-1); };
       expect(await call({ summary: 'Turn ended' })).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
       expect(await call({ ...result, declaredFiles: ['../outside'] })).toMatchObject({ ok: false, code: 'RESULT_INVALID',

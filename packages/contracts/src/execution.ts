@@ -20,7 +20,7 @@ export const PassageBinding = Type.Object({
 export type PassageBinding = Static<typeof PassageBinding>;
 export const RoleResourceReference = Type.Object({
   id: Type.Union([Type.Literal('factory.implementer'), Type.Literal('factory.reviewer')]),
-  role: PassageRole, version: Type.Literal(1), path: text(256), sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+  role: PassageRole, version: Type.Literal(2), path: text(256), sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
 }, closed);
 export type RoleResourceReference = Static<typeof RoleResourceReference>;
 export const ExecutionQuestion = Type.Object({
@@ -33,6 +33,21 @@ export const CriterionOutcome = Type.Object({
   verdict: Type.Union([Type.Literal('passed'), Type.Literal('failed'), Type.Literal('not_verified')]),
   evidence: Type.Array(text(4096), { minItems: 1, maxItems: 20 }),
 }, closed);
+export const TddProof = Type.Union([
+  Type.Object({
+    criterionId: CriterionOutcome.properties.criterionId,
+    kind: Type.Literal('tdd'),
+    testCommand: text(1024),
+    redOutput: text(4096),
+    greenOutput: text(4096),
+  }, closed),
+  Type.Object({
+    criterionId: CriterionOutcome.properties.criterionId,
+    kind: Type.Literal('non_code'),
+    justification: text(4096),
+  }, closed),
+]);
+export type TddProof = Static<typeof TddProof>;
 export const ImplementerResult = Type.Object({
   formatVersion: Type.Literal(1), summary: text(8192), writesStopped: Type.Literal(true),
   additionalChangesJustification: Type.Optional(Type.Union([text(8192), Type.Null()])),
@@ -42,17 +57,30 @@ export const ImplementerResult = Type.Object({
     response: text(4096), evidence: Type.Array(text(4096), { minItems: 1, maxItems: 20 }) }, closed), { maxItems: 1000 })),
   criteria: Type.Array(CriterionOutcome, { minItems: 1, maxItems: 1000 }),
   checks: Type.Array(Type.Object({ id: text(128), outcome: text(1024), evidence: text(4096) }, closed), { maxItems: 50 }),
+  tddProofs: Type.Optional(Type.Array(TddProof, { minItems: 1, maxItems: 1000 })),
 }, closed);
 export type ImplementerResult = Static<typeof ImplementerResult>;
 export const ReviewCommandRepetition = Type.Object({
   command: text(4096),
   prior_evidence: Type.Array(text(4096), { maxItems: 20 }), reason: text(8192),
 }, closed);
+export const StandardsAssessment = Type.Object({
+  checkedRules: Type.Array(text(1024), { minItems: 1, maxItems: 100 }),
+  findings: Type.Array(text(4096), { maxItems: 1000 }),
+}, closed);
+export type StandardsAssessment = Static<typeof StandardsAssessment>;
+export const TddProofReview = Type.Object({
+  verdict: Type.Union([Type.Literal('verified'), Type.Literal('insufficient'), Type.Literal('not_applicable')]),
+  notes: text(4096),
+}, closed);
+export type TddProofReview = Static<typeof TddProofReview>;
 export const ReviewerResult = Type.Object({
   disputeResponses: Type.Optional(Type.Array(DisputeResponse, { maxItems: 1000 })),
   formatVersion: Type.Literal(1), summary: text(8192), verdict: Type.Union([Type.Literal('approved'), Type.Literal('rejected')]),
   assessments: Type.Optional(Type.Array(ProgressAssessment, { maxItems: 1000 })),
   commandRepetitions: Type.Optional(Type.Array(ReviewCommandRepetition, { maxItems: 100 })),
+  standardsAssessment: Type.Optional(StandardsAssessment),
+  tddProofReview: Type.Optional(TddProofReview),
   criteria: Type.Array(CriterionOutcome, { minItems: 1, maxItems: 1000 }),
   findings: Type.Array(Type.Object({
     key: text(128), criterionIds: Type.Array(CriterionOutcome.properties.criterionId, { maxItems: 1000, uniqueItems: true }),

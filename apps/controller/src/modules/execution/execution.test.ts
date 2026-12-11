@@ -103,7 +103,12 @@ const host: ExecutionHost = {
 };
 const payload = () => ({ formatVersion: 1 as const, summary: 'Implementação concluída 😀', writesStopped: true as const,
   additionalChangesJustification: null,
-  criteria: [{ criterionId: 'ac-1', verdict: 'passed' as const, evidence: ['Teste observado'] }], checks: [] });
+  criteria: [{ criterionId: 'ac-1', verdict: 'passed' as const, evidence: ['Teste observado'] }], checks: [],
+  tddProofs: [{ criterionId: 'ac-1', kind: 'tdd' as const, testCommand: 'npx vitest run', redOutput: 'FAIL ac-1', greenOutput: '1 passed' }] });
+const reviewFields = () => ({
+  standardsAssessment: { checkedRules: ['AGENTS.md: símbolos em inglês e fronteiras'], findings: [] as string[] },
+  tddProofReview: { verdict: 'verified' as const, notes: 'Prova vermelho-verde conferida.' },
+});
 function fixture(role: 'implementer' | 'reviewer' = 'implementer', effort: string | null = 'high', ompVersion = '18.11.1', hostOverrides: Partial<ExecutionHost> = {}) {
   confirmStoppedTerminal.mockReset(); confirmStoppedTerminal.mockResolvedValue(true);
   const journal = fixtureStore();
@@ -202,7 +207,8 @@ describe('distributed role contracts', () => {
   it('loads both exact schemas and stable file digests without personal skills', () => {
     const roles = loadRoleResources();
     expect([...roles.keys()]).toEqual(['implementer', 'reviewer']);
-    expect(roles.get('implementer')?.reference.path).toBe('resources/roles/implementer.v1.json');
+    expect(roles.get('implementer')?.reference).toMatchObject({ path: 'resources/roles/implementer.v2.json', version: 2 });
+    expect(roles.get('reviewer')?.reference).toMatchObject({ path: 'resources/roles/reviewer.v2.json', version: 2 });
     expect(roles.get('reviewer')?.reference.sha256).toMatch(/^[a-f0-9]{64}$/);
     const implementer = roles.get('implementer')!.instructions;
     const reviewer = roles.get('reviewer')!.instructions;
@@ -217,23 +223,97 @@ describe('distributed role contracts', () => {
     expect(reviewer).not.toContain('artifact:<id>');
     expect(() => loadRoleResources('missing-role-directory')).toThrow('RESOURCE_INVALID');
   });
-  it('AC-1: role instructions name the tdd skill for the implementer and the code-review skill with its Standards axis for the reviewer', () => {
+  it('AC-1: role instructions v2 require reading skill://tdd before writing code and skill://code-review with Standards axis', () => {
     const roles = loadRoleResources();
     const implementer = roles.get('implementer')!.instructions;
     const reviewer = roles.get('reviewer')!.instructions;
-    expect(implementer).toMatch(/\btdd\b/);
-    expect(reviewer).toMatch(/\bcode-review\b/);
+    expect(implementer).toContain('skill://tdd');
+    expect(implementer).toContain('tddProofs');
+    expect(reviewer).toContain('skill://code-review');
     expect(reviewer).toMatch(/\bStandards\b/);
+    expect(reviewer).toContain('standardsAssessment');
+    expect(reviewer).toContain('tddProofReview');
   });
   it('AC-2: a Standards finding without associated criteria is accepted by the current reviewer schema and stored with the result', async () => {
     const f = fixture('reviewer'); await f.start();
     await f.call('execution_complete', { formatVersion: 1, summary: 'Standards', verdict: 'rejected',
       criteria: [{ criterionId: 'ac-1', verdict: 'passed', evidence: ['Observed'] }], assessments: [], disputeResponses: [], commandRepetitions: [],
+      ...reviewFields(),
       findings: [{ key: 'standards-1', criterionIds: [], category: 'standards', problem: 'Viola convenção de nomes', evidence: ['AGENTS.md'], expectedResult: 'Nomes em inglês', blocking: true, priority: 'medium', originFindingId: null }],
       resolutions: [] });
     const stored = f.execution.getResult({ passageId: f.request.binding.passageId });
     expect(stored).not.toBeNull();
     expect(JSON.stringify(stored)).toContain('standards-1');
+  });
+  it('AC-4: implementer result without TDD proof is refused by schema and criterion coverage validation', async () => {
+    const f = fixture('implementer'); await f.start();
+    const base = payload();
+    const { tddProofs: _omitted, ...withoutProof } = base;
+    expect(await f.call('execution_complete', withoutProof)).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
+    expect(await f.call('execution_complete', { ...base, tddProofs: [] })).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
+    expect(await f.call('execution_complete', { ...base, tddProofs: [{ criterionId: 'ac-1', kind: 'tdd', testCommand: 'npx vitest run', greenOutput: '1 passed' }] })).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
+    await f.execution.close();
+
+    const f2 = fixture('implementer');
+    f2.request.criterionIds = ['ac-1', 'ac-2'];
+    await f2.start();
+    const partial = { ...base, criteria: [{ criterionId: 'ac-1', verdict: 'passed', evidence: ['ok'] }, { criterionId: 'ac-2', verdict: 'passed', evidence: ['ok'] }] };
+    expect(await f2.call('execution_complete', partial)).toMatchObject({ ok: false, code: 'RESULT_INVALID',
+      validationIssues: [expect.objectContaining({ path: '/tddProofs', rule: 'passed_criteria_require_tdd_proof' })] });
+    expect(f2.execution.getResult({ passageId: f2.request.binding.passageId })).toBeNull();
+    await f2.execution.close();
+  });
+  it('AC-5: implementer result with red-green proof or non-code justification is accepted and stored', async () => {
+    const f1 = fixture('implementer'); await f1.start();
+    const ack1 = await f1.call('execution_complete', payload());
+    expect(ack1).toMatchObject({ ok: true });
+    expect(f1.execution.getResult({ passageId: f1.request.binding.passageId })?.result).toMatchObject({ tddProofs: payload().tddProofs });
+    await f1.execution.close();
+
+    const f2 = fixture('implementer'); await f2.start();
+    const docProof = [{ criterionId: 'ac-1', kind: 'non_code' as const, justification: 'Critério apenas de documentação (README.md), sem alteração de código.' }];
+    const ack2 = await f2.call('execution_complete', { ...payload(), tddProofs: docProof });
+    expect(ack2).toMatchObject({ ok: true });
+    expect(f2.execution.getResult({ passageId: f2.request.binding.passageId })?.result).toMatchObject({ tddProofs: docProof });
+    await f2.execution.close();
+  });
+  it('AC-6: reviewer result requires standardsAssessment (accepting empty findings) and tddProofReview', async () => {
+    const f = fixture('reviewer'); await f.start();
+    const valid = { formatVersion: 1, summary: 'Aprovado', verdict: 'approved',
+      criteria: [{ criterionId: 'ac-1', verdict: 'passed', evidence: ['Observed'] }],
+      assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [],
+      ...reviewFields() };
+    const { standardsAssessment: _noStandards, ...missingStandards } = valid;
+    expect(await f.call('execution_complete', missingStandards)).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
+    expect(await f.call('execution_complete', { ...valid, standardsAssessment: { checkedRules: [], findings: [] } })).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
+    const { tddProofReview: _noTdd, ...missingTddReview } = valid;
+    expect(await f.call('execution_complete', missingTddReview)).toMatchObject({ ok: false, code: 'RESULT_INVALID' });
+    expect(await f.call('execution_complete', { ...valid, tddProofReview: { verdict: 'insufficient', notes: 'Sem falha antes.' } })).toMatchObject({
+      ok: false, code: 'RESULT_INVALID', validationIssues: [expect.objectContaining({ path: '/tddProofReview/verdict', rule: 'tdd_proof_must_not_be_insufficient_for_approval' })],
+    });
+    expect(await f.call('execution_complete', valid)).toMatchObject({ ok: true });
+    expect(f.execution.getResult({ passageId: f.request.binding.passageId })?.result).toMatchObject(reviewFields());
+    await f.execution.close();
+  });
+  it('AC-7: new passages use v2 role contracts and v1 or stale role references are refused', async () => {
+    const f = fixture('implementer');
+    expect(f.execution.roleResources().map(r => ({ role: r.role, version: r.version, path: r.path }))).toEqual([
+      { role: 'implementer', version: 2, path: 'resources/roles/implementer.v2.json' },
+      { role: 'reviewer', version: 2, path: 'resources/roles/reviewer.v2.json' },
+    ]);
+    await expect(f.execution.startPassage({
+      ...f.request,
+      binding: { ...f.request.binding, passageId: randomUUID() },
+      roleResource: { ...f.request.roleResource, version: 1 as never, path: 'resources/roles/implementer.v1.json' },
+    })).rejects.toMatchObject({ code: 'INPUT_INVALID' });
+    await expect(f.execution.startPassage({
+      ...f.request,
+      binding: { ...f.request.binding, passageId: randomUUID() },
+      roleResource: { ...f.request.roleResource, path: 'resources/roles/implementer.v1.json', sha256: '0'.repeat(64) },
+    })).rejects.toMatchObject({ code: 'RESOURCE_INVALID' });
+    const ready = await f.start();
+    expect(ready.roleResource).toMatchObject({ version: 2, path: 'resources/roles/implementer.v2.json' });
+    await f.execution.close();
   });
 });
 
@@ -242,7 +322,7 @@ describe('shutdown coordination', () => {
     const f = fixture('reviewer'); await f.start();
     await f.call('execution_complete', { formatVersion: 1, summary: 'Approved version', verdict: 'approved',
       criteria: f.request.criterionIds.map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed version'] })),
-      assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [] });
+      assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [], ...reviewFields() });
     const handle = { passageId: f.request.binding.passageId };
     const receipt = f.execution.getResult(handle);
     if (handedOff) {
@@ -334,7 +414,7 @@ describe('correction in the same tracked session', () => {
   it('rejects a new OMP conversation instead of silently accepting it as reviewer continuation', async () => {
     const f = fixture('reviewer'); await f.start();
     await f.call('execution_complete', { formatVersion: 1, summary: 'Review', verdict: 'rejected',
-      criteria: [{ criterionId: 'ac-1', verdict: 'failed', evidence: ['Observed'] }], assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [] });
+      criteria: [{ criterionId: 'ac-1', verdict: 'failed', evidence: ['Observed'] }], assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [], ...reviewFields() });
     f.runtime.stop.mockResolvedValue('confirmed');
     const source = { passageId: f.request.binding.passageId };
     const preparing = f.execution.preparePassageHandoff(source);
@@ -354,7 +434,7 @@ describe('correction in the same tracked session', () => {
   it('quiesces a reviewer before resuming the exact OMP session in the same attempt checkout', async () => {
     const f = fixture('reviewer'); await f.start();
     const result = { formatVersion: 1, summary: 'Review rejected', verdict: 'rejected',
-      criteria: [{ criterionId: 'ac-1', verdict: 'failed', evidence: ['Version one'] }], assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [] };
+      criteria: [{ criterionId: 'ac-1', verdict: 'failed', evidence: ['Version one'] }], assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [], ...reviewFields() };
     await f.call('execution_complete', result);
     f.runtime.stop.mockResolvedValue('confirmed');
     const source = { passageId: f.request.binding.passageId };
@@ -378,7 +458,7 @@ describe('correction in the same tracked session', () => {
   it('never resumes a reviewer when physical stop is uncertain', async () => {
     const f = fixture('reviewer'); await f.start();
     await f.call('execution_complete', { formatVersion: 1, summary: 'Review', verdict: 'rejected',
-      criteria: [{ criterionId: 'ac-1', verdict: 'failed', evidence: ['Observed'] }], assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [] });
+      criteria: [{ criterionId: 'ac-1', verdict: 'failed', evidence: ['Observed'] }], assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [], ...reviewFields() });
     const pending = f.execution.preparePassageHandoff({ passageId: f.request.binding.passageId });
     const assertion = expect(pending).rejects.toThrow('TRACKING_LOST');
     await vi.waitFor(() => expect(f.frames.at(-1)).toMatchObject({ type: 'continuation-check' }));
@@ -748,7 +828,7 @@ describe('passage coordination under controlled native dependencies', () => {
   });
   it('requires exact review coverage, finding identity and prior resolution, rejects inconsistent approval', async () => {
     const f = fixture('reviewer'); f.request.previousFindingKeys = ['F-1']; await f.start();
-    const review = { formatVersion: 1, summary: 'Revisão', verdict: 'approved', criteria: payload().criteria, assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [] };
+    const review = { formatVersion: 1, summary: 'Revisão', verdict: 'approved', criteria: payload().criteria, assessments: [], disputeResponses: [], commandRepetitions: [], findings: [], resolutions: [], ...reviewFields() };
     expect(await f.call('execution_complete', review)).toMatchObject({ ok: false });
     expect(await f.call('execution_complete', { ...review, resolutions: [{ findingKey: 'F-1', verdict: 'unresolved', evidence: ['still present'] }] })).toMatchObject({ ok: false });
     expect(await f.call('execution_complete', { ...review, resolutions: [{ findingKey: 'F-1', verdict: 'resolved', evidence: ['observed'] }] })).toMatchObject({ ok: true }); await f.execution.close();

@@ -41,8 +41,13 @@ export function readReview(db: Database.Database, deliveryId: string): Review | 
   const criteria = db.prepare<[string], { criterionId: string; verdict: 'passed' | 'failed' | 'not_verified'; evidence_json: string }>('SELECT criterion_id AS criterionId,verdict,evidence_json FROM criterion_results WHERE passage_id=? ORDER BY criterion_id').all(row.passageId).map(c => ({ criterionId: c.criterionId, verdict: c.verdict, evidence: JSON.parse(c.evidence_json) as string[] }));
   const resolutions = db.prepare<[string], { findingId: string; verdict: 'resolved' | 'unresolved'; evidence_json: string }>('SELECT finding_id AS findingId,verdict,evidence_json FROM finding_resolutions WHERE review_id=? ORDER BY finding_id').all(row.id).map(x => ({ findingId: x.findingId, verdict: x.verdict, evidence: JSON.parse(x.evidence_json) as string[] }));
   const summary = db.prepare<[string], { summary_json: string }>('SELECT summary_json FROM passage_results WHERE passage_id=?').get(row.passageId);
-  const commandRepetitions = summary ? (JSON.parse(summary.summary_json) as ReviewerResult).commandRepetitions ?? [] : [];
-  const review = { ...row, criteria, findings, resolutions, commandRepetitions };
+  const parsedSummary = summary ? (JSON.parse(summary.summary_json) as ReviewerResult) : null;
+  const commandRepetitions = parsedSummary?.commandRepetitions ?? [];
+  const review = {
+    ...row, criteria, findings, resolutions, commandRepetitions,
+    ...(parsedSummary?.standardsAssessment ? { standardsAssessment: parsedSummary.standardsAssessment } : {}),
+    ...(parsedSummary?.tddProofReview ? { tddProofReview: parsedSummary.tddProofReview } : {}),
+  };
   if (!Value.Check(Review, review)) throw new ExecutionError('STORAGE_FAILED');
   return review;
 }

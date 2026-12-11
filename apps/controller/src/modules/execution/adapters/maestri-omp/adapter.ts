@@ -88,9 +88,27 @@ function validateResult(request: PassageRequest, payload: unknown): PassageResul
           issues.push({ path: `/resolutions/${index}/verdict`, rule: 'prior_blocking_findings_must_be_resolved' });
         }
       });
+      if (payload.tddProofReview.verdict === 'insufficient') {
+        issues.push({ path: '/tddProofReview/verdict', rule: 'tdd_proof_must_not_be_insufficient_for_approval' });
+      }
     }
-  } else if (new Set(payload.checks.map(c => c.id)).size !== payload.checks.length) {
-    issues.push({ path: '/checks', rule: 'check_ids_must_be_unique' });
+  } else {
+    if (new Set(payload.checks.map(c => c.id)).size !== payload.checks.length) {
+      issues.push({ path: '/checks', rule: 'check_ids_must_be_unique' });
+    }
+    const proofIds = payload.tddProofs.map(proof => proof.criterionId);
+    if (new Set(proofIds).size !== proofIds.length) {
+      issues.push({ path: '/tddProofs', rule: 'tdd_proof_criterion_ids_must_be_unique' });
+    }
+    payload.tddProofs.forEach((proof, index) => {
+      if (!request.criterionIds.includes(proof.criterionId)) {
+        issues.push({ path: `/tddProofs/${index}/criterionId`, rule: 'must_use_captured_criterion_ids' });
+      }
+    });
+    const proofSet = new Set(proofIds);
+    if (payload.criteria.some(criterion => criterion.verdict === 'passed' && !proofSet.has(criterion.criterionId))) {
+      issues.push({ path: '/tddProofs', rule: 'passed_criteria_require_tdd_proof' });
+    }
   }
   if (issues.length) throw new ResultValidationError(issues.slice(0, 8));
   return payload;

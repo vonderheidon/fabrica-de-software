@@ -28,10 +28,13 @@ export function resultSchemaFor(role: PassageRole) {
       responseType: Type.Optional(ImplementerResult.properties.findingResponses.items.properties.responseType, false),
     }, { additionalProperties: false }), { maxItems: 1000 })),
     additionalChangesJustification: Type.Optional(ImplementerResult.properties.additionalChangesJustification, false),
+    tddProofs: Type.Optional(ImplementerResult.properties.tddProofs, false),
   }, { additionalProperties: false }) : Type.Object({ ...ReviewerResult.properties,
     disputeResponses: Type.Optional(ReviewerResult.properties.disputeResponses, false),
     assessments: Type.Optional(ReviewerResult.properties.assessments, false),
     commandRepetitions: Type.Optional(ReviewerResult.properties.commandRepetitions, false),
+    standardsAssessment: Type.Optional(ReviewerResult.properties.standardsAssessment, false),
+    tddProofReview: Type.Optional(ReviewerResult.properties.tddProofReview, false),
     findings: Type.Array(Type.Object({ ...ReviewerResult.properties.findings.items.properties,
       priority: Type.Optional(ReviewerResult.properties.findings.items.properties.priority, false),
       originFindingId: Type.Optional(ReviewerResult.properties.findings.items.properties.originFindingId, false),
@@ -47,7 +50,7 @@ export function loadRoleResources(directory = fileURLToPath(new URL('../../../..
   const resources = new Map<PassageRole, RoleResource>();
   try {
     for (const role of ['implementer', 'reviewer'] as const) {
-      const name = `${role}.v1.json`;
+      const name = `${role}.v2.json`;
       if (statSync(resolve(directory, name)).size > 131_072) throw new ExecutionError('RESOURCE_INVALID');
       const bytes = readFileSync(resolve(directory, name));
       if (bytes.length > 131_072) throw new ExecutionError('RESOURCE_INVALID');
@@ -56,11 +59,11 @@ export function loadRoleResources(directory = fileURLToPath(new URL('../../../..
       if (!resource || typeof resource !== 'object' || Array.isArray(resource)) throw new ExecutionError('RESOURCE_INVALID');
       const r = resource as Record<string, unknown>;
       if (Object.keys(r).sort().join(',') !== 'id,instructions,questionSchema,resultSchema,role,version' ||
-        r.id !== `factory.${role}` || r.role !== role || r.version !== 1 ||
+        r.id !== `factory.${role}` || r.role !== role || r.version !== 2 ||
         typeof r.instructions !== 'string' || !r.instructions.trim() ||
         canonicalSchema(r.resultSchema) !== canonicalSchema(expected) || canonicalSchema(r.questionSchema) !== canonicalSchema(ExecutionQuestion)) throw new ExecutionError('RESOURCE_INVALID');
       resources.set(role, {
-        reference: { id: `factory.${role}`, role, version: 1, path: `resources/roles/${name}`, sha256: createHash('sha256').update(bytes).digest('hex') },
+        reference: { id: `factory.${role}`, role, version: 2, path: `resources/roles/${name}`, sha256: createHash('sha256').update(bytes).digest('hex') },
         instructions: r.instructions, resultSchema: expected, questionSchema: ExecutionQuestion,
       });
     }
