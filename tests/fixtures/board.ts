@@ -26,7 +26,7 @@ const itemUpdatedAtOf = (value: unknown): string | undefined => typeof (value as
  * the membership when the item carries none. `done: true` returns the Done items, `probe: true` returns minimal headers, `comments: false`
  * omits comments, and the default read returns the full non-Done items with Agent Brief.
  */
-export function boardGitHub(source: ItemSource, doneOptionId = 'DELIVERED', mapChildren: ReadonlyMap<string, readonly MapChild[]> = new Map()): BoardGitHub & { listBoardItems: ReturnType<typeof vi.fn>; getBoardIssue: ReturnType<typeof vi.fn>; getIssueAgentBrief: ReturnType<typeof vi.fn>; listMapChildren: ReturnType<typeof vi.fn> } {
+export function boardGitHub(source: ItemSource, doneOptionId = 'DELIVERED', mapChildren: ReadonlyMap<string, readonly MapChild[]> = new Map()): BoardGitHub & { listBoardItems: ReturnType<typeof vi.fn>; getBoardIssue: ReturnType<typeof vi.fn>; getIssueAgentBrief: ReturnType<typeof vi.fn>; listMapChildren: ReturnType<typeof vi.fn>; countProjectIssues: ReturnType<typeof vi.fn> } {
   const toBoardIssue = (issue: IssueContext, withComments: boolean): BoardIssue => {
     const brief = withComments ? agentBriefOf(issue.comments) : null;
     return { number: issue.number, body: issue.body, state: issue.state, repository: issue.repository,
@@ -76,7 +76,12 @@ export function boardGitHub(source: ItemSource, doneOptionId = 'DELIVERED', mapC
   /** The extra read of the sync for the map issues: the sub-issues the test registered for the issue id, none otherwise. */
   const listMapChildren = vi.fn(async (id: string): Promise<GitHubQueryResult<{ children: MapChild[]; complete: boolean }>> =>
     ({ state: 'complete', data: { children: structuredClone([...(mapChildren.get(id) ?? [])]), complete: true }, diagnostics: [], retryAtMs: null }));
-  return { getProject: (id: string) => source.getProject(id), listBoardItems: listBoardItems as never, getBoardIssue: getBoardIssue as never, getIssueAgentBrief: getIssueAgentBrief as never, listMapChildren: listMapChildren as never, invalidateProject: vi.fn(), isQuotaLow: () => false } as never;
+  /** The count of the sync for a project showing no issue in its open columns: every issue of the Project, in any Status. */
+  const countProjectIssues = vi.fn(async (id: string): Promise<GitHubQueryResult<number>> => {
+    const items = await source.listProjectItems(id);
+    return { ...items, data: items.data ? items.data.filter(item => item.kind === 'issue').length : null } as GitHubQueryResult<number>;
+  });
+  return { getProject: (id: string) => source.getProject(id), listBoardItems: listBoardItems as never, getBoardIssue: getBoardIssue as never, getIssueAgentBrief: getIssueAgentBrief as never, listMapChildren: listMapChildren as never, countProjectIssues: countProjectIssues as never, invalidateProject: vi.fn(), isQuotaLow: () => false } as never;
 }
 
 /**

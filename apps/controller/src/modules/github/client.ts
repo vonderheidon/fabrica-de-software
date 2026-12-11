@@ -516,7 +516,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
       return { ...header, data: brief !== null ? { agentBrief: brief } : hasOlder ? { agentBriefComplete: false } : {} };
     } catch { return result('unavailable', null, ['RESPONSE_INVALID'], header.retryAtMs); }
   }
-  /** The sub-issues of the map issue `id` in one page of 50, for 2 points: the Board reads it with its own sync, once per open map. */
+  /** The sub-issues of the map or Spec issue `id` in one page of 50, for 2 points: the Board reads it with its own sync, once per open map or Spec. */
   async function listMapChildren(id: string): Promise<GitHubQueryResult<MapChildren>> {
     if (!Value.Check(GitHubId, id)) return invalid();
     const page = await rootReader.scope().query(queries.mapChildrenQuery, { id });
@@ -526,6 +526,19 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
       if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
       const read = cappedConnection(connection, (node) => mapChild(object(node)));
       return { ...page, data: { children: read.nodes, complete: read.complete } };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
+  }
+  /** How many issues (open or closed, in any Status) the Project `id` has, for 1 point: whether the project has issues at all, read with the sync of the Board. */
+  async function countProjectIssues(id: string): Promise<GitHubQueryResult<number>> {
+    if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
+    const page = await rootReader.scope().query(queries.projectIssueCountQuery, { id });
+    if (!page.data) return { ...page, data: null };
+    try {
+      const connection = child(page.data, 'node', 'items');
+      if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
+      const total = object(connection).totalCount;
+      if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) throw new Error('RESPONSE_INVALID');
+      return { ...page, data: total };
     } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
   }
   /** One request for the authority and the scope of the issue `id`, with the project `projectId` when given. */
@@ -622,7 +635,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, listRepositoryOpenIssues, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, getIssueObservation, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, listRepositoryOpenIssues, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, countProjectIssues, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };
