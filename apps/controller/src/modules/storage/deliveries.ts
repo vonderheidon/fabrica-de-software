@@ -34,15 +34,18 @@ export function publicationBaseSha(db: Database.Database, deliveryId: string): s
   }
   return delivery.baseSha;
 }
+export function roundBaseSha(db: Database.Database, attemptId: string, round: number): string {
+  const capture = readCapture(db, attemptId);
+  const integration = db.prepare<[string, number], { baseSha: string }>(`SELECT json_extract(integration_json,'$.base_sha') AS baseSha FROM rounds
+    WHERE attempt_id=? AND round_number<=? AND integration_json IS NOT NULL ORDER BY round_number DESC LIMIT 1`).get(attemptId, round);
+  return deliveryBaseSha(capture, integration?.baseSha);
+}
 export function createPendingDelivery(db: Database.Database, binding: PassageBinding): void {
-  const capture = readCapture(db, binding.attemptId);
   const attempt = db.prepare<[string], { issue_number: number }>('SELECT issue_number FROM attempts WHERE id=?').get(binding.attemptId);
   if (!attempt || !Number.isSafeInteger(attempt.issue_number) || attempt.issue_number < 1) throw new StorageError('OPERATION_DATA_INVALID');
-  const integration = db.prepare<[string, number], { baseSha: string }>(`SELECT json_extract(integration_json,'$.base_sha') AS baseSha FROM rounds
-    WHERE attempt_id=? AND round_number<=? AND integration_json IS NOT NULL ORDER BY round_number DESC LIMIT 1`).get(binding.attemptId,binding.round);
   db.prepare(`INSERT INTO deliveries(id,attempt_id,round_number,producer_passage_id,base_sha,repository_relative,history_repository_relative,capture_state)
     VALUES (?,?,?,?,?,?,?,'pending')`).run(binding.deliveryVersion, binding.attemptId, binding.round, binding.passageId,
-    deliveryBaseSha(capture, integration?.baseSha), `git/${binding.attemptId}.git`, issueHistoryRepositoryReference(attempt.issue_number));
+    roundBaseSha(db, binding.attemptId, binding.round), `git/${binding.attemptId}.git`, issueHistoryRepositoryReference(attempt.issue_number));
 }
 export function readDelivery(db: Database.Database, id: string, authorize = true): Delivery {
   if (!Value.Check(OperationId, id)) throw new OperationError(400, 'DELIVERY_ID_INVALID', 'Delivery ID is invalid.');

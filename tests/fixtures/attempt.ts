@@ -13,7 +13,7 @@ import type { PipelineDependencies } from '../../apps/controller/src/modules/pip
 import type { CompositionOverrides, CompositionPorts } from '../../apps/controller/src/composition.js';
 import type { Execution, PassageRequest } from '../../apps/controller/src/modules/execution/index.js';
 import { digest, loadRoleResources } from '../../apps/controller/src/modules/execution/roles.js';
-import { composeForTest, fixtureTool, layered, observationFrom, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
+import { completeSkills, composeForTest, fixtureTool, layered, observationFrom, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
 
 export const complete = <T>(data: T): GitHubQueryResult<T> => ({ state: 'complete', data, diagnostics: [], retryAtMs: null });
 /**
@@ -131,6 +131,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
       const handle = { passageId: input.binding.passageId };
       const session = persistence.getAttemptSession(handle, input.binding);
       persistence.reserve({ handle, binding: input.binding, requestHash: digest(input), state: 'starting', roleResource: input.roleResource,
+        ...(input.skillResource ? { skillResource: input.skillResource } : {}),
         terminalName: `factory-${handle.passageId}`, diagnostic: null, effectiveProfile: null, executorVersion: null }, true);
       persistence.confirmTerminal(handle, { workspaceId: session.workspaceId ?? randomUUID(), terminalId: session.terminalId ?? randomUUID(),
         ompSessionId: session.ompSessionId ?? randomUUID() });
@@ -143,6 +144,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
       const handle = { passageId: request.binding.passageId };
       const session = persistence.getAttemptSession(handle, request.binding);
       persistence.reserve({ handle, binding: request.binding, requestHash: digest(request), state: 'starting', roleResource: request.roleResource,
+        ...(request.skillResource ? { skillResource: request.skillResource } : {}),
         terminalName: `factory-${handle.passageId}`, diagnostic: null, effectiveProfile: null, executorVersion: null }, true);
       persistence.confirmTerminal(handle, { workspaceId: session.workspaceId ?? randomUUID(), terminalId: session.terminalId ?? randomUUID(),
         ompSessionId: session.ompSessionId ?? randomUUID() });
@@ -191,12 +193,12 @@ export async function composeAttemptFixture(base: AttemptBase, replacements: Att
   // `f.observeTools` is read at every call, so `vi.spyOn(f, 'observeTools')` and `mockImplementationOnce` reach the pipeline.
   const live: { current?: { observeTools: AttemptBase['observeTools'] } } = {};
   const composition = await composeForTest({ directory, storage, logFailure,
-    ports: { execution, github: layered(createGitHub(), { getIssueContextById: purposeIssueReader(base.github) }, base.github), hostName, toolObserver: toolObserverFrom(() => (live.current ?? base).observeTools()), ...replacements.ports },
+    ports: { ...(replacements.ports?.executionFactory ? {} : { execution }), github: layered(createGitHub(), { getIssueContextById: purposeIssueReader(base.github) }, base.github), hostName, toolObserver: toolObserverFrom(() => (live.current ?? base).observeTools()), ...replacements.ports },
     overrides: replacements.overrides ?? { workspaces: attemptWorkspaces(parts) } })
     .catch((error: unknown) => { db.close(); rmSync(directory, { recursive: true, force: true }); throw error; });
   const { preparations, pipeline } = composition.modules;
   // The pieces of the composition, for module tests that assemble their own `createPipeline({ ...f.dependencies, … })`.
-  const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, hostName, logFailure };
+  const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, skills: replacements.ports?.skills ?? completeSkills(), hostName, logFailure };
   async function prepare(target = projectId, deliveryMode: DeliveryMode = 'icr', baseBranch?: string, previousAttemptId?: string, deliveryBranch?: PreparationChoices['overrides']['delivery_branch'],
     cleanupWorkspace?: boolean) {
     const saved = await preparations.createPreparation(target, { issue_id: issue.id, delivery_mode: deliveryMode, guidance: '',

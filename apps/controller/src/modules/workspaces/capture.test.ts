@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { captureFixture as createFixture, delivery } from '../../../../../tests/fixtures/capture.js';
+import { createAttemptChangedFilesObserver } from './capture.js';
 import { createDeliveryDiff, parseChanges } from './diff.js';
 const paths: string[] = [];
 afterEach(async () => { for (const path of paths.splice(0)) await rm(path, { recursive: true }); });
@@ -141,5 +142,19 @@ describe('capture with controlled Git and real filesystem', () => {
     const a = 'a'.repeat(40); const b = 'b'.repeat(40);
     const entries = parseChanges(`:100644 100755 ${a} ${b} M\0space ç\nname\0:100644 100644 ${a} ${a} R100\0old\nç\0new space\nç\0`);
     expect(entries[0]).toMatchObject({ path: 'space ç\nname', newMode: '100755' }); expect(entries[1]).toMatchObject({ oldPath: 'old\nç', path: 'new space\nç', status: 'R100' });
+  });
+  it('observes changed and newly created untracked files relative to baseSha while ignoring identical inherited untracked files', async () => {
+    const f = await captureFixture();
+    await writeFile(join(f.implementation, 'inherited.txt'), 'same-as-base');
+    const identicalOid = createHash('sha1').update(`blob ${Buffer.byteLength('same-as-base')}\0same-as-base`).digest('hex');
+    const observer = createAttemptChangedFilesObserver(async (cwd, args, options) => {
+      if (args.includes('diff') && args.includes('--name-only')) return { exitCode: 0, stdout: 'src/app.ts\0docs/guide.md\0' };
+      if (args.includes('ls-files')) return { exitCode: 0, stdout: 'inherited.txt\0new unicode ç.txt\0' };
+      if (args.includes('ls-tree')) {
+        return { exitCode: 0, stdout: `100644 blob ${identicalOid}\tinherited.txt\x00100644 blob ${'b'.repeat(40)}\tsrc/app.ts\x00` };
+      }
+      return f.run(cwd, args, options);
+    }, async path => path, async () => f.implementation);
+    expect(await observer(f.input.attemptId, f.input.baseSha)).toEqual(['docs/guide.md', 'new unicode ç.txt', 'src/app.ts']);
   });
 });

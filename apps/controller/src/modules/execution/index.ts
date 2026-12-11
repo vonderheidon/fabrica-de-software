@@ -1,4 +1,4 @@
-import type { ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference } from '#contracts';
+import type { ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, ImplementerResult, PassageBinding, PassageRequest, PassageResult, ReviewerResult, RoleResourceReference, SkillResourceReference } from '#contracts';
 import { createMaestriOmp } from './adapters/maestri-omp/adapter.js';
 import { loadRoleResources } from './roles.js';
 import { createToolRejectionLog, type ToolRejectionLog } from './rejection-log.js';
@@ -12,7 +12,7 @@ export { ExecutionError, ResultValidationError,  type ExecutionCode,  } from './
 type PassageState = 'starting' | 'ready' | 'partial' | 'interrupted' | 'cancelled';
 export interface PassageRecord {
   handle: PassageHandle; binding: PassageBinding; requestHash: string; state: PassageState;
-  roleResource: RoleResourceReference; terminalName: string; diagnostic: ExecutionCode | null;
+  roleResource: RoleResourceReference; skillResource?: SkillResourceReference; terminalName: string; diagnostic: ExecutionCode | null;
   effectiveProfile: ExecutionProfileValue | null; executorVersion: string | null;
   terminalResourceName?: string; terminalId?: string | null; workspaceId?: string | null;
   attemptSessionId?: string; sessionDirectoryRelative?: string; terminalGeneration?: number; managedTerminalName?: string;
@@ -101,7 +101,8 @@ export interface ExecutionOptions {
   /** Polling of the end of the Sessões do Guia, in ms. Default 2000. */
   guidePollMs?: number;
   validatePassageScope?: (binding: PassageBinding) => Promise<void>;
-  validateReviewerResult?: (binding: PassageBinding) => Promise<void>;
+  validateImplementerResult?: (binding: PassageBinding, result: ImplementerResult) => Promise<void>;
+  validateReviewerResult?: (binding: PassageBinding, result?: ReviewerResult) => Promise<void>;
   dataDirectory: string; persistence: ExecutionPersistence; host?: ExecutionHost;
   /** Records why an official tool call was refused. createExecution defaults to a JSONL file in dataDirectory. */
   logRejection?: ToolRejectionLog;
@@ -145,7 +146,7 @@ export function defaultProfileGuidance(): Record<'implementer' | 'reviewer' | 'g
   const roles = loadRoleResources();
   return { implementer: roles.get('implementer')!.instructions, reviewer: roles.get('reviewer')!.instructions, guide: '' };
 }
-export type {       PassageRequest,  RoleResourceReference };
+export type { PassageRequest, RoleResourceReference, SkillResourceReference };
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
 export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, ompProviderOf, type AiLogin, type AiConnectedListener,  type AiLoginErrorCode,   type AiLoginRelayStarter } from './ai-login.js';

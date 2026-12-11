@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Socket } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
+import { hasCodeChanges, isDocumentationPath } from '#contracts';
 import type { AttemptSessionIdentity, ExecutionEvent, ExecutionHost, ExecutionOptions, ExecutionPersistence, PassageRecord, QuestionRecord, ResultRecord, AnswerRecord, PassageRequest } from './index.js';
 import { createExecution, ExecutionError } from './index.js';
 import { digest, loadRoleResources } from './roles.js';
@@ -223,16 +224,19 @@ describe('distributed role contracts', () => {
     expect(reviewer).not.toContain('artifact:<id>');
     expect(() => loadRoleResources('missing-role-directory')).toThrow('RESOURCE_INVALID');
   });
-  it('AC-1: role instructions v2 require reading skill://tdd before writing code and skill://code-review with Standards axis', () => {
+  it('AC-1: role instructions v2 reference delivered skills without skill:// links and instruct reviewer to re-run testCommand', () => {
     const roles = loadRoleResources();
     const implementer = roles.get('implementer')!.instructions;
     const reviewer = roles.get('reviewer')!.instructions;
-    expect(implementer).toContain('skill://tdd');
+    expect(implementer).not.toContain('skill://tdd');
+    expect(implementer).toMatch(/\btdd\b/);
     expect(implementer).toContain('tddProofs');
-    expect(reviewer).toContain('skill://code-review');
+    expect(reviewer).not.toContain('skill://code-review');
+    expect(reviewer).toMatch(/\bcode-review\b/);
     expect(reviewer).toMatch(/\bStandards\b/);
     expect(reviewer).toContain('standardsAssessment');
     expect(reviewer).toContain('tddProofReview');
+    expect(reviewer).toContain('testCommand');
   });
   it('AC-2: a Standards finding without associated criteria is accepted by the current reviewer schema and stored with the result', async () => {
     const f = fixture('reviewer'); await f.start();
@@ -272,10 +276,22 @@ describe('distributed role contracts', () => {
 
     const f2 = fixture('implementer'); await f2.start();
     const docProof = [{ criterionId: 'ac-1', kind: 'non_code' as const, justification: 'Critério apenas de documentação (README.md), sem alteração de código.' }];
-    const ack2 = await f2.call('execution_complete', { ...payload(), tddProofs: docProof });
+    const ack2 = await f2.call('execution_complete', { ...payload(), declaredFiles: ['README.md', 'docs/guide.png'], tddProofs: docProof });
     expect(ack2).toMatchObject({ ok: true });
     expect(f2.execution.getResult({ passageId: f2.request.binding.passageId })?.result).toMatchObject({ tddProofs: docProof });
     await f2.execution.close();
+  });
+  it('AC-2: non_code tddProof is refused when declaredFiles contains code and accepted when only documentation changed', async () => {
+    const f = fixture('implementer'); await f.start();
+    const docProof = [{ criterionId: 'ac-1', kind: 'non_code' as const, justification: 'Sem código.' }];
+    expect(await f.call('execution_complete', { ...payload(), declaredFiles: ['landing/index.html'], tddProofs: docProof })).toMatchObject({
+      ok: false,
+      code: 'RESULT_INVALID',
+      validationIssues: [expect.objectContaining({ path: '/tddProofs', rule: 'tdd_proof_required_for_code_changes' })],
+    });
+    expect(f.execution.getResult({ passageId: f.request.binding.passageId })).toBeNull();
+    expect(await f.call('execution_complete', { ...payload(), declaredFiles: ['README.md', 'docs/notes.txt'], tddProofs: docProof })).toMatchObject({ ok: true });
+    await f.execution.close();
   });
   it('AC-6: reviewer result requires standardsAssessment (accepting empty findings) and tddProofReview', async () => {
     const f = fixture('reviewer'); await f.start();
@@ -314,6 +330,17 @@ describe('distributed role contracts', () => {
     const ready = await f.start();
     expect(ready.roleResource).toMatchObject({ version: 2, path: 'resources/roles/implementer.v2.json' });
     await f.execution.close();
+  });
+  it('classifies documentation extensions and docs/ paths as non-code and everything else as code', () => {
+    for (const doc of ['README.md', 'guide.mdx', 'notes.txt', 'CHANGELOG.rst', 'docs/architecture.png', 'docs/api/schema.json', 'docs/', 'SUB/README.MD']) {
+      expect(isDocumentationPath(doc)).toBe(true);
+      expect(hasCodeChanges([doc])).toBe(false);
+    }
+    for (const code of ['index.html', 'src/app.ts', 'package.json', 'landing/footer.test.js', 'docs-old/script.js', 'src/']) {
+      expect(isDocumentationPath(code)).toBe(false);
+      expect(hasCodeChanges(['README.md', code])).toBe(true);
+    }
+    expect(hasCodeChanges([])).toBe(false);
   });
 });
 

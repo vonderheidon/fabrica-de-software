@@ -24,6 +24,23 @@ export const RoleResourceReference = Type.Object({
   role: PassageRole, version: Type.Union([Type.Literal(1), Type.Literal(2)]), path: text(256), sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
 }, closed);
 export type RoleResourceReference = Static<typeof RoleResourceReference>;
+export const PassageSkillName = Type.Union([Type.Literal('tdd'), Type.Literal('code-review')]);
+export type PassageSkillName = Static<typeof PassageSkillName>;
+export const SkillResourceReference = Type.Object({
+  name: PassageSkillName,
+  plugin: Type.Literal('mattpocock-skills'),
+  path: text(1024),
+  sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+}, closed);
+export type SkillResourceReference = Static<typeof SkillResourceReference>;
+export function isDocumentationPath(path: string): boolean {
+  const normalized = path.replaceAll('\\', '/').replace(/^\.\//u, '');
+  if (!normalized) return false;
+  return normalized.startsWith('docs/') || /\.(?:md|mdx|txt|rst)$/iu.test(normalized);
+}
+export function hasCodeChanges(paths: readonly string[]): boolean {
+  return paths.some(path => !isDocumentationPath(path));
+}
 export const ExecutionQuestion = Type.Object({
   formatVersion: Type.Literal(1), decision: text(2048), context: text(8192),
   alternatives: Type.Array(text(2048), { minItems: 2, maxItems: 10, uniqueItems: true }),
@@ -103,5 +120,6 @@ export const PassageRequest = Type.Object({
   previousFindingKeys: Type.Array(text(128), { maxItems: 1000, uniqueItems: true }),
   previousBlockingFindingKeys: Type.Optional(Type.Array(text(128), { maxItems: 1000, uniqueItems: true })),
   gitNexusRequired: Type.Boolean(), roleResource: RoleResourceReference,
+  skillResource: Type.Optional(SkillResourceReference),
 }, closed);
 export type PassageRequest = Static<typeof PassageRequest>;

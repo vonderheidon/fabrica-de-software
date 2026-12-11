@@ -54,7 +54,7 @@ import { terminalRecoveryCandidates, reconcileTerminalAvailability, type Termina
 import { createExecutionPersistence } from './execution.js';
 import { acceptRecovery, recoverRecovery, finishRecovery, readResources, readOwnedPassage, resourceSnapshot, validatePreviousAttempt, type RecoveryCommand, type ResourceSnapshot } from './recovery.js';
 export type { RecoveryCommand, ResourceSnapshot } from './recovery.js';
-import { beginCapture, deliveryView, finishCapture, recoverCaptureRetry, retryCapture, type CaptureClaim, type RetryCaptureCommand } from './deliveries.js';
+import { beginCapture, deliveryView, finishCapture, recoverCaptureRetry, retryCapture, roundBaseSha, type CaptureClaim, type RetryCaptureCommand } from './deliveries.js';
 import type { CapturedContent } from '../workspaces/index.js';
 import type { DeliveryView, PassageBinding } from '#contracts';
 export type { CaptureClaim, RetryCaptureCommand } from './deliveries.js';
@@ -231,6 +231,7 @@ export interface Storage {
   getIntegrationTarget(deliveryId: string): IntegrationPlan | null;
   onResultAccepted(listener: (binding: PassageBinding) => void): () => void;
   getDelivery(id: string): DeliveryView;
+  getRoundBaseSha(attemptId: string, round: number): string;
   beginCapture(id: string): CaptureClaim | null;
   finishCapture(claim: CaptureClaim, content: CapturedContent | null, diagnostic: string | null): void;
   recoverCaptureRetry(command: RetryCaptureCommand): StoredOperation | null;
@@ -470,6 +471,7 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       getIntegrationTarget: id => integrationTarget(connection,id),
       onResultAccepted: (listener) => { resultListeners.add(listener); return () => { resultListeners.delete(listener); }; },
       getDelivery: (id) => guarded(() => connection.transaction(() => deliveryView(connection, id))()),
+      getRoundBaseSha: (attemptId, round) => guarded(() => connection.transaction(() => roundBaseSha(connection, attemptId, round))()),
       beginCapture: (id) => beginCapture(connection, id),
       finishCapture: (claim, content, diagnostic) => finishCapture(connection, claim, content, diagnostic),
       recoverCaptureRetry: (command) => guarded(() => connection.transaction(() => recoverCaptureRetry(connection, command))()),

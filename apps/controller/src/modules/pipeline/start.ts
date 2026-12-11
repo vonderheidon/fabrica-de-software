@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
-import { PreparedWorkspace, RoleResourceReference, StartAttempt, type AttemptCapture, type AttemptWorkspaceBinding, type AttemptWorkspaceSnapshot, type ExecutionProfileValue, type PassageRequest, type ToolObservation, type PassageBinding } from '#contracts';
+import { PreparedWorkspace, RoleResourceReference, StartAttempt, type AttemptCapture, type AttemptWorkspaceBinding, type AttemptWorkspaceSnapshot, type ExecutionProfileValue, type PassageRequest, type SkillResourceReference, type ToolObservation, type PassageBinding } from '#contracts';
 import { OperationError, derivedOperationId, type AttemptCommand, type AnswerCommand, type CaptureClaim, type RetryCaptureCommand, type Storage } from '../storage/index.js';
 import { createObservationCycle, type GitHub, type ObservationCycle } from '../github/index.js';
 import { interpretIssue, preparationDigest } from './criteria.js';
@@ -16,6 +16,7 @@ import { createRecovery } from './recovery.js';
 import { createPublication, type PublicationDependencies } from '../publication/index.js';
 import { IssueProgressError, writeIssueProgressFile, type IssueProgressDecision, type IssueProgressMilestone,
   type IssueProgressPredecessor, type IssueProgressRound } from '../workspaces/index.js';
+import { createRequiredSkills, requiredSkillsMissingError, resolvePluginsDirectory, type LoadedSkill, type RequiredSkills } from '../tools/index.js';
 import type { AuthorizeUpgrade, CompletePublication, ReconcilePublication, MakeAttemptDecision } from '#contracts';
 
 export interface PipelineDependencies {
@@ -25,6 +26,7 @@ export interface PipelineDependencies {
   board?: Pick<Board, 'nextCandidate' | 'consumed' | 'pollingIntervalMs' | 'attemptStarted' | 'statusProjected' | 'issueObserved'>;
   workspaces: Pick<Workspaces, 'prepareAttempt'> & Partial<Pick<Workspaces, 'resolveAttemptWorkspace' | 'captureDelivery' | 'getDeliveryDiff' | 'materializeReview' | 'inspectEnvironment' | 'removeEnvironment' | 'folderCapability' | 'importIntegrationBase' | 'resolveAttemptEvidenceDirectory' | 'resolveAttemptProgressFile' | 'migrateLegacyIssueHistory'>>;
   observeTools: () => Promise<ToolObservation[]>;
+  skills?: RequiredSkills;
   publication?: Pick<PublicationDependencies, 'github' | 'workspaces'>;
   hostName?: string;
   logFailure: (code: string) => void;
@@ -53,14 +55,14 @@ const resultSubmissionInstructions = {
     ...resultSubmissionProtocol,
     requiredFields: ['formatVersion', 'summary', 'writesStopped', 'additionalChangesJustification', 'criteria', 'checks', 'tddProofs'],
     values: 'On EVERY round, including the first, include additionalChangesJustification: null when there are no additional changes, otherwise a concrete justification. Set writesStopped: true only after confirming writers stopped. Each criterion has criterionId, verdict passed/failed/not_verified and a nonempty evidence array of strings. Each check has id, outcome and evidence, all strings; id is a short unique label of at most 128 characters, never the full command. Put the command and its observed result in evidence: a reviewer who repeats the command must quote that evidence string verbatim. Use checks: [] only when there are no checks to report, and describe unperformed pertinent checks and their limitations honestly.',
-    tddProofs: 'Read skill://tdd before writing code and follow the red-green cycle. In tddProofs (required), record one entry per implemented criterion: kind "tdd" with criterionId, testCommand, redOutput (failing output observed before implementation) and greenOutput (passing output observed after); or kind "non_code" with criterionId and justification for non-code criteria such as documentation.',
+    tddProofs: 'Follow the delivered tdd skill and the red-green cycle before writing code. In tddProofs (required), record one entry per implemented criterion: kind "tdd" with criterionId, testCommand, redOutput (failing output observed before implementation) and greenOutput (passing output observed after); or kind "non_code" with criterionId and justification only when no changed file in the delivery is code (only *.md, *.mdx, *.txt, *.rst or files under docs/).',
     findings: 'Use findingResponses: [] when this passage has no current-attempt findings. Otherwise respond exactly once to every supplied current finding ID using findingId, responseType corrected/disputed, response and a nonempty evidence array. Keep check IDs unique and declaredFiles relative to this checkout.',
   },
   reviewer: {
     ...resultSubmissionProtocol,
     requiredFields: ['formatVersion', 'summary', 'verdict', 'criteria', 'findings', 'resolutions', 'assessments', 'commandRepetitions', 'disputeResponses', 'standardsAssessment', 'tddProofReview'],
     emptyValues: 'Include every required array even when empty. Use findings: [] for no new findings; resolutions: [] and assessments: [] for no prior findings; commandRepetitions: [] for no repeated commands; disputeResponses: [] for no disputes.',
-    standards: 'Read skill://code-review before reviewing and apply its Standards axis to the repository rules (AGENTS.md and related docs). Record standardsAssessment (required) with nonempty checkedRules and findings (use [] when none); actionable Standards findings must also appear in findings with criterionIds: [] and category "standards". Verify producerResult.result.tddProofs and record tddProofReview (required) with verdict verified/insufficient/not_applicable and notes.',
+    standards: 'Follow the delivered code-review skill and apply its Standards axis to the repository rules (AGENTS.md and related docs). Record standardsAssessment (required) with nonempty checkedRules and findings (use [] when none); actionable Standards findings must also appear in findings with criterionIds: [] and category "standards". Verify producerResult.result.tddProofs, re-run the testCommand of each proof and confirm it passes, and record tddProofReview (required) with verdict verified/insufficient/not_applicable and notes (not_applicable is refused when the delivery altered any code file).',
     findings: 'Each finding requires key, criterionIds, category, problem, evidence, expectedResult, blocking, priority critical/high/medium/low, and originFindingId. Use originFindingId: null for a new problem, or the supplied root finding UUID for the same recurring problem and criteria. Keep keys unique. In resolutions.findingKey and assessments.findingId, use each supplied prior finding UUID exactly once, not its human-readable key or a new UUID.',
     consistency: 'Each criterion requires criterionId, verdict passed/failed/not_verified and a nonempty evidence array. Approval requires all criteria passed, tddProofReview.verdict not insufficient, and all blocking findings resolved. Rejection needs a demonstrated failed/unverified criterion, actionable blocking finding or unresolved prior finding. For proven/partial assessments, reuse the exact same independent evidence string in the matching criterion evidence array; none/not_assessable uses evidence: [] with a concrete justification. Respond once per supplied disputeId, with maintained paired to unresolved or resolved paired to resolved in the finding resolution.',
     commandRepetitions: 'List only commands that repeat a check of producerResult.checks; a command the producer did not report is not a repetition and stays out of the list. Each item requires command, prior_evidence and reason (a nonblank string). Every prior_evidence entry is an exact, character-for-character copy of the evidence string of the repeated producerResult.checks item; paraphrases, summaries or IDs are refused.',
@@ -124,6 +126,19 @@ async function authorityReady(observation: Promise<boolean>): Promise<boolean> {
 
 export function createPipeline(deps: PipelineDependencies) {
   const { storage, execution, preparations, workspaces } = deps;
+  const skills = deps.skills ?? createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory() });
+  async function loadPassageSkill(role: 'implementer' | 'reviewer'): Promise<{ reference: SkillResourceReference; taskSection: LoadedSkill }> {
+    const skillName: SkillResourceReference['name'] = role === 'implementer' ? 'tdd' : 'code-review';
+    const loaded = await skills.readSkill(skillName);
+    if (!loaded) {
+      const report = await skills.check();
+      throw requiredSkillsMissingError(report.state === 'missing' ? report.missing : [skillName], report.recovery);
+    }
+    return {
+      reference: { name: skillName, plugin: 'mattpocock-skills', path: loaded.path, sha256: loaded.sha256 },
+      taskSection: loaded,
+    };
+  }
   const now = deps.now ?? (() => Date.now());
   const pending = new Set<Promise<void>>(); const abort = new AbortController(); let closed = false;
   let queueDispatching = false;
@@ -511,11 +526,12 @@ export function createPipeline(deps: PipelineDependencies) {
         const findings = storage.getOpenFindings(delivery.attemptId, delivery.round);
         const disputes = storage.getPendingFindingDisputes(delivery.attemptId, delivery.round);
         if (disputes.length > 1000) throw new ExecutionError('RESOURCE_INVALID');
+        const skill = await loadPassageSkill('reviewer');
         // Only captured scope, producer result, criteria, version and findings. No implementer conversation.
         const request: PassageRequest = { binding: passage.binding, cwd, profile: profile(reviewer), criterionIds: capture.criteria.map(c => c.id),
-          previousFindingKeys: findings.map(f => f.id), previousBlockingFindingKeys: findings.filter(f => f.blocking).map(f => f.id), gitNexusRequired: false, roleResource: passage.roleResource,
+          previousFindingKeys: findings.map(f => f.id), previousBlockingFindingKeys: findings.filter(f => f.blocking).map(f => f.id), gitNexusRequired: false, roleResource: passage.roleResource, skillResource: skill.reference,
           task: JSON.stringify({ formatVersion: 1, issue: { id: capture.issue.id, title: capture.issue.title, body: capture.issue.body },
-            criteria: capture.criteria, delivery, resultSubmission: resultSubmissionInstructions.reviewer,
+            criteria: capture.criteria, delivery, skill: skill.taskSection, resultSubmission: resultSubmissionInstructions.reviewer,
              findings, disputes, producerResult: storage.getProducerResult(deliveryId), previousDelivery: previousRound?.deliveryId ?? null, previousDiff,
             workspaceScope: { comparisonBaseSha: capture.workspace.comparison_base_sha, capturedCommitSha: delivery.commitSha,
               instructions: workspaceScopeInstructions },
@@ -534,7 +550,7 @@ export function createPipeline(deps: PipelineDependencies) {
       };
       await launch();
     } catch (error) {
-      const code = error instanceof CaptureError || error instanceof ExecutionError ? error.code : 'REVIEW_DISPATCH_FAILED';
+      const code = error instanceof OperationError || error instanceof CaptureError || error instanceof ExecutionError ? error.code : 'REVIEW_DISPATCH_FAILED';
       storage.recordReviewWorkspace(deliveryId, false, code);
       storage.recordDispatchFailure(claimed.attemptId, code); throw error;
     }
@@ -571,10 +587,11 @@ export function createPipeline(deps: PipelineDependencies) {
       const capture = storage.getAttemptCapture(plan.review.attemptId);
       const p = storage.executionPersistence().getPassage({ passageId: plan.passageId });
       const implementer = capture.configuration.implementer_profile; if (!implementer) throw new ExecutionError('RESOURCE_INVALID');
+      const skill = await loadPassageSkill('implementer');
       // Runtime owns and verifies the cwd and session; continuation cannot recruit a replacement.
       await execution.continuePassage({ passageId: plan.sourcePassageId }, { binding: p.binding, profile: profile(implementer),
-        criterionIds: capture.criteria.map(c => c.id), previousFindingKeys: plan.findings.map(f => f.id), gitNexusRequired: false, roleResource: p.roleResource,
-        task: JSON.stringify({ formatVersion: 1, resultSubmission: resultSubmissionInstructions.implementer, round: p.binding.round, maximumRound: 1 + capture.configuration.configuration.correction_limit,
+        criterionIds: capture.criteria.map(c => c.id), previousFindingKeys: plan.findings.map(f => f.id), gitNexusRequired: false, roleResource: p.roleResource, skillResource: skill.reference,
+        task: JSON.stringify({ formatVersion: 1, skill: skill.taskSection, resultSubmission: resultSubmissionInstructions.implementer, round: p.binding.round, maximumRound: 1 + capture.configuration.configuration.correction_limit,
           dependencyManagement,
           workspaceScope: workspaceScopeInstructions,
           issueProgress: { path: '../progress.md', instruction: 'Treat this file as a navigation aid. Verify its claims against the current workspace and controller evidence, report conflicts, and never include or modify it in the delivery. If it is missing or unreadable, do not infer completion; continue from the captured issue and current state.' },
@@ -586,7 +603,7 @@ export function createPipeline(deps: PipelineDependencies) {
           prerequisites: 'If a missing prerequisite prevents implementation, record a blocked check in ImplementerResult.checks with the command or validation in id, blocked result in outcome, and concrete cause and limitation in evidence. This suspends the attempt instead of starting review. Do not claim that a text answer ended the attempt; only the controller can end it.',
           authority: 'Correct the supplied findings and their necessary consequences in this same checkout and session. Do not add requirements. Report findingResponses for every supplied finding id. Report additionalChangesJustification as null when no additional change was needed, otherwise explain additional changes for the independent Reviewer. Treat technical execution errors separately from demonstrated product defects. Stop all owned writers before execution_complete. This creates a new captured delivery and independent review.' }) });
     } catch (error) {
-      storage.recordDispatchFailure(plan.review.attemptId, error instanceof ExecutionError || error instanceof CaptureError ? error.code : 'CORRECTION_DELIVERY_UNKNOWN'); throw error;
+      storage.recordDispatchFailure(plan.review.attemptId, error instanceof OperationError || error instanceof ExecutionError || error instanceof CaptureError ? error.code : 'CORRECTION_DELIVERY_UNKNOWN'); throw error;
     }
   }
   async function capture(claim: CaptureClaim): Promise<void> {
@@ -695,10 +712,11 @@ export function createPipeline(deps: PipelineDependencies) {
       const passage = storage.executionPersistence().getPassage({ passageId: status.passageId });
       const implementer = capture.configuration.implementer_profile;
       if (!implementer) throw new ExecutionError('RESOURCE_INVALID');
+      const skill = await loadPassageSkill('implementer');
       const request: PassageRequest = { binding: passage.binding, profile: profile(implementer), cwd: workspace.resource.path,
-        criterionIds: capture.criteria.map(c => c.id), previousFindingKeys: [], gitNexusRequired: false, roleResource: passage.roleResource,
+        criterionIds: capture.criteria.map(c => c.id), previousFindingKeys: [], gitNexusRequired: false, roleResource: passage.roleResource, skillResource: skill.reference,
         task: JSON.stringify({ formatVersion: 1, issue: { id: capture.issue.id, title: capture.issue.title, url: capture.issue.url },
-          objective: capture.issue.body, criteria: capture.criteria, baseSha: capture.baseSha, resultSubmission: resultSubmissionInstructions.implementer,
+          objective: capture.issue.body, criteria: capture.criteria, baseSha: capture.baseSha, skill: skill.taskSection, resultSubmission: resultSubmissionInstructions.implementer,
           workspace: capture.workspace, workspaceScope: workspaceScopeInstructions, predecessorProgress: previousContext,
           predecessorFindings: 'Findings from the predecessor are historical context. Verify their consequences in this workspace, but do not include their IDs in findingResponses or claim to resolve them in this attempt. This first round has no current-attempt finding responses; use findingResponses: [].',
           issueProgress: { path: '../progress.md', instruction: 'Treat this file as a navigation aid. Verify its claims against the current workspace and controller evidence, report conflicts, and never include or modify it in the delivery. If it is missing or unreadable, do not infer completion; continue from the captured issue and current state.' },

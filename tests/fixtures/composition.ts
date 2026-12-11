@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +30,19 @@ export function defaultToolObserver(): ToolObserver {
 
 /** Default `ports.skills`: the plugin is installed and every required skill present, so no launch is blocked. */
 export function completeSkills(): RequiredSkills {
-  return { check: async () => ({ state: 'complete', list_version: 1, missing: [], recovery: null }) };
+  return {
+    check: async () => ({ state: 'complete', list_version: 1, missing: [], recovery: null }),
+    readSkill: async name => {
+      const content = `---\nname: ${name}\n---\n\n# ${name}\n`;
+      return {
+        name,
+        plugin: 'mattpocock-skills',
+        path: `skills/engineering/${name}/SKILL.md`,
+        content,
+        sha256: createHash('sha256').update(content, 'utf8').digest('hex'),
+      };
+    },
+  };
 }
 
 /** Default `ports.updates`: inert, no network. The real URL of `package.json` does not resolve from the sources. */

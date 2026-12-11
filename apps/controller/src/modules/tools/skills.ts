@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RequiredSkills as RequiredSkillsReport } from '#contracts';
+import { OperationError } from '../storage/index.js';
 
 interface RequiredSkillsList { version: number; plugin: string; marketplace: string; skills: readonly string[] }
 
@@ -28,9 +30,29 @@ export interface RequiredSkillsDependencies {
   pluginsDirectory: string;
 }
 
+export interface LoadedSkill {
+  name: string;
+  plugin: string;
+  path: string;
+  content: string;
+  sha256: string;
+}
+
 export interface RequiredSkills {
   /** Never rejects. Reads the disk on every call, so a plugin updated or reinstalled by the operator is seen without restarting the controller. */
   check(): Promise<RequiredSkillsReport>;
+  /** Reads the SKILL.md of a required skill from the installed plugin on disk, returning null when absent or unreadable. */
+  readSkill(name: string): Promise<LoadedSkill | null>;
+}
+
+/** Builds the canonical 409 error when one or more required skills are missing or unreadable. */
+export function requiredSkillsMissingError(missing: readonly string[], recovery?: string | null): OperationError {
+  const names = missing.length > 0 ? missing : [...list.skills];
+  const fallbackRecovery = `Faltam skills do plugin ${list.plugin}: ${names.join(', ')}. Reinicie a Fábrica digitando fabrica no Terminal-âncora (ele reinstala o plugin ausente); se o plugin já estiver instalado, atualize-o com omp plugin marketplace update ${list.marketplace} e omp plugin upgrade ${list.plugin}@${list.marketplace}, descritos no manual de operação.`;
+  return new OperationError(409, 'REQUIRED_SKILLS_MISSING', `Faltam skills obrigatórias do plugin ${list.plugin}: ${names.join(', ')}.`, {
+    facts: { missing_skills: names.join(',') },
+    recovery: recovery ?? fallbackRecovery,
+  });
 }
 
 /** The install folders of the required plugin that the OMP registry in `pluginsDirectory` lists; empty when the registry is missing or unreadable. */
@@ -42,13 +64,20 @@ export async function installedPluginPaths(pluginsDirectory: string): Promise<st
   } catch { return []; }
 }
 
-/** Names of the folders holding a `SKILL.md` under `<install>/skills`, at any depth. */
-async function presentSkills(installPath: string): Promise<Set<string>> {
-  const found = new Set<string>();
+/** Names and SKILL.md paths of the folders holding a `SKILL.md` under `<install>/skills`, at any depth. */
+async function presentSkillFiles(installPath: string): Promise<Map<string, { fullPath: string; relativePath: string }>> {
+  const found = new Map<string, { fullPath: string; relativePath: string }>();
   const walk = async (directory: string): Promise<void> => {
     let entries;
     try { entries = await readdir(directory, { withFileTypes: true }); } catch { return; }
-    if (entries.some(entry => entry.isFile() && entry.name === 'SKILL.md')) found.add(directory.replaceAll('\\', '/').split('/').pop()!);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    if (entries.some(entry => entry.isFile() && entry.name === 'SKILL.md')) {
+      const name = directory.replaceAll('\\', '/').split('/').pop()!;
+      if (!found.has(name)) {
+        const fullPath = join(directory, 'SKILL.md');
+        found.set(name, { fullPath, relativePath: relative(installPath, fullPath).replaceAll('\\', '/') });
+      }
+    }
     await Promise.all(entries.filter(entry => entry.isDirectory()).map(entry => walk(join(directory, entry.name))));
   };
   await walk(join(installPath, 'skills'));
@@ -59,11 +88,33 @@ export function createRequiredSkills({ pluginsDirectory }: RequiredSkillsDepende
   return {
     async check() {
       const present = new Set<string>();
-      for (const installPath of await installedPluginPaths(pluginsDirectory)) for (const name of await presentSkills(installPath)) present.add(name);
+      for (const installPath of await installedPluginPaths(pluginsDirectory)) {
+        for (const name of (await presentSkillFiles(installPath)).keys()) present.add(name);
+      }
       const missing = list.skills.filter(name => !present.has(name));
       if (missing.length === 0) return { state: 'complete', list_version: list.version, missing: [], recovery: null };
       return { state: 'missing', list_version: list.version, missing,
         recovery: `Faltam skills do plugin ${list.plugin}: ${missing.join(', ')}. Reinicie a Fábrica digitando fabrica no Terminal-âncora (ele reinstala o plugin ausente); se o plugin já estiver instalado, atualize-o com omp plugin marketplace update ${list.marketplace} e omp plugin upgrade ${list.plugin}@${list.marketplace}, descritos no manual de operação.` };
+    },
+    async readSkill(name: string): Promise<LoadedSkill | null> {
+      if (!list.skills.includes(name)) return null;
+      for (const installPath of await installedPluginPaths(pluginsDirectory)) {
+        const located = (await presentSkillFiles(installPath)).get(name);
+        if (!located) continue;
+        try {
+          const bytes = await readFile(located.fullPath);
+          const content = bytes.toString('utf8');
+          if (!content.trim()) continue;
+          return {
+            name,
+            plugin: list.plugin,
+            path: located.relativePath,
+            content,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+          };
+        } catch { /* try next install path or treat as missing */ }
+      }
+      return null;
     },
   };
 }

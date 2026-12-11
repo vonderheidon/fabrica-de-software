@@ -73,6 +73,17 @@ function hydrate(builder: SchemaBuilder, value: unknown): unknown {
   throw new ExecutionError('RESOURCE_INVALID');
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+/** Extracts the passage's embedded skill markdown into its own section while keeping the skill hash reference in the JSON context. */
+function formatPassageTask(rawTask: string): string {
+  try {
+    const parsed: unknown = JSON.parse(rawTask);
+    if (!record(parsed) || !record(parsed.skill)) return rawTask;
+    const { name, content, ...reference } = parsed.skill;
+    if (typeof name !== 'string' || typeof content !== 'string' || !content.trim()) return rawTask;
+    const compactTask = JSON.stringify({ ...parsed, skill: { name, ...reference } });
+    return `Skill obrigatória da passagem (${name}):\n${content}\n\n${compactTask}`;
+  } catch { return rawTask; }
+}
 /**
  * Undo textual scalars only where the role schema leaves no ambiguity: a
  * non-string literal given as its JSON text, and "null" where the schema
@@ -265,7 +276,7 @@ export default function executionExtension(api: ExtensionApi): void {
         taskAuthorized = true;
         const gitNexus = launch.gitNexusRequired ? `\nGitNexus is required. Analyze and query exactly this clone root: ${launch.cwd}. Confirm that the returned root matches.` : '';
         // This is the sole task submission. No CLI prompt, stdin piping or second hidden agent.
-        api.sendUserMessage(`Instruções comportamentais efetivas do perfil capturado:\n${launch.guidance}\n\nContexto da tarefa e contrato técnico capturados:\n${gitNexus}\n\n${launch.task}`);
+        api.sendUserMessage(`Instruções comportamentais efetivas do perfil capturado:\n${launch.guidance}\n\nContexto da tarefa e contrato técnico capturados:\n${gitNexus}\n\n${formatPassageTask(launch.task)}`);
       } else if (frame.type === 'cancel-request' && typeof frame.operationId === 'string' && /^[a-f0-9-]{36}$/i.test(frame.operationId)) {
         if (!alive || !taskAuthorized || !sameSession(ctx) || !sameProfile(ctx)) throw new ExecutionError('TRACKING_LOST');
         if (acknowledgedCancelOperationId === frame.operationId) {
@@ -295,7 +306,7 @@ export default function executionExtension(api: ExtensionApi): void {
       } else if (frame.type === 'continuation' && typeof frame.passageId === 'string' && /^[a-f0-9-]{36}$/.test(frame.passageId) && typeof frame.task === 'string' && frame.task.length <= 1_000_000) {
         if (!alive || !sameSession(ctx) || !sameProfile(ctx) || continuations.has(frame.passageId) || continuations.size >= 5) throw new ExecutionError('TRACKING_LOST');
         continuations.add(frame.passageId);
-        api.sendUserMessage(frame.task, { deliverAs: 'followUp' });
+        api.sendUserMessage(formatPassageTask(frame.task), { deliverAs: 'followUp' });
         await wire?.send({ type: 'continuation-receipt', passageId: frame.passageId });
       } else if (frame.type === 'reply' && typeof frame.id === 'string') {
         const call = pending.get(frame.id);

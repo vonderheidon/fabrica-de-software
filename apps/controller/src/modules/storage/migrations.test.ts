@@ -15,7 +15,7 @@ function directory(): string {
   mkdirSync(join(value, 'var', 'factory'), { recursive: true });
   return value;
 }
-function seedDirect(db: Database.Database, version: 63 | 64 | 65 | 66): void {
+function seedDirect(db: Database.Database, version: 63 | 64 | 65 | 66 | 67): void {
   db.pragma('foreign_keys = ON');
   db.exec(readFileSync(resolve(`resources/storage/initial-schema.v${version}.sql`), 'utf8'));
   db.pragma(`application_id = ${applicationId}`);
@@ -91,24 +91,24 @@ describe('migration 063 Quadro: content', () => {
     applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 63), () => seedSettings(legacy));
     const before = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
     try {
-      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 65 });
-      expect(legacy.pragma('user_version', { simple: true })).toBe(65);
+      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 66 });
+      expect(legacy.pragma('user_version', { simple: true })).toBe(66);
       const ledger = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
-      expect(ledger).toHaveLength(65);
+      expect(ledger).toHaveLength(66);
       expect(ledger.slice(0, 63)).toEqual(before);
-      expect(ledger.slice(63)).toMatchObject([{ version: 64, name: '064_guide_profile.sql' }, { version: 65, name: '065_project_import_setup.sql' }]);
+      expect(ledger.slice(63)).toMatchObject([{ version: 64, name: '064_guide_profile.sql' }, { version: 65, name: '065_project_import_setup.sql' }, { version: 66, name: '066_passage_skill_resource.sql' }]);
       expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
       expect(legacy.pragma('foreign_keys', { simple: true })).toBe(1);
     } finally { legacy.close(); }
   });
 
-  it('upgrades a direct schema 63 through 063, 064 and 065 to the same issue_settings, attempt_decisions, profiles and project_imports as a fresh install, without ledger rows', () => {
+  it('upgrades a direct schema 63 through 063, 064, 065 and 066 to the same issue_settings, attempt_decisions, profiles and project_imports as a fresh install, without ledger rows', () => {
     const upgraded = new Database(':memory:'); const fresh = new Database(':memory:');
     try {
       seedDirect(upgraded, 63);
-      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 66 });
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(66);
-      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v66.sql'), 'utf8'));
+      expect(upgradeRecognizedSchema(upgraded)).toEqual({ kind: 'direct', schemaVersion: 67 });
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(67);
+      fresh.exec(readFileSync(resolve('resources/storage/initial-schema.v67.sql'), 'utf8'));
       for (const name of ['issue_settings', 'attempt_decisions', 'execution_profiles', 'project_imports', 'project_import_board_operations']) expect(schemaObjects(upgraded, name)).toEqual(schemaObjects(fresh, name));
       expect(schemaObjects(upgraded, 'issue_settings')).toHaveLength(2);
       expect(schemaObjects(upgraded, 'attempt_decisions').filter(item => item.type === 'trigger')).toHaveLength(3);
@@ -124,12 +124,12 @@ describe('migration 063 Quadro: content', () => {
     applyHistoricalSchemaFixture(legacy, loadMigrations().slice(0, 62), () => seedSettings(legacy));
     const before = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
     try {
-      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 65 });
-      expect(legacy.pragma('user_version', { simple: true })).toBe(65);
+      expect(upgradeRecognizedSchema(legacy)).toEqual({ kind: 'historical-ledger', schemaVersion: 66 });
+      expect(legacy.pragma('user_version', { simple: true })).toBe(66);
       const ledger = legacy.prepare('SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version').all();
-      expect(ledger).toHaveLength(65);
+      expect(ledger).toHaveLength(66);
       expect(ledger.slice(0, 62)).toEqual(before);
-      expect(ledger.slice(62)).toMatchObject([{ version: 63, name: '063_quadro.sql' }, { version: 64, name: '064_guide_profile.sql' }, { version: 65, name: '065_project_import_setup.sql' }]);
+      expect(ledger.slice(62)).toMatchObject([{ version: 63, name: '063_quadro.sql' }, { version: 64, name: '064_guide_profile.sql' }, { version: 65, name: '065_project_import_setup.sql' }, { version: 66, name: '066_passage_skill_resource.sql' }]);
       expect(legacy.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { legacy.close(); }
   });
@@ -137,7 +137,7 @@ describe('migration 063 Quadro: content', () => {
   it('refuses a schema newer than the current without modifying its database file', () => {
     const install = directory(); const dataDirectory = join(install, 'var', 'factory');
     const filename = join(dataDirectory, 'factory.sqlite'); const legacy = new Database(filename);
-    seedDirect(legacy, 66); legacy.pragma('user_version = 67'); legacy.close();
+    seedDirect(legacy, 67); legacy.pragma('user_version = 68'); legacy.close();
     const before = readFileSync(filename);
     expect(() => openStorage({ dataDirectory })).toThrowError(expect.objectContaining({ code: 'DATABASE_NEWER_THAN_APPLICATION' }));
     expect(readFileSync(filename)).toEqual(before);
@@ -146,7 +146,7 @@ describe('migration 063 Quadro: content', () => {
   it('seeds a fresh install with the 30 s polling interval', () => {
     const db = new Database(':memory:');
     try {
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v66.sql'), 'utf8'));
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v67.sql'), 'utf8'));
       seedSettings(db);
       expect(pollingInterval(db).pollingIntervalMs).toBe(30_000);
     } finally { db.close(); }
@@ -158,7 +158,7 @@ describe('schema 60 project imports', () => {
     const db = new Database(':memory:');
     try {
       db.pragma('foreign_keys = OFF');
-      db.exec(readFileSync(resolve('resources/storage/initial-schema.v66.sql'), 'utf8'));
+      db.exec(readFileSync(resolve('resources/storage/initial-schema.v67.sql'), 'utf8'));
       const insert = db.prepare(`INSERT INTO project_imports(id,operation_id,installation_id,name,repository_url,projects_root,destination,step,state,created_at_ms,updated_at_ms)
         VALUES (?,?,'installation','name','https://github.com/o/r','C:/root',?,'repository','accepted',1,1)`);
       insert.run('a', 'op-a', 'C:/root/r');
