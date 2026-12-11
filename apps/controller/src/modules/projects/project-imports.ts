@@ -1,15 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import {
-  ProjectImportProjectSelectionRequest, ProjectImportRequest, type CreationBoardOperation, type CreationBoardOperationKind,
+  ProjectImportProjectSelectionRequest, ProjectImportRequest,
   type ProjectConfiguration, type ProjectFolderInspection, type ProjectFolderInspectionRequest,
-  type ProjectImportSetupCandidate, type ProjectImportStepName, type ProjectImportView,
+  type ProjectImportStepName, type ProjectImportView,
 } from '#contracts';
 import type { GitHub, GitHubBeforeSendContext } from '../github/index.js';
 import { OperationError, type ProjectImportAdvance, type ProjectImportCleanup, type ProjectImportWork, type Storage, type StoredOperation } from '../storage/index.js';
 import { resolvePluginsDirectory } from '../tools/index.js';
-import { applyMattSetup, loadSetupTemplates, setupDocPaths, setupLabels } from './matt-setup.js';
+import { executeBoardSetup } from './board-setup.js';
+import { applyMattSetup, loadSetupTemplates, setupInstructionAndDocPaths, setupLabels } from './matt-setup.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { ProjectFolderError, githubReference, validBranch, type Workspaces } from '../workspaces/index.js';
 
@@ -120,7 +120,7 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
         let commitSha: string | null = null;
         if (!hasExistingDocs) {
           const templates = await loadSetupTemplates(pluginsDirectory);
-          const existing = await workspaces.readBaseSetupFiles(work.destination, baseBranch, ['CLAUDE.md', 'AGENTS.md', ...Object.values(setupDocPaths)]);
+          const existing = await workspaces.readBaseSetupFiles(work.destination, baseBranch, setupInstructionAndDocPaths);
           if (closing) return;
           const before = new Map(existing.map(file => [file.path, file.content]));
           const applied = applyMattSetup(existing, templates);
@@ -167,118 +167,42 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
           storage.recordProjectImportSetupLabels(id, work.revision);
           work = storage.getProjectImportWork(id);
         }
-        if (!work.setup.boardMode) {
-          const listed = await github.listRepositoryProjects(repositoryId);
-          if (listed.state !== 'complete' || !listed.data) return stop('IMPORT_BOARD_UNAVAILABLE');
-          const openProjects = listed.data.filter(project => !project.closed);
-          const candidates: ProjectImportSetupCandidate[] = openProjects.map(project => ({
-            id: project.id, number: project.number, title: project.title, url: project.url,
-            owner_id: project.owner.id, owner_login: project.owner.login,
-          }));
-          if (closing) return;
-          if (openProjects.length === 0) {
-            storage.recordProjectImportSetupBoard(id, work.revision, {
-              mode: 'create', boardId: null, boardOwnerId: repoData.owner.id, boardName: work.name, candidates: [],
-            });
-          } else if (openProjects.length === 1) {
-            const single = openProjects[0]!;
-            storage.recordProjectImportSetupBoard(id, work.revision, {
-              mode: 'associate', boardId: single.id, boardOwnerId: single.owner.id, boardName: single.title, candidates,
-            });
-          } else {
-            storage.recordProjectImportSetupBoard(id, work.revision, {
-              mode: 'awaiting_choice', boardId: null, boardOwnerId: null, boardName: null, candidates,
-            });
-            return;
-          }
-          work = storage.getProjectImportWork(id);
-        }
         if (work.setup.boardMode === 'awaiting_choice' || work.state === 'awaiting_choice') return;
-        const mode = work.setup.boardMode;
-        const boardOwnerId = work.setup.boardOwnerId ?? repoData.owner.id;
-        const boardName = work.setup.boardName ?? work.name;
-        const boardRemote = { ownerId: boardOwnerId, name: repoData.name, visibility };
-        const boardActions: readonly CreationBoardOperationKind[] = mode === 'create'
-          ? ['create_board', 'configure_status', 'link_repository', 'configure_view', 'verify_board']
-          : ['configure_status', 'link_repository', 'configure_view', 'verify_board'];
-        const planHash = createHash('sha256')
-          .update(JSON.stringify({ importId: id, repositoryId, boardMode: mode, boardOwnerId, boardName }))
-          .digest('hex');
-        const authorization = {
-          format_version: 1 as const, source_operation_id: work.operationId, plan_hash: planHash,
-          account_id: accountId, creation_id: id,
-          actions: ['create_board', 'configure_status', 'link_repository', 'configure_view', 'verify_board'] satisfies CreationBoardOperationKind[],
-        };
-        const initialOps = storage.listImportBoardOperations(id);
-        let boardProjectId = mode === 'associate'
-          ? work.setup.boardId
-          : (initialOps.find(item => item.kind === 'create_board')?.receipt?.project_id ?? null);
-        let statusFieldId = initialOps.find(item => item.kind === 'configure_status')?.receipt?.status_field_id ?? null;
-        let viewId = initialOps.find(item => item.kind === 'configure_view')?.receipt?.view_id ?? null;
-        for (const kind of boardActions) {
-          if (closing) return;
-          const known = storage.listImportBoardOperations(id).find(item => item.kind === kind);
-          const expectedIdentity: CreationBoardOperation['expected_identity'] = {
-            format_version: 1, owner_id: boardOwnerId, board_name: boardName,
-            marker: `Factory-ImportBoard:${id}:${planHash}`, repository_id: repositoryId,
-            project_id: boardProjectId, status_field_id: statusFieldId,
-            expected_status_names: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'],
-            view_id: viewId, view_name: 'Kanban', view_layout: 'BOARD_LAYOUT',
-          };
-          let operation = known ?? storage.recordImportBoardIntent({
-            importId: id, operationId: randomUUID(), kind, scopeKey: 'board', authorization, expectedIdentity,
-          });
-          if (operation.state === 'confirmed') {
-            boardProjectId = operation.receipt?.project_id ?? boardProjectId;
-            statusFieldId = operation.receipt?.status_field_id ?? statusFieldId;
-            viewId = operation.receipt?.view_id ?? viewId;
-            continue;
-          }
-          if (operation.state === 'unknown') {
-            const reconciled = await github.reconcileBoardOperation(operation, boardRemote, repositoryId, accountId);
-            if (reconciled.state !== 'confirmed' || !reconciled.receipt) {
-              return stop(reconciled.reason ?? 'IMPORT_BOARD_UNRESOLVED');
-            }
-            operation = storage.finishImportBoardOperation(operation.operation_id, operation.revision, 'confirmed', reconciled.receipt, null);
-            boardProjectId = operation.receipt?.project_id ?? boardProjectId;
-            statusFieldId = operation.receipt?.status_field_id ?? statusFieldId;
-            viewId = operation.receipt?.view_id ?? viewId;
-            continue;
-          }
-          if (operation.state === 'failed_known') return stop(operation.reason ?? 'IMPORT_BOARD_FAILED');
-          const claimed = storage.claimImportBoardOperation(operation.operation_id, operation.revision);
-          if (!claimed) return stop('IMPORT_BOARD_UNRESOLVED');
-          operation = claimed;
-          let sent = false;
-          const markSent = () => {
-            if (!sent) {
-              operation = storage.markImportBoardOperationSent(operation.operation_id, operation.revision);
-              sent = true;
-            }
-          };
-          const result = await github.createBoardOperation(operation, boardRemote, repositoryId, accountId, authorizeRequest(work.revision), markSent);
-          operation = storage.finishImportBoardOperation(operation.operation_id, operation.revision, result.state, result.receipt, result.reason);
-          if (operation.state !== 'confirmed') return stop(operation.reason ?? 'IMPORT_BOARD_UNRESOLVED');
-          boardProjectId = operation.receipt?.project_id ?? boardProjectId;
-          statusFieldId = operation.receipt?.status_field_id ?? statusFieldId;
-          viewId = operation.receipt?.view_id ?? viewId;
-        }
-        const verified = storage.listImportBoardOperations(id).find(item => item.kind === 'verify_board' && item.state === 'confirmed')?.receipt;
-        if (!verified?.project_id || !verified.owner_id || !verified.status_field_id || !verified.status_options || verified.status_options.length !== 5) {
-          return stop('IMPORT_BOARD_UNRESOLVED');
-        }
-        githubProject = {
-          id: verified.project_id,
-          owner_id: verified.owner_id,
-          status_field_id: verified.status_field_id,
-          status_option_ids: {
-            backlog: verified.status_options[0]!.id,
-            ready: verified.status_options[1]!.id,
-            in_progress: verified.status_options[2]!.id,
-            in_review: verified.status_options[3]!.id,
-            delivered: verified.status_options[4]!.id,
+        const boardOutcome = await executeBoardSetup({
+          github,
+          scopeId: id,
+          sourceOperationId: work.operationId,
+          repositoryId,
+          accountId,
+          repoOwnerId: repoData.owner.id,
+          repoName: repoData.name,
+          visibility,
+          defaultBoardName: work.name,
+          markerPrefix: 'Factory-ImportBoard',
+          initialSelection: {
+            mode: work.setup.boardMode,
+            boardId: work.setup.boardId,
+            boardOwnerId: work.setup.boardOwnerId,
+            boardName: work.setup.boardName,
+            candidates: work.setup.boardCandidates,
           },
-        };
+          recordSelection: selection => {
+            storage.recordProjectImportSetupBoard(id, work.revision, selection);
+            work = storage.getProjectImportWork(id);
+          },
+          operations: {
+            list: () => storage.listImportBoardOperations(id),
+            recordIntent: input => storage.recordImportBoardIntent({ importId: id, ...input }),
+            claim: (operationId, revision) => storage.claimImportBoardOperation(operationId, revision),
+            markSent: (operationId, revision) => storage.markImportBoardOperationSent(operationId, revision),
+            finish: (operationId, revision, state, receipt, reason) => storage.finishImportBoardOperation(operationId, revision, state, receipt, reason),
+          },
+          authorize: context => authorizeRequest(work.revision)(context),
+          isClosing: () => closing,
+          fail: stop,
+        });
+        if (boardOutcome.status === 'awaiting_choice' || boardOutcome.status === 'interrupted') return;
+        githubProject = boardOutcome.githubProject;
       }
       if (closing) return;
       storage.completeProjectImportSetup(id, work.revision, githubProject);

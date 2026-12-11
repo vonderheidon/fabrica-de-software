@@ -51,6 +51,17 @@ function mapResponse<T>(response: GitHubQueryResult<Record<string, unknown>>, se
 }
 export type ProjectSelection = GitHubProjectSelection;
 export type IssueReference = GitHubIssueReference;
+export interface RepositoryOpenIssue {
+  id: string;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  labels: string[];
+  labelsComplete: boolean;
+  agentBrief: string | null;
+  subIssues: { total: number; completed: number } | null;
+}
 
 const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })), subIssues: Type.Optional(SubIssuesProgress) }, { additionalProperties: false });
 export type IssueQueueContext = Static<typeof QueueIssueContext>;
@@ -368,6 +379,43 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (!Value.Check(GitHubId, repositoryId)) return invalid();
     return collect(reader, queries.repositoryProjectsQuery, { id: repositoryId }, (data) => child(data, 'node', 'projectsV2'), project);
   }
+  /** Open issues of a repository, read by Configurar fluxo to find candidates for batch `ready-for-agent`. */
+  async function listRepositoryOpenIssues(repositoryId: string): Promise<GitHubQueryResult<RepositoryOpenIssue[]>> {
+    if (!Value.Check(GitHubId, repositoryId)) return invalid();
+    const reader = rootReader.scope();
+    const decoded = await collect(reader, queries.repositoryOpenIssuesQuery, { id: repositoryId }, (data) => child(data, 'node', 'issues'), (node) => {
+      const id = checked(GitHubId, node.id);
+      const number = Number(node.number);
+      if (!Number.isSafeInteger(number) || number < 1 || node.state !== 'OPEN') throw new Error('RESPONSE_INVALID');
+      const labels = labelNames(node.labels);
+      const brief = node.comments !== undefined ? inlineBrief(node.comments) : { brief: null, hasOlder: false };
+      const subIssues = subIssuesOf(node.subIssuesSummary).subIssues ?? null;
+      return {
+        id, number, title: string(node.title), body: typeof node.body === 'string' ? node.body : '',
+        url: string(node.url), labels: labels.nodes, labelsComplete: labels.complete,
+        agentBrief: brief.brief, hasOlderComments: brief.hasOlder, subIssues,
+      };
+    });
+    if (decoded.state !== 'complete' || !decoded.data) {
+      return { ...decoded, data: null };
+    }
+    const items: RepositoryOpenIssue[] = [];
+    for (const entry of decoded.data) {
+      let agentBrief = entry.agentBrief;
+      if (agentBrief === null && entry.hasOlderComments) {
+        const fullComments = await collect(reader, queries.commentsQuery, { id: entry.id }, (value) => child(value, 'node', 'comments'), (node) => checked(IssueComment, node));
+        if (fullComments.state !== 'complete' || !fullComments.data) {
+          return result(fullComments.state === 'complete' ? 'partial' : fullComments.state, null, fullComments.diagnostics.map(item => item.code), fullComments.retryAtMs);
+        }
+        agentBrief = agentBriefOf(fullComments.data);
+      }
+      items.push({
+        id: entry.id, number: entry.number, title: entry.title, body: entry.body, url: entry.url,
+        labels: entry.labels, labelsComplete: entry.labelsComplete, agentBrief, subIssues: entry.subIssues,
+      });
+    }
+    return result('complete', items, decoded.diagnostics.map(item => item.code), decoded.retryAtMs);
+  }
   async function fetchProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>> {
     const reader = rootReader.scope();
     const header = mapResponse(await reader.query(queries.projectQuery, { id }), (data) => data.node, project);
@@ -574,7 +622,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, getIssueObservation, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, listRepositoryOpenIssues, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };

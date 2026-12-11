@@ -14,7 +14,7 @@ const tabLabels: Record<PrincipalTab, string> = {
 export const dialogIds = [
   'register', 'create', 'creation-plan', 'partial',
   'authority', 'detail', 'decision', 'stop', 'delivery', 'publication',
-  'diagnostic', 'interaction', 'profile', 'initial-setup', 'project-configuration', 'shutdown', 'issue',
+  'diagnostic', 'interaction', 'profile', 'initial-setup', 'project-configuration', 'flow-setup', 'shutdown', 'issue',
 ] as const;
 export type DialogId = (typeof dialogIds)[number];
 

@@ -46,7 +46,7 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
     else {
       const issue = issues.get(command.issueId)!;
       if (command.kind === 'add_assignee') { issue.assignees.push({ id: accountId, login: 'test-user' }); hooks.afterAssign?.(issue); }
-      else issue.assignees = issue.assignees.filter(assignee => assignee.id !== command.assigneeId);
+      else if (command.kind === 'remove_assignee') issue.assignees = issue.assignees.filter(assignee => assignee.id !== command.assigneeId);
     }
     return { sent: true, reason: null, retryAtMs: null };
   });

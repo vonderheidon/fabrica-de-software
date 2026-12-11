@@ -726,11 +726,12 @@ describe('composition contract', () => {
 
       // Projects: nothing is left to a default of the module.
       const projectOptions = createProjects.mock.calls[0]![0];
-      expect(keys(projectOptions)).toEqual(['execution', 'github', 'githubSetup', 'projectsFolder', 'skills', 'storage', 'toolObserver', 'workspaces']);
+      expect(keys(projectOptions)).toEqual(['execution', 'github', 'githubSetup', 'onFlowConfigured', 'pluginsDirectory', 'projectsFolder', 'skills', 'storage', 'toolObserver', 'workspaces']);
       expect(projectOptions.toolObserver).toBe(toolObserver);
       expect(projectOptions.execution).toBe(composition.modules.execution);
       expect(projectOptions.githubSetup).toBe(github);
       expect(projectOptions.github).toBe(github);
+      expect(typeof projectOptions.onFlowConfigured).toBe('function');
 
       // Pipeline, deletion and diagnostics.
       const pipelineOptions = createPipeline.mock.calls[0]![0];

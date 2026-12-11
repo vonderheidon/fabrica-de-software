@@ -21,12 +21,13 @@ const mutation = `mutation FactoryCreateRepository($input:CreateRepositoryInput!
   createRepository(input:$input) { clientMutationId repository { id } }
 }`;
 const repositoryLabels = `query FactoryRepositoryLabels($id:ID!,$after:String) { viewer { id } node(id:$id) {
-  ... on Repository { id labels(first:100,after:$after) { nodes { name } pageInfo { hasNextPage endCursor } } }
+  ... on Repository { id labels(first:100,after:$after) { nodes { id name } pageInfo { hasNextPage endCursor } } }
 } }`;
 const createLabel = `mutation FactoryCreateLabel($input:CreateLabelInput!) {
   createLabel(input:$input) { clientMutationId label { id name } }
 }`;
 export interface RepositoryLabel { name: string; color: string; description: string }
+export interface RepositoryLabelEntry { id: string | null; name: string }
 export interface RepositoryLabelsTarget { operationId: string; repositoryId: string; remote: Remote }
 const updateDescription = `mutation FactoryDescribeRepository($input:UpdateRepositoryInput!) {
   updateRepository(input:$input) { clientMutationId repository { id } }
@@ -100,6 +101,32 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
         url: node.url as string,operationId: effect.operationId },reason: null,retryAtMs: null };
     } catch { return denied('CREATION_REMOTE_RESPONSE_INVALID','unknown'); }
   }
+  async function readRepositoryLabels(
+    scope: GraphQLReader,
+    options: GitHubQueryOptions,
+    repositoryId: string,
+    accountId: string,
+  ): Promise<RepositoryLabelEntry[] | null> {
+    const entries: RepositoryLabelEntry[] = []; const cursors = new Set<string>(); let after: string | null = null;
+    for (let page = 0; page < 100; page++) {
+      const response = await scope.query(repositoryLabels,{ id: repositoryId,after },undefined,1,options);
+      if (response.state !== 'complete' || !response.data) return null;
+      try {
+        if (object(response.data.viewer).id !== accountId) return null;
+        const node = object(response.data.node); const connection = object(node.labels); const info = object(connection.pageInfo);
+        if (node.id !== repositoryId || !Array.isArray(connection.nodes) || typeof info.hasNextPage !== 'boolean') return null;
+        for (const label of connection.nodes) {
+          const item = object(label);
+          if (typeof item.name !== 'string') return null;
+          entries.push({ id: typeof item.id === 'string' && item.id ? item.id : null, name: item.name });
+        }
+        if (!info.hasNextPage) return entries;
+        if (typeof info.endCursor !== 'string' || !info.endCursor || cursors.has(info.endCursor)) return null;
+        cursors.add(info.endCursor); after = info.endCursor;
+      } catch { return null; }
+    }
+    return null;
+  }
   async function ensureLabelsOnRepository(
     scope: GraphQLReader,
     options: GitHubQueryOptions,
@@ -110,21 +137,8 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
     authorize: (context?: GitHubBeforeSendContext) => Promise<void>,
   ): Promise<{ ok: true } | { ok: false; reason: string; state: GitHubMutationResult['state'] }> {
     const present = async (): Promise<Set<string> | null> => {
-      const names = new Set<string>(); const cursors = new Set<string>(); let after: string | null = null;
-      for (let page = 0; page < 100; page++) {
-        const response = await scope.query(repositoryLabels,{ id: repositoryId,after },undefined,1,options);
-        if (response.state !== 'complete' || !response.data) return null;
-        try {
-          if (object(response.data.viewer).id !== accountId) return null;
-          const node = object(response.data.node); const connection = object(node.labels); const info = object(connection.pageInfo);
-          if (node.id !== repositoryId || !Array.isArray(connection.nodes) || typeof info.hasNextPage !== 'boolean') return null;
-          for (const label of connection.nodes) { const name = object(label).name; if (typeof name !== 'string') return null; names.add(name.toLowerCase()); }
-          if (!info.hasNextPage) return names;
-          if (typeof info.endCursor !== 'string' || !info.endCursor || cursors.has(info.endCursor)) return null;
-          cursors.add(info.endCursor); after = info.endCursor;
-        } catch { return null; }
-      }
-      return null;
+      const entries = await readRepositoryLabels(scope, options, repositoryId, accountId);
+      return entries ? new Set(entries.map(entry => entry.name.toLowerCase())) : null;
     };
     const before = await present();
     if (!before) return { ok: false, reason: 'CREATION_LABELS_READ_INCOMPLETE', state: 'unknown' };
@@ -193,6 +207,12 @@ export function createRemoteScaffolder(reader: GraphQLReader, authorization?: Sc
       if (verified.state !== 'confirmed') return verified;
       const ensured = await ensureLabelsOnRepository(scope, options, repositoryId, effect.operationId, accountId, wanted, authorize);
       return ensured.ok ? verified : denied(ensured.reason, ensured.state);
+    },
+    /** Lists the existing labels (and their IDs when observed) of a repository. */
+    async listRepositoryLabels(repositoryId: string, accountId: string): Promise<import('#contracts').GitHubQueryResult<RepositoryLabelEntry[]>> {
+      if (!Value.Check(GitHubId, repositoryId) || !Value.Check(GitHubId, accountId)) return result('invalid_input', null, ['INPUT_INVALID']);
+      const entries = await readRepositoryLabels(reader.scope(), {}, repositoryId, accountId);
+      return entries ? result('complete', entries) : result('unavailable', null, ['QUERY_FAILED']);
     },
     /** Creates the missing labels on an existing repository idempotently and confirms by reading them back. */
     async ensureRepositoryLabels(target: RepositoryLabelsTarget, accountId: string, wanted: readonly RepositoryLabel[], authorize: (context?: GitHubBeforeSendContext) => Promise<void>): Promise<GitHubMutationResult> {
