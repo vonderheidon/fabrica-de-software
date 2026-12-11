@@ -277,7 +277,7 @@ export function ProjectRegistrationForm({ identity, onRegistered }: { identity: 
   </form>;
 }
 
-export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateChange, notificationSettings }: { notificationSettings?: ReactNode; projectId: string | null; onDraftStateChange?: (dirty: boolean, saving: boolean) => void; onSaveIssue: (issue: { identity: string; message: string; requestId: string | null; kind: 'error' | 'conflict' } | null, identity: string) => void }) {
+export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateChange, notificationSettings, onOpenFlowSetup }: { notificationSettings?: ReactNode; onOpenFlowSetup?: (trigger: HTMLElement) => void; projectId: string | null; onDraftStateChange?: (dirty: boolean, saving: boolean) => void; onSaveIssue: (issue: { identity: string; message: string; requestId: string | null; kind: 'error' | 'conflict' } | null, identity: string) => void }) {
   const globalDiagnostic = useGlobalDiagnostics(projectId === null);
   const projectDiagnostic = useProjectDiagnostics(projectId);
   const identity = projectId ?? 'global-settings';
@@ -751,7 +751,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
       {saveState.status === 'conflict' && <span className="conflict-message" role="alert">Conflito: {saveState.message}</span>}
       {saveState.status === 'conflict' && !conflictView && <button type="button" onClick={() => void retryConflictRead()}>Consultar dados atuais</button>}
       {githubSettingsPending && <span role="status">Consulte ou recupere a operação GitHub original antes de salvar outras alterações.</span>}
-      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div><button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0 || !projectId && globalUnchanged} onClick={() => void save()}>Salvar configuração</button></section>
+      {Object.entries(timeFieldErrors).map(([field, message]) => <span className="error" role="alert" key={field}>{message}</span>)}</div>{projectId && onOpenFlowSetup && !deletionRestricted && <button type="button" onClick={(event) => onOpenFlowSetup(event.currentTarget)}>Configurar fluxo</button>}<button type="button" className="primary" disabled={Boolean(configurationLock) || deletionRestricted || saveState.status === 'saving' || githubSettingsPending || Object.keys(timeFieldErrors).length > 0 || !projectId && globalUnchanged} onClick={() => void save()}>Salvar configuração</button></section>
 
 
   </div>;
