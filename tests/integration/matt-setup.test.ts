@@ -76,11 +76,37 @@ describe('setup of the Matt Pocock skills with the default answers', () => {
     writeFileSync(join(repository, 'docs', 'agents', 'triage-labels.md'), 'Rótulos do meu time.\n');
     writeFileSync(join(repository, 'CLAUDE.md'), '# Meu projeto\n');
     const { written } = await applyMattSetupToDirectory(repository, templates);
-    expect(written.sort()).toEqual(['CLAUDE.md', 'docs/agents/domain.md', 'docs/agents/issue-tracker.md']);
+    expect(written.sort()).toEqual(['.github/workflows/check-ready-for-agent.yaml', 'CLAUDE.md', 'docs/agents/domain.md', 'docs/agents/issue-tracker.md']);
     expect(readFileSync(join(repository, 'docs', 'agents', 'triage-labels.md'), 'utf8')).toBe('Rótulos do meu time.\n');
     expect(readFileSync(join(repository, 'docs', 'agents', 'issue-tracker.md'), 'utf8')).toBe(mattTemplates['issue-tracker-github.md']);
     expect(existsSync(join(repository, 'AGENTS.md'))).toBe(false);
     expect((await applyMattSetupToDirectory(repository, templates)).written).toEqual([]);
+  });
+
+  it('AC-1: the setup adds the workflow that calls the format Action of the Fábrica, from the distributed template', async () => {
+    const templates = await loadSetupTemplates(fakeMattPlugin(temporary()));
+    const workflow = applyMattSetup([], templates).files.find(file => file.path === '.github/workflows/check-ready-for-agent.yaml');
+    expect(workflow?.content).toBe(readFileSync(resolve('resources/templates/check-ready-for-agent.yaml'), 'utf8'));
+    expect(workflow?.content).toContain('uses: vonderheidon/fabrica-de-software/.github/actions/check-ready-for-agent@main');
+  });
+
+  it('AC-2: running the setup again does not duplicate the workflow', async () => {
+    const templates = await loadSetupTemplates(fakeMattPlugin(temporary()));
+    const once = applyMattSetup([], templates).files;
+    const twice = applyMattSetup(once, templates).files;
+    expect(twice.filter(file => file.path.endsWith('check-ready-for-agent.yaml'))).toHaveLength(1);
+    expect(twice).toEqual(once);
+  });
+
+  it('AC-3: an existing workflow, whatever it holds, is never overwritten', async () => {
+    const templates = await loadSetupTemplates(fakeMattPlugin(temporary()));
+    const edited = '# editado à mão\nname: meu\n';
+    const { files } = applyMattSetup([{ path: '.github/workflows/check-ready-for-agent.yaml', content: edited }], templates);
+    expect(files.find(file => file.path === '.github/workflows/check-ready-for-agent.yaml')!.content).toBe(edited);
+    const repository = temporary(); mkdirSync(join(repository, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(repository, '.github', 'workflows', 'check-ready-for-agent.yaml'), '');
+    await applyMattSetupToDirectory(repository, templates);
+    expect(readFileSync(join(repository, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toBe('');
   });
 
   it('AC-4: the labels to create are the five of triage and the five of the wayfinder', () => {

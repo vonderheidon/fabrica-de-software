@@ -426,12 +426,12 @@ describe('engineering files of a new project', () => {
       writeFileSync(join(directory,'catalog.v1.json'),JSON.stringify({ formatVersion: 1,id: 'factory.engineering',templates: [{ id: 'bad',label: 'Bad',files: [{ path,content: 'x' }, ...(path === 'docs' ? [{ path: 'docs/file.md',content: 'x' }] : [])] }] }));
       if (path !== 'docs/file.md') await expect(loadScaffoldCatalog(directory)).rejects.toMatchObject({ code: 'SCAFFOLD_RESOURCE_INVALID' });
     }
-    expect(() => renderEngineering([{ path: 'AGENTS.md',content: '## Agent skills\n\n## Agent skills\n' }], { issueTracker: 'a', triageLabels: 'b', domain: 'c' })).toThrow();
+    expect(() => renderEngineering([{ path: 'AGENTS.md',content: '## Agent skills\n\n## Agent skills\n' }], { issueTracker: 'a', triageLabels: 'b', domain: 'c', formatWorkflow: 'd' })).toThrow();
   });
 });
 
 describe('setup of the Matt Pocock skills in a created project', () => {
-  it('AC-1: the project created by the scaffold has docs/agents/*.md identical to the templates of the installed plugin', async () => {
+  it('AC-1: the project created by the scaffold has docs/agents/*.md identical to the templates of the installed plugin and the format workflow', async () => {
     const f = fixture(); const body = await authorized(f);
     const operation = await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
     expect(f.scaffold.getCreation(operation.resource.id).creation.state).toBe('completed');
@@ -439,7 +439,8 @@ describe('setup of the Matt Pocock skills in a created project', () => {
     expect(read('issue-tracker.md')).toBe(mattTemplates['issue-tracker-github.md']);
     expect(read('triage-labels.md')).toBe(mattTemplates['triage-labels.md']);
     expect(read('domain.md')).toBe(mattTemplates['domain.md']);
-    expect(body.plan.files.map(file => file.path)).toEqual(expect.arrayContaining(['docs/agents/domain.md', 'docs/agents/issue-tracker.md', 'docs/agents/triage-labels.md']));
+    expect(readFileSync(join(body.plan.destination, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toContain('uses: vonderheidon/fabrica-de-software/.github/actions/check-ready-for-agent@');
+    expect(body.plan.files.map(file => file.path)).toEqual(expect.arrayContaining(['.github/workflows/check-ready-for-agent.yaml', 'docs/agents/domain.md', 'docs/agents/issue-tracker.md', 'docs/agents/triage-labels.md']));
     expect(body.plan.files.find(file => file.path === 'docs/agents/domain.md')!.bytes).toBe(Buffer.byteLength(mattTemplates['domain.md']));
   });
   it('AC-1: a plugin template that changes after the plan invalidates the authorization before anything is created', async () => {
