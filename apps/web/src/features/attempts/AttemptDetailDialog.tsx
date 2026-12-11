@@ -1,3 +1,4 @@
+import { findingCriteriaLabel } from './finding-criteria.js';
 import { AttemptConditions } from './AttemptConditions.js';
 import { formatDuration } from './duration.js';
 import { AttemptBlockDecision } from './AttemptBlockDecision.js';
@@ -352,7 +353,7 @@ function tddReviewLabel(verdict: NonNullable<Review['tdd_proof_review']>['verdic
   return ({ verified: 'Verificada', insufficient: 'Insuficiente', not_applicable: 'Não aplicável' })[verdict];
 }
 
-function ReviewV2Assessments({ review }: { review: Review }) {
+function ReviewAssessments({ review }: { review: Review }) {
   if (!review.standards_assessment && !review.tdd_proof_review) return null;
   return <>
     {review.standards_assessment && <div>
@@ -372,7 +373,7 @@ function ReviewV2Assessments({ review }: { review: Review }) {
 function renderRecord(section: DetailSection, item: DetailItem, index: number, producerResult: ProducerResult, review: Review | null) {
   const record = asRecord(item);
   if (section === 'findings' && 'problem' in item && 'resolutions' in item) return <article className="attempt-record" key={item.id}>
-    <h4>{item.problem}</h4><dl className="preparation-facts"><div><dt>Prioridade</dt><dd>{item.priority ? ({ critical: 'Crítica', high: 'Alta', medium: 'Média', low: 'Baixa' })[item.priority] : 'Não registrada no legado'}</dd></div><div><dt>Bloqueante</dt><dd>{item.blocking ? 'Sim' : 'Não'}</dd></div><div><dt>Critérios</dt><dd>{item.criterion_ids.join(', ')}</dd></div></dl>
+    <h4>{item.problem}</h4><dl className="preparation-facts"><div><dt>Prioridade</dt><dd>{item.priority ? ({ critical: 'Crítica', high: 'Alta', medium: 'Média', low: 'Baixa' })[item.priority] : 'Não registrada no legado'}</dd></div><div><dt>Bloqueante</dt><dd>{item.blocking ? 'Sim' : 'Não'}</dd></div><div><dt>Critérios</dt><dd>{findingCriteriaLabel(item.criterion_ids)}</dd></div></dl>
     <h5>Resultado esperado</h5><p>{item.expected_result}</p><h5>Evidências</h5><EvidenceList values={item.evidence} />
     <h5>Resoluções registradas</h5>{item.resolutions.length ? item.resolutions.map((resolution, index) => <div key={index}><p>{resolution.verdict === 'resolved' ? 'Resolvido' : 'Permanece pendente'}</p><EvidenceList values={resolution.evidence} /><details><summary>Versão da resolução</summary><p>{resolution.delivery_id}</p></details></div>) : <p>Sem resolução registrada. Ausência de histórico não comprova resolução.</p>}
     <details><summary>Identidade e versão revisada</summary><dl><div><dt>Achado</dt><dd>{item.id}</dd></div><div><dt>Versão</dt><dd>{item.delivery_id ?? 'Não registrada no legado'}</dd></div><div><dt>Problema de origem</dt><dd>{item.origin_finding_id ?? 'Achado inicial ou origem não registrada'}</dd></div></dl></details>
@@ -388,7 +389,7 @@ function renderRecord(section: DetailSection, item: DetailItem, index: number, p
     return <article className="attempt-record" key={recordId ?? index}><h4>Passagem · {role ?? 'papel registrado'}</h4><PassageFacts passage={item as import('./PassageFacts.js').PassageFactsProps['passage']} />
       {checks.map((check) => <div key={check.id}><code>{check.id}</code><p>{check.outcome}</p><p>{check.evidence}</p></div>)}
       {tddProofs.map((proof) => <div key={proof.criterion_id}><b>Prova TDD · {proof.criterion_id}</b>{proof.kind === 'tdd' ? <><code>{proof.test_command}</code><p>Antes (vermelho): {proof.red_output}</p><p>Depois (verde): {proof.green_output}</p></> : <p>Sem código: {proof.justification}</p>}</div>)}
-      {matchesReview && review && <ReviewV2Assessments review={review} />}
+      {matchesReview && review && <ReviewAssessments review={review} />}
     </article>;
   }
   const heading = section === 'rounds' ? `Rodada ${round}`
@@ -405,7 +406,7 @@ function renderRecord(section: DetailSection, item: DetailItem, index: number, p
     {typeof record.text === 'string' && <p>{record.text}</p>}
     {textFields.filter((key) => key !== 'text' && typeof record[key] === 'string').map((key) => <div key={key}><b>{operatorFactLabel(key)}</b><p>{String(record[key])}</p></div>)}
     {section === 'criteria' && <div className="attempt-evidence-columns">{(['producer', 'reviewer'] as const).map((evidenceRole) => { const text = evidenceText(record[evidenceRole]); return text ? <div key={evidenceRole}><b>{evidenceRole === 'producer' ? 'Evidência do Implementador' : 'Evidência do Revisor'}</b><p>{text}</p></div> : null; })}</div>}
-    {section === 'reviews' && review && review.id === record.id && review.delivery_id === record.delivery_id && <ReviewV2Assessments review={review} />}
+    {section === 'reviews' && review && review.id === record.id && review.delivery_id === record.delivery_id && <ReviewAssessments review={review} />}
   </article>;
 }
 

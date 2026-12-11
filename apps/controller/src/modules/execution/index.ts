@@ -141,7 +141,7 @@ export function createExecution(options: ExecutionOptions): Execution {
   options.logRejection ??= createToolRejectionLog(options.dataDirectory);
   return createMaestriOmp(options, loadRoleResources(options.roleDirectory));
 }
-/** The orientation each profile role starts with: the role instructions of the attempt cycle; the Guia has none of its own yet. */
+/** The orientation each profile role starts with: the role instructions of the attempt cycle; the Guia profile starts without extra guidance because the Guia's own instruction is the briefing of modules/guide. */
 export function defaultProfileGuidance(): Record<'implementer' | 'reviewer' | 'guide', string> {
   const roles = loadRoleResources();
   return { implementer: roles.get('implementer')!.instructions, reviewer: roles.get('reviewer')!.instructions, guide: '' };

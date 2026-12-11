@@ -11,3 +11,7 @@ O mesmo vale para o setup de projeto. O clone, o scaffold e o "Configurar fluxo"
 - **Só verificar e avisar, sem instalar**: rejeitado. Sem as skills os papéis perdem a disciplina que se espera deles, então a ausência não pode ser só um aviso.
 - **Exigir uma versão exata do plugin**: rejeitado. Impediria o operador de atualizar. Conferir os nomes já detecta o risco real, que é uma skill renomeada ou removida.
 - **Modelos de setup próprios da Fábrica**: rejeitado. Eles se afastaram da skill e ficaram desatualizados.
+
+## Emenda (2026-12-11): o texto das skills é entregue na passagem
+
+As skills continuam vindo do plugin, sem cópia no repositório. Mas, em execução real, citar a skill pelo nome não fez os agentes usá-la. Por isso a Fábrica lê o `SKILL.md` de `tdd` e `code-review` do plugin instalado e o entrega na instrução da passagem, com o hash fixado. Isso substitui o trecho "em vez de copiar o conteúdo delas para os próprios prompts" apenas nesse ponto: o conteúdo não é copiado para a Fábrica, é lido do plugin no momento do lançamento. O resultado da passagem precisa trazer a prova vermelho-verde (Implementador) e a avaliação Standards (Revisor), e a Fábrica recusa o que vier sem elas.

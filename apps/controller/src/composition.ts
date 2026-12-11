@@ -1,12 +1,11 @@
 import { join } from 'node:path';
-import { hasCodeChanges } from '#contracts';
 import type { ControllerConfiguration } from './config.js';
 import { OperationError, type Storage } from './modules/storage/index.js';
 import { createCommitIdentity, createGitHub, createGitHubLogin, type GitHubClient, type GitHubContext, type GitHubHostAccess, type GitHubLogin, type GitHubMutationAuthorization, type OperatorCommandGrant, type ScaffoldAuthorization } from './modules/github/index.js';
-import { CaptureError, createWorkspaces, type GitContext, type Workspaces } from './modules/workspaces/index.js';
+import { createWorkspaces, type GitContext, type Workspaces } from './modules/workspaces/index.js';
 import { createDeletionCoordinator, createPreparations, createProjectDeletions, createProjectImports, createProjects, createProjectsFolder, createScaffold, validateScaffoldResources,
   type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Scaffold } from './modules/projects/index.js';
-import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, ResultValidationError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
+import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import * as pipelines from './modules/pipeline/index.js';
 import { createGuide, type Guide } from './modules/guide/index.js';
 import { createBoard, createOperatorCommandRegistry, type Board } from './modules/board/index.js';
@@ -167,6 +166,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
 
     // 5. Execution. The pipeline is created later; until then (and with `overrides.pipeline`) the composition owns its close().
     const pipelineRef: { current?: Pipeline } = {};
+    const resultRules = pipelines.createResultRules({ storage, workspaces });
     const execution: Execution = ports.execution ?? (ports.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
       projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
       projectStorageAreaForAttempt: workspaces.resolveAttemptArea,
@@ -175,44 +175,9 @@ export async function composeController(input: CompositionInput): Promise<Compos
         if (!pipeline) throw new ExecutionError('CANCELLED');
         await pipeline.validatePassageScope(binding);
       },
-      validateImplementerResult: async (binding, result) => {
-        if (!result.tddProofs?.some(proof => proof.kind === 'non_code')) return;
-        const observed = await workspaces.observeAttemptChangedFiles(binding.attemptId, storage.getRoundBaseSha(binding.attemptId, binding.round));
-        if (hasCodeChanges(observed ?? result.declaredFiles ?? [])) {
-          throw new ResultValidationError([{ path: '/tddProofs', rule: 'tdd_proof_required_for_code_changes' }]);
-        }
-      },
-      validateReviewerResult: async (binding, result) => {
-        const review = storage.getReview(binding.deliveryVersion);
-        if (!review || review.passageId !== binding.passageId) throw new ExecutionError('RESOURCE_INVALID');
-        const delivery = storage.getDelivery(binding.deliveryVersion).delivery;
-        const valid = await workspaces.validateReview(delivery, review.id);
-        storage.recordReviewIntegrity(binding, valid);
-        if (result?.tddProofReview?.verdict === 'not_applicable') {
-          let changedPaths: string[] | null = null;
-          try {
-            const collected: string[] = [];
-            let cursor: string | undefined;
-            do {
-              const page = await workspaces.getDeliveryDiff(delivery, { limit: '100', ...(cursor ? { cursor } : {}) });
-              for (const entry of page.entries) {
-                collected.push(entry.path);
-                if (entry.oldPath) collected.push(entry.oldPath);
-              }
-              cursor = page.hasMore && page.nextCursor ? page.nextCursor : undefined;
-            } while (cursor);
-            changedPaths = collected;
-          } catch (error) {
-            if (!(error instanceof CaptureError) || error.code !== 'CONTEXT_UNAVAILABLE') throw error;
-          }
-          if (changedPaths === null) {
-            changedPaths = storage.getProducerResult(binding.deliveryVersion)?.result?.declaredFiles ?? [];
-          }
-          if (hasCodeChanges(changedPaths)) {
-            throw new ResultValidationError([{ path: '/tddProofReview/verdict', rule: 'tdd_proof_review_not_applicable_forbidden_for_code_changes' }]);
-          }
-        }
-      }, ...(host?.execution ? { host: withTerminalProcessGroups({ commitIdentity, ...host.execution }) } : {}) });
+      validateImplementerResult: resultRules.validateImplementerResult,
+      validateReviewerResult: resultRules.validateReviewerResult,
+      ...(host?.execution ? { host: withTerminalProcessGroups({ commitIdentity, ...host.execution }) } : {}) });
     register(execution);
 
     // 4. Missing local tools and Maestri connectivity never hide configuration access.

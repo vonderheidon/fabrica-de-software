@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExecutionHost, GuideSessionOutcome, GuideSessionRequest } from './index.js';
 import { ExecutionError } from './errors.js';
@@ -33,6 +33,8 @@ export interface GuideSessionsDependencies {
  * Sessões do Guia: managed terminals running OMP in the project folder, outside any attempt. Nothing here touches the passage store.
  * The terminal runs a small shell wrapper that writes its own MAESTRI_TERMINAL_ID (the only way to learn it without an agent channel) and, when OMP exits, an end marker.
  * At most one session is "current" per project; a new one is opened only on request or when none is open.
+ * The current session lives in memory, but the truth is the canvas: after a restart the first action adopts the project's session whose terminal the Maestri still lists,
+ * and a current terminal the canvas no longer lists is dropped so the action opens a new session instead of failing.
  */
 export function createGuideSessions({ dataDirectory, resolve, run = runCli, pollMs = 2000 }: GuideSessionsDependencies) {
   const current = new Map<string, Session>();
@@ -65,9 +67,43 @@ export function createGuideSessions({ dataDirectory, resolve, run = runCli, poll
     catch { return null; }
   };
 
+  /** The names of the terminals the Maestri lists, or null when it did not answer for this anchor. */
+  const listedTerminals = async (host: ExecutionHost): Promise<Set<string> | null> => {
+    try {
+      const list = await run(host.maestriExecutable, ['list'], dataDirectory, host.inheritedEnvironment);
+      if (list.exitCode !== 0 || !/^You:/m.test(list.stdout)) return null;
+      return new Set([...list.stdout.matchAll(/^\s*-\s*name:\s*"([^"\r\n]*)"/gm)].map(match => match[1]!));
+    } catch { return null; }
+  };
+  /** After a restart: the newest unended session of the project whose terminal the Maestri still lists becomes the current one again. */
+  async function adopt(request: GuideSessionRequest, host: ExecutionHost, workspaceId: string): Promise<Session | undefined> {
+    const ids = await readdir(join(dataDirectory, 'runtime', 'guide')).catch(() => [] as string[]);
+    const candidates: Array<{ id: string; at: number }> = [];
+    for (const id of ids) {
+      if (!uuid.test(id) || [...all].some(session => session.id === id)) continue;
+      const directory = directoryOf(id);
+      if (await readFile(join(directory, 'project'), 'utf8').catch(() => null) !== request.projectId || await exists(join(directory, 'ended'))) continue;
+      const at = await stat(join(directory, 'project')).then(info => info.mtimeMs, () => null);
+      if (at !== null) candidates.push({ id, at });
+    }
+    if (candidates.length === 0) return undefined;
+    const listed = await listedTerminals(host);
+    if (!listed) return undefined;
+    for (const { id } of candidates.sort((a, b) => b.at - a.at)) {
+      const terminalName = `factory-${id}`; const terminalId = await readTerminalId(id);
+      if (!terminalId || !listed.has(terminalName)) continue;
+      const session: Session = { id, projectId: request.projectId, terminalName, terminalId, workspaceId, onEnded: request.onEnded, timer: undefined, ended: false };
+      current.set(request.projectId, session); all.add(session);
+      watch(session, host);
+      return session;
+    }
+    return undefined;
+  }
+
   async function launch(request: GuideSessionRequest, host: ExecutionHost, native: Native, workspaceId: string): Promise<GuideSessionOutcome> {
     const id = randomUUID(); const terminalName = `factory-${id}`; const directory = directoryOf(id);
     await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(join(directory, 'project'), request.projectId);
     const arguments_ = ['--provider', request.profile.provider, '--model', request.profile.model,
       ...(request.profile.effort === null ? [] : ['--thinking', request.profile.effort]), '--session-dir', join(directory, 'omp'),
       [request.briefing, request.instruction].filter(Boolean).join('\n\n')];
@@ -94,11 +130,17 @@ export function createGuideSessions({ dataDirectory, resolve, run = runCli, poll
       if (closed) throw new ExecutionError('CANCELLED');
       const { host, native } = await resolve();
       const anchor = inheritedAnchor(host);
-      const session = request.newSession ? undefined : current.get(request.projectId);
+      const session = request.newSession ? undefined : current.get(request.projectId) ?? await adopt(request, host, anchor.workspaceId);
       if (!session) return launch(request, host, native, anchor.workspaceId);
       if (request.instruction) {
         const reply = await run(host.maestriExecutable, ['ask', session.terminalName, '--raw', encodeLine(request.instruction)], dataDirectory, host.inheritedEnvironment);
-        if (reply.exitCode !== 0) throw new ExecutionError('CONTEXT_STALE');
+        if (reply.exitCode !== 0) {
+          // A terminal closed on the canvas before the observation noticed: the session is over, so open another one already carrying the instruction.
+          const listed = await listedTerminals(host);
+          if (!listed || listed.has(session.terminalName)) throw new ExecutionError('CONTEXT_STALE');
+          finish(session);
+          return launch(request, host, native, anchor.workspaceId);
+        }
         return { sessionId: session.id, terminalName: session.terminalName, action: 'instructed' };
       }
       if (!host.openExistingTerminal) return { sessionId: session.id, terminalName: session.terminalName, action: 'focused', focused: false };
