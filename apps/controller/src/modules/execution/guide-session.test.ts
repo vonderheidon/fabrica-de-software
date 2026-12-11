@@ -29,6 +29,7 @@ function fixture(hostOptions: { focus?: boolean } = {}) {
   const directories: string[] = [];
   const asks: string[][] = [];
   const recruited: string[] = [];
+  const closedOnCanvas = new Set<string>();
   const run = vi.fn<CliRunner>(async (_executable, args) => {
     if (args[0] === 'recruit') {
       const terminalId = randomUUID(); terminals.push(terminalId); recruited.push(args[1]!);
@@ -38,7 +39,8 @@ function fixture(hostOptions: { focus?: boolean } = {}) {
       writeFileSync(marker('terminal-id'), terminalId);
       endings.set(terminalId, marker('ended'));
     }
-    if (args[0] === 'ask') asks.push([...args]);
+    if (args[0] === 'list') return { exitCode: 0, stdout: `You:\n  - name: "anchor"\nPeers:\n${recruited.filter(name => !closedOnCanvas.has(name)).map(name => `  - name: "${name}"`).join("\n")}\n` };
+    if (args[0] === 'ask') { asks.push([...args]); if (closedOnCanvas.has(args[1]!)) return { exitCode: 1, stdout: '', stderr: "Terminal not found" }; }
     return { exitCode: 0, stdout: '' };
   });
   const endings = new Map<string, string>();
@@ -49,12 +51,14 @@ function fixture(hostOptions: { focus?: boolean } = {}) {
   const options: ExecutionOptions = { dataDirectory: join(directory, 'data'), persistence: {} as ExecutionPersistence, host, guidePollMs: 20 };
   mkdirSync(options.dataDirectory);
   const execution = createMaestriOmp(options, loadRoleResources(), { runCli: run });
+  /** A controller restart: a new execution over the same data directory, the canvas untouched. */
+  const restart = () => { const next = createMaestriOmp(options, loadRoleResources(), { runCli: run }); cleanups.push(() => { void next.close(); }); return next; };
   cleanups.push(() => { void execution.close(); rmSync(directory, { recursive: true, force: true }); });
   const profile = { name: 'Guia', executor: 'maestri-omp' as const, provider: 'anthropic', model: 'model-g', effort: 'high', guidance: '' };
   const request = (extra: Partial<GuideSessionRequest> = {}): GuideSessionRequest =>
     ({ projectId: 'p1', cwd: project, profile, briefing: 'Você é o Guia.', onEnded: () => undefined, ...extra });
   const stop = (terminalId: string) => writeFileSync(endings.get(terminalId)!, '');
-  return { directory, project, workspaceId, terminals, commands, directories, asks, recruited, opened, run, execution, request, stop };
+  return { directory, project, workspaceId, terminals, commands, directories, asks, recruited, opened, run, execution, restart, closedOnCanvas, request, stop };
 }
 
 describe('Sessão do Guia fora de tentativa', () => {
@@ -136,5 +140,46 @@ describe('Sessão do Guia fora de tentativa', () => {
     const next = await f.execution.openGuideSession(f.request());
     expect(next.action).toBe('opened');
     expect(next.sessionId).not.toBe(first.sessionId);
+  });
+  it("AC-2: after a controller restart, opening focuses the session still on the canvas instead of opening another", async () => {
+    const f = fixture();
+    const first = await f.execution.openGuideSession(f.request());
+    await f.execution.close();
+    const again = await f.restart().openGuideSession(f.request());
+    expect(again).toMatchObject({ action: "focused", focused: true, sessionId: first.sessionId, terminalName: first.terminalName });
+    expect(f.recruited).toHaveLength(1);
+  });
+
+  it("AC-3: after a restart, the end of the adopted session is reported so the Quadro is read again", async () => {
+    const f = fixture();
+    await f.execution.openGuideSession(f.request());
+    await f.execution.close();
+    const onEnded = vi.fn();
+    await f.restart().openGuideSession(f.request({ onEnded }));
+    expect(f.recruited).toHaveLength(1);
+    f.stop(f.terminals[0]!);
+    await until(() => onEnded.mock.calls.length > 0);
+  });
+
+  it("after a restart, a session closed on the canvas is not adopted: a new one opens", async () => {
+    const f = fixture();
+    const first = await f.execution.openGuideSession(f.request());
+    await f.execution.close();
+    f.closedOnCanvas.add(first.terminalName);
+    const next = await f.restart().openGuideSession(f.request());
+    expect(next.action).toBe("opened");
+    expect(next.sessionId).not.toBe(first.sessionId);
+  });
+
+  it("a terminal closed before the observation noticed opens a new session carrying the instruction instead of failing", async () => {
+    const f = fixture();
+    const onEnded = vi.fn();
+    const first = await f.execution.openGuideSession(f.request({ onEnded }));
+    f.closedOnCanvas.add(first.terminalName);
+    const next = await f.execution.openGuideSession(f.request({ instruction: "Use /triage na issue #9.", onEnded }));
+    expect(next.action).toBe("opened");
+    expect(next.sessionId).not.toBe(first.sessionId);
+    expect(f.commands.at(-1)).toContain("Use /triage na issue #9.");
+    expect(onEnded).toHaveBeenCalledTimes(1);
   });
 });
