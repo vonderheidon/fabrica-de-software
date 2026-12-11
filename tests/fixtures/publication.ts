@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { vi, type Mock } from 'vitest';
 import type { GitHubMutationResult, GitHubQueryResult, ImplementerResult, IssueContext, ProjectItem, ReviewerResult, ProjectConfiguration, PreparationChoices } from '#contracts';
 import { attemptBase, attemptWorkspaces, complete, composeAttemptFixture, confirmTerminalStops } from './attempt.js';
-import { observationFrom, withGitHub } from './composition.js';
+import { completeSkills, observationFrom, withGitHub } from './composition.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { createPreparations } from '../../apps/controller/src/modules/projects/index.js';
 import { digest } from '../../apps/controller/src/modules/execution/roles.js';
@@ -139,7 +139,7 @@ export async function publicationFixture(composed = true, mode: 'icr' | 'commit'
     overrides: composed ? { workspaces: attemptWorkspaces(base, workspaces) }
       : { workspaces: attemptWorkspaces(base, workspaces),
         pipeline: createPipeline({ storage: base.storage, preparations: createPreparations({ storage: base.storage, github, workspaces }), execution: base.execution,
-          github, workspaces, observeTools: base.observeTools, hostName: base.hostName, logFailure: base.logFailure }) } });
+          github, workspaces, observeTools: base.observeTools, skills: completeSkills(), hostName: base.hostName, logFailure: base.logFailure }) } });
   const { pipeline } = f;
   if (options.baseBranch) { f.observation.base!.branch = options.baseBranch; f.observation.remote!.branch!.name = options.baseBranch; }
   let predecessorId: string | undefined;
