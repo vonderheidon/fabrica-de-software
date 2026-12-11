@@ -1,11 +1,11 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 67,
-  "previous_direct_install_user_version": 66,
-  "current_ledger_user_version": 66,
-  "current_schema_sha256": "e9365ef1fd92ae744b5e5b8e4a6aa7337c3826a7a58b1b3213f77af0a07b5b40",
-  "previous_schema_sha256": "8ba2ffea800883c4eaa2706853ae89982296a1925e93f01c540cc57a0a47c6fd",
+  "direct_install_user_version": 68,
+  "previous_direct_install_user_version": 67,
+  "current_ledger_user_version": 67,
+  "current_schema_sha256": "0173c17e1d722f4c017a3d1c2f8186f148ccd6a847c58ae8e5c4b0a0c6cf0d0e",
+  "previous_schema_sha256": "e9365ef1fd92ae744b5e5b8e4a6aa7337c3826a7a58b1b3213f77af0a07b5b40",
   "older_direct_install_user_version": 63,
   "older_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
@@ -338,9 +338,14 @@
       "version": 66,
       "name": "066_passage_skill_resource.sql",
       "checksum": "19e7148a08080606e21c26351bbc52ea224b778e3d34c65a952beb9307429cb4"
+    },
+    {
+      "version": 67,
+      "name": "067_flow_board_operations.sql",
+      "checksum": "013d70390a4a92dd91a72b1ffc7150f0cf31cb5e1da72baa13511668c911f54b"
     }
   ],
-  "schema_sql_sha256": "2919d6edf16112e13793b1a59a35507bb5c50c2247a8d81149dc743161e13689",
+  "schema_sql_sha256": "aeaefb1aac1294c254c78d357c3765ba09731402aa3c7efac36b84c45aad2c90",
   "intermediate_direct_versions": [
     {
       "version": 64,
@@ -349,6 +354,10 @@
     {
       "version": 65,
       "schema_sha256": "f7ab9e76114ebaf3b19e156a76fc8c1cddc592add7a6da4f1e7f63b04ec80841"
+    },
+    {
+      "version": 66,
+      "schema_sha256": "8ba2ffea800883c4eaa2706853ae89982296a1925e93f01c540cc57a0a47c6fd"
     }
   ]
 }

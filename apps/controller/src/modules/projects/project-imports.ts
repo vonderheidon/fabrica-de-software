@@ -9,7 +9,8 @@ import type { GitHub, GitHubBeforeSendContext } from '../github/index.js';
 import { OperationError, type ProjectImportAdvance, type ProjectImportCleanup, type ProjectImportWork, type Storage, type StoredOperation } from '../storage/index.js';
 import { resolvePluginsDirectory } from '../tools/index.js';
 import { executeBoardSetup } from './board-setup.js';
-import { applyMattSetup, formatWorkflowPath, loadSetupTemplates, setupInstructionAndDocPaths, setupLabels } from './matt-setup.js';
+import { applyMattSetup, formatWorkflowPath, loadSetupTemplates, setupInstructionAndDocPaths } from './matt-setup.js';
+import { commitSetupFiles, confirmSetupRemote, ensureSetupLabels } from './setup-common.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { ProjectFolderError, githubReference, validBranch, type Workspaces } from '../workspaces/index.js';
 
@@ -117,7 +118,6 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
       if (!work.setup.filesDone) {
         const hasExistingDocs = await workspaces.hasBaseSetupDirectory(work.destination, baseBranch, 'docs/agents');
         if (closing) return;
-        let commitSha: string | null = null;
         const templates = await loadSetupTemplates(pluginsDirectory);
         const existing = await workspaces.readBaseSetupFiles(work.destination, baseBranch, setupInstructionAndDocPaths);
         if (closing) return;
@@ -125,15 +125,7 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
         const applied = applyMattSetup(existing, templates);
         // A project that already carries docs/agents keeps its engineering setup untouched; only the format workflow is added when missing.
         const changed = applied.files.filter(file => before.get(file.path) !== file.content && (!hasExistingDocs || file.path === formatWorkflowPath));
-        if (changed.length > 0) {
-          const committed = await workspaces.commitBaseSetupFiles({
-            root: work.destination,
-            baseBranch,
-            files: changed,
-            message: 'chore: configura engenharia inicial do projeto',
-          });
-          commitSha = committed.commitSha;
-        }
+        const commitSha = await commitSetupFiles(workspaces, { root: work.destination, baseBranch, files: changed });
         if (closing) return;
         storage.recordProjectImportSetupFiles(id, work.revision, commitSha);
         work = storage.getProjectImportWork(id);
@@ -141,13 +133,8 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
       const needsRemoteSetup = !work.setup.labelsDone || !work.setup.boardMode || work.setup.boardMode === 'create' || work.setup.boardMode === 'associate';
       let githubProject: NonNullable<ProjectConfiguration['github_project']> | null = null;
       if (needsRemoteSetup) {
-        const [repoResult, identity] = await Promise.all([github.getRepository(reference), github.getIdentity()]);
-        const repoData = repoResult.state === 'complete' ? repoResult.data : null;
-        const accountId = storage.getSettings().account_id ?? (identity.state === 'complete' ? identity.data?.id ?? null : null);
-        if (!repoData || repoData.id !== repositoryId || !accountId || (identity.state === 'complete' && identity.data && identity.data.id !== accountId)) {
-          return stop('IMPORT_REMOTE_CONTEXT_UNCONFIRMED');
-        }
-        const visibility = repoData.isPrivate ? 'private' as const : 'public' as const;
+        const remote = await confirmSetupRemote(github, storage, reference, repositoryId) ?? stop('IMPORT_REMOTE_CONTEXT_UNCONFIRMED');
+        const { accountId } = remote;
         const authorizeRequest = (revision: number) => async (context?: GitHubBeforeSendContext) => {
           context?.assertActive();
           if (closing) throw new ImportFailure('IMPORT_INTERRUPTED');
@@ -155,13 +142,8 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
           if (current.revision !== revision || current.state !== 'running') throw new ImportFailure('IMPORT_REVISION_CONFLICT');
         };
         if (!work.setup.labelsDone) {
-          const labelsResult = await github.ensureRepositoryLabels(
-            { operationId: work.operationId, repositoryId, remote: { ownerId: repoData.owner.id, name: repoData.name, visibility } },
-            accountId,
-            setupLabels,
-            authorizeRequest(work.revision),
-          );
-          if (labelsResult.state !== 'confirmed') return stop(labelsResult.reason ?? 'IMPORT_LABELS_UNCONFIRMED');
+          const labels = await ensureSetupLabels(github, { operationId: work.operationId, repositoryId, remote, authorize: authorizeRequest(work.revision) });
+          if (!labels.confirmed) return stop(labels.reason ?? 'IMPORT_LABELS_UNCONFIRMED');
           if (closing) return;
           storage.recordProjectImportSetupLabels(id, work.revision);
           work = storage.getProjectImportWork(id);
@@ -173,9 +155,9 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
           sourceOperationId: work.operationId,
           repositoryId,
           accountId,
-          repoOwnerId: repoData.owner.id,
-          repoName: repoData.name,
-          visibility,
+          repoOwnerId: remote.repoOwnerId,
+          repoName: remote.repoName,
+          visibility: remote.visibility,
           defaultBoardName: work.name,
           markerPrefix: 'Factory-ImportBoard',
           initialSelection: {

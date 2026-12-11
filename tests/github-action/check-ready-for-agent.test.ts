@@ -87,3 +87,37 @@ describe('conferência de issues ready-for-agent', () => {
     expect(c.comments).toEqual([]);
   });
 });
+
+describe('issue triada: o Agent Brief em comentário é o contrato', () => {
+  const rawBody = 'Descrição solta do usuário, sem seções.';
+  const brief = '## Agent Brief\n\n**Objective:** Entregar o recurso.\n\n**Acceptance criteria:**\n- Primeiro\n- Segundo\n';
+
+  it('mantém o rótulo de uma issue de corpo cru cujo brief tem objetivo e critérios', async () => {
+    const c = client();
+    const r = await check(issue({ body: rawBody, agentBrief: brief }), c.api);
+    expect(r.outcome).toBe('passed');
+    expect(c.comments).toEqual([]);
+    expect(c.removed).toEqual([]);
+  });
+
+  it('o corpo de formato inválido não pesa quando o brief prevalece, como no leitor de critérios', async () => {
+    const c = client();
+    const r = await check(issue({ body: issueBody('- lista simples'), agentBrief: brief }), c.api);
+    expect(r.outcome).toBe('passed');
+    expect(interpretIssue({ title: 'Ticket', body: issueBody('- lista simples'), agentBrief: brief }).executable).toBe(true);
+  });
+
+  it('um brief sem critérios remove o rótulo mesmo que o corpo seja válido', async () => {
+    const c = client();
+    const r = await check(issue({ agentBrief: '## Agent Brief\n\n**Objective:** Só objetivo.\n' }), c.api);
+    expect(r.outcome).toBe('failed');
+    expect(c.removed).toEqual(['ready-for-agent']);
+  });
+
+  it('um brief com acentuação corrompida remove o rótulo', async () => {
+    const c = client();
+    const r = await check(issue({ agentBrief: brief.replace('recurso', 'recursÃ£o') }), c.api);
+    expect(r.outcome).toBe('failed');
+    expect(c.comments[0]).toContain('O Agent Brief');
+  });
+});

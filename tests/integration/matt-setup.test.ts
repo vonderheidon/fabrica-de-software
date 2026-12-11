@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyMattSetup, applyMattSetupToDirectory, loadSetupTemplates, setupLabels } from '../../apps/controller/src/modules/projects/matt-setup.js';
+import { placeOf } from '../../apps/controller/src/modules/board/flow.js';
 import { fakeMattPlugin, mattTemplates } from '../fixtures/matt-plugin.js';
 
 const directories: string[] = [];
@@ -113,5 +114,15 @@ describe('setup of the Matt Pocock skills with the default answers', () => {
     expect([...setupLabels.map(label => label.name)].sort()).toEqual([
       'needs-info', 'needs-triage', 'ready-for-agent', 'ready-for-human', 'wayfinder:grilling', 'wayfinder:map', 'wayfinder:prototype', 'wayfinder:research', 'wayfinder:task', 'wontfix',
     ]);
+  });
+
+  it('every label the setup creates is one the Board reads: a state label puts the issue in its place, a wayfinder label in a map', () => {
+    for (const { name } of setupLabels) {
+      const place = placeOf([name]);
+      expect(place, name).not.toEqual({ lane: 'triage', triage: { reason: 'unlabeled', labels: [] } });
+    }
+    expect(placeOf(['ready-for-agent'])).toEqual({ lane: 'pipeline', human: false });
+    expect(placeOf(['wayfinder:map'])).toEqual({ lane: 'maps' });
+    expect(placeOf(['wayfinder:task'])).toEqual({ lane: 'inmap' });
   });
 });

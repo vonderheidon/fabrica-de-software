@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TRIAGE_STATE_LABELS, WAYFINDER_LABELS, type TriageStateLabel, type WayfinderLabel } from '#contracts';
 import { OperationError } from '../storage/index.js';
 import { installedPluginPaths } from '../tools/index.js';
 
@@ -14,19 +15,20 @@ export interface SetupTemplates { issueTracker: string; triageLabels: string; do
 export type InstructionFile = 'CLAUDE.md' | 'AGENTS.md';
 export interface SetupLabel { name: string; color: string; description: string }
 
+const labelStyle: Record<TriageStateLabel | WayfinderLabel, Omit<SetupLabel, 'name'>> = {
+  'needs-triage': { color: 'fbca04', description: 'Maintainer needs to evaluate this issue' },
+  'needs-info': { color: 'd876e3', description: 'Waiting on the reporter for more information' },
+  'ready-for-agent': { color: '0e8a16', description: 'Fully specified, ready for an AFK agent' },
+  'ready-for-human': { color: '1d76db', description: 'Requires human implementation' },
+  wontfix: { color: 'ffffff', description: 'Will not be actioned' },
+  'wayfinder:map': { color: '5319e7', description: 'Wayfinder: map of the exploration' },
+  'wayfinder:research': { color: '5319e7', description: 'Wayfinder: research ticket' },
+  'wayfinder:prototype': { color: '5319e7', description: 'Wayfinder: prototype ticket' },
+  'wayfinder:grilling': { color: '5319e7', description: 'Wayfinder: decision to be grilled' },
+  'wayfinder:task': { color: '5319e7', description: 'Wayfinder: task ticket' },
+};
 /** The five triage labels (the skill's default vocabulary) and the five of the wayfinder, which the Board and the Guia read. */
-export const setupLabels: readonly SetupLabel[] = [
-  { name: 'needs-triage', color: 'fbca04', description: 'Maintainer needs to evaluate this issue' },
-  { name: 'needs-info', color: 'd876e3', description: 'Waiting on the reporter for more information' },
-  { name: 'ready-for-agent', color: '0e8a16', description: 'Fully specified, ready for an AFK agent' },
-  { name: 'ready-for-human', color: '1d76db', description: 'Requires human implementation' },
-  { name: 'wontfix', color: 'ffffff', description: 'Will not be actioned' },
-  { name: 'wayfinder:map', color: '5319e7', description: 'Wayfinder: map of the exploration' },
-  { name: 'wayfinder:research', color: '5319e7', description: 'Wayfinder: research ticket' },
-  { name: 'wayfinder:prototype', color: '5319e7', description: 'Wayfinder: prototype ticket' },
-  { name: 'wayfinder:grilling', color: '5319e7', description: 'Wayfinder: decision to be grilled' },
-  { name: 'wayfinder:task', color: '5319e7', description: 'Wayfinder: task ticket' },
-];
+export const setupLabels: readonly SetupLabel[] = [...TRIAGE_STATE_LABELS, ...WAYFINDER_LABELS].map(name => ({ name, ...labelStyle[name] }));
 
 const pluginFolder = ['skills', 'engineering', 'setup-matt-pocock-skills'];
 const seeds = { issueTracker: 'issue-tracker-github.md', triageLabels: 'triage-labels.md', domain: 'domain.md' } as const;

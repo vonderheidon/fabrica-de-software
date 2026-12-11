@@ -198,6 +198,19 @@ export function readOperation(db: Database.Database, operationId: string): Store
       ...(['failed', 'unknown'].includes(state) ? { error: { code: board.reason ?? (state === 'unknown' ? 'BOARD_EFFECT_UNCERTAIN' : 'BOARD_EFFECT_FAILED'),
         message: 'A configuração do quadro precisa ser conferida antes de continuar.', operation_id: operationId } } : {}) };
   }
+  if (row.operation_kind === 'project.flow_board.effect' && row.resource_type === 'project') {
+    const board = db.prepare<[string, string], { kind: string; state: string; reason: string | null }>(
+      'SELECT kind,state,reason FROM project_flow_board_operations WHERE operation_id=? AND project_id=?').get(operationId, row.resource_id);
+    if (!board || !receipt || !event || event.entity_type !== 'project' || event.entity_id !== row.resource_id ||
+        event.event_type !== `project.flow_board.${board.kind}.accepted` || receipt.revision !== 1 || receipt.event_cursor !== String(event.seq)) {
+      throw new StorageError('OPERATION_DATA_INVALID');
+    }
+    const state: StoredOperation['state'] = board.state === 'confirmed' ? 'succeeded' : board.state === 'failed_known' ? 'failed' :
+      board.state === 'unknown' ? 'unknown' : board.state === 'running' ? 'running' : 'accepted';
+    return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project', id: row.resource_id }, state, receipt,
+      ...(['failed', 'unknown'].includes(state) ? { error: { code: board.reason ?? (state === 'unknown' ? 'BOARD_EFFECT_UNCERTAIN' : 'BOARD_EFFECT_FAILED'),
+        message: 'A configuração do quadro precisa ser conferida antes de continuar.', operation_id: operationId } } : {}) };
+  }
   if (row.operation_kind === 'scaffold.board.effect' && row.resource_type === 'creation') {
     const board = db.prepare<[string,string],{ kind: string; state: string; reason: string | null }>(
       'SELECT kind,state,reason FROM creation_board_operations WHERE operation_id=? AND creation_id=?').get(operationId,row.resource_id);
