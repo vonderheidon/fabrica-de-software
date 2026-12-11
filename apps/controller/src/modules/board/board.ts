@@ -65,6 +65,13 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       return view.view(projectId, query);
     },
     syncAutomated: sync.synchronizeAutomated,
+    /** Whether the project has any issue on its Quadro, for the "Iniciar projeto" card action: from the snapshot, read once when the project has none yet; null while GitHub could not be read. */
+    async hasIssues(projectId: string): Promise<boolean | null> {
+      if (!ctx.snapshots.get(projectId)?.syncedAtMs) await sync.syncQuietly(projectId, sync.scopeOf(projectId));
+      const snapshot = ctx.snapshots.get(projectId);
+      if (!snapshot || snapshot.state === 'unavailable' || !snapshot.mappingValid) return null;
+      return snapshot.items.length > 0 || (snapshot.done?.length ?? 0) > 0;
+    },
     tick: sync.tick,
     /** The polling interval of the settings, slowed while the GitHub quota is low: the pace of every watch of the controller. */
     pollingIntervalMs: (): number => pollingIntervalMs(ctx),

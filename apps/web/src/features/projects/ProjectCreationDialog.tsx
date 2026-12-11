@@ -8,6 +8,7 @@ import { OperatorDiagnosticCard, OperatorState } from '../../app/OperatorSupport
 import { operatorState } from '../../app/operator-language.js';
 import './ProjectCreationDialog.css';
 import { boardStages, visibleCreationEffects } from './creation-effects.js';
+import { StartProjectButton } from './StartProjectButton.js';
 import { ProjectFolderBlock } from './ProjectFolderBlock.js';
 import { hostFolderPath } from './projects-folder.js';
 
@@ -486,6 +487,6 @@ export function CreationResult({ creationId, load, hostRoot = null, onRefresh, o
 
     {reconcileNotice && <div className="read-state" role="status">{reconcileNotice}</div>}
     {onNewPlan && !load.error && <div className="notice"><p>O histórico desta criação será preservado. Uma nova tentativa exige consultar um novo plano e confirmar novamente as ações.</p><button type="button" onClick={onNewPlan}>Revisar novo plano</button></div>}
-    <div className="form-actions dialog-actions">{showRefresh && <button type="button" onClick={() => { setRefresh((prior) => ({ ...prior, pending: true })); onRefresh(); }} disabled={refresh.pending}>{refresh.pending ? 'Consultando…' : 'Tentar consultar de novo'}</button>}{refresh.at !== null && <span className="muted" role="status">Atualizado às {new Date(refresh.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}{canReconcile && !reconcileUncertain && <button type="button" onClick={onReconcile} disabled={reconciling}>{reconciling ? 'Conferindo…' : 'Conferir efeitos preservados'}</button>}{reconcileUncertain && <button type="button" onClick={onConsultReconcile} disabled={reconciling}>{reconciling ? 'Consultando…' : 'Consultar conferência'}</button>}{creation.project_id && <button type="button" className="primary" onClick={() => onOpenProject(creation.project_id!)}>Abrir configuração do projeto</button>}</div>
+    <div className="form-actions dialog-actions">{showRefresh && <button type="button" onClick={() => { setRefresh((prior) => ({ ...prior, pending: true })); onRefresh(); }} disabled={refresh.pending}>{refresh.pending ? 'Consultando…' : 'Tentar consultar de novo'}</button>}{refresh.at !== null && <span className="muted" role="status">Atualizado às {new Date(refresh.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}{canReconcile && !reconcileUncertain && <button type="button" onClick={onReconcile} disabled={reconciling}>{reconciling ? 'Conferindo…' : 'Conferir efeitos preservados'}</button>}{reconcileUncertain && <button type="button" onClick={onConsultReconcile} disabled={reconciling}>{reconciling ? 'Consultando…' : 'Consultar conferência'}</button>}{creation.project_id && <button type="button" className="primary" onClick={() => onOpenProject(creation.project_id!)}>Abrir configuração do projeto</button>}{complete && creation.project_id && <StartProjectButton projectId={creation.project_id} />}</div>
   </section>;
 }

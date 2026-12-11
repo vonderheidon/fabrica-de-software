@@ -166,3 +166,16 @@ describe('Ações do Guia no Quadro', () => {
     expect(f.requests[1]).toMatchObject({ newSession: true, instruction: expect.stringContaining('#12') });
   });
 });
+
+describe('Iniciar projeto', () => {
+  it('AC-3: Iniciar projeto opens a new session even with another open, and the first instruction is the /grill-with-docs interview with the /wayfinder hand-off', async () => {
+    const f = await httpFixture();
+    const open = await f.post({});
+    expect(open.json()).toMatchObject({ action: 'opened', session_id: 's-1' });
+    const started = await f.post({ new_session: true, target: { kind: 'start_project' } });
+    expect(started.statusCode, started.body).toBe(200);
+    expect(started.json()).toMatchObject({ action: 'opened', session_id: 's-2' });
+    expect(f.requests[1]).toMatchObject({ newSession: true, instruction: expect.stringContaining('/grill-with-docs') });
+    expect(f.requests[1]!.instruction).toContain('/wayfinder');
+  });
+});

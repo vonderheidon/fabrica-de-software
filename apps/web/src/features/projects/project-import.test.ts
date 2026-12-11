@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectImportStep, ProjectImportView } from '#contracts';
 import { ProjectRegistrationForm } from './ProjectForm.js';
+import { ToastProvider } from '../../app/Toast.js';
 import { destinationPreview, readProjectImportSession, suggestedFolderName, writeProjectImportSession } from './project-import-model.js';
 import { setDraft } from '../../app/drafts.js';
 import { HttpError } from '../../api/http.js';
@@ -41,7 +42,7 @@ async function mountRegistration(onRegistered = vi.fn()) {
   setDraft(identity, 'project-registration', { name: '', kind: 'github', location: '', baseBranch: 'main', commandId: null });
   const container = document.createElement('div'); document.body.append(container);
   const root = createRoot(container); roots.push(root);
-  await act(async () => root.render(createElement(ProjectRegistrationForm, { identity, onRegistered })));
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(ProjectRegistrationForm, { identity, onRegistered }))));
   return container;
 }
 async function fill(container: HTMLElement, selector: string, value: string) {
@@ -123,6 +124,19 @@ describe('GitHub registration by URL', () => {
     expect(readProjectImportSession()).toBeNull();
     await act(async () => button(container, 'Abrir configuração do projeto').click());
     expect(onRegistered).toHaveBeenCalledWith(projectId);
+  });
+
+  it('AC-1: a finished clone offers Iniciar projeto', async () => {
+    request.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/v1/settings') return { settings: { projects_root: 'C:\\projects' } };
+      if (path === '/api/v1/branches') return { branches: ['main'], state: 'complete' };
+      if (path === '/api/v1/projects/imports' && init?.method === 'POST') return accepted;
+      return importView({ state: 'completed', project_id: projectId, steps: steps('confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed') });
+    });
+    writeProjectImportSession({ commandId: 'key', importId, body: { name: 'App', repository_url: url, folder_name: 'app' } });
+    const container = await mountRegistration();
+    await tick(0);
+    expect(button(container, 'Iniciar projeto')).toBeDefined();
   });
 
   it('keeps the form values and offers a retry with a new key after a failure', async () => {

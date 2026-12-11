@@ -1087,3 +1087,18 @@ describe('leitura incremental do Quadro', () => {
     expect(incIssues).toEqual(fullIssues);
   });
 });
+
+describe('Iniciar projeto: a card knows whether the project has issues', () => {
+  it('AC-2: a project without issues reports none and one with issues reports them, reading GitHub once and then answering from the snapshot', async () => {
+    const empty = await world({ automation: false, seeds: [{ id: 'I_a1', number: 31, item: 'ITEM_a1', project: 'PVT_alpha' }] });
+    const emptyBoard = dispatchBoard(empty.f, { now });
+    expect(await emptyBoard.hasIssues(empty.f.projectId)).toBe(false);
+    const reads = emptyBoard.github.listBoardItems.mock.calls.length;
+    expect(await emptyBoard.hasIssues(empty.f.projectId)).toBe(false);
+    expect(emptyBoard.github.listBoardItems.mock.calls.length).toBe(reads);
+
+    const filled = await world({ automation: false });
+    const filledBoard = dispatchBoard(filled.f, { now });
+    expect(await filledBoard.hasIssues(filled.f.projectId)).toBe(true);
+  });
+});

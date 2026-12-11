@@ -2,10 +2,11 @@ import { Type, type Static } from '@sinclair/typebox';
 
 const closed = { additionalProperties: false } as const;
 
-/** Target of a card action on the Quadro ("Triar com o Guia", "Retomar triagem" or "Próximo ticket"). */
+/** Target of a card action on the Quadro ("Triar com o Guia", "Retomar triagem", "Próximo ticket" or "Iniciar projeto"). */
 export const GuideSessionTarget = Type.Union([
   Type.Object({ kind: Type.Literal('triage'), issue_number: Type.Integer({ minimum: 1 }), resume: Type.Optional(Type.Boolean()) }, closed),
   Type.Object({ kind: Type.Literal('next_ticket'), map_number: Type.Integer({ minimum: 1 }), ticket_number: Type.Integer({ minimum: 1 }) }, closed),
+  Type.Object({ kind: Type.Literal('start_project') }, closed),
 ]);
 export type GuideSessionTarget = Static<typeof GuideSessionTarget>;
 
