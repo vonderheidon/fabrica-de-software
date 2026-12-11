@@ -53,6 +53,13 @@ describe('Action check-ready-for-agent: leitura da issue pela API REST', () => {
     expect(g.calls.filter(call => call.includes('/comments?'))).toHaveLength(2);
   });
 
+  it('issue sem o rótulo na releitura (outro run já o removeu) não comenta nem remove nada', async () => {
+    const g = github({ issue: { labels: [{ name: 'bug' }] } });
+    expect((await run(env, g.fetchImpl)).outcome).toBe('skipped');
+    expect(g.posted).toEqual([]);
+    expect(g.calls.some(call => call.startsWith('DELETE') || call.startsWith('POST'))).toBe(false);
+  });
+
   it('pull request é ignorada e spec ou issue sem o rótulo não leem comentários', async () => {
     expect(await run(env, github({ issue: { pull_request: {} } }).fetchImpl)).toEqual({ outcome: 'ignored' });
     for (const issue of [{ sub_issues_summary: { total: 2 } }, { labels: [{ name: 'bug' }] }]) {
@@ -60,5 +67,13 @@ describe('Action check-ready-for-agent: leitura da issue pela API REST', () => {
       expect((await run(env, g.fetchImpl)).outcome).toBe('skipped');
       expect(g.calls.some(call => call.includes('/comments'))).toBe(false);
     }
+  });
+});
+
+describe('workflows da Action: serialização por issue', () => {
+  it.each(['.github/workflows/check-ready-for-agent.yaml', 'resources/templates/check-ready-for-agent.yaml'])('%s enfileira os runs da mesma issue sem cancelar o em andamento', async (path) => {
+    const { readFileSync } = await import('node:fs');
+    const text = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+    expect(text).toMatch(/^concurrency:\r?\n {2}group: check-ready-for-agent-\$\{\{ github\.event\.issue\.number \}\}\r?\n {2}cancel-in-progress: false/m);
   });
 });

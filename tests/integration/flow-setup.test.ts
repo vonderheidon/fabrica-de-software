@@ -983,3 +983,45 @@ describe('Configurar fluxo: setup sobre alterações não commitadas', () => {
     expect(f.ghSim.createdBoards).toEqual([]);
   });
 });
+
+describe('Configurar fluxo: resultado da execução', () => {
+  const allLabels = [
+    'needs-info', 'needs-triage', 'ready-for-agent', 'ready-for-human',
+    'wayfinder:grilling', 'wayfinder:map', 'wayfinder:prototype', 'wayfinder:research', 'wayfinder:task', 'wontfix',
+  ];
+
+  it('o resultado lista os arquivos gravados e os rótulos criados nesta execução, e a repetição da mesma operação devolve o mesmo resultado', async () => {
+    const f = await setup();
+    const key = randomUUID();
+    const send = () => f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': key }, payload: {} });
+    const first = await send();
+    expect(first.statusCode).toBe(200);
+    const body = first.json<{ files_written: string[]; labels_created: string[]; commit_sha: string | null }>();
+    expect(body.files_written).toContain('.github/workflows/check-ready-for-agent.yaml');
+    expect(body.files_written.length).toBeGreaterThan(1);
+    expect([...body.labels_created].sort()).toEqual(allLabels);
+    expect(body.commit_sha).toMatch(/^[a-f0-9]{40}$/);
+
+    const replay = await send();
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(first.json());
+  });
+
+  it('repetir a chave de uma tentativa que falhou não devolve um sucesso vazio: informa a falha, e uma nova operação executa de novo', async () => {
+    const f = await setup({ loseResponseOnce: ['FactoryLinkBoardRepository'] });
+    const key = randomUUID();
+    const send = (idempotencyKey: string) => f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': idempotencyKey }, payload: {} });
+    const failed = await send(key);
+    expect(failed.statusCode).toBeGreaterThanOrEqual(400);
+    // The failed attempt already wrote the files and created the labels.
+    expect(f.ghSim.createdLabels.map(l => l.name).sort()).toEqual(allLabels);
+
+    const sameKey = await send(key);
+    expect(sameKey.statusCode).toBe(409);
+    expect(JSON.stringify(sameKey.json())).toContain('FLOW_SETUP_PREVIOUS_ATTEMPT_FAILED');
+
+    const next = await send(randomUUID());
+    expect(next.statusCode).toBe(200);
+    expect(next.json<{ state: string; board_id: string | null }>()).toMatchObject({ state: 'completed', board_id: f.ghSim.createdBoards[0] });
+  });
+});

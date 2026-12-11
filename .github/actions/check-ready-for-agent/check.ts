@@ -31,7 +31,7 @@ export function issueProblems(issue: Pick<CheckedIssue, 'title' | 'body' | 'agen
     const diagnostic = issueContentPrerequisite(code);
     problems.push(diagnostic ? `${diagnostic.message} ${diagnostic.recovery}` : code);
   }
-  if (!brief) for (const item of criteriaWithoutCheckbox(issue.body)) problems.push(`Critério em lista simples: \`- ${item}\`. Use checklist: \`- [ ] ${item}\`.`);
+  if (!brief) for (const item of criteriaWithoutCheckbox(issue.body)) problems.push(`Critério em lista simples (\`- ${item}\`): use checklist (\`- [ ] ${item}\`)`);
   return problems;
 }
 

@@ -7,6 +7,10 @@ on:
     types: [opened, edited, labeled]
 permissions:
   issues: write
+# Opened e labeled chegam juntos numa issue criada já com o rótulo: um run por issue, em fila, e o seguinte relê a issue e sai se o rótulo já foi removido.
+concurrency:
+  group: check-ready-for-agent-${{ github.event.issue.number }}
+  cancel-in-progress: false
 jobs:
   check:
     if: contains(github.event.issue.labels.*.name, 'ready-for-agent') && github.event.issue.pull_request == null

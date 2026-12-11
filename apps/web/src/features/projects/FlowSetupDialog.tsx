@@ -75,6 +75,8 @@ export function FlowSetupDialog({
       setResult(response);
       window.dispatchEvent(new Event('factory-controller-resync'));
     } catch (error: unknown) {
+      // An answer from the controller closes the attempt (a failed one is not replayed); only a lost response or a run still in progress keeps the key.
+      if (error instanceof HttpError && error.code !== 'OPERATION_IN_PROGRESS') commandKeyRef.current = null;
       setSubmitError(error instanceof HttpError ? error.message : 'Não foi possível concluir Configurar fluxo. Tente novamente.');
     } finally {
       setBusy(false);

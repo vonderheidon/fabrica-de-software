@@ -121,3 +121,15 @@ describe('issue triada: o Agent Brief em comentário é o contrato', () => {
     expect(c.comments[0]).toContain('O Agent Brief');
   });
 });
+
+describe('mensagem do comentário', () => {
+  it('não duplica a pontuação quando o critério termina em ponto', async () => {
+    const c = client();
+    await check(issue({ body: issueBody('- Primeiro critério.\n- [ ] Segundo') }), c.api);
+    const comment = c.comments[0]!;
+    expect(comment).toContain('`- Primeiro critério.`');
+    expect(comment).toContain('`- [ ] Primeiro critério.`');
+    expect(comment).not.toMatch(/\.`\./);
+    expect(comment).not.toMatch(/\.\./);
+  });
+});
