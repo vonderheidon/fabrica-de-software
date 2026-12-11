@@ -18,7 +18,7 @@ export interface CommandPlan<O extends Outcome> {
 }
 
 /** Runs the operator commands: one at a time, each registered before any GitHub write, concluded by a readback and replayed by its Idempotency-Key. */
-export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQuietly' | 'scopeOf'>) {
+export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQuietly' | 'scopeOf' | 'resetCadence'>) {
   const { storage, now, run } = ctx;
   let chain: Promise<unknown> = Promise.resolve();
 
@@ -56,6 +56,7 @@ export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQui
     if (outcomes.concluded.size > RECENT_OUTCOMES) outcomes.concluded.delete(outcomes.concluded.keys().next().value!);
     // A started attempt is followed by its own writes and watch (`attemptStarted`): the Board is not scanned while it runs.
     if (outcome.result !== 'started' && now() >= run.blockedUntilMs) await sync.syncQuietly(projectId, sync.scopeOf(projectId));
+    sync.resetCadence(projectId);
     return outcome;
   }
 

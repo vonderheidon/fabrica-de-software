@@ -122,6 +122,20 @@ describe('exclusive project deletion closure and transactional finalization', ()
       f.db.prepare(`INSERT INTO notification_dispatches(installation_id,consumer_id,surface,event_seq,dispatch_id,state,created_at_ms,updated_at_ms)
         VALUES (?,?,'browser_host',?,?,'reserved',1,1)`).run(installation, randomUUID(), completion.lastInsertRowid, dispatchId);
       f.operation('notification', dispatchId, 'notification.claim');
+      // The URL import and Configurar fluxo each keep the effects on the GitHub Project with a persisted receipt: they belong to the project and go with it.
+      const importId = randomUUID();
+      const importOperation = f.operation('project_import', importId, 'project.import');
+      f.db.prepare(`INSERT INTO project_imports(id,operation_id,installation_id,account_id,project_id,name,repository_url,projects_root,destination,step,state,created_at_ms,updated_at_ms)
+        VALUES (?,?,?,?,?,'n','https://github.com/o/r','/root',?,'setup','completed',1,1)`).run(importId, importOperation, installation, f.accountId, owner.projectId, `/root/${importId}`);
+      const facts = '{"formatVersion":1}';
+      for (const [table, ownerColumn, resourceType, ownerId, kind] of [
+        ['project_import_board_operations', 'import_id', 'project_import', importId, 'project_import.board.effect'],
+        ['project_flow_board_operations', 'project_id', 'project', owner.projectId, 'project.flow_board.effect'],
+      ] as const) {
+        const boardOperation = f.operation(resourceType, ownerId, kind);
+        f.db.prepare(`INSERT INTO ${table}(operation_id,${ownerColumn},kind,scope_key,state,revision,request_hash,authorization_json,expected_identity_json,created_at_ms)
+          VALUES (?,?,'create_board','board','not_started',1,?,?,?,1)`).run(boardOperation, ownerId, 'a'.repeat(64), facts, facts);
+      }
     }
     const inventory = f.storage.getProjectDeletionInventory(f.selected.projectId);
     const removedNotification = f.db.prepare(`SELECT n.event_seq,n.consumer_id FROM notification_dispatches n JOIN events e ON e.seq=n.event_seq WHERE e.attempt_id=?`)
@@ -132,7 +146,7 @@ describe('exclusive project deletion closure and transactional finalization', ()
       // The clean-schema fixture includes current assessments but does not invent blocks.
       if (table === 'delivery_targets' || table === 'publication_target_selections' || table === 'attempt_decisions' || table === 'finding_disputes' || table === 'attempt_blocks' ||
         table === 'attempt_workspace_snapshots' ||
-        table === 'project_storage_locations' || table === 'project_storage_transitions' || table === 'retained_history_migrations' || table === 'creation_board_operations' || table === 'project_imports' ||
+        table === 'project_storage_locations' || table === 'project_storage_transitions' || table === 'retained_history_migrations' || table === 'creation_board_operations' ||
         (upgrade && (table === 'attempt_sessions' || table === 'terminal_occupancies'))) expect(inventory.keys[table], table).toEqual([]);
       else expect(inventory.keys[table].length, table).toBeGreaterThan(0);
     }

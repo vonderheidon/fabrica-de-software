@@ -61,7 +61,8 @@ function startChild(environment) {
   return fork(main, [directory], { cwd: directory, env: { ...process.env, ...environment }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
 }
 async function waitForChildReady(childProcess, origin) {
-  const deadline = Date.now() + 5000;
+  // A fresh process spends most of its startup stat-ing ESM modules; on the dev container's bind mount that alone takes ~4.5 s.
+  const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
     if (childProcess.exitCode !== null || childProcess.signalCode !== null) throw new Error('Child exited before readiness');
     try {

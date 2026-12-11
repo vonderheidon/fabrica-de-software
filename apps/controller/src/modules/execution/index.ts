@@ -1,4 +1,4 @@
-import type { ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, PassageBinding, PassageRequest, PassageResult, RoleResourceReference } from '#contracts';
+import type { ExecutionCatalog, ExecutionProfileValue, ExecutionQuestion, ImplementerResult, PassageBinding, PassageRequest, PassageResult, ReviewerResult, RoleResourceReference, SkillResourceReference } from '#contracts';
 import { createMaestriOmp } from './adapters/maestri-omp/adapter.js';
 import { loadRoleResources } from './roles.js';
 import { createToolRejectionLog, type ToolRejectionLog } from './rejection-log.js';
@@ -12,7 +12,7 @@ export { ExecutionError, ResultValidationError,  type ExecutionCode,  } from './
 type PassageState = 'starting' | 'ready' | 'partial' | 'interrupted' | 'cancelled';
 export interface PassageRecord {
   handle: PassageHandle; binding: PassageBinding; requestHash: string; state: PassageState;
-  roleResource: RoleResourceReference; terminalName: string; diagnostic: ExecutionCode | null;
+  roleResource: RoleResourceReference; skillResource?: SkillResourceReference; terminalName: string; diagnostic: ExecutionCode | null;
   effectiveProfile: ExecutionProfileValue | null; executorVersion: string | null;
   terminalResourceName?: string; terminalId?: string | null; workspaceId?: string | null;
   attemptSessionId?: string; sessionDirectoryRelative?: string; terminalGeneration?: number; managedTerminalName?: string;
@@ -80,9 +80,29 @@ export interface ExecutionHost {
    */
   confirmStoppedTerminal?: (reference: { workspaceId: string; terminalName: string; terminalId?: string; generation?: number }) => Promise<boolean>;
 }
+/** One call of an entry point of the Guia: a Sessão do Guia lives outside attempts, so nothing here is a passage, binding or result. */
+export interface GuideSessionRequest {
+  projectId: string;
+  /** The Pasta do projeto, where OMP runs. */
+  cwd: string;
+  profile: ExecutionProfileValue;
+  /** Orientation of the role, sent first to a session this call opens. */
+  briefing: string;
+  /** Sent to the current session; a session this call opens starts with it after the briefing. */
+  instruction?: string;
+  /** Opens another session even when the project has one open. */
+  newSession?: boolean;
+  /** Called once when the session this call opens ends. */
+  onEnded: () => void;
+}
+/** `focused` (only with action 'focused'): false when the host cannot bring a terminal to the front, so the session stays where it is. */
+export interface GuideSessionOutcome { sessionId: string; terminalName: string; action: 'opened' | 'focused' | 'instructed'; focused?: boolean }
 export interface ExecutionOptions {
+  /** Polling of the end of the Sessões do Guia, in ms. Default 2000. */
+  guidePollMs?: number;
   validatePassageScope?: (binding: PassageBinding) => Promise<void>;
-  validateReviewerResult?: (binding: PassageBinding) => Promise<void>;
+  validateImplementerResult?: (binding: PassageBinding, result: ImplementerResult) => Promise<void>;
+  validateReviewerResult?: (binding: PassageBinding, result?: ReviewerResult) => Promise<void>;
   dataDirectory: string; persistence: ExecutionPersistence; host?: ExecutionHost;
   /** Records why an official tool call was refused. createExecution defaults to a JSONL file in dataDirectory. */
   logRejection?: ToolRejectionLog;
@@ -112,6 +132,8 @@ export interface Execution {
   answerQuestion(handle: PassageHandle, questionId: string, answer: string, operationId: string): Promise<AnswerRecord>;
   cancelAttempt(attemptId: string, operationId: string): Promise<StopReceipt[]>;
   interactionSurface(handle: PassageHandle): InteractionSurface;
+  /** Opens the current Sessão do Guia of the project, focuses it or sends it the instruction; with `newSession`, always opens another. */
+  openGuideSession(request: GuideSessionRequest): Promise<GuideSessionOutcome>;
   close(): Promise<void>;
 }
 export function createExecution(options: ExecutionOptions): Execution {
@@ -119,9 +141,14 @@ export function createExecution(options: ExecutionOptions): Execution {
   options.logRejection ??= createToolRejectionLog(options.dataDirectory);
   return createMaestriOmp(options, loadRoleResources(options.roleDirectory));
 }
-export type {       PassageRequest,  RoleResourceReference };
+/** The orientation each profile role starts with: the role instructions of the attempt cycle; the Guia profile starts without extra guidance because the Guia's own instruction is the briefing of modules/guide. */
+export function defaultProfileGuidance(): Record<'implementer' | 'reviewer' | 'guide', string> {
+  const roles = loadRoleResources();
+  return { implementer: roles.get('implementer')!.instructions, reviewer: roles.get('reviewer')!.instructions, guide: '' };
+}
+export type { PassageRequest, RoleResourceReference, SkillResourceReference };
 export { withTerminalProcessGroups } from './terminal-processes.js';
 export { launchCommand } from './adapters/maestri-omp/native.js';
-export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, type AiLogin,  type AiLoginErrorCode,   type AiLoginRelayStarter } from './ai-login.js';
+export { createAiLogin, createCallbackRelayStarter, AiLoginError, containerInterfaceAddress, ompProviderOf, type AiLogin, type AiConnectedListener,  type AiLoginErrorCode,   type AiLoginRelayStarter } from './ai-login.js';
 export { createFileAiConnection,    } from './ai-connection.js';
 export { createPanelPortal,  PortalError, type PanelPortal, type PortalErrorCode } from './panel-portal.js';

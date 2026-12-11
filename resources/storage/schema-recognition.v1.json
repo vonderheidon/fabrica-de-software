@@ -1,11 +1,13 @@
 {
   "format_version": 1,
   "application_id": 1313231665,
-  "direct_install_user_version": 64,
-  "previous_direct_install_user_version": 63,
-  "current_ledger_user_version": 63,
-  "current_schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60",
-  "previous_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
+  "direct_install_user_version": 68,
+  "previous_direct_install_user_version": 67,
+  "current_ledger_user_version": 67,
+  "current_schema_sha256": "0173c17e1d722f4c017a3d1c2f8186f148ccd6a847c58ae8e5c4b0a0c6cf0d0e",
+  "previous_schema_sha256": "e9365ef1fd92ae744b5e5b8e4a6aa7337c3826a7a58b1b3213f77af0a07b5b40",
+  "older_direct_install_user_version": 63,
+  "older_schema_sha256": "7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06",
   "historical_ledger": [
     {
       "version": 1,
@@ -321,7 +323,41 @@
       "version": 63,
       "name": "063_quadro.sql",
       "checksum": "f1afb5c08ef31e3cde2084c6d1b719c88f55974267f059be12f01507229ed934"
+    },
+    {
+      "version": 64,
+      "name": "064_guide_profile.sql",
+      "checksum": "679bdee54a6b4509b54b775df3aefa86dcf8075b4cab24a5b5704e4a9f9ab62e"
+    },
+    {
+      "version": 65,
+      "name": "065_project_import_setup.sql",
+      "checksum": "efd17521e67c643f20fa187a7d3739bd264fd64aa89fd1bee15c06b68044cdba"
+    },
+    {
+      "version": 66,
+      "name": "066_passage_skill_resource.sql",
+      "checksum": "19e7148a08080606e21c26351bbc52ea224b778e3d34c65a952beb9307429cb4"
+    },
+    {
+      "version": 67,
+      "name": "067_flow_board_operations.sql",
+      "checksum": "013d70390a4a92dd91a72b1ffc7150f0cf31cb5e1da72baa13511668c911f54b"
     }
   ],
-  "schema_sql_sha256": "634827a57597f36bdb4a2a8b4a100fe64b439d6bfdededebf83bf5c8a8160894"
+  "schema_sql_sha256": "aeaefb1aac1294c254c78d357c3765ba09731402aa3c7efac36b84c45aad2c90",
+  "intermediate_direct_versions": [
+    {
+      "version": 64,
+      "schema_sha256": "c86c6397c36ede5739417a5f0e9ff2b00bd983c130835b559e2d728fb7fa1c60"
+    },
+    {
+      "version": 65,
+      "schema_sha256": "f7ab9e76114ebaf3b19e156a76fc8c1cddc592add7a6da4f1e7f63b04ec80841"
+    },
+    {
+      "version": 66,
+      "schema_sha256": "8ba2ffea800883c4eaa2706853ae89982296a1925e93f01c540cc57a0a47c6fd"
+    }
+  ]
 }

@@ -24,6 +24,11 @@ export interface SchemaRecognitionResources {
   readonly currentLedgerUserVersion: number;
   readonly currentSchemaSha256: string;
   readonly previousSchemaSha256: string;
+  /** The direct install two schemas back (still released): it reaches the current schema by running every later migration in order. */
+  readonly olderDirectInstallUserVersion: number;
+  readonly olderSchemaSha256: string;
+  readonly intermediateDirectInstallVersions: readonly { readonly version: number; readonly schemaSha256: string }[];
+  readonly olderUpgradeMigrations: readonly (HistoricalLedgerEntry & { readonly sql: string })[];
   readonly schemaSql: string;
   readonly upgradeMigration: HistoricalLedgerEntry;
   readonly upgradeMigrationSql: string;
@@ -31,7 +36,7 @@ export interface SchemaRecognitionResources {
 }
 
 export interface DatabaseRecognition {
-  readonly kind: 'empty' | 'direct' | 'historical-ledger' | 'previous-direct' | 'previous-ledger';
+  readonly kind: 'empty' | 'direct' | 'historical-ledger' | 'previous-direct' | 'previous-ledger' | 'older-direct' | 'older-ledger';
   readonly schemaVersion: number;
 }
 
@@ -43,6 +48,9 @@ interface SchemaRecognitionDocument {
   readonly current_ledger_user_version: number;
   readonly current_schema_sha256: string;
   readonly previous_schema_sha256: string;
+  readonly older_direct_install_user_version: number;
+  readonly older_schema_sha256: string;
+  readonly intermediate_direct_versions?: readonly { readonly version: number; readonly schema_sha256: string }[];
   readonly schema_sql_sha256: string;
   readonly historical_ledger: readonly HistoricalLedgerEntry[];
 }
@@ -111,7 +119,8 @@ function readRecognitionDocument(value: unknown): SchemaRecognitionDocument {
   if (!isRecord(value) || value.format_version !== 1 || value.application_id !== applicationId ||
       !Number.isSafeInteger(value.direct_install_user_version) ||
       !Number.isSafeInteger(value.previous_direct_install_user_version) ||
-      !Number.isSafeInteger(value.current_ledger_user_version) ||
+      !Number.isSafeInteger(value.current_ledger_user_version) || !Number.isSafeInteger(value.older_direct_install_user_version) ||
+      typeof value.older_schema_sha256 !== 'string' || !digestPattern.test(value.older_schema_sha256) ||
       typeof value.current_schema_sha256 !== 'string' || !digestPattern.test(value.current_schema_sha256) ||
       typeof value.previous_schema_sha256 !== 'string' || !digestPattern.test(value.previous_schema_sha256) ||
       typeof value.schema_sql_sha256 !== 'string' || !digestPattern.test(value.schema_sql_sha256) ||
@@ -132,6 +141,16 @@ function readRecognitionDocument(value: unknown): SchemaRecognitionDocument {
       new Set(entries.map(entry => entry.name)).size !== entries.length) {
     throw new StorageError('MIGRATION_RESOURCES_INVALID');
   }
+  const intermediateDirectVersions: { version: number; schema_sha256: string }[] = [];
+  if (value.intermediate_direct_versions !== undefined) {
+    if (!Array.isArray(value.intermediate_direct_versions)) throw new StorageError('MIGRATION_RESOURCES_INVALID');
+    for (const entry of value.intermediate_direct_versions) {
+      if (!isRecord(entry) || !Number.isSafeInteger(entry.version) || typeof entry.schema_sha256 !== 'string' || !digestPattern.test(entry.schema_sha256)) {
+        throw new StorageError('MIGRATION_RESOURCES_INVALID');
+      }
+      intermediateDirectVersions.push({ version: entry.version as number, schema_sha256: entry.schema_sha256 });
+    }
+  }
   return {
     format_version: 1,
     application_id: applicationId,
@@ -140,6 +159,9 @@ function readRecognitionDocument(value: unknown): SchemaRecognitionDocument {
     current_ledger_user_version: value.current_ledger_user_version as number,
     current_schema_sha256: value.current_schema_sha256,
     previous_schema_sha256: value.previous_schema_sha256,
+    older_direct_install_user_version: value.older_direct_install_user_version as number,
+    older_schema_sha256: value.older_schema_sha256,
+    ...(intermediateDirectVersions.length > 0 ? { intermediate_direct_versions: intermediateDirectVersions } : {}),
     schema_sql_sha256: value.schema_sql_sha256,
     historical_ledger: entries,
   };
@@ -150,12 +172,18 @@ export function loadSchemaRecognitionResources(): SchemaRecognitionResources {
     const document = readRecognitionDocument(JSON.parse(
       readFileSync(new URL('schema-recognition.v1.json', resourceDirectory), 'utf8'),
     ) as unknown);
-    const schemaSql = readFileSync(new URL('initial-schema.v64.sql', resourceDirectory), 'utf8');
+    const schemaSql = readFileSync(new URL('initial-schema.v68.sql', resourceDirectory), 'utf8');
     if (sha256(schemaSql) !== document.schema_sql_sha256) throw new StorageError('MIGRATION_RESOURCES_INVALID');
     const upgradeMigration = document.historical_ledger.at(-1);
     if (!upgradeMigration) throw new StorageError('MIGRATION_RESOURCES_INVALID');
     const upgradeMigrationSql = readFileSync(new URL(upgradeMigration.name, resourceDirectory), 'utf8');
     if (sha256(upgradeMigrationSql) !== upgradeMigration.checksum) throw new StorageError('MIGRATION_RESOURCES_INVALID');
+    const olderUpgradeMigrations = document.historical_ledger.filter(entry => entry.version >= document.older_direct_install_user_version).map(entry => {
+      const sql = readFileSync(new URL(entry.name, resourceDirectory), 'utf8');
+      if (sha256(sql) !== entry.checksum) throw new StorageError('MIGRATION_RESOURCES_INVALID');
+      return { ...entry, sql };
+    });
+    if (olderUpgradeMigrations.length !== document.current_ledger_user_version - document.older_direct_install_user_version + 1) throw new StorageError('MIGRATION_RESOURCES_INVALID');
     return {
       applicationId: document.application_id,
       directInstallUserVersion: document.direct_install_user_version,
@@ -163,6 +191,10 @@ export function loadSchemaRecognitionResources(): SchemaRecognitionResources {
       currentLedgerUserVersion: document.current_ledger_user_version,
       currentSchemaSha256: document.current_schema_sha256,
       previousSchemaSha256: document.previous_schema_sha256,
+      olderDirectInstallUserVersion: document.older_direct_install_user_version,
+      olderSchemaSha256: document.older_schema_sha256,
+      intermediateDirectInstallVersions: (document.intermediate_direct_versions ?? []).map(item => ({ version: item.version, schemaSha256: item.schema_sha256 })),
+      olderUpgradeMigrations,
       schemaSql,
       upgradeMigration,
       upgradeMigrationSql,
@@ -292,7 +324,9 @@ export function inspectHistory(
   const currentSchema = schemaDigest(db);
   const currentSchemaMatches = currentSchema === resources.currentSchemaSha256;
   const previousSchemaMatches = currentSchema === resources.previousSchemaSha256;
-  if (!currentSchemaMatches && !previousSchemaMatches) throw new StorageError('DATABASE_SCHEMA_INCOMPATIBLE');
+  const olderSchemaMatches = currentSchema === resources.olderSchemaSha256;
+  const intermediateMatch = resources.intermediateDirectInstallVersions.find(item => item.schemaSha256 === currentSchema);
+  if (!currentSchemaMatches && !previousSchemaMatches && !olderSchemaMatches && !intermediateMatch) throw new StorageError('DATABASE_SCHEMA_INCOMPATIBLE');
 
   const rows = db.prepare<[], HistoricalRow>(
     'SELECT version,name,checksum,applied_at_ms FROM schema_migrations ORDER BY version',
@@ -313,7 +347,19 @@ export function inspectHistory(
     if (!Array.isArray(violations) || violations.length !== 0) throw new StorageError('STORAGE_INTEGRITY_FAILED');
     return { kind: 'previous-direct', schemaVersion: version };
   }
-  if (version === resources.currentLedgerUserVersion - 1 && previousSchemaMatches && rows.length === version) {
+  if (version === resources.olderDirectInstallUserVersion && olderSchemaMatches && rows.length === 0) {
+    inspectCurrentDomainData(db);
+    const violations: unknown = db.pragma('foreign_key_check');
+    if (!Array.isArray(violations) || violations.length !== 0) throw new StorageError('STORAGE_INTEGRITY_FAILED');
+    return { kind: 'older-direct', schemaVersion: version };
+  }
+  if (intermediateMatch && version === intermediateMatch.version && rows.length === 0) {
+    inspectCurrentDomainData(db);
+    const violations: unknown = db.pragma('foreign_key_check');
+    if (!Array.isArray(violations) || violations.length !== 0) throw new StorageError('STORAGE_INTEGRITY_FAILED');
+    return { kind: 'older-direct', schemaVersion: version };
+  }
+  if ((version === resources.currentLedgerUserVersion - 1 && previousSchemaMatches || version === resources.olderDirectInstallUserVersion - 1 && olderSchemaMatches || (intermediateMatch && version === intermediateMatch.version - 1)) && rows.length === version) {
     rows.forEach((row, index) => {
       const expected = resources.historicalLedger[index];
       if (!expected || row.version !== expected.version || row.name !== expected.name ||
@@ -323,7 +369,7 @@ export function inspectHistory(
     inspectCurrentDomainData(db);
     const violations: unknown = db.pragma('foreign_key_check');
     if (!Array.isArray(violations) || violations.length !== 0) throw new StorageError('STORAGE_INTEGRITY_FAILED');
-    return { kind: 'previous-ledger', schemaVersion: version };
+    return { kind: version === resources.currentLedgerUserVersion - 1 ? 'previous-ledger' : 'older-ledger', schemaVersion: version };
   }
   if (rows.length !== version || rows.length === 0) throw new StorageError('MIGRATION_HISTORY_INVALID');
   rows.forEach((row, index) => {
@@ -344,21 +390,33 @@ export function inspectHistory(
 
 export function upgradeRecognizedSchema(db: Database.Database, resources: SchemaRecognitionResources = loadSchemaRecognitionResources()): DatabaseRecognition {
   const before = inspectHistory(db, resources);
-  if (before.kind !== 'previous-direct' && before.kind !== 'previous-ledger') return before;
-  db.transaction(() => {
-    db.exec(resources.upgradeMigrationSql);
-    if (before.kind === 'previous-ledger') {
-      db.prepare('INSERT INTO schema_migrations(version,name,checksum,applied_at_ms) VALUES (?,?,?,?)')
-        .run(resources.upgradeMigration.version, resources.upgradeMigration.name, resources.upgradeMigration.checksum, Date.now());
-      db.pragma(`user_version = ${resources.currentLedgerUserVersion}`);
-    } else {
-      db.pragma(`user_version = ${resources.directInstallUserVersion}`);
-    }
-    const upgraded = inspectHistory(db, resources);
-    if (upgraded.kind !== (before.kind === 'previous-direct' ? 'direct' : 'historical-ledger')) {
-      throw new StorageError('MIGRATION_HISTORY_INVALID');
-    }
-  }).immediate();
+  if (before.kind === 'empty' || before.kind === 'direct' || before.kind === 'historical-ledger') return before;
+  const pending = before.kind === 'previous-direct' || before.kind === 'previous-ledger'
+    ? [{ ...resources.upgradeMigration, sql: resources.upgradeMigrationSql }]
+    : resources.olderUpgradeMigrations.filter(entry => entry.version >= (before.kind === 'older-direct' ? before.schemaVersion : before.schemaVersion + 1));
+  const ledgerInstall = before.kind === 'previous-ledger' || before.kind === 'older-ledger';
+  // A migration may rebuild a table that others reference, which SQLite only allows with foreign keys off (the check below
+  // still runs). A caller already inside a transaction has switched them off beforehand.
+  const restoreForeignKeys = !db.inTransaction && db.pragma('foreign_keys', { simple: true }) === 1;
+  if (restoreForeignKeys) db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      for (const migration of pending) db.exec(migration.sql);
+      if (ledgerInstall) {
+        const record = db.prepare('INSERT INTO schema_migrations(version,name,checksum,applied_at_ms) VALUES (?,?,?,?)');
+        for (const migration of pending) record.run(migration.version, migration.name, migration.checksum, Date.now());
+        db.pragma(`user_version = ${resources.currentLedgerUserVersion}`);
+      } else {
+        db.pragma(`user_version = ${resources.directInstallUserVersion}`);
+      }
+      const upgraded = inspectHistory(db, resources);
+      if (upgraded.kind !== (ledgerInstall ? 'historical-ledger' : 'direct')) {
+        throw new StorageError('MIGRATION_HISTORY_INVALID');
+      }
+    }).immediate();
+  } finally {
+    if (restoreForeignKeys) db.pragma('foreign_keys = ON');
+  }
   return inspectHistory(db, resources);
 }
 

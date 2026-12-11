@@ -33,6 +33,7 @@ beforeEach(() => {
       maestri: { state: 'observed', version: '1.2.3', diagnostic: null },
     },
     maestri_connection: { state: 'unavailable', diagnostic: 'MAESTRI_CONTEXT_UNAVAILABLE' },
+    skills: { state: 'complete', list_version: 1, missing: [], recovery: null },
     observed_at_ms: 1,
   };
   payload = options;
@@ -124,4 +125,22 @@ it('quiet mode alerts only about what is unavailable and reports the problem', a
   expect(alert).toContain('MAESTRI_CONTEXT_UNAVAILABLE');
   expect(alert).not.toContain('Git');
   expect(problems.at(-1)).toBe(true);
+});
+
+it('AC-4: names the missing required skills and how to fix them, in both layouts', async () => {
+  options.skills = { state: 'missing', list_version: 1, missing: ['tdd', 'wayfinder'], recovery: 'Reinicie a Fábrica digitando fabrica no Terminal-âncora.' };
+  payload = options;
+  for (const quiet of [false, true]) {
+    const problems: boolean[] = [];
+    await mount({ quiet, onProblemChange: value => problems.push(value) });
+    const alert = [...container.querySelectorAll('[role="alert"]')].map(item => item.textContent).join(' ');
+    expect(alert).toContain('tdd, wayfinder');
+    expect(alert).toContain('Reinicie a Fábrica digitando fabrica no Terminal-âncora.');
+    await act(async () => root.unmount()); container.remove();
+  }
+});
+
+it('AC-5: shows nothing about skills while every required skill is present', async () => {
+  await mount();
+  expect(container.textContent).not.toContain('Skills obrigatórias');
 });

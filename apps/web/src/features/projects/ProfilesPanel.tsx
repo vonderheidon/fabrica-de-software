@@ -1,7 +1,7 @@
 import { CustomSelect } from '../../app/CustomSelect.js';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { CloseIcon } from '../../app/CloseIcon.js';
-import type { SettingsSaved, StoredExecutionProfile } from '#contracts';
+import type { ProfileCounts, SettingsSaved, StoredExecutionProfile } from '#contracts';
 import {
   consultConfigurationSave, finishConfigurationSave, hasOriginalConfigurationSave,
   resendConfigurationSave, retainConfigurationSave,
@@ -9,6 +9,7 @@ import {
 import { getControllerInstanceId, HttpError, requestJsonWithMetadata } from '../../api/http.js';
 import { configurationCommand } from './configuration-requests.js';
 import { filterProfiles, isLastProfileOfType, profileModelOptions, profileNameConfirmationMatches, type ProfileTypeFilter } from './profile-collection.js';
+import { guideProfileRequested, profileRoleLabels, profileRoleSymbols } from './profile-roles.js';
 import { useConfiguration } from './useConfiguration.js';
 import { readUncertainOperations } from '../../api/uncertain-operations.js';
 
@@ -24,10 +25,11 @@ type ProfileDeleteFlow = {
 
 type PendingProfileRefresh = { eventCursor: string | null; previousEtag: string | null };
 
-const roleTabs: readonly { value: ProfileTypeFilter; label: string; count: (counts: { all: number; implementer: number; reviewer: number }) => number }[] = [
+const roleTabs: readonly { value: ProfileTypeFilter; label: string; count: (counts: ProfileCounts) => number }[] = [
   { value: 'all', label: 'Todos', count: (counts) => counts.all },
   { value: 'implementer', label: 'Implementador', count: (counts) => counts.implementer },
   { value: 'reviewer', label: 'Revisor', count: (counts) => counts.reviewer },
+  { value: 'guide', label: 'Guia', count: (counts) => counts.guide },
 ];
 
 export function ProfilesPanel({ onOpenProfileDialog }: {
@@ -48,7 +50,7 @@ export function ProfilesPanel({ onOpenProfileDialog }: {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const deleteReturnFocusRef = useRef<HTMLElement | null>(null);
   const profiles = load.status === 'ready' ? load.view.profiles : [];
-  const counts = load.status === 'ready' ? load.view.profile_counts : { all: 0, implementer: 0, reviewer: 0 };
+  const counts = load.status === 'ready' ? load.view.profile_counts : { all: 0, implementer: 0, reviewer: 0, guide: 0 };
   const models = profileModelOptions(profiles);
   const visibleProfiles = filterProfiles(profiles, { query, modelKey, profileType });
   const filtersAreActive = query !== '' || modelKey !== '' || profileType !== 'all';
@@ -327,6 +329,7 @@ export function ProfilesPanel({ onOpenProfileDialog }: {
     {load.status === 'error' && <div className="queue-error" role="alert"><p>{load.message}</p><button type="button" onClick={retry}>Tentar novamente</button></div>}
     {load.status === 'loading' && <div className="read-state-inline" role="status"><p>Consultando perfis cadastrados…</p></div>}
     {load.status === 'ready' && refreshError && <div className="notice compact-notice" role="status"><p>A atualização falhou. Os dados visíveis continuam sendo da leitura anterior.</p><button type="button" onClick={retry}>Atualizar perfis</button></div>}
+    {load.status === 'ready' && guideProfileRequested(load.view) && <div className="notice compact-notice" role="status"><b>Falta um perfil de Guia</b><p>Crie um perfil do papel Guia antes de abrir o Guia. A esteira continua funcionando sem ele.</p></div>}
     {recoveryOperationId && !deleteFlow && <div className="notice profile-delete-recovery" role="status"><b>Exclusão sem confirmação</b><p>{recoveryMessage || 'Consulte o resultado antes de enviar outra exclusão.'}</p><div className="row"><button type="button" onClick={() => void inspectOrphanedDelete()} disabled={recoveryBusy || deleteBusy}>{recoveryBusy ? 'Consultando…' : 'Consultar exclusão original'}</button>{recoveryCanResend && <button type="button" onClick={() => void resendDelete(recoveryOperationId)} disabled={recoveryBusy || deleteBusy}>Reapresentar a mesma exclusão</button>}</div></div>}
     {load.status === 'ready' && <>
       {filters}
@@ -367,10 +370,10 @@ function ProfileCard({ profile, onEdit, onDelete, deleteDisabled, editDisabled }
   deleteDisabled: boolean;
   editDisabled: boolean;
 }) {
-  const role = profile.profile_type === 'implementer' ? 'Implementador' : 'Revisor';
+  const role = profileRoleLabels[profile.profile_type];
   return <article className="profile-card profile-global-card">
     <div className="profile-card-heading">
-      <span className={`profile-card-symbol profile-card-symbol-${profile.profile_type}`} aria-hidden="true">{profile.profile_type === 'implementer' ? '✦' : '◉'}</span>
+      <span className={`profile-card-symbol profile-card-symbol-${profile.profile_type}`} aria-hidden="true">{profileRoleSymbols[profile.profile_type]}</span>
       <div><h3>{profile.name}</h3><span className="pill neutral">{role}</span></div>
     </div>
     <dl className="profile-card-facts">
@@ -420,7 +423,7 @@ function ProfileDeleteConfirmation({ flow, profiles, busy, returnFocusTarget, on
     <div className="line dialog-toolbar"><span className="eyebrow">Exclusão de perfil</span><button type="button" className="close-button" aria-label="Fechar diálogo de exclusão" onClick={onCancel} disabled={busy}><CloseIcon /></button></div>
     <form className="profile-delete-confirmation" onSubmit={onSubmit}>
     <div><h2 id="profile-delete-title">Excluir “{flow.profile.name}”?</h2><p id="profile-delete-description">Digite o nome para confirmar. Perfis em uso por projetos ou tentativas ativas não podem ser excluídos.</p></div>
-    {isLast && <div className="notice compact-notice" role="status"><b>Último perfil de {flow.profile.profile_type === 'implementer' ? 'Implementador' : 'Revisor'}</b><p>Se ele for excluído, novos inícios poderão ser bloqueados até que outro perfil deste papel seja criado.</p></div>}
+    {isLast && <div className="notice compact-notice" role="status"><b>Último perfil de {profileRoleLabels[flow.profile.profile_type]}</b><p>Se ele for excluído, novos inícios poderão ser bloqueados até que outro perfil deste papel seja criado.</p></div>}
     {flow.error && <ProfileDeleteBlockers error={flow.error} />}
     {flow.message && !flow.error && <p className={flow.status === 'uncertain' ? 'profile-delete-uncertain' : 'profile-delete-message'} role={flow.status === 'uncertain' ? 'status' : 'alert'}>{flow.message}</p>}
     <label className="form-field" htmlFor="profile-delete-name">Nome do perfil

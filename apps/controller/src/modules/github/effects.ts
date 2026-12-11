@@ -9,12 +9,13 @@ export interface GitHubMutationAuthorization { accountId: string; repositoryIds:
 export interface AttemptEffectAuthorization { kind: 'confirmed_attempt' }
 /** What the host grants: the operator's own commands, nothing else. The composition completes it with the registry (`OperatorCommandAuthorization`). */
 export interface OperatorCommandGrant { kind: 'operator_command' }
+export type OperatorCommandKind = 'execute' | 'status' | 'flow_setup';
 /** Trusted state the writer consults itself: persisted settings and operations, never anything the request carries. */
 export interface OperatorCommandRegistry {
   /** The account the installation is configured for. */
   accountId(): string | null;
   /** The operation is registered in `operation_requests` for this installation and account, as one of these command kinds. */
-  isRegistered(operationId: string, kinds: readonly ('execute' | 'status')[]): boolean;
+  isRegistered(operationId: string, kinds: readonly OperatorCommandKind[]): boolean;
   /** The Status field and the Backlog/Ready options of a configured GitHub Project; null for a project the Fábrica does not manage. */
   statusTarget(githubProjectId: string): { fieldId: string; backlog: string; ready: string } | null;
 }
@@ -33,7 +34,8 @@ export interface OperatorCommandAuthorization extends OperatorCommandGrant { reg
  */
 export type OperatorCommand =
   | { kind: 'add_assignee' | 'remove_assignee'; issueId: string; assigneeId: string }
-  | { kind: 'set_status'; projectId: string; itemId: string; to: 'backlog' | 'ready' };
+  | { kind: 'set_status'; projectId: string; itemId: string; to: 'backlog' | 'ready' }
+  | { kind: 'add_label'; issueId: string; labelId: string };
 export interface OperatorCommandRequest {
   command: OperatorCommand;
   /** The Idempotency-Key of the registered operation; also the `clientMutationId`. */
@@ -48,6 +50,9 @@ const assignMutation = `mutation FactoryOperatorAssign($input:AddAssigneesToAssi
 }`;
 const unassignMutation = `mutation FactoryOperatorUnassign($input:RemoveAssigneesFromAssignableInput!) {
   removeAssigneesFromAssignable(input:$input) { clientMutationId }
+}`;
+const addLabelMutation = `mutation FactoryOperatorAddLabel($input:AddLabelsToLabelableInput!) {
+  addLabelsToLabelable(input:$input) { clientMutationId }
 }`;
 export function createOperatorCommandWriter(reader: GraphQLReader, authorization?: OperatorCommandAuthorization) {
   return async ({ command, operationId, accountId, authorize }: OperatorCommandRequest): Promise<OperatorCommandResult> => {
@@ -70,6 +75,10 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
       if (!target || target.backlog === target.ready) return refused('TARGET_NOT_AUTHORIZED');
       query = statusMutation;
       input = { projectId: command.projectId, itemId: command.itemId, fieldId: target.fieldId, value: { singleSelectOptionId: target[command.to] }, clientMutationId: operationId };
+    } else if (command.kind === 'add_label' && Value.Check(GitHubId, command.issueId) && Value.Check(GitHubId, command.labelId)) {
+      if (!registry.isRegistered(operationId, ['flow_setup'])) return refused('OPERATION_NOT_REGISTERED');
+      query = addLabelMutation;
+      input = { labelableId: command.issueId, labelIds: [command.labelId], clientMutationId: operationId };
     } else return refused('COMMAND_INPUT_INVALID');
     let denied = false; let sent = false;
     const response = await reader.scope().query(query, { input }, () => { sent = true; }, 1, {

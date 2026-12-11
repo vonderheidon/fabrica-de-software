@@ -64,6 +64,8 @@ small { font-size: 12px; }
 .topbar { min-height: 73px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 38px; background: #fff; font-size: 12px; }
 .crumb-separator { margin: 0 10px; color: #b6b9bf; }
 .content { padding: 36px 38px; max-width: 1550px; margin: auto; min-width: 0; }
+/* The Quadro uses the whole width so that every lane fits side by side. */
+.content:has(.board) { max-width: none; }
 .heading { margin-bottom: 30px; }
 .heading h1 { margin: 7px 0 8px; }
 .summary { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); background: white; border-radius: 8px; margin-bottom: 26px; }

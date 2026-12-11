@@ -14,7 +14,7 @@ const tabLabels: Record<PrincipalTab, string> = {
 export const dialogIds = [
   'register', 'create', 'creation-plan', 'partial',
   'authority', 'detail', 'decision', 'stop', 'delivery', 'publication',
-  'diagnostic', 'interaction', 'profile', 'initial-setup', 'project-configuration', 'shutdown', 'issue',
+  'diagnostic', 'interaction', 'profile', 'initial-setup', 'project-configuration', 'flow-setup', 'shutdown', 'issue',
 ] as const;
 export type DialogId = (typeof dialogIds)[number];
 
@@ -47,7 +47,7 @@ export function parseHash(hash: string): HashRoute {
   }
 
   const params = new URLSearchParams(match[2] ?? '');
-  const allowed = new Set<string>([...contextIds, ...attemptSearchFilters, 'dialog', 'search', 'filter', 'profileId']);
+  const allowed = new Set<string>([...contextIds, ...attemptSearchFilters, 'dialog', 'search', 'filter', 'profileId', 'view']);
   for (const key of params.keys()) {
     if (!allowed.has(key)) return { tab: tabValue as PrincipalTab, params, error: 'O contexto da rota contém parâmetros inválidos.' };
   }
@@ -80,7 +80,7 @@ export function labelForTab(tab: PrincipalTab): string {
 
 export function buildHash(tab: PrincipalTab, params = new URLSearchParams()): string {
   const safe = new URLSearchParams();
-  for (const key of [...contextIds, ...attemptSearchFilters, 'search', 'filter', 'profileId', 'dialog']) {
+  for (const key of [...contextIds, ...attemptSearchFilters, 'search', 'filter', 'profileId', 'dialog', 'view']) {
     const value = params.get(key);
     if (value !== null) safe.set(key, value);
   }

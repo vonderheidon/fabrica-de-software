@@ -28,7 +28,8 @@ async function fixture(http = false) {
   Object.assign(f.workspaces, { captureDelivery: capture, getDeliveryDiff: controlled.diff,
     materializeReview: vi.fn(async (delivery: { attemptId: string }) => join(f.directory, 'work', delivery.attemptId, 'implementation')) });
   const result: ImplementerResult = { formatVersion: 1, summary: 'Official result', writesStopped: true, declaredFiles: ['cache/declared.txt'],
-    criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })), checks: [] };
+    criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed'] })), checks: [],
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
   const accept = () => f.persistence.acceptResult({ binding, result, sha256: digest(result) });
   const retry = (): RetryCaptureCommand => ({ operationId: randomUUID(), expectedRevision: `"${a.id}:${f.storage.getAttempt(a.id).revision}"`, attemptId: a.id,
     deliveryId: binding.deliveryVersion, body: { producerPassageId: a.passageId } });

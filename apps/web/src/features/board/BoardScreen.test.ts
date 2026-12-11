@@ -13,14 +13,15 @@ import { ToastProvider } from '../../app/Toast.js';
 import { createPresenceStore, PresenceProvider, type PresenceStore } from '../../app/presence.js';
 import { HttpError } from '../../api/http.js';
 import { BoardScreen } from './BoardScreen.js';
+import type { BoardTab } from './board-model.js';
 
 const card = (number: number, column: BoardCard['column'], title: string, situation: BoardCard['situation'] = { code: 'available' }, assignees: BoardCard['assignees'] = []): BoardCard =>
-  ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation, adjusted: false, issue_version: 'a'.repeat(64) });
+  ({ item_id: `ITEM_${number}`, kind: 'issue', issue_id: `I_${number}`, number, title, url: `https://github.com/o/r/issues/${number}`, column, assignees, situation, adjusted: false, triage: null, map: null, issue_version: 'a'.repeat(64) });
 const view = (change: Partial<BoardView> = {}): BoardView => ({
   project_id: 'p1', revision: 1, sync: { state: 'synced', synced_at_ms: 1, retry_at_ms: null },
   pipeline: { enabled: false, busy: false, project_automation: true, queue_size: 1 },
   columns: {
-    backlog: [card(5, 'backlog', 'Livre no backlog')],
+    triage: [], maps: [], backlog: [card(5, 'backlog', 'Livre no backlog')],
     ready: [card(30, 'ready', 'Primeira da fila', { code: 'queued', queue_position: 1 }, [{ id: 'a', login: 'eu' }]), card(10, 'ready', 'Do colega', { code: 'teammate', login: 'ana-dev' }, [{ id: 'b', login: 'ana-dev' }])],
     in_progress: [], in_review: [],
   },
@@ -32,8 +33,8 @@ let root: Root;
 let presence: PresenceStore;
 const calls = () => requestJson.mock.calls.map(call => `${(call[1] as RequestInit | undefined)?.method ?? 'GET'} ${String(call[0])}`);
 const settle = async (ms = 0) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); }); };
-async function render(projectId: string | null = 'p1'): Promise<void> {
-  await act(async () => root.render(createElement(ToastProvider, null, createElement(PresenceProvider, { store: presence }, createElement(BoardScreen, { projectId, onOpenIssue })))));
+async function render(projectId: string | null = 'p1', tab: BoardTab = 'all'): Promise<void> {
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(PresenceProvider, { store: presence }, createElement(BoardScreen, { projectId, tab, onOpenIssue })))));
   await settle();
 }
 const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name) as HTMLButtonElement | undefined;
@@ -144,14 +145,14 @@ it('refreshes silently when board.updated arrives for this project, and ignores 
 });
 
 it('says the first read is under way when the controller has no snapshot yet', async () => {
-  requestJson.mockResolvedValue(view({ sync: { state: 'never', synced_at_ms: null, retry_at_ms: null }, columns: { backlog: [], ready: [], in_progress: [], in_review: [] } }));
+  requestJson.mockResolvedValue(view({ sync: { state: 'never', synced_at_ms: null, retry_at_ms: null }, columns: { triage: [], maps: [], backlog: [], ready: [], in_progress: [], in_review: [] } }));
   await render();
   expect(container.textContent).toContain('Lendo o Project no GitHub pela primeira vez');
 });
 
 it('opens the issue modal from the card title and marks adjusted cards with the seal', async () => {
   const adjusted = { ...card(30, 'ready', 'Primeira da fila'), adjusted: true };
-  requestJson.mockResolvedValue(view({ columns: { backlog: [card(5, 'backlog', 'Livre no backlog')], ready: [adjusted], in_progress: [], in_review: [] } }));
+  requestJson.mockResolvedValue(view({ columns: { triage: [], maps: [], backlog: [card(5, 'backlog', 'Livre no backlog')], ready: [adjusted], in_progress: [], in_review: [] } }));
   await render();
   expect(container.textContent).toContain('⚙ ajustada');
   expect(container.querySelectorAll('.board-adjusted')).toHaveLength(1);
@@ -162,14 +163,14 @@ it('opens the issue modal from the card title and marks adjusted cards with the 
 
 it('does not turn a draft or a pull request into a link to the modal', async () => {
   const draft = { ...card(40, 'backlog', 'Rascunho do Project', { code: 'draft' }), kind: 'draft' as const, issue_id: null };
-  requestJson.mockResolvedValue(view({ columns: { backlog: [draft], ready: [], in_progress: [], in_review: [] } }));
+  requestJson.mockResolvedValue(view({ columns: { triage: [], maps: [], backlog: [draft], ready: [], in_progress: [], in_review: [] } }));
   await render();
   expect(container.textContent).toContain('Rascunho do Project');
   expect(container.querySelector('button.board-card-link')).toBeNull();
 });
 
 it('offers Executar on free cards and Reexecutar after a finished attempt, never on a teammate card or Done', async () => {
-  requestJson.mockResolvedValue(view({ columns: { backlog: [card(5, 'backlog', 'Livre no backlog')],
+  requestJson.mockResolvedValue(view({ columns: { triage: [], maps: [], backlog: [card(5, 'backlog', 'Livre no backlog')],
     ready: [card(10, 'ready', 'Do colega', { code: 'teammate', login: 'ana-dev' }, [{ id: 'b', login: 'ana-dev' }]), card(11, 'ready', 'Rodou antes', { code: 'last_outcome', outcome: 'failed' })], in_progress: [], in_review: [] } }));
   await render();
   expect([...container.querySelectorAll('.board-card-action')].map(item => item.getAttribute('aria-label'))).toEqual(['Executar #5', 'Reexecutar #11']);
@@ -177,12 +178,12 @@ it('offers Executar on free cards and Reexecutar after a finished attempt, never
 
 it('a queued card offers Iniciar agora while the esteira is free, and nothing while it is busy, yet stays draggable back to Backlog', async () => {
   const queued = card(30, 'ready', 'Primeira da fila', { code: 'queued', queue_position: 1 }, [{ id: 'a', login: 'eu' }]);
-  requestJson.mockResolvedValue(view({ columns: { backlog: [], ready: [queued], in_progress: [], in_review: [] } }));
+  requestJson.mockResolvedValue(view({ columns: { triage: [], maps: [], backlog: [], ready: [queued], in_progress: [], in_review: [] } }));
   await render();
   expect([...container.querySelectorAll('.board-card-action')].map(item => item.getAttribute('aria-label'))).toEqual(['Iniciar agora #30']);
   expect(container.querySelector('.board-card')?.getAttribute('draggable')).toBe('true');
   expect(container.querySelector('.board-badge')?.textContent).toBe('Fila Ready · 1º');
-  requestJson.mockResolvedValue(view({ pipeline: { enabled: true, busy: true, project_automation: true, queue_size: 1 }, columns: { backlog: [], ready: [queued], in_progress: [], in_review: [] } }));
+  requestJson.mockResolvedValue(view({ pipeline: { enabled: true, busy: true, project_automation: true, queue_size: 1 }, columns: { triage: [], maps: [], backlog: [], ready: [queued], in_progress: [], in_review: [] } }));
   await act(async () => { await root.unmount(); root = createRoot(container); });
   await render();
   expect(container.querySelector('.board-card-action')).toBeNull();
@@ -192,7 +193,7 @@ it('a queued card offers Iniciar agora while the esteira is free, and nothing wh
 
 it('a card whose attempt runs says Em execução with a link to it, and offers neither Executar nor dragging, even while the Status is still Backlog', async () => {
   requestJson.mockResolvedValue(view({ pipeline: { enabled: false, busy: true, project_automation: true, queue_size: 0 },
-    columns: { backlog: [card(7, 'backlog', 'Em andamento', { code: 'running', attempt_id: 'att-7' }, [{ id: 'a', login: 'eu' }])], ready: [], in_progress: [], in_review: [] } }));
+    columns: { triage: [], maps: [], backlog: [card(7, 'backlog', 'Em andamento', { code: 'running', attempt_id: 'att-7' }, [{ id: 'a', login: 'eu' }])], ready: [], in_progress: [], in_review: [] } }));
   await render();
   expect(container.querySelector('.board-card-action')).toBeNull();
   const seal = container.querySelector('a.board-badge') as HTMLAnchorElement;
@@ -269,7 +270,7 @@ it('dropping shows "Conferindo no GitHub…" in place and the card changes colum
   requestJsonWithMetadata.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
   let moved = false;
   requestJson.mockImplementation(async () => moved
-    ? view({ columns: { backlog: [], ready: [card(5, 'ready', 'Livre no backlog')], in_progress: [], in_review: [] } }) : view());
+    ? view({ columns: { triage: [], maps: [], backlog: [], ready: [card(5, 'ready', 'Livre no backlog')], in_progress: [], in_review: [] } }) : view());
   await render();
   fire(cardOf('Livre no backlog'), 'dragstart');
   fire(column('Ready'), 'drop');
@@ -303,4 +304,181 @@ it('a failed move keeps the card and shows why; dropping on a forbidden column s
   expect(requestJsonWithMetadata).toHaveBeenCalledOnce();
   expect(container.textContent).toContain('Não foi possível mover #5');
   expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+});
+
+const laneNames = () => [...container.querySelectorAll('.board-columns > section')].map(section => section.getAttribute('aria-label'));
+
+it('AC-1: shows the lanes of the tab kept in the URL and writes the chosen tab back to it', async () => {
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, triage: [{ ...card(40, 'backlog', 'Ideia solta', { code: 'triage' }), triage: { reason: 'new', labels: ['needs-triage'] } }] } }));
+  await render('p1', 'all');
+  expect(laneNames()).toEqual(['Triagem', 'Mapas', 'Backlog', 'Ready', 'In Progress', 'In Review', 'Done recolhida']);
+  expect(container.textContent).toContain('Ideia solta');
+  expect(container.textContent).toContain('Nova');
+  await render('p1', 'discovery');
+  expect(laneNames()).toEqual(['Triagem', 'Mapas', 'Backlog']);
+  await render('p1', 'pipeline');
+  expect(laneNames()).toEqual(['Backlog', 'Ready', 'In Progress', 'In Review', 'Done recolhida']);
+  await act(async () => { button('Descoberta')!.click(); });
+  expect(window.location.hash).toBe('#principal/quadro?projectId=p1&view=discovery');
+});
+
+it('AC-1: shows the Spec with "fechados de total" and expands its tickets under "Ver tickets", with no Executar', async () => {
+  const spec: BoardCard = { ...card(60, 'ready', 'Guia e Quadro', { code: 'spec' }), spec: { closed: 3, total: 7, tickets: [
+    { number: 61, title: 'Primeiro ticket', url: 'https://github.com/o/r/issues/61', closed: true }, { number: 62, title: 'Segundo ticket', url: 'https://github.com/o/r/issues/62', closed: false }] } };
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, ready: [spec] } }));
+  await render();
+  const article = [...container.querySelectorAll('article')].find(item => item.textContent?.includes('Guia e Quadro'))!;
+  expect(article.textContent).toContain('3 de 7 fechados');
+  expect(article.textContent).not.toContain('Primeiro ticket');
+  expect([...article.querySelectorAll('button')].map(item => item.textContent)).toEqual(['Guia e Quadro', 'Ver tickets']);
+  await act(async () => [...article.querySelectorAll('button')].find(item => item.textContent === 'Ver tickets')!.click());
+  expect(article.textContent).toContain('#61');
+  expect(article.textContent).toContain('Primeiro ticket');
+  expect(article.textContent).toContain('Segundo ticket');
+  expect([...article.querySelectorAll('button')].map(item => item.textContent)).toContain('Ocultar tickets');
+  expect(article.querySelector('li.board-spec-closed')?.textContent).toContain('#61');
+});
+const mapCard = (): BoardCard => ({ ...card(1, 'backlog', 'Mapa: UI local de imagem para 3D', { code: 'map' }), map: {
+  total: 6, decided: 2, complete: true,
+  frontier: [{ number: 12, title: 'Protótipo da bancada', url: 'https://github.com/o/r/issues/12', type: 'prototype', blocked_by: [] }, { number: 14, title: 'Onde entra o multi-view?', url: 'https://github.com/o/r/issues/14', type: 'research', blocked_by: [] }],
+  blocked: [{ number: 11, title: 'Até onde ajuda a Montagem?', url: 'https://github.com/o/r/issues/11', type: 'grilling', blocked_by: [12] }],
+  decisions: [{ number: 2, title: 'Quais parâmetros importam?', url: 'https://github.com/o/r/issues/2', summary: 'Três controles bastam.' }, { number: 3, title: 'Como a interface conduz o ComfyUI?', url: 'https://github.com/o/r/issues/3', summary: null }],
+} });
+const mapsLane = () => container.querySelector('section[aria-label="Mapas"]') as HTMLElement;
+
+it('AC-2: the card of a map in the Mapas lane shows decided of total, a progress bar and the frontier and blocked counts, with no Executar', async () => {
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, maps: [mapCard()] } }));
+  await render();
+  const text = mapsLane().textContent ?? '';
+  expect(text).toContain('#1');
+  expect(text).toContain('Mapa: UI local de imagem para 3D');
+  expect(text).toContain('2 de 6');
+  expect(text).toContain('Fronteira: 2 · Bloqueados: 1');
+  const bar = mapsLane().querySelector('[role="progressbar"]')!;
+  expect([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax')]).toEqual(['2', '6']);
+  expect(mapsLane().textContent).not.toContain('Executar');
+});
+
+it('AC-3: Ver fronteira expands the frontier tickets with their type inside the card, and Decisões expands the closed ones with the summary', async () => {
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, maps: [mapCard()] } }));
+  await render();
+  expect(mapsLane().textContent).not.toContain('Protótipo da bancada');
+  expect(mapsLane().textContent).not.toContain('Três controles bastam.');
+  await act(async () => button('Ver fronteira')!.click());
+  let text = mapsLane().textContent ?? '';
+  expect(text).toContain('Protótipo da bancada');
+  expect(text).toContain('#14');
+  expect(text).toMatch(/Protótipo.*Protótipo da bancada/);
+  expect(text).toMatch(/Pesquisa.*Onde entra o multi-view\?/);
+  expect(text).toContain('Bloqueado por #12');
+  expect(text).not.toContain('Quais parâmetros importam?');
+  await act(async () => button('Decisões (2)')!.click());
+  text = mapsLane().textContent ?? '';
+  expect(text).toContain('Quais parâmetros importam?');
+  expect(text).toContain('Três controles bastam.');
+  expect(text).toContain('Como a interface conduz o ComfyUI?');
+  await act(async () => button('Ocultar fronteira')!.click());
+  expect(mapsLane().textContent).not.toContain('Protótipo da bancada');
+});
+
+it('AC-2: a map whose sub-issues were capped says the count is partial', async () => {
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, maps: [{ ...mapCard(), map: { ...mapCard().map!, complete: false } }] } }));
+  await render();
+  expect(mapsLane().textContent).toContain('leitura parcial');
+});
+
+it('AC-1: Triar com o Guia sends the triage request and Retomar triagem appears on needs-info, showing the toast for opened and instructed', async () => {
+  const newCard: BoardCard = { ...card(40, 'backlog', 'Ideia nova', { code: 'triage' }), triage: { reason: 'new', labels: ['needs-triage'] } };
+  const infoCard: BoardCard = { ...card(42, 'ready', 'Falta detalhe', { code: 'triage' }), triage: { reason: 'awaiting_info', labels: ['needs-info'] } };
+  let guideAction: 'opened' | 'instructed' = 'opened';
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: guideAction, session_id: 's-1', terminal_name: 'factory-g1' };
+    }
+    return view({ columns: { ...view().columns, triage: [newCard, infoCard] } });
+  });
+  await render();
+
+  const triageBtn = container.querySelector('button[aria-label="Triar com o Guia #40"]') as HTMLButtonElement;
+  expect(triageBtn.textContent).toBe('Triar com o Guia');
+  await act(async () => triageBtn.click());
+  await settle();
+  let guideCall = requestJson.mock.calls.find(call => call[0] === '/api/v1/projects/p1/guide')!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'triage', issue_number: 40 } });
+  expect(container.querySelector('.toast-title')?.textContent).toBe('Sessão do Guia aberta');
+
+  guideAction = 'instructed';
+  const resumeBtn = container.querySelector('button[aria-label="Retomar triagem #42"]') as HTMLButtonElement;
+  expect(resumeBtn.textContent).toBe('Retomar triagem');
+  await act(async () => resumeBtn.click());
+  await settle();
+  guideCall = requestJson.mock.calls.filter(call => call[0] === '/api/v1/projects/p1/guide')[1]!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'triage', issue_number: 42, resume: true } });
+  expect([...container.querySelectorAll('.toast-title')].at(-1)?.textContent).toBe('Instrução enviada ao Guia');
+});
+
+it('AC-2: ready-for-agent without criteria nor brief shows "Faltam critérios de aceite" and Triar com o Guia without Executar', async () => {
+  const missing = card(55, 'backlog', 'Sem critérios', { code: 'missing_criteria' });
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: 'opened', session_id: 's-1', terminal_name: 'factory-g1' };
+    }
+    return view({ columns: { ...view().columns, backlog: [missing] } });
+  });
+  await render();
+  const cardEl = cardOf('Sem critérios');
+  expect(cardEl.textContent).toContain('Faltam critérios de aceite');
+  expect(cardEl.textContent).not.toContain('Executar');
+  const btn = cardEl.querySelector('button[aria-label="Triar com o Guia #55"]') as HTMLButtonElement;
+  expect(btn.textContent).toBe('Triar com o Guia');
+  await act(async () => btn.click());
+  await settle();
+  const guideCall = requestJson.mock.calls.find(call => call[0] === '/api/v1/projects/p1/guide')!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'triage', issue_number: 55 } });
+});
+
+it('AC-3: Próximo ticket sends the map and the first ticket of the frontier, and disables when frontier is empty', async () => {
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: 'instructed', session_id: 's-1', terminal_name: 'factory-g1' };
+    }
+    return view({ columns: { ...view().columns, maps: [mapCard()] } });
+  });
+  await render();
+  const nextBtn = mapsLane().querySelector('button[aria-label="Próximo ticket #1"]') as HTMLButtonElement;
+  expect(nextBtn.textContent).toBe('Próximo ticket');
+  expect(nextBtn.disabled).toBe(false);
+  await act(async () => nextBtn.click());
+  await settle();
+  const guideCall = requestJson.mock.calls.find(call => call[0] === '/api/v1/projects/p1/guide')!;
+  expect(JSON.parse(String((guideCall[1] as RequestInit).body))).toEqual({ target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 } });
+
+  const emptyMap: BoardCard = { ...mapCard(), map: { ...mapCard().map!, frontier: [] } };
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, maps: [emptyMap] } }));
+  await act(async () => { await root.unmount(); root = createRoot(container); });
+  await render();
+  const disabledBtn = mapsLane().querySelector('button[aria-label="Próximo ticket #1"]') as HTMLButtonElement;
+  expect(disabledBtn.disabled).toBe(true);
+});
+
+it('AC-4: "em nova sessão" on a card action sends new_session: true with the target', async () => {
+  const newCard: BoardCard = { ...card(40, 'backlog', 'Ideia nova', { code: 'triage' }), triage: { reason: 'new', labels: ['needs-triage'] } };
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') {
+      return { action: 'opened', session_id: 's-2', terminal_name: 'factory-g2' };
+    }
+    return view({ columns: { ...view().columns, triage: [newCard], maps: [mapCard()] } });
+  });
+  await render();
+  const triageNew = container.querySelector('button[aria-label="Triar com o Guia #40 em nova sessão"]') as HTMLButtonElement;
+  await act(async () => triageNew.click());
+  await settle();
+  const mapNew = container.querySelector('button[aria-label="Próximo ticket #1 em nova sessão"]') as HTMLButtonElement;
+  await act(async () => mapNew.click());
+  await settle();
+  const bodies = requestJson.mock.calls.filter(call => call[0] === '/api/v1/projects/p1/guide').map(call => JSON.parse(String((call[1] as RequestInit).body)));
+  expect(bodies).toEqual([
+    { new_session: true, target: { kind: 'triage', issue_number: 40 } },
+    { new_session: true, target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 } },
+  ]);
 });

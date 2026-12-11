@@ -74,7 +74,7 @@ async function appFor(directory: string, storage: Storage, dependencies: SetupDe
 }
 
 function controllerConfiguration(dataDirectory: string): ControllerConfiguration {
-  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'silent' };
+  return { host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310', dataDirectory, projectsDirectory: '/projetos', projectsHostPath: null, logLevel: 'silent', portalName: 'Fábrica' };
 }
 
 async function bootstrap(app: ReturnType<typeof createApp>) {
@@ -364,14 +364,14 @@ describe('explicit GitHub account binding', () => {
     expect(concurrentRootWrites.map(response => response.statusCode).sort()).toEqual([200, 412]);
     expect((await readSettings()).view.onboarding.first_incomplete_step).toBe('profiles');
 
-    const createProfile = (name: string, profileType: 'implementer' | 'reviewer'): SettingsUpdate => ({ changes: {}, profile_changes: [{ action: 'create' as const,
+    const createProfile = (name: string, profileType: 'implementer' | 'reviewer' | 'guide'): SettingsUpdate => ({ changes: {}, profile_changes: [{ action: 'create' as const,
       profile: { name, profile_type: profileType, executor: 'maestri-omp', provider: 'provider', model: 'model', effort: 'high', guidance: '' } }] });
     const implementerOperationId = randomUUID();
     const beforeImplementer = await readSettings();
     const implementer = await saveSettings(createProfile('Setup Implementer', 'implementer'), implementerOperationId, beforeImplementer.etag);
     expect(implementer.statusCode, implementer.body).toBe(200);
     expect(implementer.json<SettingsSaved>().onboarding.first_incomplete_step).toBe('profiles');
-    expect(implementer.json<SettingsSaved>().profile_counts).toMatchObject({ all: 1, implementer: 1, reviewer: 0 });
+    expect(implementer.json<SettingsSaved>().profile_counts).toMatchObject({ all: 1, implementer: 1, reviewer: 0, guide: 0 });
 
     const oldApp = app;
     apps.splice(apps.indexOf(oldApp), 1);
@@ -390,8 +390,13 @@ describe('explicit GitHub account binding', () => {
 
     const reviewer = await saveSettings(createProfile('Setup Reviewer', 'reviewer'), randomUUID(), resumed.etag);
     expect(reviewer.statusCode, reviewer.body).toBe(200);
-    expect(reviewer.json<SettingsSaved>().onboarding.first_incomplete_step).toBeNull();
-    expect(reviewer.json<SettingsSaved>().profile_counts).toMatchObject({ all: 2, implementer: 1, reviewer: 1 });
+    expect(reviewer.json<SettingsSaved>().onboarding.first_incomplete_step).toBe('profiles');
+    expect(reviewer.json<SettingsSaved>().profile_counts).toMatchObject({ all: 2, implementer: 1, reviewer: 1, guide: 0 });
+
+    const guide = await saveSettings(createProfile('Setup Guide', 'guide'), randomUUID(), String(reviewer.headers.etag));
+    expect(guide.statusCode, guide.body).toBe(200);
+    expect(guide.json<SettingsSaved>().onboarding.first_incomplete_step).toBeNull();
+    expect(guide.json<SettingsSaved>().profile_counts).toMatchObject({ all: 3, implementer: 1, reviewer: 1, guide: 1 });
 
     const beforeCompletion = await readSettings();
     expect(beforeCompletion.view.settings.automation_enabled).toBe(false);

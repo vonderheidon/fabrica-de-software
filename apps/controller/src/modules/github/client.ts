@@ -2,13 +2,14 @@ import { Value } from '@sinclair/typebox/value';
 import { Type } from '@sinclair/typebox';
 import type { Static, TSchema } from '@sinclair/typebox';
 import {
-  BoardItem, GitHubAccount, GitHubBranch, GitHubProject, GitHubProjectDetails, GitHubRepository,
+  BoardIssue, BoardItem, GitHubAccount, GitHubBranch, GitHubProject, GitHubProjectDetails, GitHubRepository,
   GitHubId, GitHubIssueReference, GitHubProjectOwner, GitHubProjectSelection,
-  IssueBlocker, IssueComment, IssueContext, IssueMembership, ProjectItem, RepositoryReference, StatusField,
-  V3StatusMapping, type GitHubQueryResult,
+  IssueBlocker, IssueComment, IssueContext, IssueMembership, MapChild, ProjectItem, RepositoryReference, StatusField, SubIssuesProgress,
+  V3StatusMapping, type GitHubQueryResult, type MapChildren,
 } from '#contracts';
 import { GraphQLReader, collect, object, result, string } from './transport.js';
 import * as queries from './queries.js';
+import { agentBriefOf } from './agent-brief.js';
 
 const CommitIdentitySource = Type.Object({ ...GitHubAccount.properties, databaseId: Type.Integer({ minimum: 1 }) }, { additionalProperties: false });
 export type CommitIdentitySource = Static<typeof CommitIdentitySource>;
@@ -50,8 +51,19 @@ function mapResponse<T>(response: GitHubQueryResult<Record<string, unknown>>, se
 }
 export type ProjectSelection = GitHubProjectSelection;
 export type IssueReference = GitHubIssueReference;
+export interface RepositoryOpenIssue {
+  id: string;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  labels: string[];
+  labelsComplete: boolean;
+  agentBrief: string | null;
+  subIssues: { total: number; completed: number } | null;
+}
 
-const QueueIssueContext = Type.Omit(IssueContext, ['comments', 'references']);
+const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })), subIssues: Type.Optional(SubIssuesProgress) }, { additionalProperties: false });
 export type IssueQueueContext = Static<typeof QueueIssueContext>;
 /** Everything the authority check and the scope check of an attempt need, from a single GraphQL read. `project` is null when none was asked for or it is inaccessible. */
 export interface IssueObservation { identity: GitHubAccount; issue: IssueQueueContext; project: GitHubProjectDetails | null }
@@ -169,6 +181,19 @@ async function readIssueObservation(reader: GraphQLReader, id: string, projectId
   parts.push(blockers);
   issue.blockers = blockers.data ?? [];
   if (hasGlobalFailure(blockers)) return projectionResult({ identity, issue, project: null }, parts);
+  try {
+    const { brief, hasOlder } = inlineBrief(header.data.comments);
+    let agentBrief = brief;
+    // The newest comments hold no brief: look for an older one in the whole thread.
+    if (brief === null && hasOlder) {
+      const comments = await collect(reader, queries.commentsQuery, { id }, (value) => child(value, 'node', 'comments'), (node) => checked(IssueComment, node));
+      parts.push(comments);
+      agentBrief = agentBriefOf(comments.data ?? []);
+      if (hasGlobalFailure(comments)) return projectionResult({ identity, issue, project: null }, parts);
+    }
+    if (agentBrief !== null) issue.agentBrief = agentBrief;
+    Object.assign(issue, subIssuesOf(header.data.subIssuesSummary));
+  } catch { return result('unavailable', null, ['RESPONSE_INVALID'], response.retryAtMs); }
   const memberships = await readMembershipsWithValues(reader, id, connectionHeader);
   parts.push(...memberships.parts);
   issue.memberships = memberships.memberships;
@@ -228,9 +253,10 @@ function decodeProjectItem(node: Record<string, unknown>) {
   const status = node.status ? object(node.status) : null;
   const item = checked(ProjectItem, { id: node.id, archived: node.isArchived, kind, contentId: content?.id ?? null,
     ...(status?.field ? { status: { fieldId: object(status.field).id, optionId: status.optionId ?? null } } : {}),
-    ...(kind === 'issue' && typeof content?.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
+    ...(typeof content?.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
     title: content?.title ?? null, url: content?.url ?? null, executable: kind === 'issue' && node.isArchived === false });
-  return { item, content, kind };
+  const itemUpdatedAt = typeof node.updatedAt === 'string' ? node.updatedAt : undefined;
+  return { item, content, kind, itemUpdatedAt };
 }
 /** A capped connection of an issue read inline: its nodes and whether GitHub has more. */
 function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T): { nodes: T[]; complete: boolean } {
@@ -238,13 +264,44 @@ function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T):
   if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
   return { nodes: raw.nodes.map(decode), complete: object(raw.pageInfo).hasNextPage === false };
 }
-function boardItem(node: Record<string, unknown>): BoardItem {
-  const { item, content, kind } = decodeProjectItem(node);
-  if (kind !== 'issue' || !content) return checked(BoardItem, item);
+/** The Agent Brief among the newest comments read inline, and whether older comments exist that were not read. */
+function inlineBrief(connection: unknown): { brief: string | null; hasOlder: boolean } {
+  const raw = object(connection);
+  if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
+  const comments = raw.nodes.map((value) => { const comment = object(value); return { body: string(comment.body), authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : undefined }; });
+  return { brief: agentBriefOf(comments), hasOlder: object(raw.pageInfo).hasPreviousPage === true };
+}
+/** A sub-issue of a map; its capped connections keep only what the card of the map reads. */
+function mapChild(node: Record<string, unknown>): MapChild {
+  const assignees = cappedConnection(node.assignees, (value) => checked(GitHubAccount, value));
+  const blockers = cappedConnection(node.blockedBy, (value) => { const blocker = object(value); return { number: blocker.number, state: blocker.state }; });
+  return checked(MapChild, { id: node.id, number: node.number, title: node.title, url: node.url, state: node.state, labels: labelNames(node.labels).nodes, assignees: assignees.nodes, blockers: blockers.nodes });
+}
+/** The sub-issue progress of an issue, or nothing when it has no sub-issues. */
+function subIssuesOf(summary: unknown): { subIssues?: { total: number; completed: number } } {
+  if (summary === null || summary === undefined) return {};
+  const { total, completed } = object(summary);
+  return typeof total === 'number' && total > 0 ? { subIssues: { total, completed: completed as number } } : {};
+}
+function decodeBoardIssue(content: Record<string, unknown>, withComments: boolean): BoardIssue {
   const assignees = cappedConnection(content.assignees, (value) => checked(GitHubAccount, value));
   const blockers = cappedConnection(content.blockedBy, (value) => checked(IssueBlocker, value));
-  return checked(BoardItem, { ...item, issue: { number: content.number, body: content.body, state: content.state, repository: repository(content.repository),
-    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete } });
+  const labels = labelNames(content.labels);
+  const briefState = withComments && content.comments !== undefined ? inlineBrief(content.comments) : null;
+  return checked(BoardIssue, { number: content.number, body: content.body, state: content.state, repository: repository(content.repository),
+    assignees: assignees.nodes, assigneesComplete: assignees.complete, blockers: blockers.nodes, blockersComplete: blockers.complete, labels: labels.nodes, labelsComplete: labels.complete,
+    ...(briefState ? (briefState.brief !== null ? { agentBrief: briefState.brief } : briefState.hasOlder ? { agentBriefComplete: false } : {}) : {}),
+    ...subIssuesOf(content.subIssuesSummary), ...(content.parent ? { parentNumber: object(content.parent).number } : {}) });
+}
+function boardItem(node: Record<string, unknown>, withComments = true): BoardItem {
+  const { item, content, kind, itemUpdatedAt } = decodeProjectItem(node);
+  const withTimestamp = { ...item, ...(itemUpdatedAt !== undefined ? { itemUpdatedAt } : {}) };
+  if (kind !== 'issue' || !content) return checked(BoardItem, withTimestamp);
+  return checked(BoardItem, { ...withTimestamp, issue: decodeBoardIssue(content, withComments) });
+}
+function probeBoardItem(node: Record<string, unknown>): BoardItem {
+  const { item, itemUpdatedAt } = decodeProjectItem(node);
+  return checked(BoardItem, { ...item, ...(itemUpdatedAt !== undefined ? { itemUpdatedAt } : {}) });
 }
 
 export interface ClientOptions {
@@ -317,6 +374,48 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (!Value.Check(GitHubProjectOwner, owner)) return invalid();
     return collect(reader, queries.projectsQuery(owner.kind), { login: owner.login }, (data) => child(data, owner.kind, 'projectsV2'), project);
   }
+  async function listRepositoryProjects(repositoryId: string): Promise<GitHubQueryResult<GitHubProject[]>> {
+    const reader = rootReader.scope();
+    if (!Value.Check(GitHubId, repositoryId)) return invalid();
+    return collect(reader, queries.repositoryProjectsQuery, { id: repositoryId }, (data) => child(data, 'node', 'projectsV2'), project);
+  }
+  /** Open issues of a repository, read by Configurar fluxo to find candidates for batch `ready-for-agent`. */
+  async function listRepositoryOpenIssues(repositoryId: string): Promise<GitHubQueryResult<RepositoryOpenIssue[]>> {
+    if (!Value.Check(GitHubId, repositoryId)) return invalid();
+    const reader = rootReader.scope();
+    const decoded = await collect(reader, queries.repositoryOpenIssuesQuery, { id: repositoryId }, (data) => child(data, 'node', 'issues'), (node) => {
+      const id = checked(GitHubId, node.id);
+      const number = Number(node.number);
+      if (!Number.isSafeInteger(number) || number < 1 || node.state !== 'OPEN') throw new Error('RESPONSE_INVALID');
+      const labels = labelNames(node.labels);
+      const brief = node.comments !== undefined ? inlineBrief(node.comments) : { brief: null, hasOlder: false };
+      const subIssues = subIssuesOf(node.subIssuesSummary).subIssues ?? null;
+      return {
+        id, number, title: string(node.title), body: typeof node.body === 'string' ? node.body : '',
+        url: string(node.url), labels: labels.nodes, labelsComplete: labels.complete,
+        agentBrief: brief.brief, hasOlderComments: brief.hasOlder, subIssues,
+      };
+    });
+    if (decoded.state !== 'complete' || !decoded.data) {
+      return { ...decoded, data: null };
+    }
+    const items: RepositoryOpenIssue[] = [];
+    for (const entry of decoded.data) {
+      let agentBrief = entry.agentBrief;
+      if (agentBrief === null && entry.hasOlderComments) {
+        const fullComments = await collect(reader, queries.commentsQuery, { id: entry.id }, (value) => child(value, 'node', 'comments'), (node) => checked(IssueComment, node));
+        if (fullComments.state !== 'complete' || !fullComments.data) {
+          return result(fullComments.state === 'complete' ? 'partial' : fullComments.state, null, fullComments.diagnostics.map(item => item.code), fullComments.retryAtMs);
+        }
+        agentBrief = agentBriefOf(fullComments.data);
+      }
+      items.push({
+        id: entry.id, number: entry.number, title: entry.title, body: entry.body, url: entry.url,
+        labels: entry.labels, labelsComplete: entry.labelsComplete, agentBrief, subIssues: entry.subIssues,
+      });
+    }
+    return result('complete', items, decoded.diagnostics.map(item => item.code), decoded.retryAtMs);
+  }
   async function fetchProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>> {
     const reader = rootReader.scope();
     const header = mapResponse(await reader.query(queries.projectQuery, { id }), (data) => data.node, project);
@@ -360,14 +459,16 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
   }
   /**
-   * The cards of the board: everything but `Done` with 2 points per page of 100, or, with `done`, only the 20 most recent `Done` cards
-   * for 1 point. Assignees, blockers and body come with each issue card, so the board needs no per-issue read.
+   * The cards of the board: everything but `Done` with 4 points per page of 100 (or 3 without comments, 1 when probing), or, with `done`,
+   * only the 20 most recent `Done` cards for 1 point. Assignees, blockers and body come with each issue card, so the board needs no per-issue read.
    */
-  async function listBoardItems(id: string, options: { done?: boolean } = {}): Promise<GitHubQueryResult<BoardItem[]>> {
+  async function listBoardItems(id: string, options: { done?: boolean; probe?: boolean; comments?: boolean } = {}): Promise<GitHubQueryResult<BoardItem[]>> {
     if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
     const reader = rootReader.scope();
     let response: GitHubQueryResult<BoardItem[]>;
-    if (options.done) {
+    if (options.probe) {
+      response = await collect(reader, queries.boardItemsProbeQuery, { id }, (data) => child(data, 'node', 'items'), (node) => probeBoardItem(node));
+    } else if (options.done) {
       // One page by design: `Done` is loaded on demand and never walked to its end.
       const page = await reader.query(queries.boardDoneItemsQuery, { id });
       if (!page.data) return { ...page, data: null };
@@ -376,13 +477,69 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
         if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
         const nodes = object(connection).nodes;
         if (!Array.isArray(nodes)) throw new Error('RESPONSE_INVALID');
-        response = { ...page, data: nodes.filter((node) => node !== null).map((node) => boardItem(object(node))) };
+        response = { ...page, data: nodes.filter((node) => node !== null).map((node) => boardItem(object(node), false)) };
       } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
+    } else if (options.comments === false) {
+      response = await collect(reader, queries.boardItemsSummaryQuery, { id }, (data) => child(data, 'node', 'items'), (node) => boardItem(node, false));
     } else {
-      response = await collect(reader, queries.boardItemsQuery, { id }, (data) => child(data, 'node', 'items'), (node) => boardItem(node));
+      response = await collect(reader, queries.boardItemsQuery, { id }, (data) => child(data, 'node', 'items'), (node) => boardItem(node, true));
     }
     if (response.data?.some((item) => item.kind === 'inaccessible')) return result('partial', response.data, [...response.diagnostics.map((entry) => entry.code), 'REFERENCE_INACCESSIBLE'], response.retryAtMs);
     return { ...response, data: response.data?.map((item, index) => ({ ...item, position: index + 1 })) ?? null };
+  }
+  /** Single issue read (without comments) for incremental Board sync, 1 point. */
+  async function getBoardIssue(id: string): Promise<GitHubQueryResult<{ id: string; title: string | null; url: string | null; updatedAt?: string; issue: BoardIssue }>> {
+    if (!Value.Check(GitHubId, id)) return invalid();
+    const header = issueNodeById(await rootReader.scope().query(queries.boardIssueQuery, { id }), id);
+    if (!header.data) return { ...header, data: null };
+    try {
+      const raw = header.data;
+      return {
+        ...header,
+        data: {
+          id: string(raw.id),
+          title: typeof raw.title === 'string' ? raw.title : null,
+          url: typeof raw.url === 'string' ? raw.url : null,
+          ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+          issue: decodeBoardIssue(raw, false),
+        },
+      };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], header.retryAtMs); }
+  }
+  /** Reads only the newest comments of an issue to resolve its Agent Brief, 1 point. */
+  async function getIssueAgentBrief(id: string): Promise<GitHubQueryResult<{ agentBrief?: string; agentBriefComplete?: boolean }>> {
+    if (!Value.Check(GitHubId, id)) return invalid();
+    const header = issueNodeById(await rootReader.scope().query(queries.issueBriefCommentsQuery, { id }), id);
+    if (!header.data) return { ...header, data: null };
+    try {
+      const { brief, hasOlder } = inlineBrief(header.data.comments);
+      return { ...header, data: brief !== null ? { agentBrief: brief } : hasOlder ? { agentBriefComplete: false } : {} };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], header.retryAtMs); }
+  }
+  /** The sub-issues of the map or Spec issue `id` in one page of 50, for 2 points: the Board reads it with its own sync, once per open map or Spec. */
+  async function listMapChildren(id: string): Promise<GitHubQueryResult<MapChildren>> {
+    if (!Value.Check(GitHubId, id)) return invalid();
+    const page = await rootReader.scope().query(queries.mapChildrenQuery, { id });
+    if (!page.data) return { ...page, data: null };
+    try {
+      const connection = child(page.data, 'node', 'subIssues');
+      if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
+      const read = cappedConnection(connection, (node) => mapChild(object(node)));
+      return { ...page, data: { children: read.nodes, complete: read.complete } };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
+  }
+  /** How many issues (open or closed, in any Status) the Project `id` has, for 1 point: whether the project has issues at all, read with the sync of the Board. */
+  async function countProjectIssues(id: string): Promise<GitHubQueryResult<number>> {
+    if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
+    const page = await rootReader.scope().query(queries.projectIssueCountQuery, { id });
+    if (!page.data) return { ...page, data: null };
+    try {
+      const connection = child(page.data, 'node', 'items');
+      if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
+      const total = object(connection).totalCount;
+      if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) throw new Error('RESPONSE_INVALID');
+      return { ...page, data: total };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
   }
   /** One request for the authority and the scope of the issue `id`, with the project `projectId` when given. */
   async function getIssueObservation(id: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> {
@@ -478,11 +635,13 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, getIssueObservation, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, listRepositoryOpenIssues, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, countProjectIssues, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
-  return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository) };
+  return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };
 }
+/** The names of the labels of an issue read inline, and whether GitHub has more than were read. */
+function labelNames(connection: unknown) { return cappedConnection(connection, (value) => string(object(value).name)); }
 
 export type ReadinessReason = 'READ_INCOMPLETE' | 'ACCOUNT_CHANGED' | 'NOT_AN_ISSUE' | 'ISSUE_CLOSED' | 'REPOSITORY_MISMATCH' | 'ASSIGNEE_MISMATCH' | 'PROJECT_MEMBERSHIP_MISSING' | 'STATUS_MISMATCH' | 'OPEN_BLOCKERS';
 /** A current observation for preparation, never a durable grant to dispatch or publish. */

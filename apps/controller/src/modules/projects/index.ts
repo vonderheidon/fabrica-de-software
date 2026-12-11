@@ -1,18 +1,19 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import {
   ConfigurationOptionsQuery, ConfigurationUpdate, ProjectConfiguration, ProjectRegistration, SettingsUpdate, ToolOptions,
   ExecutionCatalog, GitHubSetupOptions, ProfileChanges, StorageTransitionCommand, type StorageTransitionCommand as StorageTransitionCommandValue,
   V3StatusMapping, type CatalogQuery, type ConfigurationOptions, type GlobalChanges, type OriginInspection,
-  type OnboardingChanges, type Prerequisite, type ProjectFolder, type StoredExecutionProfile,
+  type AiConnectionState, type OnboardingChanges, type Prerequisite, type ProfileType, type ProjectFolder, type StoredExecutionProfile,
   type ToolObservation, type ToolStatus,
 } from '#contracts';
 import { OperationError, type ConfigurationCommand, type Storage, type StoredOperation } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
-import { ExecutionError, type Execution } from '../execution/index.js';
-import { createToolObserver, type ToolObserver } from '../tools/index.js';
+import { defaultProfileGuidance, ExecutionError, ompProviderOf, type Execution } from '../execution/index.js';
+import { createRequiredSkills, createToolObserver, resolvePluginsDirectory, type RequiredSkills, type ToolObserver } from '../tools/index.js';
+import { createFlowSetup, type FlowSetupDependencies } from './flow-setup.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
@@ -25,12 +26,17 @@ export { loadScaffoldCatalog as validateScaffoldResources } from './scaffold-res
 
 export interface ProjectDependencies {
   storage: Storage;
-  github: Pick<GitHub, 'getIdentity' | 'getProjectOwner' | 'listProjects' | 'getProject' | 'validateProjectSelection' | 'listProjectItems' | 'getIssueContextById'>;
+  github: Pick<GitHub, 'getIdentity' | 'getProjectOwner' | 'listProjects' | 'getProject' | 'validateProjectSelection' | 'listProjectItems' | 'getIssueContextById'>
+    & FlowSetupDependencies['github'];
   githubSetup?: Pick<GitHub, 'observeExecutable' | 'getAuthenticationAccounts'>;
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
-  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition'>>;
+  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition' | 'hasPendingBasePush' | 'readBaseSetupFiles' | 'commitBaseSetupFiles'>>;
   projectsFolder: ProjectsFolder;
   toolObserver?: ToolObserver;
+  /** The check of the required skills shown beside the tools. Default: the plugins directory of the OMP user scope. */
+  skills?: RequiredSkills;
+  pluginsDirectory?: string;
+  onFlowConfigured?: (projectId: string) => Promise<void>;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
 export { matchesObservedV3StatusMapping } from './status-mapping.js';
@@ -56,9 +62,19 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
 }
 
 export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder,
-  toolObserver = createToolObserver() }: ProjectDependencies) {
+  toolObserver = createToolObserver(), skills = createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory() }),
+  pluginsDirectory = resolvePluginsDirectory(), onFlowConfigured }: ProjectDependencies) {
+  const flowSetup = createFlowSetup({
+    storage, github, workspaces, projectsFolder, pluginsDirectory,
+    ...(onFlowConfigured ? { onFlowConfigured } : {}),
+  });
   const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
     recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
+  const localCommitPendingPush = (branch: string): Prerequisite => ({
+    code: 'LOCAL_COMMIT_PENDING_PUSH',
+    message: `Commit local pendente de push na branch ${branch}`,
+    recovery: `Envie os arquivos de engenharia para o remoto executando \`git push\` na pasta do projeto.`,
+  });
   async function settingsView() {
     const editable = storage.getGlobalConfiguration();
     return { ...editable, view: { ...editable.view, projects_folder: await projectsFolder.status() } };
@@ -87,19 +103,32 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
             recovery: 'Confira a pasta gerenciada e consulte novamente antes de autorizar a transição.' } } };
       }
     }
-    const folder = editable.view.configuration.source.kind === 'local' ? await projectsFolder.describe(editable.view.configuration.source.location) : undefined;
-    return { ...editable, view: { ...editable.view, storage: storageView, projects_folder: await projectsFolder.status(), ...(folder ? { folder } : {}) } };
+    const rawFolder = editable.view.configuration.source.kind === 'local' ? await projectsFolder.describe(editable.view.configuration.source.location) : undefined;
+    const pendingPush = rawFolder?.available && editable.view.configuration.source.kind === 'local'
+      ? await workspaces.hasPendingBasePush?.(editable.view.configuration.source.location, editable.view.configuration.base_branch) ?? false
+      : false;
+    const folder = rawFolder ? { ...rawFolder, ...(pendingPush ? { pending_push: true } : {}) } : undefined;
+    const prerequisites = pendingPush
+      ? [...editable.view.prerequisites, localCommitPendingPush(editable.view.configuration.base_branch)]
+      : editable.view.prerequisites;
+    return { ...editable, view: { ...editable.view, prerequisites, storage: storageView, projects_folder: await projectsFolder.status(), ...(folder ? { folder } : {}) } };
   }
   /** The folder fact is observed now: a project whose folder vanished reads as unavailable, without touching its stored record. */
-  async function withFolder<T extends { source: { kind: 'local' | 'github'; location: string }; prerequisites: Prerequisite[] }>(summary: T): Promise<T & { folder?: ProjectFolder }> {
+  async function withFolder<T extends { source: { kind: 'local' | 'github'; location: string }; base_branch: string; prerequisites: Prerequisite[] }>(summary: T): Promise<T & { folder?: ProjectFolder }> {
     if (summary.source.kind !== 'local') return summary;
-    const folder = await projectsFolder.describe(summary.source.location);
-    return folder.available ? { ...summary, folder } : { ...summary, folder, prerequisites: [...summary.prerequisites, folderUnavailable] };
+    const rawFolder = await projectsFolder.describe(summary.source.location);
+    if (!rawFolder.available) return { ...summary, folder: rawFolder, prerequisites: [...summary.prerequisites, folderUnavailable] };
+    const pendingPush = await workspaces.hasPendingBasePush?.(summary.source.location, summary.base_branch) ?? false;
+    const folder: ProjectFolder = pendingPush ? { ...rawFolder, pending_push: true } : rawFolder;
+    return pendingPush
+      ? { ...summary, folder, prerequisites: [...summary.prerequisites, localCommitPendingPush(summary.base_branch)] }
+      : { ...summary, folder };
   }
   async function projectDetail(id: string) {
     const current = storage.getProject(id);
     const project = await withFolder(current.view.project);
-    return { ...current, view: { ...current.view, project, prerequisites: [...current.view.prerequisites, ...project.prerequisites.filter(item => item.code === folderUnavailable.code)] } };
+    const extraCodes = new Set([folderUnavailable.code, 'LOCAL_COMMIT_PENDING_PUSH']);
+    return { ...current, view: { ...current.view, project, prerequisites: [...current.view.prerequisites, ...project.prerequisites.filter(item => extraCodes.has(item.code))] } };
   }
   async function normalizedGlobals(changes: GlobalChanges): Promise<GlobalChanges> {
     const supplied = changes.projects_root;
@@ -268,7 +297,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       } catch (error) { connection = { state: 'unavailable', diagnostic: error instanceof ExecutionError ? error.code : 'MAESTRI_CONNECTION_UNAVAILABLE' }; }
     }
     const result: ToolOptions = { tools: { git: byTool('git'), gh: byTool('gh'), omp: byTool('omp'), maestri: byTool('maestri') },
-      maestri_connection: connection, observed_at_ms: Date.now() };
+      maestri_connection: connection, skills: await skills.check(), observed_at_ms: Date.now() };
     if (!Value.Check(ToolOptions, result)) fail(503, 'TOOL_OPTIONS_INVALID', 'Tool observations could not be projected.');
     return result;
   }
@@ -366,6 +395,8 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     getExecutionOptions,
     getToolOptions,
     getConfiguration: configurationView,
+    inspectFlowSetup: flowSetup.inspect,
+    configureFlowSetup: (projectId: string, body: import('#contracts').FlowSetupRequest, context: CommandContext) => flowSetup.configure(projectId, body, context.operationId),
     async transitionStorage(projectId: string, body: StorageTransitionCommandValue, context: CommandContext) {
       if (!Value.Check(StorageTransitionCommand, body)) fail(400, 'STORAGE_TRANSITION_INVALID', 'A autorização de transição é inválida.');
       const prior = storage.getStorageTransition(context.operationId);
@@ -468,11 +499,11 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
         let onboardingValidation: { accountId: string; projectsRoot: string } | undefined;
         if (onboardingChanges.complete === true && current.view.onboarding.completed_at_ms === null) {
           const { settings, profile_counts: counts, onboarding } = current.view;
-          if (counts.implementer === 0 || counts.reviewer === 0) {
-            throw new OperationError(409, 'ONBOARDING_PROFILES_REQUIRED', 'Crie pelo menos um perfil Implementador e um perfil Revisor antes de concluir.', {
-              facts: { implementer_profiles: counts.implementer, reviewer_profiles: counts.reviewer },
+          if (counts.implementer === 0 || counts.reviewer === 0 || counts.guide === 0) {
+            throw new OperationError(409, 'ONBOARDING_PROFILES_REQUIRED', 'Crie pelo menos um perfil Implementador, um Revisor e um Guia antes de concluir.', {
+              facts: { implementer_profiles: counts.implementer, reviewer_profiles: counts.reviewer, guide_profiles: counts.guide },
               affected_requirements: ['RF-23', 'RF-24'],
-              recovery: 'Abra Configuração > Perfis, crie os dois tipos e tente novamente.',
+              recovery: 'Abra Configuração > Perfis, crie os três papéis e tente novamente.',
             });
           }
           if (settings.account_id === null) {
@@ -513,7 +544,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
           const latest = storage.getGlobalConfiguration();
           precondition(latest.etag, context.expectedRevision);
           if (latest.view.settings.account_id !== settings.account_id || latest.view.settings.projects_root !== settings.projects_root ||
-            latest.view.onboarding.completed_at_ms !== null || latest.view.profile_counts.implementer === 0 || latest.view.profile_counts.reviewer === 0) {
+            latest.view.onboarding.completed_at_ms !== null || latest.view.profile_counts.implementer === 0 || latest.view.profile_counts.reviewer === 0 || latest.view.profile_counts.guide === 0) {
             throw new OperationError(412, 'ONBOARDING_CONTEXT_CHANGED', 'A configuração inicial mudou durante a validação. Releia as definições e tente novamente.');
           }
           onboardingValidation = { accountId: settings.account_id, projectsRoot: verifiedRoot };
@@ -545,6 +576,45 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       const changes = await normalizedGlobals(body.changes);
       await validateProfileChanges(body.profile_changes, storage.getGlobalConfiguration().view.profiles);
       return settingsResponse(storage.saveSettings({ ...context, body, changes }));
+    },
+    /**
+     * Creates the Implementador, Revisor and Guia profiles that are still missing for the connected AI account, so the operator
+     * only chooses the model and the effort. The suggestion is the first model the account unlocks; the Guia copies the
+     * Implementador's choice. Roles that already have a profile are left alone, which makes repeating it harmless.
+     */
+    async seedDefaultProfiles(connection: AiConnectionState): Promise<void> {
+      const ompProvider = ompProviderOf(connection);
+      if (ompProvider === null) return;
+      const guidance = defaultProfileGuidance();
+      const roles: readonly ProfileType[] = ['implementer', 'reviewer', 'guide'];
+      const names: Record<ProfileType, string> = { implementer: 'Implementador', reviewer: 'Revisor', guide: 'Guia' };
+      for (let attempt = 1; ; attempt += 1) {
+        const current = storage.getGlobalConfiguration();
+        const missing = roles.filter(role => current.view.profile_counts[role] === 0);
+        if (missing.length === 0) return;
+        const catalog = await getExecutionOptions();
+        if (catalog.state !== 'loaded') fail(503, 'OMP_CATALOG_UNAVAILABLE', 'The current OMP model catalog is unavailable.');
+        const suggested = catalog.models.find(model => model.provider === ompProvider);
+        if (!suggested) fail(409, 'AI_MODELS_UNAVAILABLE', 'The connected AI account unlocks no model in the OMP catalog.');
+        // "high" when the model offers it, else its strongest listed level; a model with no levels takes none.
+        const suggestedChoice = { provider: suggested.provider, model: suggested.model,
+          effort: suggested.efforts.length === 0 ? null : suggested.efforts.includes('high') ? 'high' : suggested.efforts[suggested.efforts.length - 1]! };
+        const existingImplementer = current.view.profiles.find(profile => profile.profile_type === 'implementer');
+        const implementerChoice = existingImplementer
+          ? { provider: existingImplementer.provider, model: existingImplementer.model, effort: existingImplementer.effort }
+          : suggestedChoice;
+        const profile_changes: ProfileChanges = missing.map(role => ({ action: 'create' as const, profile: {
+          name: names[role], profile_type: role, executor: 'maestri-omp' as const, guidance: guidance[role],
+          ...(role === 'guide' ? implementerChoice : suggestedChoice),
+        } }));
+        try {
+          storage.saveSettings({ operationId: randomUUID(), expectedRevision: current.etag, body: { changes: {}, profile_changes }, changes: {} });
+          return;
+        } catch (error) {
+          // The operator saved something between the read and the write: read again once.
+          if (!(error instanceof OperationError && error.code === 'REVISION_CONFLICT') || attempt >= 2) throw error;
+        }
+      }
     },
     async saveConfiguration(projectId: string, body: ConfigurationUpdate, context: CommandContext) {
       if (!Value.Check(ConfigurationUpdate, body)) fail(400, 'CONFIGURATION_INVALID', 'Configuration changes are invalid.');

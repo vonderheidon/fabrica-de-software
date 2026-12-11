@@ -45,7 +45,11 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     presence: sync.presence,
     view: view.view,
     issue: view.issue,
-    changeIssueSettings: view.changeIssueSettings,
+    changeIssueSettings(projectId: string, issueId: string, input: Parameters<typeof view.changeIssueSettings>[2], operationId: string, expectedRevision: string | undefined) {
+      const outcome = view.changeIssueSettings(projectId, issueId, input, operationId, expectedRevision);
+      sync.resetCadence(projectId);
+      return outcome;
+    },
     execute: commands.execute,
     move: commands.move,
     /** An attempt started: the Quadro shows it from the Fábrica's records at once, with no GitHub read. */
@@ -61,6 +65,11 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
       return view.view(projectId, query);
     },
     syncAutomated: sync.synchronizeAutomated,
+    /** Whether the project has any issue, open or closed, for the "Iniciar projeto" card action: only from the snapshot, never from GitHub; null while no sync has told. */
+    hasIssues(projectId: string): boolean | null {
+      const snapshot = ctx.snapshots.get(projectId);
+      return snapshot?.syncedAtMs != null && snapshot.mappingValid ? snapshot.hasIssues : null;
+    },
     tick: sync.tick,
     /** The polling interval of the settings, slowed while the GitHub quota is low: the pace of every watch of the controller. */
     pollingIntervalMs: (): number => pollingIntervalMs(ctx),

@@ -49,12 +49,22 @@ export function useToolObservation() {
   return { observation, loading, error, refresh };
 }
 
+/** The skills the roles call by name are missing: the names and how to fix it. Agents stay blocked until they are back (ADR-0003). */
+function RequiredSkillsNotice({ skills }: { skills: ToolOptions['skills'] | undefined }) {
+  if (!skills || skills.state === 'complete') return null;
+  return <div className="notice" role="alert"><b>Skills obrigatórias ausentes</b>
+    <p>Faltam: {skills.missing.join(', ')}. Enquanto faltarem, a Fábrica não lança agentes.</p>
+    {skills.recovery && <p>{skills.recovery}</p>}
+  </div>;
+}
+
 export function ToolsSetupPanel({ compactHeading = false, disabled = false, quiet = false, onProblemChange }: Props) {
   const { observation, loading, error, refresh } = useToolObservation();
   const connection = observation?.maestri_connection;
   const unavailable = observation ? tools.filter(tool => observation.tools[tool].state !== 'observed') : [];
   const connectionDown = connection?.state === 'unavailable';
-  const problem = unavailable.length > 0 || connectionDown;
+  const skillsMissing = observation?.skills.state === 'missing';
+  const problem = unavailable.length > 0 || connectionDown || skillsMissing;
   useEffect(() => { if (observation) onProblemChange?.(problem); }, [observation, problem, onProblemChange]);
   if (quiet) return <section className="card form-section tools-setup tools-quiet" aria-label="Ferramentas desta instalação">
     <div className="settings-section-heading"><h3>Ferramentas desta instalação</h3><button type="button" onClick={() => void refresh()} disabled={loading || disabled}>Atualizar</button></div>
@@ -64,6 +74,7 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false, quie
       {unavailable.map(tool => <p key={tool}>{labels[tool]}{observation.tools[tool].diagnostic ? ` (${observation.tools[tool].diagnostic})` : ''}</p>)}
       {connectionDown && <p>Conexão com o Maestri{connection?.diagnostic ? ` (${connection.diagnostic})` : ''}</p>}
     </div>}
+    <RequiredSkillsNotice skills={observation?.skills} />
     {observation && <ul className="tool-lines">
       {tools.map(tool => { const item = observation.tools[tool]; return <li key={tool} className="tool-line" data-state={item.state}>{labels[tool]}{item.state !== 'observed' ? ' não disponível' : item.version ? ` ${item.version}` : ''}</li>; })}
       {connection && <li className="tool-line" data-state={connection.state}>Conexão com o Maestri: {connectionLabels[connection.state]}</li>}
@@ -82,6 +93,7 @@ export function ToolsSetupPanel({ compactHeading = false, disabled = false, quie
         {item?.diagnostic && <p className="tool-hint">{item.state === 'observed' && item.diagnostic === 'OMP_UPDATE_FAILED' ? `A atualização do OMP ao iniciar falhou; a versão acima continua em uso (${item.diagnostic}).` : item.diagnostic}</p>}
       </article>;
     })}</div>
+    <RequiredSkillsNotice skills={observation?.skills} />
     {connection && <p className="tool-hint" data-state={connection.state}>Conexão com o Maestri: <b>{connectionLabels[connection.state]}</b>{connection.state === 'unavailable' && connection.diagnostic ? ` (${connection.diagnostic})` : ''}</p>}
   </section>;
 }

@@ -48,6 +48,8 @@ const ownership = {
   queue_consumptions: 'project_id = @projectId',
   project_creations: 'project_id = @projectId',
   project_imports: 'project_id = @projectId',
+  project_import_board_operations: 'import_id IN (SELECT id FROM owned_project_imports)',
+  project_flow_board_operations: 'project_id = @projectId',
   creation_steps: 'creation_id IN (SELECT id FROM owned_project_creations)',
   creation_board_operations: 'creation_id IN (SELECT id FROM owned_project_creations)',
   creation_reconciliations: 'creation_id IN (SELECT id FROM owned_project_creations)',
@@ -104,7 +106,7 @@ function domainPredicate(type: string, id: string, includeOperations: boolean): 
 }
 
 const operationSources = [
-  ['attempts', 'operation_id'], ['project_creations', 'operation_id'], ['project_imports', 'operation_id'], ['creation_board_operations', 'operation_id'],
+  ['attempts', 'operation_id'], ['project_creations', 'operation_id'], ['project_imports', 'operation_id'], ['project_import_board_operations', 'operation_id'], ['project_flow_board_operations', 'operation_id'], ['creation_board_operations', 'operation_id'],
   ['cancellation_requests', 'operation_id'], ['resource_removals', 'operation_id'],
   ['native_open_requests', 'operation_id'], ['capture_runs', 'operation_id'],
   ['execution_questions', 'answer_operation_id'], ['publication_requests', 'operation_id'],

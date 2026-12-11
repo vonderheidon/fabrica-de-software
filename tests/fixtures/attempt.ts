@@ -13,7 +13,7 @@ import type { PipelineDependencies } from '../../apps/controller/src/modules/pip
 import type { CompositionOverrides, CompositionPorts } from '../../apps/controller/src/composition.js';
 import type { Execution, PassageRequest } from '../../apps/controller/src/modules/execution/index.js';
 import { digest, loadRoleResources } from '../../apps/controller/src/modules/execution/roles.js';
-import { composeForTest, fixtureTool, layered, observationFrom, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
+import { completeSkills, composeForTest, fixtureTool, layered, observationFrom, purposeIssueReader, toolObserverFrom, withWorkspaces } from './composition.js';
 
 export const complete = <T>(data: T): GitHubQueryResult<T> => ({ state: 'complete', data, diagnostics: [], retryAtMs: null });
 /**
@@ -79,7 +79,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
   const projectId = register();
   const issue: IssueContext = { id: 'I_test', number: 17, url: `${repository.url}/issues/17`, title: 'Executable issue',
     body: '## Objetivo\nDeliver a feature.\n## Critérios de aceite\n- Same text\n- Same text', state: 'OPEN', repository,
-    assignees: [{ id: 'ACCOUNT_test', login: 'test-user' }], comments: [], blockers: [], references: [],
+    assignees: [{ id: 'ACCOUNT_test', login: 'test-user' }], labels: ['ready-for-agent'], comments: [], blockers: [], references: [],
     memberships: [{ itemId: 'ITEM_test', projectId: mapping.id, archived: false, statusValues: [{ fieldId: mapping.status_field_id, optionId: mapping.status_option_ids.ready, name: 'Ready' }] }] };
   const project: GitHubProjectDetails = { project: { id: mapping.id, number: 1, title: 'Project', url: 'https://github.com/orgs/test-org/projects/1', owner: { id: mapping.owner_id, login: 'test-org', kind: 'organization' }, closed: false },
     singleSelectFields: [{ id: mapping.status_field_id, name: 'Status', options: [
@@ -131,6 +131,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
       const handle = { passageId: input.binding.passageId };
       const session = persistence.getAttemptSession(handle, input.binding);
       persistence.reserve({ handle, binding: input.binding, requestHash: digest(input), state: 'starting', roleResource: input.roleResource,
+        ...(input.skillResource ? { skillResource: input.skillResource } : {}),
         terminalName: `factory-${handle.passageId}`, diagnostic: null, effectiveProfile: null, executorVersion: null }, true);
       persistence.confirmTerminal(handle, { workspaceId: session.workspaceId ?? randomUUID(), terminalId: session.terminalId ?? randomUUID(),
         ompSessionId: session.ompSessionId ?? randomUUID() });
@@ -143,6 +144,7 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
       const handle = { passageId: request.binding.passageId };
       const session = persistence.getAttemptSession(handle, request.binding);
       persistence.reserve({ handle, binding: request.binding, requestHash: digest(request), state: 'starting', roleResource: request.roleResource,
+        ...(request.skillResource ? { skillResource: request.skillResource } : {}),
         terminalName: `factory-${handle.passageId}`, diagnostic: null, effectiveProfile: null, executorVersion: null }, true);
       persistence.confirmTerminal(handle, { workspaceId: session.workspaceId ?? randomUUID(), terminalId: session.terminalId ?? randomUUID(),
         ompSessionId: session.ompSessionId ?? randomUUID() });
@@ -151,7 +153,8 @@ export function attemptBase(temporaryRoot = tmpdir(), baseSha = 'a'.repeat(40), 
     }),
     observe: (h, cursor = 0) => persistence.observe(h, cursor, 100), getResult: h => persistence.getResult(h),
     answerQuestion: vi.fn(async () => { throw new Error('Not exercised'); }), cancelAttempt: vi.fn(async () => []),
-    interactionSurface: () => ({ kind: 'terminal', reference: '', available: false, reason: 'Test fixture', open: null }), close: vi.fn(async () => {}),
+    interactionSurface: () => ({ kind: 'terminal', reference: '', available: false, reason: 'Test fixture', open: null }),
+    openGuideSession: vi.fn(async () => { throw new Error('UNEXPECTED_EXECUTION_CALL_openGuideSession'); }), close: vi.fn(async () => {}),
   };
   const tools: ToolObservation[] = (['node', 'git', 'gh', 'maestri', 'omp'] as const).map(fixtureTool);
   const observeTools = vi.fn(async () => structuredClone(tools)); const logFailure = vi.fn(); const hostName = 'test-host';
@@ -190,12 +193,12 @@ export async function composeAttemptFixture(base: AttemptBase, replacements: Att
   // `f.observeTools` is read at every call, so `vi.spyOn(f, 'observeTools')` and `mockImplementationOnce` reach the pipeline.
   const live: { current?: { observeTools: AttemptBase['observeTools'] } } = {};
   const composition = await composeForTest({ directory, storage, logFailure,
-    ports: { execution, github: layered(createGitHub(), { getIssueContextById: purposeIssueReader(base.github) }, base.github), hostName, toolObserver: toolObserverFrom(() => (live.current ?? base).observeTools()), ...replacements.ports },
+    ports: { ...(replacements.ports?.executionFactory ? {} : { execution }), github: layered(createGitHub(), { getIssueContextById: purposeIssueReader(base.github) }, base.github), hostName, toolObserver: toolObserverFrom(() => (live.current ?? base).observeTools()), ...replacements.ports },
     overrides: replacements.overrides ?? { workspaces: attemptWorkspaces(parts) } })
     .catch((error: unknown) => { db.close(); rmSync(directory, { recursive: true, force: true }); throw error; });
   const { preparations, pipeline } = composition.modules;
   // The pieces of the composition, for module tests that assemble their own `createPipeline({ ...f.dependencies, … })`.
-  const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, hostName, logFailure };
+  const dependencies: PipelineDependencies = { storage, preparations, execution, workspaces, observeTools, skills: replacements.ports?.skills ?? completeSkills(), hostName, logFailure };
   async function prepare(target = projectId, deliveryMode: DeliveryMode = 'icr', baseBranch?: string, previousAttemptId?: string, deliveryBranch?: PreparationChoices['overrides']['delivery_branch'],
     cleanupWorkspace?: boolean) {
     const saved = await preparations.createPreparation(target, { issue_id: issue.id, delivery_mode: deliveryMode, guidance: '',

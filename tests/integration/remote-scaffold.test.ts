@@ -12,6 +12,7 @@ import { acceptCreation } from '../../apps/controller/src/modules/storage/creati
 import { readOperation } from '../../apps/controller/src/modules/storage/operations.js';
 import { appForTest, withGitHub, withWorkspaces } from '../fixtures/composition.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
+import { fakeMattPlugin } from '../fixtures/matt-plugin.js';
 import { createRemoteScaffolder } from '../../apps/controller/src/modules/github/scaffold.js';
 import { GraphQLReader } from '../../apps/controller/src/modules/github/transport.js';
 
@@ -26,7 +27,8 @@ async function fixture(failure = '') {
   db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)').run('ACCOUNT_test','test-user',1,1,1);
   db.prepare("UPDATE factory_settings SET account_id='ACCOUNT_test'").run();
   storage.saveSettings({ operationId: randomUUID(),expectedRevision: storage.getGlobalConfiguration().etag,body: { changes: { projects_root: directory } },changes: { projects_root: directory } });
-  let accountId = 'ACCOUNT_test'; let remote: EffectReceipt | null = null; const sends: string[] = []; const boardSends: string[] = [];
+  const pluginsDirectory = fakeMattPlugin(directory);
+  let accountId = 'ACCOUNT_test'; let remote: EffectReceipt | null = null; const sends: string[] = []; const boardSends: string[] = []; const labelSends: string[] = [];
   const receipt = (e: EffectView): EffectReceipt => ({ id: e.kind === 'baseline_push' ? 'a'.repeat(40) : 'R_created',repositoryId: 'R_created',
     ownerId: 'OWNER_test',repositoryName: 'different-name',visibility: 'private',url: 'https://github.com/test-org/different-name',operationId: e.operationId,
     ...(e.kind === 'create_repository' ? {} : { commitSha: 'a'.repeat(40),branchRef: 'refs/heads/release/base' }) });
@@ -60,6 +62,7 @@ async function fixture(failure = '') {
       return failure === 'repository' ? unknown() : confirmed(e);
     }),
     reconcileScaffoldRepository: vi.fn<NonNullable<ScaffoldDependencies['github']['reconcileScaffoldRepository']>>(async e => remote ? confirmed(e) : unknown()),
+    ensureScaffoldLabels: vi.fn<NonNullable<ScaffoldDependencies['github']['ensureScaffoldLabels']>>(async (e,_account,_labels,authorize) => { await authorize(); labelSends.push('labels'); return failure === 'labels' ? unknown() : confirmed(e); }),
     describeScaffoldRepository: vi.fn<NonNullable<ScaffoldDependencies['github']['describeScaffoldRepository']>>(async (e,_account,authorize) => {
       await authorize();
       return failure === 'description' ? unknown() : confirmed(e);
@@ -99,7 +102,7 @@ async function fixture(failure = '') {
     }),
     reconcileScaffoldGit: vi.fn<NonNullable<ScaffoldDependencies['workspaces']['reconcileScaffoldGit']>>(async (_plan,e) => confirmed(e)),
   };
-  const scaffold = createScaffold({ storage,github,workspaces,projectsFolder: projectsFolderAt(directory),logFailure: vi.fn() }); cleanup.push(() => scaffold.close());
+  const scaffold = createScaffold({ storage,github,workspaces,projectsFolder: projectsFolderAt(directory),logFailure: vi.fn(),pluginsDirectory }); cleanup.push(() => scaffold.close());
   const options = await scaffold.getOptions(); const template = options.templates[0]!;
   const input: ScaffoldInput = { name: 'Local name',templateId: template.id,templateDigest: template.digest,destinationRelative: 'project',
     creationMode: 'remote_push',baseBranch: 'release/base',triageEnabled: false,boardName: 'Kanban custom',
@@ -107,7 +110,7 @@ async function fixture(failure = '') {
   const authorize = async (): Promise<CreateScaffold> => {
     const planned = await scaffold.plan(input); return { planHash: planned.planHash,plan: planned.plan,authorized: true };
   };
-  return { directory,storage,db,github,workspaces,scaffold,input,authorize,sends,boardSends,setStorage: (value: typeof storage) => { storage = value; },changeAccount: () => { accountId = 'OTHER'; },
+  return { directory,pluginsDirectory,storage,db,github,workspaces,scaffold,input,authorize,sends,boardSends,labelSends,setStorage: (value: typeof storage) => { storage = value; },changeAccount: () => { accountId = 'OTHER'; },
     restoreAccount: () => { accountId = 'ACCOUNT_test'; },existingRemote: () => { remote = { id: 'R_existing' }; } };
 }
 const etag = (f: Awaited<ReturnType<typeof fixture>>,id: string) => { const c = f.storage.getCreation(id).creation; return `"creation:${id}:${c.revision}"`; };
@@ -277,8 +280,8 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
     await f.scaffold.close(); f.storage.close();
     const reopened = openStorage({ dataDirectory: f.directory,busyTimeoutMs: 10 }); cleanup.push(() => reopened.close());
     f.storage = reopened; f.setStorage(reopened); f.storage.interruptCreations();
-    f.scaffold = createScaffold({ storage: reopened,github: f.github,workspaces: f.workspaces,projectsFolder: projectsFolderAt(f.directory),logFailure: vi.fn() }); cleanup.push(() => f.scaffold.close());
-    const app = await appForTest({ directory: f.directory, storage: f.storage, ports: { github: withGitHub(f.github) },
+    f.scaffold = createScaffold({ storage: reopened,github: f.github,workspaces: f.workspaces,projectsFolder: projectsFolderAt(f.directory),logFailure: vi.fn(),pluginsDirectory: f.pluginsDirectory }); cleanup.push(() => f.scaffold.close());
+    const app = await appForTest({ directory: f.directory, storage: f.storage, environment: { FABRICA_OMP_PLUGINS_DIR: f.pluginsDirectory }, ports: { github: withGitHub(f.github) },
       overrides: { workspaces: withWorkspaces(f.workspaces, { dataDirectory: f.directory, projectStorage: f.storage }), projectsFolder: projectsFolderAt(f.directory) } }); cleanup.push(() => app.close());
     const base = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers: base,payload: {} });
@@ -300,7 +303,7 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
   });
   it('serves strict V3 plans, requires board_name and resumes the same complete creation without duplicate effects', async () => {
     const f = await fixture();
-    const app = await appForTest({ directory: f.directory, storage: f.storage, ports: { github: withGitHub(f.github) },
+    const app = await appForTest({ directory: f.directory, storage: f.storage, environment: { FABRICA_OMP_PLUGINS_DIR: f.pluginsDirectory }, ports: { github: withGitHub(f.github) },
       overrides: { workspaces: withWorkspaces(f.workspaces, { dataDirectory: f.directory, projectStorage: f.storage }), projectsFolder: projectsFolderAt(f.directory) } }); cleanup.push(() => app.close());
     const base = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     const session = await app.inject({ method: 'POST',url: '/api/v1/session',headers: base,payload: {} });
@@ -394,7 +397,7 @@ describe('remote scaffold journal and reconciliation with controlled adapters',(
   });
   it('serves protected creation reconciliation with creation scope and original Location',async () => {
     const f = await fixture('baseline_push'); const op = await f.scaffold.create(await f.authorize(),randomUUID()); await f.scaffold.drain();
-    const app = await appForTest({ directory: f.directory, storage: f.storage, ports: { github: withGitHub(f.github) },
+    const app = await appForTest({ directory: f.directory, storage: f.storage, environment: { FABRICA_OMP_PLUGINS_DIR: f.pluginsDirectory }, ports: { github: withGitHub(f.github) },
       overrides: { workspaces: withWorkspaces(f.workspaces, { dataDirectory: f.directory, projectStorage: f.storage }), projectsFolder: projectsFolderAt(f.directory) } }); cleanup.push(() => app.close());
     const url = `/api/v1/scaffold/creations/${op.resource.id}/reconcile`; const base = { host: '127.0.0.1:4310',origin: 'http://127.0.0.1:4310','content-type': 'application/json','x-factory-client': 'web' };
     expect((await app.inject({ method: 'POST',url,headers: base,payload: {} })).statusCode).toBe(401);

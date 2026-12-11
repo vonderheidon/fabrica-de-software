@@ -39,6 +39,7 @@ function contractExecutor(port: ExecutionPersistence, roles: RoleResourceReferen
       const receipt = { passageId: handle.passageId, state: 'confirmed' as const }; port.recordStop(handle, receipt); return receipt;
     }),
     interactionSurface: handle => ({ kind: 'terminal', reference: `contract:${handle.passageId}`, available: false, reason: 'TEST_HAS_NO_TERMINAL', open: null }),
+    openGuideSession: async () => { throw new Error('TEST_HAS_NO_GUIDE_SESSION'); },
     close: async () => {},
   };
 }
@@ -65,7 +66,8 @@ it('composes a test execution implementation with real SQL and unchanged query D
     expect(f.storage.getQuestion(status.id, question.questionId).view.state).toBe('delivered');
     const result: ImplementerResult = { formatVersion: 1, writesStopped: true, summary: 'Contract implementation', checks: [],
       additionalChangesJustification: null,
-      criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Controlled contract proof'] })) };
+      criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Controlled contract proof'] })),
+      tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
     const input = { binding: passage.binding, result, sha256: fingerprint(result) };
     const accepted = f.persistence.acceptResult(input);
     expect(execution.getResult(handle)).toEqual(accepted);

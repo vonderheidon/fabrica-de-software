@@ -27,7 +27,7 @@ let logFailure: ReturnType<typeof vi.fn<(code: string, scope: FailureScope) => v
 let logNotice: ReturnType<typeof vi.fn<(code: string, scope: 'update-check') => void>>;
 
 const configuration = (): ControllerConfiguration => ({ host: '127.0.0.1', port: 4310, browserOrigin: 'http://127.0.0.1:4310',
-  dataDirectory: directory, projectsDirectory: join(directory, 'projetos'), projectsHostPath: null, logLevel: 'silent' });
+  dataDirectory: directory, projectsDirectory: join(directory, 'projetos'), projectsHostPath: null, logLevel: 'silent', portalName: 'Fábrica' });
 const github: GitHubClient = withGitHub({ getCommitIdentity: vi.fn() });
 /** Non-idempotent double, as the real fixtures are: the composition must call close() once. */
 const executionDouble = (): Execution & { close: Mock<() => Promise<void>> } => {
@@ -38,6 +38,7 @@ const executionDouble = (): Execution & { close: Mock<() => Promise<void>> } => 
     startPassage: unexpected('startPassage'), observe: () => [], getResult: () => null, answerQuestion: unexpected('answerQuestion'),
     cancelAttempt: async () => [],
     interactionSurface: () => ({ kind: 'terminal', reference: 'test', available: false, reason: null, open: null }),
+    openGuideSession: unexpected('openGuideSession'),
     close: vi.fn(async () => { events.push('execution.close'); }),
   };
 };

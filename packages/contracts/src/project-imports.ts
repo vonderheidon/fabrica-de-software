@@ -16,17 +16,43 @@ export const ProjectImportRequest = Type.Object({
 }, closed);
 export type ProjectImportRequest = Static<typeof ProjectImportRequest>;
 
-export const ProjectImportStepName = Type.Union((['repository', 'reservation', 'clone', 'verification', 'registration'] as const).map(step => Type.Literal(step)));
+export const ProjectImportStepName = Type.Union((['repository', 'reservation', 'clone', 'verification', 'registration', 'setup'] as const).map(step => Type.Literal(step)));
 export type ProjectImportStepName = Static<typeof ProjectImportStepName>;
 export const ProjectImportStepState = Type.Union((['not_started', 'running', 'confirmed', 'skipped', 'failed'] as const).map(state => Type.Literal(state)));
 export type ProjectImportStepState = Static<typeof ProjectImportStepState>;
 export const ProjectImportStep = Type.Object({ step: ProjectImportStepName, state: ProjectImportStepState }, closed);
 export type ProjectImportStep = Static<typeof ProjectImportStep>;
 
-export const ProjectImportState = Type.Union((['accepted', 'running', 'completed', 'failed'] as const).map(state => Type.Literal(state)));
+export const ProjectImportState = Type.Union((['accepted', 'running', 'awaiting_choice', 'completed', 'failed'] as const).map(state => Type.Literal(state)));
 export type ProjectImportState = Static<typeof ProjectImportState>;
 /** `removed`: a folder the factory created in this operation was deleted after a failure. Adopted folders are never removed. */
 export const ProjectImportCleanup = Type.Union((['not_needed', 'removed', 'failed'] as const).map(state => Type.Literal(state)));
+
+export const ProjectImportSetupCandidate = Type.Object({
+  id: text(256),
+  number: Type.Integer({ minimum: 1 }),
+  title: text(4096),
+  url: text(2048),
+  owner_id: text(256),
+  owner_login: text(100),
+}, closed);
+export type ProjectImportSetupCandidate = Static<typeof ProjectImportSetupCandidate>;
+
+export const ProjectImportSetupView = Type.Object({
+  files_done: Type.Boolean(),
+  commit_sha: nullable(Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' })),
+  pending_push: Type.Boolean(),
+  labels_done: Type.Boolean(),
+  board_mode: nullable(Type.Union([Type.Literal('create'), Type.Literal('associate'), Type.Literal('awaiting_choice')])),
+  board_id: nullable(text(256)),
+  board_candidates: Type.Array(ProjectImportSetupCandidate, { maxItems: 100 }),
+}, closed);
+export type ProjectImportSetupView = Static<typeof ProjectImportSetupView>;
+
+export const ProjectImportProjectSelectionRequest = Type.Object({
+  github_project_id: text(256),
+}, closed);
+export type ProjectImportProjectSelectionRequest = Static<typeof ProjectImportProjectSelectionRequest>;
 
 export const ProjectImportParams = Type.Object({ importId: OperationId }, closed);
 export const ProjectImportView = Type.Object({
@@ -35,7 +61,8 @@ export const ProjectImportView = Type.Object({
   base_branch: nullable(text(1024)), destination: text(32768),
   /** The destination already was a clone of the same repository and was registered without cloning. */
   adopted: Type.Boolean(),
-  steps: Type.Array(ProjectImportStep, { minItems: 5, maxItems: 5 }),
+  steps: Type.Array(ProjectImportStep, { minItems: 6, maxItems: 6 }),
+  setup: ProjectImportSetupView,
   project_id: nullable(OperationId), diagnostic: nullable(Type.String({ pattern: '^[A-Z0-9_]{1,128}$' })), cleanup: ProjectImportCleanup,
   revision: Type.Integer({ minimum: 1 }), created_at_ms: timestamp, updated_at_ms: timestamp,
 }, closed);

@@ -13,8 +13,11 @@ export function ProjectSummary({ folder, fallbackPath }: {
       <dt>Pasta do projeto</dt>
       <dd>
         {folder
-          ? <ProjectFolderBlock hostPath={folder.host_path} containerPath={folder.container_path}
-            {...(folder.available ? {} : { status: { label: 'Indisponível', ok: false }, help: 'Restaure a pasta dentro de ./projetos.' })} />
+          ? <>
+            <ProjectFolderBlock hostPath={folder.host_path} containerPath={folder.container_path}
+              {...(folder.available ? {} : { status: { label: 'Indisponível', ok: false }, help: 'Restaure a pasta dentro de ./projetos.' })} />
+            {folder.pending_push && <p className="notice compact-notice" role="status"><strong>Commit local pendente de push:</strong> execute <code>git push</code> na pasta do projeto para publicar os arquivos iniciais de engenharia no remoto.</p>}
+          </>
           : fallbackPath
             ? <div className="folder-block"><div className="folder-block-path"><code className="mono folder-block-location">{fallbackPath}</code><div className="folder-block-copy"><CopyPathButton path={fallbackPath} /></div></div>
               <p className="folder-block-help">Este projeto ainda não tem uma pasta em /projetos.</p></div>

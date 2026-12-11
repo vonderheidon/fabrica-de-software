@@ -1,21 +1,60 @@
-import type { BoardItem, GitHubQueryResult, ProjectConfiguration } from '#contracts';
+import type { BoardIssue, BoardItem, GitHubProjectDetails, GitHubQueryResult, MapChildren, ProjectConfiguration } from '#contracts';
 import { OperationError } from '../storage/index.js';
 import { matchesObservedV3StatusMapping } from '../projects/index.js';
+import { isReadyForAgent, placeOf } from './flow.js';
 import { assess, orderWithinProject } from './situation.js';
 import { createPresence, type Presence } from './presence.js';
 import { fingerprintOf, hasActiveAttempt, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
 
 const MINIMUM_PAUSED_INTERVAL_MS = 60_000;
+const ADAPTIVE_MAX_INTERVAL_MS = 60_000;
 /** A request for Done keeps the column in the reads of its project for this long; each new request renews it, so two tabs in different states do not flip it. */
 const DONE_INTEREST_MS = 10 * 60_000;
 /** GitHub's Project query and issue state are eventually consistent: a read right after an attempt ends is confirmed by one more read after this delay. */
 const CONFIRMATION_DELAY_MS = 10_000;
-export interface SyncScope { queue: boolean; done: boolean }
+export interface SyncScope { queue: boolean; done: boolean; full?: boolean }
+
+interface CachedIssue {
+  updatedAt: string | null;
+  title: string | null;
+  url: string | null;
+  issue: BoardIssue;
+}
+
+function sameItemHeader(prev: BoardItem, curr: BoardItem): boolean {
+  return prev.id === curr.id && prev.archived === curr.archived && prev.kind === curr.kind && prev.contentId === curr.contentId &&
+    prev.position === curr.position && (prev.status?.fieldId ?? null) === (curr.status?.fieldId ?? null) &&
+    (prev.status?.optionId ?? null) === (curr.status?.optionId ?? null) && (prev.updatedAt ?? null) === (curr.updatedAt ?? null) &&
+    (prev.itemUpdatedAt ?? null) === (curr.itemUpdatedAt ?? null) &&
+    (curr.kind === 'issue' || (prev.title === curr.title && prev.url === curr.url));
+}
+
+function probeMatches(previous: readonly BoardItem[], current: readonly BoardItem[]): boolean {
+  return previous.length === current.length && previous.every((item, index) => sameItemHeader(item, current[index]!));
+}
+
+/** Comments are read for every open `ready-for-agent` issue: the Agent Brief in force prevails over the body, in the criteria and in the version Executar compares. */
+function needsAgentBrief(item: Pick<BoardItem, 'kind'> & { issue?: Pick<BoardIssue, 'state' | 'labels'> }): boolean {
+  if (item.kind !== 'issue' || !item.issue || item.issue.state !== 'OPEN') return false;
+  return placeOf(item.issue.labels).lane === 'pipeline' && isReadyForAgent(item.issue.labels);
+}
+
+/** Whether a list of cards has any issue (not a draft, a pull request or an unreadable item). */
+const hasAnyIssue = (items: readonly BoardItem[]): boolean => items.some(item => item.kind === 'issue');
+
+function applyBrief(issue: BoardIssue, brief: { agentBriefComplete?: boolean; agentBrief?: string }): BoardIssue {
+  const next = { ...issue };
+  delete next.agentBrief;
+  delete next.agentBriefComplete;
+  if (brief.agentBrief !== undefined) next.agentBrief = brief.agentBrief;
+  else if (brief.agentBriefComplete === false) next.agentBriefComplete = false;
+  return next;
+}
 
 /** The sync policy: GitHub is read only by the controller, only when a project is due, and never while the pipeline is paused with no screen watching. */
 export function createSync(ctx: BoardContext, tickMs: number) {
   const { storage, github, now, logFailure, snapshots, run } = ctx;
-  const reads = new Map<string, { promise: Promise<void>; queue: boolean; done: boolean }>();
+  const reads = new Map<string, { promise: Promise<void>; queue: boolean; done: boolean; full?: boolean }>();
   const dueAtMs = new Map<string, number>();
   /** Until when each project's Done column is wanted by a recent request. */
   const doneInterestUntilMs = new Map<string, number>();
@@ -23,11 +62,33 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   const awaiting = new Set<string>();
   /** When the one confirmation read of each project is due, after the read that followed the end of an attempt. */
   const confirmations = new Map<string, number>();
+  /** Per-project in-memory issue cache keyed by issue ID (ADR-0001). */
+  const issueMemory = new Map<string, Map<string, CachedIssue>>();
+  /** Consecutive sync cycles with no change per project, for adaptive backoff up to 60 s. */
+  const unchangedCycles = new Map<string, number>();
   const presence: Presence = createPresence(now);
   let wasActive = false;
   let finishedPending = false;
   let ticking: Promise<void> | null = null;
 
+  function cadenceFor(projectId: string, base: number): number {
+    const unchanged = unchangedCycles.get(projectId) ?? 0;
+    const ceiling = Math.max(base, ADAPTIVE_MAX_INTERVAL_MS);
+    if (unchanged < 2) return base;
+    if (unchanged === 2) return Math.min(ceiling, base * 2);
+    return ceiling;
+  }
+  /** Returns a project's polling interval to the default cadence (after a change or an operator action on the Board). */
+  function resetCadence(projectId?: string): void {
+    const t = now();
+    const base = pollingIntervalMs(ctx);
+    const ids = projectId ? [projectId] : [...unchangedCycles.keys(), ...dueAtMs.keys()];
+    for (const id of new Set(ids)) {
+      unchangedCycles.set(id, 0);
+      const existing = dueAtMs.get(id);
+      if (existing !== undefined && existing > t + base) dueAtMs.set(id, t + base);
+    }
+  }
   /** Notices the end of an attempt, wherever it is seen first: the next start waits for a fresh read of the queue. */
   function observeAttempt(): boolean {
     const active = hasActiveAttempt(storage);
@@ -61,22 +122,190 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (awaiting.delete(projectId)) snapshot.stale = true;
   }
 
+  function memoryFor(projectId: string): Map<string, CachedIssue> {
+    let cache = issueMemory.get(projectId);
+    if (!cache) { cache = new Map(); issueMemory.set(projectId, cache); }
+    return cache;
+  }
+
+  /** Attaches the Agent Brief to open `ready-for-agent` issues without valid body criteria, and updates in-memory issue cache. */
+  async function hydrateBriefs(projectId: string, snapshot: Snapshot, items: BoardItem[], results: GitHubQueryResult<unknown>[], cache: Map<string, CachedIssue>): Promise<boolean> {
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index]!;
+      if (item.kind !== 'issue' || !item.contentId || !item.issue) continue;
+      let issue = item.issue;
+      if (needsAgentBrief(item) && github.getIssueAgentBrief) {
+        const brief = await github.getIssueAgentBrief(item.contentId).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+        results.push(brief);
+        if (brief.state !== 'complete' || !brief.data) return false;
+        issue = applyBrief(issue, brief.data);
+        items[index] = { ...item, issue };
+      }
+      cache.set(item.contentId, { updatedAt: item.updatedAt ?? null, title: item.title, url: item.url, issue });
+    }
+    return true;
+  }
+
+  /**
+   * The open cards after a probe that found a change: what is unchanged comes from memory, what changed is read again, and so is what GitHub may not
+   * have stamped as changed when a neighbor did: the dependents of an issue that vanished from the open columns, was added or changed state (the
+   * issues it blocks, its parent Spec or map). Null when a read did not complete.
+   */
+  async function resolveIncremental(projectId: string, snapshot: Snapshot, probed: readonly BoardItem[], cache: Map<string, CachedIssue>, results: GitHubQueryResult<unknown>[], changedIssues: Set<string>,
+    getBoardIssue: NonNullable<BoardContext['github']['getBoardIssue']>): Promise<BoardItem[] | null> {
+    const reread = async (entry: BoardItem): Promise<BoardItem | null> => {
+      changedIssues.add(entry.contentId!);
+      const single = await getBoardIssue(entry.contentId!).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+      results.push(single);
+      if (single.state !== 'complete' || !single.data) return null;
+      const hydrated: BoardItem[] = [{ ...entry, title: single.data.title, url: single.data.url, ...(single.data.updatedAt ? { updatedAt: single.data.updatedAt } : {}), issue: single.data.issue }];
+      return (await hydrateBriefs(projectId, snapshot, hydrated, results, cache)) ? hydrated[0]! : null;
+    };
+    /** Numbers of the issues whose state or presence changed, and of the parents whose sub-issues changed. */
+    const moved = new Set<number>();
+    const parents = new Set<number>();
+    const touch = (issue: BoardIssue | undefined, stateChanged: boolean): void => {
+      if (!issue) return;
+      if (stateChanged) moved.add(issue.number);
+      if (issue.parentNumber !== undefined) parents.add(issue.parentNumber);
+    };
+    const present = new Set(probed.map(entry => entry.contentId));
+    for (const item of snapshot.items) if (item.kind === 'issue' && item.contentId !== null && !present.has(item.contentId)) touch(item.issue, true);
+    const resolved: BoardItem[] = [];
+    const reused: number[] = [];
+    for (const [index, entry] of probed.entries()) {
+      if (entry.kind !== 'issue' || entry.contentId === null) { resolved[index] = entry; continue; }
+      const cached = cache.get(entry.contentId);
+      if (cached && typeof entry.updatedAt === 'string' && cached.updatedAt === entry.updatedAt) {
+        resolved[index] = { ...entry, title: cached.title, url: cached.url, issue: cached.issue };
+        reused.push(index);
+        continue;
+      }
+      const fresh = await reread(entry);
+      if (!fresh) return null;
+      resolved[index] = fresh;
+      const stateChanged = !cached || cached.issue.state !== fresh.issue?.state;
+      touch(fresh.issue, stateChanged); touch(cached?.issue, stateChanged);
+    }
+    for (const index of reused) {
+      const issue = resolved[index]!.issue!;
+      if (!parents.has(issue.number) && !issue.blockers.some(blocker => moved.has(blocker.number))) continue;
+      const fresh = await reread(probed[index]!);
+      if (!fresh) return null;
+      resolved[index] = fresh;
+    }
+    return resolved;
+  }
+
   /** Reads what GitHub says about one project and replaces the snapshot only with a complete answer. */
   async function read(projectId: string, scope: SyncScope): Promise<void> {
     const project = projectList(storage).find(entry => entry.id === projectId);
-    if (!project) { snapshots.delete(projectId); return; }
+    if (!project) { snapshots.delete(projectId); issueMemory.delete(projectId); return; }
     const configuration = storage.getConfiguration(projectId).view.configuration;
     const mapping = configuration.github_project;
-    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
+    const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, maps: new Map<string, MapChildren>(), specs: new Map<string, MapChildren>(), hasIssues: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
     snapshots.set(projectId, snapshot);
     if (!mapping) { snapshot.state = 'unavailable'; snapshot.mappingValid = false; awaiting.delete(projectId); return; }
-    const [items, details, done] = await Promise.all([
-      scope.queue ? github.listBoardItems(mapping.id) : null, scope.queue ? github.getProject(mapping.id) : null,
-      scope.done ? github.listBoardItems(mapping.id, { done: true }) : null,
-    ]).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
-    if (run.closed || snapshots.get(projectId) !== snapshot) return;
+    const cache = memoryFor(projectId);
+    const hasPrevious = snapshot.syncedAtMs !== null && snapshot.mappingValid;
+    let items: GitHubQueryResult<BoardItem[]> | null = null;
+    let details: GitHubQueryResult<GitHubProjectDetails> | null = null;
+    let done: GitHubQueryResult<BoardItem[]> | null = null;
     const results: GitHubQueryResult<unknown>[] = [];
-    for (const result of [items, details, done]) if (result) results.push(result);
+    const changedIssues = new Set<string>();
+    let incremental = false;
+
+    let probed = false;
+    if (scope.queue && hasPrevious && !scope.full) {
+      const [probe, doneRead] = await Promise.all([
+        github.listBoardItems(mapping.id, { probe: true }),
+        scope.done ? github.listBoardItems(mapping.id, { done: true }) : null,
+      ]).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+      if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      probed = true;
+      done = doneRead;
+      results.push(probe, ...(done ? [done] : []));
+      if (probe.state === 'complete' && probe.data && (!done || (done.state === 'complete' && done.data))) {
+        if (probeMatches(snapshot.items, probe.data)) {
+          const wasSynced = snapshot.state === 'synced';
+          if (done?.data) { snapshot.done = done.data; if (hasAnyIssue(done.data)) snapshot.hasIssues = true; }
+          snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now(); snapshot.stale = false;
+          recordCycles(project, configuration, mapping, snapshot.items, snapshot.items);
+          awaiting.delete(projectId);
+          const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid, [...snapshot.maps]]);
+          if (fingerprint === snapshot.fingerprint) {
+            unchangedCycles.set(projectId, wasSynced ? (unchangedCycles.get(projectId) ?? 0) + 1 : 0);
+            return;
+          }
+          unchangedCycles.set(projectId, 0);
+          snapshot.fingerprint = fingerprint; snapshot.revision += 1;
+          storage.recordBoardUpdate(projectId);
+          return;
+        }
+        if (github.getBoardIssue) {
+          incremental = true;
+          details = await github.getProject(mapping.id).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+          results.push(details);
+          if (details.state === 'complete' && details.data) {
+            const resolved = await resolveIncremental(projectId, snapshot, probe.data, cache, results, changedIssues, github.getBoardIssue);
+            if (run.closed || snapshots.get(projectId) !== snapshot) return;
+            if (resolved) items = { ...probe, data: resolved };
+          }
+        } else {
+          // A minimal double without single-issue reads falls back to a full board read.
+          probed = false;
+          results.length = 0;
+        }
+      }
+    }
+
+    if (!probed) {
+      const [fullItems, fullDetails, fullDone] = await Promise.all([
+        scope.queue ? github.listBoardItems(mapping.id, { comments: false }) : null, scope.queue ? github.getProject(mapping.id) : null,
+        scope.done ? github.listBoardItems(mapping.id, { done: true }) : null,
+      ]).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+      if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      items = fullItems; details = fullDetails; done = fullDone;
+      for (const result of [items, details, done]) if (result) results.push(result);
+      if (items?.data && !results.some(result => result.state !== 'complete')) {
+        await hydrateBriefs(projectId, snapshot, items.data, results, cache);
+        if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      }
+    }
+    // The sub-issues of the open maps and Specs come with the same sync, one read each, only when the open columns were read.
+    const maps = new Map<string, MapChildren>();
+    const specs = new Map<string, MapChildren>();
+    let hasIssues: boolean | null = null;
+    if (items?.data && !results.some(result => result.state !== 'complete')) {
+      const rule = ruleOf(ctx, configuration, mapping);
+      const currentIds = new Set(items.data.map(item => item.contentId).filter((id): id is string => id !== null));
+      const removedWayfinder = snapshot.items.some(item => item.contentId !== null && !currentIds.has(item.contentId) &&
+        item.issue?.labels.some(label => label.startsWith('wayfinder:')));
+      const wayfinderChanged = !incremental || scope.full || removedWayfinder || items.data.some(item => item.contentId !== null && changedIssues.has(item.contentId) &&
+        item.issue?.labels.some(label => label.startsWith('wayfinder:')));
+      for (const item of items.data) {
+        if (item.kind !== 'issue' || item.contentId === null) continue;
+        const card = assess(item, rule);
+        const isMap = card.place.lane === 'maps';
+        if (!isMap && !(card.spec !== null && card.place.lane === 'pipeline' && !card.closed)) continue;
+        const target = isMap ? maps : specs;
+        const previous = (isMap ? snapshot.maps : snapshot.specs).get(item.contentId);
+        if (previous && (isMap ? !wayfinderChanged : incremental && !scope.full && !changedIssues.has(item.contentId))) { target.set(item.contentId, previous); continue; }
+        const read = await github.listMapChildren(item.contentId).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+        results.push(read);
+        if (!read.data) break;
+        target.set(item.contentId, read.data);
+      }
+      if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      // The project has issues when any card of the open columns is one; only a project showing none asks GitHub, for the closed ones too.
+      hasIssues = snapshot.hasIssues === true || hasAnyIssue(items.data) || hasAnyIssue(done?.data ?? snapshot.done ?? []);
+      if (!hasIssues && github.countProjectIssues && !results.some(result => result.state !== 'complete')) {
+        const count = await github.countProjectIssues(mapping.id).catch((error: unknown) => { failed(projectId, snapshot); throw error; });
+        results.push(count);
+        if (count.data !== null) hasIssues = count.data > 0;
+        if (run.closed || snapshots.get(projectId) !== snapshot) return;
+      }
+    }
     const limited = results.find(result => result.state === 'rate_limited');
     const incomplete = results.find(result => result.state !== 'complete' || result.data === null);
     const retryAtMs = Math.max(0, ...results.map(result => result.retryAtMs ?? 0)) || null;
@@ -88,13 +317,16 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       return;
     }
     const previousItems = snapshot.items;
-    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; }
+    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; snapshot.maps = maps; snapshot.specs = specs; }
     if (done?.data) snapshot.done = done.data;
+    if (hasIssues || (done?.data && hasAnyIssue(done.data))) snapshot.hasIssues = true;
+    else if (hasIssues === false && snapshot.hasIssues === null) snapshot.hasIssues = false;
     snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now();
     if (items) snapshot.stale = false;
     if (items && snapshot.mappingValid) recordCycles(project, configuration, mapping, snapshot.items, previousItems);
+    if (scope.queue) unchangedCycles.set(projectId, 0);
     awaiting.delete(projectId);
-    const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid]);
+    const fingerprint = fingerprintOf([snapshot.items, snapshot.done, snapshot.mappingValid, [...snapshot.maps], [...snapshot.specs]]);
     if (fingerprint === snapshot.fingerprint) return;
     snapshot.fingerprint = fingerprint; snapshot.revision += 1;
     storage.recordBoardUpdate(projectId);
@@ -102,7 +334,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   /** One read per project at a time; callers that arrive meanwhile share it. */
   function sync(projectId: string, scope: SyncScope): Promise<void> {
     const pending = reads.get(projectId);
-    if (pending && (!scope.queue || pending.queue) && (!scope.done || pending.done)) return pending.promise;
+    if (pending && (!scope.queue || pending.queue) && (!scope.done || pending.done) && (!scope.full || pending.full)) return pending.promise;
     // A read in flight with another scope finishes first; the missing part is read after it.
     const current = (pending ? pending.promise.catch(() => undefined) : Promise.resolve()).then(() => read(projectId, scope))
       .finally(() => { if (reads.get(projectId)?.promise === current) reads.delete(projectId); });
@@ -129,7 +361,9 @@ export function createSync(ctx: BoardContext, tickMs: number) {
         facts: { retry_at_ms: run.blockedUntilMs }, recovery: 'Aguarde o desbloqueio; o Quadro continua mostrando os últimos dados lidos.' });
     }
     if (configuration.github_project) github.invalidateProject(configuration.github_project.id);
-    await sync(projectId, scopeOf(projectId));
+    resetCadence(projectId);
+    await sync(projectId, { ...scopeOf(projectId), full: true });
+    resetCadence(projectId);
     dueAtMs.set(projectId, now() + pollingIntervalMs(ctx));
   }
   /** `Atualizar painel`: synchronizes the projects with automation on, one after the other. Stops at the first rate limit (503 with `retry_at_ms`). */
@@ -151,6 +385,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   /** Every project is due at once, and a tick already running is followed by another that sees it: the esteira just turned on and must not wait out the last cadence. */
   function readNow(): Promise<void> {
     dueAtMs.clear();
+    unchangedCycles.clear();
     return (ticking ?? Promise.resolve()).catch(() => undefined).then(tick);
   }
   async function evaluate(): Promise<void> {
@@ -173,7 +408,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     for (const id of [...awaiting]) if (!targets.has(id)) awaiting.delete(id);
     if (finishedPending) {
       finishedPending = false;
-      for (const id of targets.keys()) { dueAtMs.set(id, 0); awaiting.add(id); confirmations.set(id, t + CONFIRMATION_DELAY_MS); }
+      for (const id of targets.keys()) { dueAtMs.set(id, 0); unchangedCycles.set(id, 0); awaiting.add(id); confirmations.set(id, t + CONFIRMATION_DELAY_MS); }
     }
     // The confirmation is owed only to a project still watched: nobody watching, no read.
     for (const [id, at] of confirmations) {
@@ -183,8 +418,9 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (t < run.blockedUntilMs) return;
     for (const [id, cadence] of targets) {
       if (run.closed || (dueAtMs.get(id) ?? 0) > t) continue;
-      dueAtMs.set(id, t + cadence);
+      dueAtMs.set(id, t + cadenceFor(id, cadence));
       await syncQuietly(id, scopeOf(id));
+      if (dueAtMs.has(id)) dueAtMs.set(id, now() + cadenceFor(id, cadence));
       if (now() < run.blockedUntilMs) break;
     }
   }
@@ -193,7 +429,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   timer.unref();
 
   return {
-    sync, syncQuietly, scopeOf, wantDone, isReading: (projectId: string): boolean => reads.has(projectId), synchronize, synchronizeAutomated, tick, readNow, observeAttempt,
+    sync, syncQuietly, scopeOf, wantDone, resetCadence, isReading: (projectId: string): boolean => reads.has(projectId), synchronize, synchronizeAutomated, tick, readNow, observeAttempt,
     /** An attempt just ended or a project owes a refresh: the automatic dispatch waits. */
     refreshPending: (): boolean => finishedPending || awaiting.size > 0,
     presence: {

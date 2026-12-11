@@ -46,7 +46,7 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
     else {
       const issue = issues.get(command.issueId)!;
       if (command.kind === 'add_assignee') { issue.assignees.push({ id: accountId, login: 'test-user' }); hooks.afterAssign?.(issue); }
-      else issue.assignees = issue.assignees.filter(assignee => assignee.id !== command.assigneeId);
+      else if (command.kind === 'remove_assignee') issue.assignees = issue.assignees.filter(assignee => assignee.id !== command.assigneeId);
     }
     return { sent: true, reason: null, retryAtMs: null };
   });
@@ -220,6 +220,18 @@ describe('Executar', () => {
     expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status']);
     expect(w.issues.get('I_p2')!.memberships[0]!.statusValues[0]!.optionId).toBe(after);
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')?.ready ?? false).toBe(false);
+  });
+
+  it('Agent Brief prevails over a valid body: the card shows the brief criteria and Executar does not find the issue changed', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    const issue = w.issues.get('I_test')!;
+    issue.labels = ['ready-for-agent'];
+    issue.comments.push({ id: 'C_brief', url: `${issue.url}#issuecomment-1`, author: { login: 'test-user' }, updatedAt: '2026-12-08T00:01:00Z', authorAssociation: 'OWNER',
+      body: '## Agent Brief\n\n**Summary:** Fazer.\n\n**Acceptance criteria:**\n- [ ] Critério do brief' });
+    await w.board.sync(w.f.projectId);
+    expect(w.card('I_test').situation.code).toBe('available');
+    expect(w.board.issue(w.f.projectId, 'I_test').view).toMatchObject({ criteria_valid: true, criteria: [{ id: 'ac-1', text: 'Critério do brief' }] });
+    expect(await w.run('I_test')).toMatchObject({ result: 'started' });
   });
 
   it('refuses an issue_version that no longer matches, before and after the snapshot, without writing to GitHub', async () => {
@@ -588,7 +600,8 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
       if (command.kind === 'set_status') base.issue.memberships[0]!.statusValues[0]!.optionId = STATUS[command.to];
       return { sent: true, reason: null, retryAtMs: null };
     });
-    const github = layered(createGitHub(), { listBoardItems: boardGitHub(base.github).listBoardItems, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },
+    const reader = boardGitHub(base.github);
+    const github = layered(createGitHub(), { listBoardItems: reader.listBoardItems, getBoardIssue: reader.getBoardIssue, getIssueAgentBrief: reader.getIssueAgentBrief, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },
       { getIssueContextById: purposeIssueReader(base.github) }, base.github);
     const f = await composeAttemptFixture(base, { ports: { github } }); resources.push(f);
     const app = createApp(f.composition); resources.push(app);

@@ -1,15 +1,17 @@
-import { mkdir, readdir, realpath, rm } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { ProjectFolderInspection } from '#contracts';
 import type { GitHub } from '../github/index.js';
 import { cloneArguments, directoryIdentity, observeClone, pathExists } from './clone-support.js';
+import type { CommitIdentityResolver } from './commit-identity.js';
 import type { GitReader } from './git.js';
-import { githubReference } from './inspect.js';
+import { githubReference, validBranch } from './inspect.js';
 
-/** Codes are the import diagnostics the coordinator records; nothing here carries paths or URLs. */
-export class ProjectFolderError extends Error { constructor(readonly code: string) { super(code); } }
+/** Codes are the import diagnostics the coordinator records. `paths` are repository-relative setup files (`IMPORT_SETUP_WORKTREE_DIRTY` lists the ones with uncommitted changes); no machine paths or URLs. */
+export class ProjectFolderError extends Error { constructor(readonly code: string, readonly paths: readonly string[] = []) { super(code); } }
 const fail = (code: string): never => { throw new ProjectFolderError(code); };
 const cloneTimeoutMs = 30 * 60_000;
+const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 export interface FolderReservation {
   /** True only when this call created the directory: the sole proof allowing the factory to remove it later. */
@@ -20,8 +22,24 @@ export interface FolderReservation {
 export interface ProjectFolderReservationInput { projectsRoot: string; destination: string; repositoryId: string }
 export interface ProjectFolderCloneInput { root: string; repositoryUrl: string; baseBranch: string }
 export interface ProjectFolderVerificationInput { root: string; repositoryId: string; baseBranch: string; adopted: boolean; identity: string | null }
+export interface BaseSetupCommitInput {
+  root: string;
+  baseBranch: string;
+  files: readonly { path: string; content: string }[];
+  message: string;
+}
 
-export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository'>, git?: GitReader) {
+function safeRelativeSetupPath(filePath: string): void {
+  if (!filePath || filePath.length > 1024 || isAbsolute(filePath) || /[\\:<>"|?*\x00-\x1f\x7f]/.test(filePath)) {
+    fail('IMPORT_SETUP_PATH_INVALID');
+  }
+  const parts = filePath.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
+    fail('IMPORT_SETUP_PATH_INVALID');
+  }
+}
+
+export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository'>, git?: GitReader, commitIdentity?: CommitIdentityResolver) {
   async function requireIdentity(root: string, identity: string | null): Promise<void> {
     if (identity === null) return;
     const current = await directoryIdentity(root).catch(() => null);
@@ -111,6 +129,114 @@ export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository
         if (observed.repositoryId === null) return view('unavailable', checkout, 'REMOTE_UNCONFIRMED');
         return view(observed.repositoryId === repositoryId ? 'same_repository' : 'other_repository', checkout, null);
       } catch { return view('unavailable', null, 'FOLDER_UNAVAILABLE'); }
+    },
+    async hasBaseSetupDirectory(root: string, baseBranch: string, directory: string): Promise<boolean> {
+      if (!git) return fail('CONTEXT_UNAVAILABLE');
+      if (!validBranch(baseBranch)) fail('BASE_BRANCH_INVALID');
+      safeRelativeSetupPath(directory);
+      const res = await git(root, ['ls-tree', '--name-only', '--end-of-options', `refs/heads/${baseBranch}`, '--', `${directory}/`]);
+      return res.exitCode === 0 && res.stdout.trim() !== '';
+    },
+    async readBaseSetupFiles(root: string, baseBranch: string, paths: readonly string[]): Promise<Array<{ path: string; content: string }>> {
+      if (!git) return fail('CONTEXT_UNAVAILABLE');
+      if (!validBranch(baseBranch)) fail('BASE_BRANCH_INVALID');
+      const result: Array<{ path: string; content: string }> = [];
+      for (const filePath of paths) {
+        safeRelativeSetupPath(filePath);
+        const showed = await git(root, ['show', '--end-of-options', `refs/heads/${baseBranch}:${filePath}`]);
+        if (showed.exitCode === 0) result.push({ path: filePath, content: showed.stdout });
+      }
+      return result;
+    },
+    async commitBaseSetupFiles(input: BaseSetupCommitInput): Promise<{ commitSha: string }> {
+      if (!git) return fail('CONTEXT_UNAVAILABLE');
+      if (!validBranch(input.baseBranch) || input.files.length === 0) fail('IMPORT_SETUP_COMMIT_INVALID');
+      for (const file of input.files) safeRelativeSetupPath(file.path);
+      const baseRef = `refs/heads/${input.baseBranch}`;
+      const parentResult = await git(input.root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${baseRef}^{commit}`]);
+      const parentSha = parentResult.stdout.trim();
+      if (parentResult.exitCode !== 0 || !oidPattern.test(parentSha)) fail('IMPORT_SETUP_COMMIT_FAILED');
+      let author: { name: string; email: string } | null = null;
+      try { author = (await commitIdentity?.()) ?? null; } catch { fail('COMMIT_IDENTITY_UNAVAILABLE'); }
+      if (!author) {
+        const nameRes = await git(input.root, ['config', '--get', 'user.name']);
+        const emailRes = await git(input.root, ['config', '--get', 'user.email']);
+        const name = nameRes.exitCode === 0 ? nameRes.stdout.trim() : '';
+        const email = emailRes.exitCode === 0 ? emailRes.stdout.trim() : '';
+        author = name && email && !/[\r\n\x00<>]/.test(name) && !/[\r\n\x00<>]/.test(email)
+          ? { name, email }
+          : { name: 'Nova Fabrica', email: 'factory@local' };
+      }
+      const head = await git(input.root, ['symbolic-ref', '--quiet', 'HEAD']);
+      if (head.exitCode === 0 && head.stdout.trim() === baseRef) {
+        // The base branch is checked out: the setup writes its files into the working tree, so it never runs over changes that are not committed (staged, modified, untracked or ignored).
+        const status = await git(input.root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--', ...input.files.map(file => `:(literal)${file.path}`)]);
+        if (status.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        const dirty = status.stdout.split('\0').filter(entry => entry.length > 3).map(entry => entry.slice(3));
+        if (dirty.length > 0) throw new ProjectFolderError('IMPORT_SETUP_WORKTREE_DIRTY', dirty);
+        const writtenPaths: string[] = [];
+        for (const file of input.files) {
+          const target = join(input.root, file.path);
+          await mkdir(dirname(target), { recursive: true });
+          await writeFile(target, file.content, 'utf8');
+          writtenPaths.push(file.path);
+        }
+        const add = await git(input.root, ['add', '--', ...writtenPaths]);
+        if (add.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        const commit = await git(input.root, [
+          '-c', 'commit.gpgsign=false', '-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`,
+          'commit', '--only', '-m', input.message, '--', ...writtenPaths,
+        ], { isolatedConfig: true });
+        if (commit.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        const headSha = await git(input.root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${baseRef}^{commit}`]);
+        const commitSha = headSha.stdout.trim();
+        if (headSha.exitCode !== 0 || !oidPattern.test(commitSha)) fail('IMPORT_SETUP_COMMIT_FAILED');
+        return { commitSha };
+      }
+      const gitDirRes = await git(input.root, ['rev-parse', '--git-dir']);
+      const rawGitDir = gitDirRes.exitCode === 0 ? gitDirRes.stdout.trim() : '';
+      if (!rawGitDir) fail('IMPORT_SETUP_COMMIT_FAILED');
+      const gitDir = resolve(input.root, rawGitDir);
+      const tempIndex = join(gitDir, `factory-setup-index-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      try {
+        const readTree = await git(input.root, ['read-tree', `${parentSha}^{tree}`], { indexFile: tempIndex });
+        if (readTree.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        for (const file of input.files) {
+          const hashed = await git(input.root, ['hash-object', '-w', '--stdin'], { input: file.content });
+          const blobSha = hashed.stdout.trim();
+          if (hashed.exitCode !== 0 || !oidPattern.test(blobSha)) fail('IMPORT_SETUP_COMMIT_FAILED');
+          const updated = await git(input.root, ['update-index', '--add', '--cacheinfo', `100644,${blobSha},${file.path}`], { indexFile: tempIndex });
+          if (updated.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        }
+        const treeRes = await git(input.root, ['write-tree'], { indexFile: tempIndex });
+        const treeSha = treeRes.stdout.trim();
+        if (treeRes.exitCode !== 0 || !oidPattern.test(treeSha)) fail('IMPORT_SETUP_COMMIT_FAILED');
+        const committed = await git(input.root, [
+          '-c', 'commit.gpgsign=false', '-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`,
+          'commit-tree', treeSha, '-p', parentSha,
+        ], { input: input.message, isolatedConfig: true });
+        const commitSha = committed.stdout.trim();
+        if (committed.exitCode !== 0 || !oidPattern.test(commitSha)) fail('IMPORT_SETUP_COMMIT_FAILED');
+        const updatedRef = await git(input.root, ['update-ref', baseRef, commitSha, parentSha]);
+        if (updatedRef.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        return { commitSha };
+      } finally {
+        await rm(tempIndex, { force: true }).catch(() => {});
+      }
+    },
+    async hasPendingBasePush(root: string, baseBranch: string): Promise<boolean> {
+      if (!git || !validBranch(baseBranch)) return false;
+      try {
+        const local = await git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${baseBranch}^{commit}`]);
+        const remote = await git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/remotes/origin/${baseBranch}^{commit}`]);
+        if (local.exitCode !== 0 || remote.exitCode !== 0) return false;
+        const count = await git(root, ['rev-list', '--count', '--end-of-options', `refs/remotes/origin/${baseBranch}..refs/heads/${baseBranch}`]);
+        if (count.exitCode !== 0) return false;
+        const n = Number(count.stdout.trim());
+        return Number.isSafeInteger(n) && n > 0;
+      } catch {
+        return false;
+      }
     },
   };
 }

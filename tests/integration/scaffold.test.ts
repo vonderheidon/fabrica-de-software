@@ -10,6 +10,8 @@ import { toHttpScaffoldPlan, toHttpCreationView } from '../../apps/controller/sr
 import { createScaffold, type ScaffoldDependencies } from '../../apps/controller/src/modules/projects/index.js';
 import { projectsFolderAt } from '../fixtures/projects-folder.js';
 import { loadScaffoldCatalog, renderEngineering, renderScaffoldReadme } from '../../apps/controller/src/modules/projects/scaffold-resources.js';
+import { loadSetupTemplates, setupLabels } from '../../apps/controller/src/modules/projects/matt-setup.js';
+import { fakeMattPlugin, mattTemplatePath, mattTemplates } from '../fixtures/matt-plugin.js';
 import { createLocalScaffolder } from '../../apps/controller/src/modules/workspaces/scaffold.js';
 import { ScaffoldWorkspaceError } from '../../apps/controller/src/modules/workspaces/scaffold-path-guard.js';
 import { GitReadError, type GitReader } from '../../apps/controller/src/modules/workspaces/git.js';
@@ -30,7 +32,7 @@ afterEach(async () => {
 });
 function fixture(options: { commitIdentity?: () => Promise<{ name: string; email: string } | null> } = {}) {
   const cache = resolve('.cache'); mkdirSync(cache,{ recursive: true }); const directory = mkdtempSync(join(cache,'scaffold-test-')); directories.push(directory);
-  const projectsRoot = join(directory,'projects'); mkdirSync(projectsRoot);
+  const projectsRoot = join(directory,'projects'); mkdirSync(projectsRoot); const pluginsDirectory = fakeMattPlugin(directory);
   const storageOptions = { dataDirectory: join(directory,'data'), busyTimeoutMs: 20 };
   const storage = openStorage(storageOptions);
   cleanup.push(() => storage.close());
@@ -85,14 +87,15 @@ function fixture(options: { commitIdentity?: () => Promise<{ name: string; email
     inspectScaffoldRemote: vi.fn(async () => ({ state: 'complete' as const, data: { ownerLogin: 'fixture-user', repositoryId: null }, diagnostics: [], retryAtMs: null })),
     createScaffoldRepository: vi.fn<NonNullable<ScaffoldDependencies['github']['createScaffoldRepository']>>(async (effect, _account, authorize) => { await authorize(); return confirmed(effect); }),
     reconcileScaffoldRepository: vi.fn<NonNullable<ScaffoldDependencies['github']['reconcileScaffoldRepository']>>(async effect => confirmed(effect)),
+    ensureScaffoldLabels: vi.fn<NonNullable<ScaffoldDependencies['github']['ensureScaffoldLabels']>>(async (effect, _account, _labels, authorize) => { await authorize(); return confirmed(effect); }),
     createBoardOperation: vi.fn<NonNullable<ScaffoldDependencies['github']['createBoardOperation']>>(async (operation, _target, _repository, _account, authorize, markSent) => { if (operation.kind !== 'verify_board') { await authorize(); markSent(); } return boardResult(operation); }),
     reconcileBoardOperation: vi.fn<NonNullable<ScaffoldDependencies['github']['reconcileBoardOperation']>>(async operation => boardResult(operation)),
   };
-  const logFailure = vi.fn(); const scaffold = createScaffold({ storage, github, workspaces, projectsFolder: projectsFolderAt(projectsRoot), logFailure }); cleanup.push(() => scaffold.close());
+  const logFailure = vi.fn(); const scaffold = createScaffold({ storage, github, workspaces, projectsFolder: projectsFolderAt(projectsRoot), logFailure, pluginsDirectory }); cleanup.push(() => scaffold.close());
   const db = new Database(join(directory,'data','factory.sqlite')); cleanup.push(() => { db.close(); });
   db.prepare('INSERT INTO accounts(github_account_id,login,observed_at_ms,created_at_ms,updated_at_ms) VALUES (?,?,1,1,1)').run(login, login);
   db.prepare('UPDATE factory_settings SET account_id=?').run(login);
-  return { directory, projectsRoot, storage, scaffold, workspaces, github, calls, db, logFailure, guard, acquireGuard, changeAccount: () => { login = 'other-user'; }, failGit: () => { failGit = true; }, clearIdentity: () => { missingIdentity = true; },
+  return { directory, projectsRoot, pluginsDirectory, storage, scaffold, workspaces, github, calls, db, logFailure, guard, acquireGuard, changeAccount: () => { login = 'other-user'; }, failGit: () => { failGit = true; }, clearIdentity: () => { missingIdentity = true; },
     restoreAccount: () => { login = 'fixture-user'; }, failConfig: (exitCode: number) => { configExit = exitCode; }, rejectConfig: (error: Error) => { configError = error; } };
 }
 async function choices(f: ReturnType<typeof fixture>, destinationRelative = 'new-project'): Promise<ScaffoldInput> {
@@ -102,12 +105,10 @@ async function choices(f: ReturnType<typeof fixture>, destinationRelative = 'new
 }
 async function authorized(f: ReturnType<typeof fixture>): Promise<CreateScaffold> { const p = await f.scaffold.plan(await choices(f)); return { planHash: p.planHash, plan: p.plan, authorized: true }; }
 async function customTemplate(f: ReturnType<typeof fixture>, files: { path: string; content: string }[]) {
-  const resourcesDirectory = join(f.directory, 'resources'); mkdirSync(join(resourcesDirectory, 'engineering'), { recursive: true });
-  const resources = (await loadScaffoldCatalog()).engineering;
-  for (const [index, name] of ['issue-tracker', 'domain', 'triage-labels'].entries()) writeFileSync(join(resourcesDirectory, 'engineering', `${name}.md`), resources[index]!, 'utf8');
+  const resourcesDirectory = join(f.directory, 'resources'); mkdirSync(resourcesDirectory, { recursive: true });
   const catalogPath = join(resourcesDirectory, 'catalog.v1.json');
   writeFileSync(catalogPath, JSON.stringify({ formatVersion: 1, id: 'factory.engineering', templates: [{ id: 'custom.v1', label: 'Custom', files }] }), 'utf8');
-  const scaffold = createScaffold({ storage: f.storage, github: f.github, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.projectsRoot), logFailure: f.logFailure, resourcesDirectory });
+  const scaffold = createScaffold({ storage: f.storage, github: f.github, workspaces: f.workspaces, projectsFolder: projectsFolderAt(f.projectsRoot), logFailure: f.logFailure, resourcesDirectory, pluginsDirectory: f.pluginsDirectory });
   cleanup.push(() => scaffold.close());
   return { scaffold, resourcesDirectory, catalogPath };
 }
@@ -196,7 +197,7 @@ describe('local scaffold planning and durable creation (controlled Git and canon
     expect(options.creationModes.map(m => m.capability.available)).toEqual([true]);
     const input = await choices(f); const first = await f.scaffold.plan(input); const second = await f.scaffold.plan(input);
     expect(Value.Check(ScaffoldPlanned,first)).toBe(true); expect(first).toEqual(second);
-    expect(first.plan).toMatchObject({ destination: join(f.projectsRoot,'new-project'), ownerId: 'OWNER_test', engineering: { tracker: 'github', installsSkills: false, createsLabels: false }, account: { id: 'fixture-user' } });
+    expect(first.plan).toMatchObject({ destination: join(f.projectsRoot,'new-project'), ownerId: 'OWNER_test', engineering: { tracker: 'github', instructionFile: 'AGENTS.md', installsSkills: false, createsLabels: true }, account: { id: 'fixture-user' } });
     expect(first.plan.files.map(f => f.path)).toContain('AGENTS.md');
     expect(first.plan.engineering.triageEnabled).toBe(true);
     expect(first.plan.files.map(f => f.path)).toContain('docs/agents/triage-labels.md');
@@ -273,13 +274,13 @@ describe('local scaffold planning and durable creation (controlled Git and canon
     expect(existsSync(join(f.projectsRoot, input.destinationRelative))).toBe(false);
     expect(f.db.prepare('SELECT count(*) AS n FROM project_creations').get()).toEqual({ n: 0 }); expect(f.calls).toEqual([]);
   });
-  it.each(['template', 'required_resource'])('invalidates authorization when a distributed %s changes before creation', async change => {
+  it.each(['template', 'plugin_template'])('invalidates authorization when a distributed %s changes before creation', async change => {
     const f = fixture(); const custom = await customTemplate(f, [{ path: 'README.md', content: 'Original template.' }]);
     const options = await custom.scaffold.getOptions(); const template = options.templates[0]!;
     const planned = await custom.scaffold.plan({ ...await choices(f), templateId: template.id, templateDigest: template.digest });
     if (change === 'template') writeFileSync(custom.catalogPath, readFileSync(custom.catalogPath, 'utf8').replace('Original template.', 'Changed template.'), 'utf8');
-    else unlinkSync(join(custom.resourcesDirectory, 'engineering', 'domain.md'));
-    await expect(custom.scaffold.create({ planHash: planned.planHash, plan: planned.plan, authorized: true }, randomUUID())).rejects.toMatchObject({ code: change === 'template' ? 'SCAFFOLD_TEMPLATE_CHANGED' : 'SCAFFOLD_RESOURCE_INVALID' });
+    else unlinkSync(mattTemplatePath(f.pluginsDirectory, 'domain.md'));
+    await expect(custom.scaffold.create({ planHash: planned.planHash, plan: planned.plan, authorized: true }, randomUUID())).rejects.toMatchObject({ code: change === 'template' ? 'SCAFFOLD_TEMPLATE_CHANGED' : 'SETUP_TEMPLATES_UNAVAILABLE' });
     expect(existsSync(planned.plan.destination)).toBe(false); expect(f.calls).toEqual([]);
     expect(f.db.prepare('SELECT count(*) AS n FROM project_creations').get()).toEqual({ n: 0 });
   });
@@ -376,57 +377,125 @@ describe('local scaffold planning and durable creation (controlled Git and canon
   });
 });
 
-describe('distributed engineering resources', () => {
+describe('engineering files of a new project', () => {
+  const plugin = () => loadSetupTemplates(fakeMattPlugin(mkdtempSync(resolve('.cache/scaffold-plugin-'))));
   it.each(['  ## Agent Skills ##\r\n', 'Agent skills\n------------\n'])('updates an existing Markdown section %j while preserving code examples and surrounding instructions', async heading => {
-    const catalog = await loadScaffoldCatalog();
+    const templates = await plugin();
     const example = '```markdown\n## Agent skills\n### Issue tracker\n```\n';
     const original = `# Existing\n\n${example}\n${heading}\nCustom guidance.\n\n  ### Domain docs ###\n\nKeep domain guidance.\n\n# Other\n\nKeep other byte for byte.\n`;
-    const files = renderEngineering([{ path: 'AGENTS.md', content: original }], catalog.engineering, true);
+    const { files } = renderEngineering([{ path: 'AGENTS.md', content: original }], templates);
     const agents = files.find(file => file.path === 'AGENTS.md')!.content;
     expect(agents).toContain(example); expect(agents).toContain(heading); expect(agents).toContain('Keep domain guidance.');
     expect(agents).toContain('# Other\n\nKeep other byte for byte.\n');
     expect(agents).not.toMatch(/^### Domain docs$/m); expect(agents).toContain('docs/agents/domain.md');
     expect(agents.slice(agents.indexOf('# Other'))).not.toContain('docs/agents/');
-    const again = renderEngineering(files.filter(file => !file.path.startsWith('docs/agents/')), catalog.engineering, true);
+    const again = renderEngineering(files.filter(file => !file.path.startsWith('docs/agents/')), templates).files;
     expect(again.find(file => file.path === 'AGENTS.md')!.content).toBe(agents);
   });
   it('rejects duplicate recognized instruction sections instead of creating ambiguous pointers', async () => {
-    const catalog = await loadScaffoldCatalog();
+    const templates = await plugin();
     for (const content of ['## Agent skills\n\n  ## Agent skills ##\n', '## Agent skills\n\n### Domain docs\n\n### Domain docs ###\n']) {
-      expect(() => renderEngineering([{ path: 'AGENTS.md', content }], catalog.engineering, true)).toThrow();
+      expect(() => renderEngineering([{ path: 'AGENTS.md', content }], templates)).toThrow();
     }
   });
   it('places mandatory ignores after template exceptions, keeps examples versionable and remains stable on a second render', async () => {
-    const catalog = await loadScaffoldCatalog(); const original = '.env\nnode_modules/\n*.key\n!.env\n!node_modules/\n!private.key\n';
-    const files = renderEngineering([{ path: '.gitignore', content: original }, { path: '.env.example', content: 'PUBLIC_OPTION=value\n' }], catalog.engineering, false);
+    const templates = await plugin(); const original = '.env\nnode_modules/\n*.key\n!.env\n!node_modules/\n!private.key\n';
+    const { files } = renderEngineering([{ path: '.gitignore', content: original }, { path: '.env.example', content: 'PUBLIC_OPTION=value\n' }], templates);
     const ignore = files.find(file => file.path === '.gitignore')!.content;
     expect(ignore.startsWith(original)).toBe(true);
     for (const pattern of ['.env', 'node_modules/', '*.key']) expect(ignore.lastIndexOf(`\n${pattern}\n`)).toBeGreaterThan(ignore.indexOf(`\n!${pattern}`));
     expect(ignore).toContain('!.env.example\n!.env.*.example'); expect(ignore).toContain('credentials\ncredentials.*\nid_rsa\n');
     expect(files.find(file => file.path === '.env.example')!.content).toBe('PUBLIC_OPTION=value\n');
-    const again = renderEngineering(files.filter(file => !file.path.startsWith('docs/agents/')), catalog.engineering, false);
+    const again = renderEngineering(files.filter(file => !file.path.startsWith('docs/agents/')), templates).files;
     expect(again.find(file => file.path === '.gitignore')!.content).toBe(ignore);
   });
-  it('preserves surrounding AGENTS and CLAUDE instructions without duplicate sections; triage is conditional', async () => {
-    const catalog = await loadScaffoldCatalog(); const original = '# Existing\n\nKeep this.\n\n## Agent skills\n\nCustom guidance.\n\n### Domain docs\n\nCustom domain guidance.\n\n## Other\n\nKeep other.\n';
-    const files = [{ path: 'AGENTS.md',content: original }, { path: 'CLAUDE.md',content: 'Keep Claude exactly.\n' }];
-    const rendered = renderEngineering(files,catalog.engineering,true); const agents = rendered.find(f => f.path === 'AGENTS.md')!.content;
-    expect(agents).toContain('Custom guidance.'); expect(agents).toContain('Custom domain guidance.'); expect(agents).toContain('Keep other.');
-    expect(agents.match(/^## Agent skills$/gm)).toHaveLength(1); expect(agents.match(/^### Domain docs$/gm)).toHaveLength(1);
-    expect(rendered.find(f => f.path === 'CLAUDE.md')?.content).toBe('Keep Claude exactly.\n'); expect(rendered.some(f => f.path.endsWith('triage-labels.md'))).toBe(true);
-    const second = renderEngineering(rendered.filter(f => !f.path.startsWith('docs/agents/')),catalog.engineering,true);
-    expect(second.find(f => f.path === 'AGENTS.md')?.content).toBe(agents);
+  it('AC-2: with both instruction files, CLAUDE.md receives the block and AGENTS.md stays exactly as it is; the triage files are always included', async () => {
+    const templates = await plugin(); const original = '# Existing\n\nKeep this.\n\n## Agent skills\n\nCustom guidance.\n\n### Domain docs\n\nCustom domain guidance.\n\n## Other\n\nKeep other.\n';
+    const { files: rendered, instructionFile } = renderEngineering([{ path: 'CLAUDE.md', content: original }, { path: 'AGENTS.md', content: 'Keep agents exactly.\n' }], templates);
+    const claude = rendered.find(f => f.path === 'CLAUDE.md')!.content; expect(instructionFile).toBe('CLAUDE.md');
+    expect(claude).toContain('Custom guidance.'); expect(claude).toContain('Custom domain guidance.'); expect(claude).toContain('Keep other.');
+    expect(claude.match(/^## Agent skills$/gm)).toHaveLength(1); expect(claude.match(/^### Domain docs$/gm)).toHaveLength(1);
+    expect(rendered.find(f => f.path === 'AGENTS.md')?.content).toBe('Keep agents exactly.\n'); expect(rendered.some(f => f.path.endsWith('triage-labels.md'))).toBe(true);
+    const second = renderEngineering(rendered.filter(f => !f.path.startsWith('docs/agents/')), templates).files;
+    expect(second.find(f => f.path === 'CLAUDE.md')?.content).toBe(claude);
   });
-  it('refuses missing mandatory resources, unsafe template files and duplicate Agent skills blocks', async () => {
+  it('refuses a missing catalog, unsafe template files and duplicate Agent skills blocks', async () => {
     const directory = mkdtempSync(resolve('.cache/scaffold-resources-')); directories.push(directory);
     await expect(loadScaffoldCatalog(directory)).rejects.toMatchObject({ code: 'SCAFFOLD_RESOURCE_INVALID' });
-    mkdirSync(join(directory,'engineering'));
-    for (const name of ['issue-tracker','domain','triage-labels']) writeFileSync(join(directory,'engineering',`${name}.md`),'Resource');
     for (const path of ['../escape','.env','.agents/skills/copied.md','docs','docs/file.md']) {
       writeFileSync(join(directory,'catalog.v1.json'),JSON.stringify({ formatVersion: 1,id: 'factory.engineering',templates: [{ id: 'bad',label: 'Bad',files: [{ path,content: 'x' }, ...(path === 'docs' ? [{ path: 'docs/file.md',content: 'x' }] : [])] }] }));
       if (path !== 'docs/file.md') await expect(loadScaffoldCatalog(directory)).rejects.toMatchObject({ code: 'SCAFFOLD_RESOURCE_INVALID' });
     }
-    expect(() => renderEngineering([{ path: 'AGENTS.md',content: '## Agent skills\n\n## Agent skills\n' }],['a','b','c'],false)).toThrow();
+    expect(() => renderEngineering([{ path: 'AGENTS.md',content: '## Agent skills\n\n## Agent skills\n' }], { issueTracker: 'a', triageLabels: 'b', domain: 'c', formatWorkflow: 'd' })).toThrow();
+  });
+});
+
+describe('setup of the Matt Pocock skills in a created project', () => {
+  it('AC-1: the project created by the scaffold has docs/agents/*.md identical to the templates of the installed plugin and the format workflow', async () => {
+    const f = fixture(); const body = await authorized(f);
+    const operation = await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
+    expect(f.scaffold.getCreation(operation.resource.id).creation.state).toBe('completed');
+    const read = (name: string) => readFileSync(join(body.plan.destination, 'docs', 'agents', name), 'utf8');
+    expect(read('issue-tracker.md')).toBe(mattTemplates['issue-tracker-github.md']);
+    expect(read('triage-labels.md')).toBe(mattTemplates['triage-labels.md']);
+    expect(read('domain.md')).toBe(mattTemplates['domain.md']);
+    expect(readFileSync(join(body.plan.destination, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toContain('uses: vonderheidon/fabrica-de-software/.github/actions/check-ready-for-agent@');
+    expect(body.plan.files.map(file => file.path)).toEqual(expect.arrayContaining(['.github/workflows/check-ready-for-agent.yaml', 'docs/agents/domain.md', 'docs/agents/issue-tracker.md', 'docs/agents/triage-labels.md']));
+    expect(body.plan.files.find(file => file.path === 'docs/agents/domain.md')!.bytes).toBe(Buffer.byteLength(mattTemplates['domain.md']));
+  });
+  it('AC-1: a plugin template that changes after the plan invalidates the authorization before anything is created', async () => {
+    const f = fixture(); const planned = await f.scaffold.plan(await choices(f));
+    writeFileSync(mattTemplatePath(f.pluginsDirectory, 'domain.md'), 'Outro conteúdo.\n');
+    await expect(f.scaffold.create({ planHash: planned.planHash, plan: planned.plan, authorized: true }, randomUUID())).rejects.toMatchObject({ code: 'SCAFFOLD_PLAN_CHANGED' });
+    expect(existsSync(planned.plan.destination)).toBe(false); expect(f.calls).toEqual([]);
+  });
+  it('AC-1: without the plugin templates the options report the missing prerequisite and the plan is refused', async () => {
+    const f = fixture(); unlinkSync(mattTemplatePath(f.pluginsDirectory, 'issue-tracker-github.md'));
+    expect((await f.scaffold.getOptions()).prerequisites.map(item => item.code)).toContain('SETUP_TEMPLATES_UNAVAILABLE');
+    await expect(f.scaffold.plan(await choices(f))).rejects.toMatchObject({ code: 'SETUP_TEMPLATES_UNAVAILABLE' });
+  });
+  it('AC-2: the created project holds the Agent skills block in AGENTS.md when the template has no CLAUDE.md', async () => {
+    const f = fixture(); const body = await authorized(f);
+    await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
+    const agents = readFileSync(join(body.plan.destination, 'AGENTS.md'), 'utf8');
+    expect(agents).toMatch(/^## Agent skills$/m); expect(agents).toContain('docs/agents/triage-labels.md');
+    expect(existsSync(join(body.plan.destination, 'CLAUDE.md'))).toBe(false);
+  });
+  it('AC-2: with a CLAUDE.md in the template the block goes there and no AGENTS.md is created', async () => {
+    const f = fixture(); const custom = await customTemplate(f, [{ path: 'CLAUDE.md', content: '# Meu projeto\n' }]);
+    const options = await custom.scaffold.getOptions(); const template = options.templates[0]!;
+    const planned = await custom.scaffold.plan({ ...await choices(f), templateId: template.id, templateDigest: template.digest });
+    expect(planned.plan.engineering.instructionFile).toBe('CLAUDE.md');
+    await custom.scaffold.create({ planHash: planned.planHash, plan: planned.plan, authorized: true }, randomUUID()); await custom.scaffold.drain();
+    expect(readFileSync(join(planned.plan.destination, 'CLAUDE.md'), 'utf8')).toMatch(/^# Meu projeto\n[\s\S]*## Agent skills/);
+    expect(existsSync(join(planned.plan.destination, 'AGENTS.md'))).toBe(false);
+  });
+  it('AC-4: after the repository exists and before the board, the scaffold asks for the ten labels and says so in the plan', async () => {
+    const f = fixture(); const body = await authorized(f);
+    expect(body.plan.engineering.createsLabels).toBe(true); expect(body.plan.effects).toContain('create_labels');
+    const operation = await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
+    expect(f.scaffold.getCreation(operation.resource.id).creation.state).toBe('completed');
+    expect(f.github.ensureScaffoldLabels).toHaveBeenCalledOnce();
+    const asked = f.github.ensureScaffoldLabels.mock.calls[0]![2].map(label => label.name);
+    expect(asked).toEqual(setupLabels.map(label => label.name));
+    expect([...asked].sort()).toEqual(['needs-info', 'needs-triage', 'ready-for-agent', 'ready-for-human', 'wayfinder:grilling', 'wayfinder:map', 'wayfinder:prototype', 'wayfinder:research', 'wayfinder:task', 'wontfix']);
+    expect(f.github.ensureScaffoldLabels.mock.invocationCallOrder[0]!).toBeLessThan(f.github.createBoardOperation.mock.invocationCallOrder[0]!);
+  });
+  it('AC-4: a labels failure keeps the creation partial, before the board, and a reconciliation finishes it', async () => {
+    const f = fixture(); const body = await authorized(f);
+    f.github.ensureScaffoldLabels.mockResolvedValueOnce({ state: 'unknown', receipt: null, reason: 'CREATION_LABELS_UNCONFIRMED', retryAtMs: null });
+    const operation = await f.scaffold.create(body, randomUUID()); await f.scaffold.drain();
+    const partial = f.scaffold.getCreation(operation.resource.id);
+    expect(partial.creation).toMatchObject({ state: 'partial', diagnostic: 'CREATION_LABELS_UNCONFIRMED' });
+    expect(f.github.createBoardOperation).not.toHaveBeenCalled();
+    await f.scaffold.reconcile(operation.resource.id, randomUUID(), `"creation:${operation.resource.id}:${partial.creation.revision}"`); await f.scaffold.drain();
+    expect(f.scaffold.getCreation(operation.resource.id).creation.state).toBe('completed');
+    expect(f.github.ensureScaffoldLabels).toHaveBeenCalledTimes(2);
+  });
+  it('AC-5: the Fábrica ships no templates of its own for docs/agents', () => {
+    expect(existsSync(resolve('resources/templates/engineering'))).toBe(false);
+    const catalog = JSON.parse(readFileSync(resolve('resources/templates/catalog.v1.json'), 'utf8')) as { templates: { files: { path: string }[] }[] };
+    expect(catalog.templates.flatMap(template => template.files.map(file => file.path)).filter(path => path.startsWith('docs/'))).toEqual([]);
   });
 });
 

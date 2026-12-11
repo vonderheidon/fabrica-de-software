@@ -8,6 +8,7 @@ import { OperatorDiagnosticCard, OperatorState } from '../../app/OperatorSupport
 import { operatorState } from '../../app/operator-language.js';
 import './ProjectCreationDialog.css';
 import { boardStages, visibleCreationEffects } from './creation-effects.js';
+import { StartProjectButton } from './StartProjectButton.js';
 import { ProjectFolderBlock } from './ProjectFolderBlock.js';
 import { hostFolderPath } from './projects-folder.js';
 
@@ -38,7 +39,7 @@ const stepLabels: Record<string, string> = {
   directory: 'Pasta', files: 'Arquivos do template', git: 'Repositório Git local', baseline: 'Commit inicial', registration: 'Cadastro do projeto',
   create_repository: 'Criar repositório remoto', associate_origin: 'Vincular repositório remoto', baseline_push: 'Publicar commit inicial',
   create_directory: 'Criar destino', write_template_and_engineering: 'Gravar template e engenharia', initialize_git: 'Inicializar Git', create_conventional_baseline: 'Criar commit inicial', register_local_project: 'Cadastrar projeto',
-  create_board: 'Criar quadro Kanban', configure_status: 'Configurar as cinco colunas', link_repository: 'Vincular quadro ao repositório', configure_view: 'Configurar visualização Kanban', verify_board: 'Conferir quadro e colunas',
+  create_labels: 'Criar rótulos de triagem e do wayfinder', create_board: 'Criar quadro Kanban', configure_status: 'Configurar as cinco colunas', link_repository: 'Vincular quadro ao repositório', configure_view: 'Configurar visualização Kanban', verify_board: 'Conferir quadro e colunas',
 };
 
 function suggestedPath(name: string): string {
@@ -400,7 +401,7 @@ export function ProjectCreationDialog({ creationId, onCreationId, onPlanReview, 
     </div>
     <div className="creation-resource-list"><h4>Arquivos planejados</h4>{plan.plan.files.map((file) => <div className="creation-resource-row" key={file.path}><code>{file.path}</code><span>{file.bytes} bytes</span></div>)}</div>
 
-    <div className="notice creation-engineering"><b>Engenharia incluída</b><p>Tracker {plan.plan.engineering.tracker} · domínio {plan.plan.engineering.domain} · instruções em {plan.plan.engineering.instruction_file} · triagem {plan.plan.engineering.triage_enabled ? 'incluída' : 'desativada'}. Nenhuma skill será instalada nem label criada.</p></div>
+    <div className="notice creation-engineering"><b>Engenharia incluída</b><p>Tracker {plan.plan.engineering.tracker} · domínio {plan.plan.engineering.domain} · instruções em {plan.plan.engineering.instruction_file} · triagem {plan.plan.engineering.triage_enabled ? 'incluída' : 'desativada'}. Nenhuma skill será instalada; os rótulos de triagem e do wayfinder que faltarem serão criados no repositório.</p></div>
     <div className="creation-effect-list"><h4>Efeitos previstos</h4><ul>{plan.plan.effects.map((effect) => <li key={effect}>{stepLabels[effect] ?? effect}</li>)}</ul></div>
     {plan.prerequisites.length > 0 && <div className="notice"><b>Pré-requisitos ainda pendentes</b>{plan.prerequisites.map((item) => <OperatorDiagnosticCard key={item.code} code={item.code} state="blocked" cause={item.message} recovery={item.recovery} />)}<a href="#principal/configuracao">Corrigir condições globais na Configuração</a></div>}
     <label className="creation-authorization"><input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.currentTarget.checked)} />Confirmo este plano e autorizo as ações listadas.</label>
@@ -486,6 +487,6 @@ export function CreationResult({ creationId, load, hostRoot = null, onRefresh, o
 
     {reconcileNotice && <div className="read-state" role="status">{reconcileNotice}</div>}
     {onNewPlan && !load.error && <div className="notice"><p>O histórico desta criação será preservado. Uma nova tentativa exige consultar um novo plano e confirmar novamente as ações.</p><button type="button" onClick={onNewPlan}>Revisar novo plano</button></div>}
-    <div className="form-actions dialog-actions">{showRefresh && <button type="button" onClick={() => { setRefresh((prior) => ({ ...prior, pending: true })); onRefresh(); }} disabled={refresh.pending}>{refresh.pending ? 'Consultando…' : 'Tentar consultar de novo'}</button>}{refresh.at !== null && <span className="muted" role="status">Atualizado às {new Date(refresh.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}{canReconcile && !reconcileUncertain && <button type="button" onClick={onReconcile} disabled={reconciling}>{reconciling ? 'Conferindo…' : 'Conferir efeitos preservados'}</button>}{reconcileUncertain && <button type="button" onClick={onConsultReconcile} disabled={reconciling}>{reconciling ? 'Consultando…' : 'Consultar conferência'}</button>}{creation.project_id && <button type="button" className="primary" onClick={() => onOpenProject(creation.project_id!)}>Abrir configuração do projeto</button>}</div>
+    <div className="form-actions dialog-actions">{showRefresh && <button type="button" onClick={() => { setRefresh((prior) => ({ ...prior, pending: true })); onRefresh(); }} disabled={refresh.pending}>{refresh.pending ? 'Consultando…' : 'Tentar consultar de novo'}</button>}{refresh.at !== null && <span className="muted" role="status">Atualizado às {new Date(refresh.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}{canReconcile && !reconcileUncertain && <button type="button" onClick={onReconcile} disabled={reconciling}>{reconciling ? 'Conferindo…' : 'Conferir efeitos preservados'}</button>}{reconcileUncertain && <button type="button" onClick={onConsultReconcile} disabled={reconciling}>{reconciling ? 'Consultando…' : 'Consultar conferência'}</button>}{creation.project_id && <button type="button" className="primary" onClick={() => onOpenProject(creation.project_id!)}>Abrir configuração do projeto</button>}{complete && creation.project_id && <StartProjectButton projectId={creation.project_id} />}</div>
   </section>;
 }

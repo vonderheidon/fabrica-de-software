@@ -84,3 +84,28 @@ describe('marking approved criteria in the issue body', () => {
     expect(interpretIssue({ title: 'Task', body: marked.body }).digest).toBe(interpretIssue(input).digest);
   });
 });
+
+describe('Agent Brief as the contract of the issue', () => {
+  const bodyWithoutCriteria = 'Contexto da issue, sem lista de critérios.';
+  const brief = '## Agent Brief\n\n**Category:** enhancement\n**Summary:** Exibir o total no cabeçalho.\n\n**Desired behavior:**\nO cabeçalho mostra o total.\n\n**Acceptance criteria:**\n- [ ] O total aparece no cabeçalho\n- [ ] O total acompanha filtros\n\n**Out of scope:**\n- Exportação';
+  it('AC-1: takes objective and criteria from the brief when the body has none', () => {
+    const result = interpretIssue({ title: 'Total', body: bodyWithoutCriteria, agentBrief: brief });
+    expect(result.executable).toBe(true);
+    expect(result.criteria.map(c => c.text)).toEqual(['O total aparece no cabeçalho', 'O total acompanha filtros']);
+    expect(result.objective).toContain('Exibir o total no cabeçalho.');
+    expect(interpretIssue({ title: 'Total', body: bodyWithoutCriteria }).executable).toBe(false);
+  });
+  it('AC-1: reads a brief written with Markdown headings', () => {
+    const result = interpretIssue({ title: 'Total', body: bodyWithoutCriteria, agentBrief: '## Agent Brief\n\n### Objetivo\nExibir o total.\n\n### Critérios de aceite\n- [ ] Total visível' });
+    expect(result).toMatchObject({ executable: true, objective: 'Exibir o total.' });
+    expect(result.criteria.map(c => c.text)).toEqual(['Total visível']);
+  });
+  it('AC-4: without a brief the criteria come from the body', () => {
+    const result = interpretIssue({ title: 'Total', body: '## Objetivo\nMeta.\n## Critérios de aceite\n- Do corpo', agentBrief: null });
+    expect(result.criteria.map(c => c.text)).toEqual(['Do corpo']);
+  });
+  it('AC-1: the brief prevails over criteria in the body', () => {
+    const result = interpretIssue({ title: 'Total', body: '## Objetivo\nMeta.\n## Critérios de aceite\n- Do corpo', agentBrief: brief });
+    expect(result.criteria.map(c => c.text)).toEqual(['O total aparece no cabeçalho', 'O total acompanha filtros']);
+  });
+});

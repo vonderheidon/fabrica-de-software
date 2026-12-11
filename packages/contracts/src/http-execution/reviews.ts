@@ -2,7 +2,7 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { OperationId } from "../base.js";
 import { ReviewCommandRepetition } from '../execution.js';
-import { CriterionOutcome, ReviewerResult, ImplementerResult, PassageBinding } from "./protocol-views.js";
+import { CriterionOutcome, ReviewerResult, ImplementerResult, PassageBinding, HttpStandardsAssessment, HttpTddProofReview } from "./protocol-views.js";
 const closed = { additionalProperties: false } as const;
 export const Finding = Type.Object({
     ...ReviewerResult.properties.findings.items.properties,
@@ -26,6 +26,8 @@ export const Review = Type.Object({
     findings: Type.Array(Finding, { maxItems: 1000 }),
     resolutions: Type.Array(Type.Object({ finding_id: OperationId, verdict: Type.Union([Type.Literal('resolved'), Type.Literal('unresolved')]), evidence: Type.Array(Type.String()) }, closed), { maxItems: 1000 }),
     command_repetitions: Type.Array(ReviewCommandRepetition, { maxItems: 100 }),
+    standards_assessment: Type.Optional(HttpStandardsAssessment),
+    tdd_proof_review: Type.Optional(HttpTddProofReview),
 }, closed);
 export type Review = Static<typeof Review>;
 export const RoundHistory = Type.Object({ entries: Type.Array(Type.Object({

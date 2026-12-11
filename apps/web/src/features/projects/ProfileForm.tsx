@@ -10,6 +10,7 @@ import { createSaveLifecycle } from './save-lifecycle.js';
 import { catalogModel, effortLabel, profileChangesForSave, profileCombinationValid, selectProfileModel, selectProfileProvider } from './profile-editor.js';
 import { isLastProfileOfType } from './profile-collection.js';
 import { profilePrompts } from './profile-prompts.js';
+import { profileRoleLabels, profileRoles } from './profile-roles.js';
 
 
 type CatalogState = { status: 'loading' | 'ready' | 'error'; data: ExecutionCatalog | null; message?: string };
@@ -366,7 +367,7 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
     {currentChoiceMissing && <div className="notice compact-notice" role="status"><b>Escolha fora do catálogo atual</b><p>O valor salvo continua no rascunho. Atualize Provider, Modelo e Esforço para uma combinação válida antes de salvar essas escolhas.</p></div>}
     {invalidDraftSelection && profileId && hasSelectionChanges && <div className="notice compact-notice" role="status"><b>Combinação não disponível</b><p>As escolhas alteradas não serão salvas. Você pode salvar somente Nome e Orientações, preservando a combinação já gravada.</p></div>}
     {invalidDraftSelection && !profileId && Boolean(draft.provider && draft.model) && <p className="error" role="status">Selecione uma combinação válida do catálogo para criar o perfil.</p>}
-    {changesLastRoleProfile && baseline && <div className="notice compact-notice" role="status"><b>Este é o último perfil vivo de {baseline.profile_type === 'implementer' ? 'Implementador' : 'Revisor'}</b><p>Ao mudar o tipo, esse papel ficará sem perfil e novos inícios poderão ser bloqueados. A alteração continua disponível para salvar; confira os projetos que usam este perfil.</p></div>}
+    {changesLastRoleProfile && baseline && <div className="notice compact-notice" role="status"><b>Este é o último perfil vivo de {profileRoleLabels[baseline.profile_type]}</b><p>Ao mudar o tipo, esse papel ficará sem perfil e novos inícios poderão ser bloqueados. A alteração continua disponível para salvar; confira os projetos que usam este perfil.</p></div>}
 
     <div className="profile-form-grid">
       <h3 className="dialog-section-title">Identificação e papel</h3>
@@ -376,11 +377,11 @@ export function ProfileForm({ projectId, profileId, onClose, onSavingChange, onS
       </div>
       {typeLocked
         ? <div className="form-field field-full profile-fixed-facts"><span className="profile-fixed-label">Tipo e executor</span>
-          <span><span className="pill">{draft.profile_type === 'implementer' ? 'Implementador' : 'Revisor'}</span> <span className="pill">Maestri / OMP</span></span></div>
+          <span><span className="pill">{profileRoleLabels[draft.profile_type]}</span> <span className="pill">Maestri / OMP</span></span></div>
         : <>
           <div className="form-field field-full"><label htmlFor="profile-type">Tipo</label>
             <CustomSelect id="profile-type" value={draft.profile_type} aria-describedby="profile-type-help" onChange={(event) => { const value = event.currentTarget.value as ProfileType; updateDraft((current) => ({ ...current, profile_type: value, guidance: current.guidance === profilePrompts[current.profile_type] ? profilePrompts[value] : current.guidance })); }}>
-              <option value="implementer">Implementador</option><option value="reviewer">Revisor</option>
+              {profileRoles.map(role => <option value={role} key={role}>{profileRoleLabels[role]}</option>)}
             </CustomSelect>
             <small id="profile-type-help" className="field-guidance">Escolha o papel do agente. O tipo permanece fixo após a criação.</small>
           </div>

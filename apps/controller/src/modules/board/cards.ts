@@ -1,5 +1,6 @@
-import type { BoardCard, BoardItem, IssueSettingsSection, ProjectConfiguration } from '#contracts';
+import type { BoardCard, BoardItem, IssueSettingsSection, MapChildren, ProjectConfiguration } from '#contracts';
 import { assess, situationOf } from './situation.js';
+import { mapOf } from './maps.js';
 import { versionOfItem } from './issue-version.js';
 import { lockOf } from './issue-view.js';
 import { ruleOf, type BoardContext } from './context.js';
@@ -7,6 +8,11 @@ import type { Rotation } from './rotation.js';
 
 /** What the cards of a project need besides the items: where each queued card stands, which issues have Ajustes, and whether the last attempt's outcome is wanted. */
 interface CardOptions { projectId: string; queue: ReadonlyMap<string, number>; adjusted?: ReadonlySet<string>; lastOutcome?: boolean }
+
+/** The tickets of a Spec as the sync read its sub-issues, closed and outside the Project included, in issue order; none until they are read. */
+function ticketsOf(children: MapChildren | undefined): NonNullable<BoardCard['spec']>['tickets'] {
+  return (children?.children ?? []).map(child => ({ number: child.number, title: child.title, url: child.url, closed: child.state === 'CLOSED' })).sort((a, b) => a.number - b.number);
+}
 
 /** The cards of the Board as the operator sees them: situation, queue position, seal and lock, all from the snapshot and the Fábrica's records. */
 export function createCards(ctx: BoardContext, rotation: Rotation) {
@@ -17,7 +23,7 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
     if (!mapping) return [];
     const rule = ruleOf(ctx, configuration, mapping);
     const repositoryId = rule.repositoryId;
-    return items.map((item): BoardCard => {
+    return items.flatMap((item): BoardCard[] => {
       const card = assess(item, rule);
       const position = queue.get(`${projectId}/${card.itemId}`) ?? null;
       let lastOutcome: NonNullable<BoardCard['situation']['outcome']> | null = null;
@@ -27,8 +33,15 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
       if (latest?.active) activeAttemptId = latest.id;
       else if (latest && wantsLastOutcome && position === null) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
       const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome, activeAttemptId });
-      return { item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
-        assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId), issue_version: versionOfItem(item, mapping) };
+      // The issue the operator closed as `wontfix` leaves the Board, unless an attempt of it is still running.
+      if ((card.place.lane === 'hidden' || card.place.lane === 'inmap') && situation.code !== 'running') return [];
+      // The sub-issues of a map come with the sync; until they are read, the card of the map has no progress to show.
+      const children = situation.code === 'map' && card.issueId ? ctx.snapshots.get(projectId)?.maps.get(card.issueId) : undefined;
+      return [{ item_id: card.itemId, kind: card.kind, issue_id: card.issueId, number: card.number, title: card.title, url: card.url, column: card.column,
+        assignees: card.assignees, situation, adjusted: card.issueId !== null && adjusted.has(card.issueId),
+        triage: card.place.lane === 'triage' && situation.code !== 'running' ? card.place.triage : null,
+        ...(situation.code === 'spec' && card.spec && card.issueId ? { spec: { closed: card.spec.completed, total: card.spec.total, tickets: ticketsOf(ctx.snapshots.get(projectId)?.specs.get(card.issueId)) } } : {}), issue_version: versionOfItem(item, mapping),
+        map: children && item.issue ? mapOf(item.issue.body, children) : null }];
     });
   }
 

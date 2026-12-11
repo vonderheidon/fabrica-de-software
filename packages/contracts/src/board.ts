@@ -15,7 +15,7 @@ export type BoardColumnKey = Static<typeof BoardColumnKey>;
 /** The seal of a card, computed by the controller with the rule of the automatic dispatch (`running`: an attempt of the issue is in progress, whatever the snapshot says). `outcome`, `queue_position` and `attempt_id` only appear with their codes. */
 export const BoardSituation = Type.Object({
   code: Type.Union((['running', 'available', 'mine_available', 'queued', 'last_outcome', 'teammate', 'co_assigned', 'blocked', 'missing_criteria',
-    'draft', 'pull_request', 'unreadable', 'unavailable'] as const).map(code => Type.Literal(code))),
+    'draft', 'pull_request', 'unreadable', 'unavailable', 'human', 'triage', 'map', 'spec'] as const).map(code => Type.Literal(code))),
   queue_position: Type.Optional(Type.Integer({ minimum: 1 })),
   attempt_id: Type.Optional(text(256)),
   outcome: Type.Optional(Type.Union((['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code)))),
@@ -23,6 +23,37 @@ export const BoardSituation = Type.Object({
   blocked_by: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 })),
 }, closed);
 export type BoardSituation = Static<typeof BoardSituation>;
+
+/** Why an open issue sits in the Triagem lane and the state labels behind it (all of them when they conflict). */
+export const BoardTriage = Type.Object({
+  reason: Type.Union((['new', 'unlabeled', 'awaiting_info', 'conflict'] as const).map(reason => Type.Literal(reason))),
+  labels: Type.Array(text(100), { maxItems: 10 }),
+}, closed);
+export type BoardTriage = Static<typeof BoardTriage>;
+
+/** The kind of a ticket of a map, from its `wayfinder:<type>` label; null when it carries none. */
+export const MapTicketType = Type.Union((['research', 'prototype', 'grilling', 'task'] as const).map(type => Type.Literal(type)));
+export type MapTicketType = Static<typeof MapTicketType>;
+/** A ticket of a map still open: in the frontier (no open blocker, no assignee) or blocked (`blocked_by` lists the open blockers). */
+export const BoardMapTicket = Type.Object({
+  number: Type.Integer({ minimum: 1 }), title: text(65536), url: text(), type: Type.Union([MapTicketType, Type.Null()]),
+  blocked_by: Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 }),
+}, closed);
+/** A ticket of a map already closed, with the gist its line in the map's "Decisions so far" gives (null when the map has none). */
+export const BoardMapDecision = Type.Object({ number: Type.Integer({ minimum: 1 }), title: text(65536), url: text(), summary: Type.Union([text(65536), Type.Null()]) }, closed);
+/** What a map card shows: progress (decided of total), the frontier, the blocked tickets and the decisions. `complete` is false when the read of the sub-issues was capped. */
+export const BoardMap = Type.Object({
+  total: Type.Integer({ minimum: 0 }), decided: Type.Integer({ minimum: 0 }),
+  frontier: Type.Array(BoardMapTicket, { maxItems: 50 }), blocked: Type.Array(BoardMapTicket, { maxItems: 50 }), decisions: Type.Array(BoardMapDecision, { maxItems: 50 }),
+  complete: Type.Boolean(),
+}, closed);
+export type BoardMap = Static<typeof BoardMap>;
+/** A Spec (issue with sub-issues) as a grouping card: the progress GitHub reports and the tickets the Board knows of, to expand under "Ver tickets". */
+export const BoardSpec = Type.Object({
+  closed: Type.Integer({ minimum: 0 }), total: Type.Integer({ minimum: 1 }),
+  tickets: Type.Array(Type.Object({ number: Type.Integer({ minimum: 1 }), title: Type.Union([text(65536), Type.Null()]), url: Type.Union([text(), Type.Null()]), closed: Type.Boolean() }, closed), { maxItems: 200 }),
+}, closed);
+export type BoardSpec = Static<typeof BoardSpec>;
 
 export const BoardCard = Type.Object({
   item_id: text(256),
@@ -36,6 +67,12 @@ export const BoardCard = Type.Object({
   situation: BoardSituation,
   /** The issue has Ajustes da issue saved (`⚙ ajustada`). */
   adjusted: Type.Boolean(),
+  /** Set when the issue belongs to the Triagem lane instead of the column of its Status. */
+  triage: Type.Union([BoardTriage, Type.Null()]),
+  /** Set on the card of a `wayfinder:map` issue, which sits in the Mapas lane. */
+  map: Type.Union([BoardMap, Type.Null()]),
+  /** Set on a Spec: its progress and tickets. */
+  spec: Type.Optional(BoardSpec),
   /** What `POST …/execute` must echo; null for cards that are not issues. */
   issue_version: Type.Union([IssueVersion, Type.Null()]),
 }, closed);
@@ -53,7 +90,7 @@ export const BoardView = Type.Object({
   sync: BoardSync,
   pipeline: Type.Object({ enabled: Type.Boolean(), busy: Type.Boolean(), project_automation: Type.Boolean(), queue_size: Type.Integer({ minimum: 0 }) }, closed),
   columns: Type.Object({
-    backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
+    triage: Type.Array(BoardCard), maps: Type.Array(BoardCard), backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
   }, closed),
   done: Type.Object({ expanded: Type.Boolean(), loaded: Type.Boolean(), cards: Type.Array(BoardCard) }, closed),
   event_cursor: Type.String({ pattern: '^[0-9]+$', maxLength: 20 }),

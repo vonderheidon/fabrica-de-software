@@ -30,9 +30,9 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     const positions = rotation.positionsOf(queue);
     const adjusted = storage.listAdjustedIssues(projectId);
     const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted }) : [];
-    const columns: BoardView['columns'] = { backlog: [], ready: [], in_progress: [], in_review: [] };
+    const columns: BoardView['columns'] = { triage: [], maps: [], backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
-      const column: Exclude<BoardColumnKey, 'done'> | null = card.column === 'done' ? null : card.column;
+      const column: Exclude<BoardColumnKey, 'done'> | 'triage' | 'maps' | null = card.triage ? 'triage' : card.situation.code === 'map' ? 'maps' : card.column === 'done' ? null : card.column;
       if (column) columns[column].push(card);
     }
     return {
@@ -64,7 +64,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
       view: {
         project: { id: project.id, name: project.name }, issue_id: issueId, known_from: card ? 'snapshot' : 'history',
         kind: card?.kind ?? 'issue', number: card?.number ?? history?.number ?? null, title: card?.title ?? history?.title ?? null, url: card?.url ?? history?.url ?? null,
-        column: card?.column ?? null, situation: card?.situation ?? null, adjusted: settings.saved !== null, issue_version: card?.issue_version ?? null,
+        column: card?.column ?? null, situation: card?.situation ?? null, triage: card?.triage ?? null, adjusted: settings.saved !== null, issue_version: card?.issue_version ?? null,
         assignees: card?.assignees ?? [], open_blockers: assessed?.openBlockers.slice(0, 20) ?? [], pipeline_busy: hasActiveAttempt(storage), last_attempt: attempt,
         ...contentOf(item), settings, event_cursor: storage.getGlobalConfiguration().view.event_cursor,
       },

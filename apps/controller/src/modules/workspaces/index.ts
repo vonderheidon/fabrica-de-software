@@ -6,8 +6,7 @@ export { validBranch, githubReference } from './inspect.js';
 import { createIntegrationImporter } from './integration.js';
 import { createProjectFolderWorkspace } from './project-folder.js';
 import { createWorkspacePreparer } from './prepare.js';
-import { createCapturer } from './capture.js';
-import { CaptureError } from './capture.js';
+import { CaptureError, createAttemptChangedFilesObserver, createCapturer } from './capture.js';
 import { createDeliveryDiff } from './diff.js';
 import { createAttemptMaterializer } from './materialize.js';
 import { createEnvironmentRecovery } from './recovery.js';
@@ -54,9 +53,11 @@ export function createWorkspaces(options: WorkspaceOptions) {
   const migrateLegacyIssueHistory = createRetainedHistoryMigrator(options.dataDirectory, git, options.historyMigration, resolveAttemptRoot);
   const deliveryTargetWorkspace = createDeliveryTargetWorkspace(options.github,options.dataDirectory,git,undefined,resolveAttemptRoot,options.commitIdentity);
   const sharedAttempt = createAttemptMaterializer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace);
-  return { ...createProjectFolderWorkspace(options.github,git), ...createDeletionInspector(nativeDeletionInspectionPlatform(options.deletionRoots ? { removalRoots: options.deletionRoots } : undefined)), ...createInspector(options.github, git), ...createLocalScaffolder(git, undefined, options.commitIdentity), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
+  return { ...createProjectFolderWorkspace(options.github, git, options.commitIdentity), ...createDeletionInspector(nativeDeletionInspectionPlatform(options.deletionRoots ? { removalRoots: options.deletionRoots } : undefined)), ...createInspector(options.github, git), ...createLocalScaffolder(git, undefined, options.commitIdentity), ...createScaffoldRemoteGit(git,options.scaffoldAuthorization), ...createEnvironmentRecovery(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), ...projectStorage, ...projectStorageTransition,
     ...(options.historyMigration ? { migrateLegacyIssueHistory } : {}), prepareAttempt: createWorkspacePreparer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace),
-    captureDelivery: createCapturer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace), getDeliveryDiff: createDeliveryDiff(options.dataDirectory, git, undefined, resolveAttemptRoot),
+    captureDelivery: createCapturer(options.dataDirectory, git, undefined, resolveAttemptRoot, resolveAttemptWorkspace),
+    observeAttemptChangedFiles: createAttemptChangedFilesObserver(git, undefined, resolveAttemptWorkspace),
+    getDeliveryDiff: createDeliveryDiff(options.dataDirectory, git, undefined, resolveAttemptRoot),
     listBranches,
     verifyRetainedDelivery: createRetainedVerifier(options.dataDirectory, git, undefined, resolveAttemptRoot),
     ...createLocalPublisher(options.dataDirectory, git, undefined, resolveAttemptRoot, projectStorage.resolveAttemptArea, options.commitIdentity),

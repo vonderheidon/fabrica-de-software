@@ -17,7 +17,8 @@ export const V3StatusMapping = [
   { key: 'in_review', name: 'In review' },
   { key: 'delivered', name: 'Done' },
 ] as const;
-export const ProfileType = Type.Union([Type.Literal('implementer'), Type.Literal('reviewer')]);
+/** Papel do perfil: Implementador e Revisor no ciclo de uma tentativa, Guia fora dela. */
+export const ProfileType = Type.Union([Type.Literal('implementer'), Type.Literal('reviewer'), Type.Literal('guide')]);
 export type ProfileType = Static<typeof ProfileType>;
 /** Versioned value used by existing snapshots and the private executor protocol. */
 export const ExecutionProfileValue = Type.Object({
@@ -70,6 +71,7 @@ export const ProfileCounts = Type.Object({
   all: Type.Integer({ minimum: 0, maximum: 100 }),
   implementer: Type.Integer({ minimum: 0, maximum: 100 }),
   reviewer: Type.Integer({ minimum: 0, maximum: 100 }),
+  guide: Type.Integer({ minimum: 0, maximum: 100 }),
 }, closed);
 export type ProfileCounts = Static<typeof ProfileCounts>;
 export const Prerequisite = Type.Object({ code: text(128), message: text(), recovery: text() }, closed);
@@ -80,7 +82,7 @@ export const OnboardingView = Type.Object({
   suppressed: Type.Boolean(),
   completed_at_ms: Type.Union([timestamp, Type.Null()]),
   first_incomplete_step: Type.Union([OnboardingStep, Type.Null()]),
-  prerequisites: Type.Array(Prerequisite, { maxItems: 4 }),
+  prerequisites: Type.Array(Prerequisite, { maxItems: 5 }),
 }, closed);
 export type OnboardingView = Static<typeof OnboardingView>;
 export const OnboardingChanges = Type.Object({
@@ -109,6 +111,7 @@ export type ProjectsFolderView = Static<typeof ProjectsFolderView>;
 /** Observed by the controller when the project is read: where it lives and whether its folder still exists. */
 export const ProjectFolder = Type.Object({
   container_path: text(32768), host_path: nullable(32768), available: Type.Boolean(),
+  pending_push: Type.Optional(Type.Boolean()),
 }, closed);
 export type ProjectFolder = Static<typeof ProjectFolder>;
 export const GlobalConfiguration = Type.Object({
@@ -135,9 +138,16 @@ export const ToolStatus = Type.Object({
   version: Type.Union([Type.Null(), text(256)]), diagnostic: Type.Union([Type.Null(), text(128)]),
 }, closed);
 export type ToolStatus = Static<typeof ToolStatus>;
+/** Result of the check of the skills the roles call by name (ADR-0003): the names that are missing and how to fix them. */
+export const RequiredSkills = Type.Object({
+  state: Type.Union(['complete', 'missing'].map((value) => Type.Literal(value))),
+  list_version: revision, missing: Type.Array(text(128), { maxItems: 64 }), recovery: Type.Union([Type.Null(), text(1024)]),
+}, closed);
+export type RequiredSkills = Static<typeof RequiredSkills>;
 export const ToolOptions = Type.Object({
   tools: Type.Object({ git: ToolStatus, gh: ToolStatus, omp: ToolStatus, maestri: ToolStatus }, closed),
   maestri_connection: Type.Object({ state: Type.Union(['connected', 'unavailable', 'not_checked'].map((value) => Type.Literal(value))), diagnostic: Type.Union([Type.Null(), text(128)]) }, closed),
+  skills: RequiredSkills,
   observed_at_ms: timestamp,
 }, closed);
 export type ToolOptions = Static<typeof ToolOptions>;
@@ -205,6 +215,8 @@ export const ProjectSummary = Type.Object({
   base_branch: text(1024), revision, current_revision_id: OperationId,
   prerequisites: Type.Array(Prerequisite, { maxItems: 100 }),
   folder: Type.Optional(ProjectFolder),
+  /** Only in the catalogue: whether the project's Quadro has issues ("Iniciar projeto" shows while it has none); null when GitHub could not be read. */
+  has_issues: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
 }, closed);
 export type ProjectSummary = Static<typeof ProjectSummary>;
 export const ProjectParams = Type.Object({ projectId: OperationId }, closed);

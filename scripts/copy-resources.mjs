@@ -4,8 +4,9 @@ const oldMigrationTarget = new URL('../dist/apps/controller/src/modules/storage/
 if (existsSync(oldMigrationTarget)) rmSync(oldMigrationTarget, { recursive: true, force: true });
 const storageResources = new URL('../resources/storage/', import.meta.url);
 const distributedStorageResources = new URL('../dist/resources/storage/', import.meta.url);
-const storageResourceNames = ['063_quadro.sql', 'initial-schema.v64.sql', 'schema-recognition.v1.json'];
-const historicalStorageResourceNames = ['055_issue_history_repository_reference.sql', '056_immediate_controller_shutdown.sql', '057_issue_body_effect.sql', '058_status_readback_resolution.sql', '059_project_imports.sql', '060_workspace_cleanup.sql', '061_upgrade_delivery_branch.sql', '062_remove_tool_preferences.sql', 'initial-schema.v54.sql', 'initial-schema.v55.sql', 'initial-schema.v56.sql', 'initial-schema.v57.sql', 'initial-schema.v58.sql', 'initial-schema.v59.sql', 'initial-schema.v60.sql', 'initial-schema.v61.sql', 'initial-schema.v62.sql', 'initial-schema.v63.sql'];
+// 063 e 064 também são distribuídas: o caminho de atualização a partir do schema 63 roda 063 a 067 em sequência.
+const storageResourceNames = ['063_quadro.sql', '064_guide_profile.sql', '065_project_import_setup.sql', '066_passage_skill_resource.sql', '067_flow_board_operations.sql', 'initial-schema.v68.sql', 'schema-recognition.v1.json'];
+const historicalStorageResourceNames = ['initial-schema.v67.sql', 'initial-schema.v66.sql', 'initial-schema.v65.sql', 'initial-schema.v64.sql', '055_issue_history_repository_reference.sql', '056_immediate_controller_shutdown.sql', '057_issue_body_effect.sql', '058_status_readback_resolution.sql', '059_project_imports.sql', '060_workspace_cleanup.sql', '061_upgrade_delivery_branch.sql', '062_remove_tool_preferences.sql', 'initial-schema.v54.sql', 'initial-schema.v55.sql', 'initial-schema.v56.sql', 'initial-schema.v57.sql', 'initial-schema.v58.sql', 'initial-schema.v59.sql', 'initial-schema.v60.sql', 'initial-schema.v61.sql', 'initial-schema.v62.sql', 'initial-schema.v63.sql'];
 const availableStorageResourceNames = readdirSync(storageResources).sort();
 if (!storageResourceNames.every(name => availableStorageResourceNames.includes(name)) ||
     availableStorageResourceNames.some(name => ![...storageResourceNames, ...historicalStorageResourceNames].includes(name))) {
@@ -20,9 +21,11 @@ for (const name of storageResourceNames) {
 const roles = new URL('../resources/roles/', import.meta.url);
 const distributedRoles = new URL('../dist/resources/roles/', import.meta.url);
 mkdirSync(distributedRoles, { recursive: true });
-for (const name of ['implementer.v1.json', 'reviewer.v1.json']) {
+for (const name of ['implementer.v2.json', 'reviewer.v2.json']) {
   copyFileSync(new URL(name, roles), new URL(name, distributedRoles));
 }
+mkdirSync(new URL('../dist/resources/skills/', import.meta.url), { recursive: true });
+copyFileSync(new URL('../resources/skills/required-skills.v1.json', import.meta.url), new URL('../dist/resources/skills/required-skills.v1.json', import.meta.url));
 cpSync(new URL('../resources/templates/', import.meta.url), new URL('../dist/resources/templates/', import.meta.url), { recursive: true });
 mkdirSync(new URL('../dist/resources/execution/', import.meta.url), { recursive: true });
 copyFileSync(new URL('../resources/execution/passage-launcher.mjs', import.meta.url), new URL('../dist/resources/execution/passage-launcher.mjs', import.meta.url));

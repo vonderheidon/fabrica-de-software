@@ -27,6 +27,10 @@ const allowlist: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'tests/integration/account-binding.test.ts': {
     projectsFolder: 'The Pasta dos projetos of these cases is a temporary directory that counts as mounted (projectsFolderAt); production is always /projetos.',
   },
+  'tests/integration/flow-setup.test.ts': {
+    workspaces: 'The scripted Git, base setup file ops, and origin inspection doubles over the real Workspaces (withWorkspaces); flow-setup uses this single workspaces.',
+    projectsFolder: 'The Pasta dos projetos of the suite is its temporary directory, which counts as mounted (projectsFolderAt).',
+  },
   'tests/integration/project-deletion-http.test.ts': {
     workspaces: 'The controlled deletion inspector (no real path is ever removed) over the fixture Workspaces; read live, so a spy on it reaches the module.',
     projectsFolder: 'The Pasta dos projetos of the fixture is its temporary directory, which counts as mounted (projectsFolderAt).',

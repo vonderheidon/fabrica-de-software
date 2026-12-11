@@ -1,4 +1,4 @@
-import type { BoardCard, BoardColumnKey, BoardSituation, BoardView } from '#contracts';
+import type { BoardCard, BoardColumnKey, BoardMap, BoardSituation, BoardView, GuideSessionTarget, MapTicketType } from '#contracts';
 import { buildHash } from '../../app/hash-route.js';
 
 export type BadgeTone = 'run' | 'play' | 'queue' | 'rerun' | 'lock' | 'muted';
@@ -8,6 +8,21 @@ export interface Badge { text: string; tone: BadgeTone; href?: string }
 export const columnTitles: Record<Exclude<BoardColumnKey, 'done'>, string> = {
   backlog: 'Backlog', ready: 'Ready', in_progress: 'In Progress', in_review: 'In Review',
 };
+/** The lanes of the Quadro, left to right: Triagem and Mapas come before the columns of the Status. Done is the last, collapsed by default. */
+export type LaneKey = 'triage' | 'maps' | BoardColumnKey;
+const allLanes = ['triage', 'maps', 'backlog', 'ready', 'in_progress', 'in_review', 'done'] as const satisfies readonly LaneKey[];
+export const laneTitles: Record<'triage' | 'maps', string> = { triage: 'Triagem', maps: 'Mapas' };
+
+export type BoardTab = 'all' | 'discovery' | 'pipeline';
+export const boardTabs: readonly { key: BoardTab; label: string; lanes: readonly LaneKey[] }[] = [
+  { key: 'all', label: 'Tudo', lanes: allLanes },
+  { key: 'discovery', label: 'Descoberta', lanes: ['triage', 'maps', 'backlog'] },
+  { key: 'pipeline', label: 'Esteira', lanes: ['backlog', 'ready', 'in_progress', 'in_review', 'done'] },
+];
+export const lanesOfTab = (tab: BoardTab): readonly LaneKey[] => boardTabs.find(candidate => candidate.key === tab)!.lanes;
+/** The tab kept in the URL (`view`); anything else is Tudo. */
+export const parseBoardTab = (value: string | null): BoardTab => boardTabs.find(tab => tab.key === value)?.key ?? 'all';
+
 export const columnOrder = ['backlog', 'ready', 'in_progress', 'in_review'] as const satisfies readonly Exclude<BoardColumnKey, 'done'>[];
 
 const outcomeLabels: Record<NonNullable<BoardSituation['outcome']>, string> = {
@@ -15,7 +30,7 @@ const outcomeLabels: Record<NonNullable<BoardSituation['outcome']>, string> = {
 };
 
 /** The seal of a card. "Available" says nothing once the card has left Backlog and Ready: the Status already tells where it is. */
-export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees'>): Badge | null {
+export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignees' | 'triage'> & Partial<Pick<BoardCard, 'map'>>): Badge | null {
   const { situation } = card;
   const open = card.column === 'backlog' || card.column === 'ready' || card.column === null;
   switch (situation.code) {
@@ -31,8 +46,27 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'draft': return { text: 'Rascunho', tone: 'muted' };
     case 'pull_request': return { text: 'Pull request', tone: 'muted' };
     case 'unreadable': return { text: 'Leitura incompleta', tone: 'muted' };
+    case 'human': return { text: 'Implementação humana', tone: 'lock' };
+    case 'triage': return triageBadge(card.triage);
+    case 'map': return card.map ? { text: mapProgressLabel(card.map), tone: 'queue' } : null;
+    case 'spec': return { text: 'Spec', tone: 'muted' };
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
   }
+}
+
+/** The progress seal of a map: the tickets decided (closed) of its total. */
+export const mapProgressLabel = (map: Pick<BoardMap, 'decided' | 'total'>): string => `${map.decided} de ${map.total}`;
+/** The line under the progress bar of a map card; the count is flagged when the read of the sub-issues was capped. */
+export const mapFactsLabel = (map: Pick<BoardMap, 'frontier' | 'blocked' | 'complete'>): string =>
+  `Fronteira: ${map.frontier.length} · Bloqueados: ${map.blocked.length}${map.complete ? '' : ' (leitura parcial)'}`;
+const mapTicketTypeLabels: Record<MapTicketType, string> = { research: 'Pesquisa', prototype: 'Protótipo', grilling: 'Conversa', task: 'Tarefa' };
+/** How the card of a map names the `wayfinder:<type>` of a ticket. */
+export const mapTicketTypeLabel = (type: MapTicketType | null): string => type ? mapTicketTypeLabels[type] : 'Ticket';
+
+const triageTexts = { new: 'Nova', unlabeled: 'Sem rótulo do fluxo', awaiting_info: 'Aguardando informação' } as const;
+function triageBadge(triage: BoardCard['triage']): Badge | null {
+  if (!triage) return null;
+  return triage.reason === 'conflict' ? { text: `Rótulos em conflito: ${triage.labels.join(', ')}`, tone: 'lock' } : { text: triageTexts[triage.reason], tone: triage.reason === 'new' ? 'queue' : 'muted' };
 }
 
 export function cardReference(card: Pick<BoardCard, 'kind' | 'number'>): string {
@@ -81,13 +115,38 @@ export function executeLabel(card: Runnable, pipelineBusy: boolean): 'Executar' 
   }
 }
 
+export interface GuideCardAction {
+  label: 'Triar com o Guia' | 'Retomar triagem' | 'Próximo ticket';
+  target: GuideSessionTarget;
+}
+
+/** Guide action of a card in Triagem, a `ready-for-agent` card missing criteria/brief, or a map with a frontier ticket. */
+export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situation' | 'triage' | 'map'>): GuideCardAction | null {
+  if (card.kind !== 'issue' || card.number === null) return null;
+  if (card.situation.code === 'triage') {
+    if (card.triage?.reason === 'awaiting_info') {
+      return { label: 'Retomar triagem', target: { kind: 'triage', issue_number: card.number, resume: true } };
+    }
+    return { label: 'Triar com o Guia', target: { kind: 'triage', issue_number: card.number } };
+  }
+  if (card.situation.code === 'missing_criteria') {
+    return { label: 'Triar com o Guia', target: { kind: 'triage', issue_number: card.number } };
+  }
+  if (card.situation.code === 'map') {
+    const first = card.map?.frontier[0];
+    if (!first) return null;
+    return { label: 'Próximo ticket', target: { kind: 'next_ticket', map_number: card.number, ticket_number: first.number } };
+  }
+  return null;
+}
+
 /** Only the cards Executar can run (free or the account's, no active attempt) are dragged, queued ones included, and never while GitHub rate limits. */
 export function canDrag(card: Runnable, rateLimited: boolean): boolean {
   return !rateLimited && runnable(card);
 }
 
 /** What a column is while a card is dragged: the other of Backlog and Ready accepts it; every other column is dimmed. */
-export function dropTarget(column: BoardColumnKey, from: BoardColumnKey | null): 'allowed' | 'forbidden' | 'origin' {
+export function dropTarget(column: LaneKey, from: BoardColumnKey | null): 'allowed' | 'forbidden' | 'origin' {
   if (column === from) return 'origin';
   return column === 'backlog' || column === 'ready' ? 'allowed' : 'forbidden';
 }

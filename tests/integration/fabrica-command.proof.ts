@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -20,15 +20,35 @@ function home() {
   directories.push(directory);
   mkdirSync(resolve(directory, 'dist/apps/controller/src'), { recursive: true });
   // Stand-in for the compiled controller: proves the exec and that the token only travels in the environment.
-  writeFileSync(resolve(directory, 'dist/apps/controller/src/main.js'), "console.log(JSON.stringify({ started: true, argv: process.argv.slice(2), token: process.env.MAESTRI_TOKEN, update: process.env.FABRICA_OMP_UPDATE, agentDir: process.env.PI_CODING_AGENT_DIR }));\n");
+  writeFileSync(resolve(directory, 'dist/apps/controller/src/main.js'), "console.log(JSON.stringify({ started: true, argv: process.argv.slice(2), token: process.env.MAESTRI_TOKEN, update: process.env.FABRICA_OMP_UPDATE, agentDir: process.env.PI_CODING_AGENT_DIR, pluginsDir: process.env.FABRICA_OMP_PLUGINS_DIR }));\n");
   return directory;
 }
-/** An OMP volume plus an image seed: the stand-in OMP records each call and exits with FAKE_OMP_EXIT. */
+/**
+ * An OMP volume plus an image seed: the stand-in OMP records each call and exits with FAKE_OMP_EXIT. `plugin` calls go to `plugin-calls`
+ * and behave like the real OMP: the plugin lives in `$HOME/.omp/plugins`, which `fabrica` must have linked to the volume.
+ */
 function omp({ seed = true, volume = false }: { seed?: boolean; volume?: boolean } = {}) {
   const base = mkdtempSync(resolve(home(), 'omp-'));
   const agentDir = resolve(base, 'volume');
   const seedDir = resolve(base, 'seed');
-  const fake = (name: string) => `#!/bin/sh\necho "${name} $*" >> "\${PI_CODING_AGENT_DIR}/calls"\ncommand -v omp > "\${PI_CODING_AGENT_DIR}/resolved"\nexit "\${FAKE_OMP_EXIT:-0}"\n`;
+  const homeDir = resolve(base, 'home');
+  mkdirSync(homeDir, { recursive: true });
+  const fake = (name: string) => `#!/bin/sh
+if [ "$1" = plugin ]; then
+  echo "$*" >> "\${PI_CODING_AGENT_DIR}/plugin-calls"
+  registry="$HOME/.omp/plugins/installed_plugins.json"
+  case "$2" in
+    list) [ -f "$registry" ] && echo "  mattpocock-skills@mattpocock (1.3.2) (user)"; exit 0 ;;
+    marketplace) if [ "$3" = list ]; then [ -f "$HOME/.omp/marketplaces.json" ] && echo "mattpocock"; exit 0; fi
+      [ "$3" = add ] && echo registered > "$HOME/.omp/marketplaces.json"; exit 0 ;;
+    install) [ "\${FAKE_PLUGIN_EXIT:-0}" = 0 ] || exit "$FAKE_PLUGIN_EXIT"; mkdir -p "$HOME/.omp/plugins"; echo '{"version":2}' > "$registry"; exit 0 ;;
+  esac
+  exit 0
+fi
+echo "${name} $*" >> "\${PI_CODING_AGENT_DIR}/calls"
+command -v omp > "\${PI_CODING_AGENT_DIR}/resolved"
+exit "\${FAKE_OMP_EXIT:-0}"
+`;
   mkdirSync(seedDir, { recursive: true });
   if (seed) {
     writeFileSync(resolve(seedDir, 'omp'), fake('seed'));
@@ -41,7 +61,7 @@ function omp({ seed = true, volume = false }: { seed?: boolean; volume?: boolean
     writeFileSync(resolve(agentDir, 'bin/omp'), fake('volume'));
     chmodSync(resolve(agentDir, 'bin/omp'), 0o755);
   }
-  return { agentDir, env: { PI_CODING_AGENT_DIR: agentDir, FABRICA_OMP_SEED: seedDir } };
+  return { agentDir, homeDir, env: { PI_CODING_AGENT_DIR: agentDir, FABRICA_OMP_SEED: seedDir, HOME: homeDir } };
 }
 function run(environment: Record<string, string>, fabricaHome = home()) {
   const result = spawnSync('bash', [script], { env: { PATH: process.env.PATH ?? '', FABRICA_HOME: fabricaHome, ...environment }, encoding: 'utf8', cwd: process.cwd() });
@@ -53,7 +73,7 @@ describe('fabrica anchor validation', () => {
     const volume = omp();
     const result = run({ ...anchor, ...volume.env });
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ started: true, argv: [], token, update: 'ok', agentDir: volume.agentDir });
+    expect(JSON.parse(result.stdout)).toEqual({ started: true, argv: [], token, update: 'ok', agentDir: volume.agentDir, pluginsDir: resolve(volume.agentDir, 'plugins') });
   });
   it('refuses outside the anchor and says what to do', () => {
     const result = run({});
@@ -121,6 +141,47 @@ describe('fabrica anchor validation', () => {
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ started: true, update: 'failed' });
     expect(result.stderr).toContain('omp update não rodou');
+  });
+  it('on a new volume adds the marketplace and installs the plugin into the volume', () => {
+    const volume = omp();
+    const result = run({ ...anchor, ...volume.env });
+    expect(result.status).toBe(0);
+    expect(readFileSync(resolve(volume.agentDir, 'plugin-calls'), 'utf8').trim().split('\n')).toEqual([
+      'plugin marketplace list', 'plugin marketplace add mattpocock/skills', 'plugin list', 'plugin install mattpocock-skills@mattpocock']);
+    // OMP writes under ~/.omp/plugins; that folder is the volume's.
+    expect(existsSync(resolve(volume.agentDir, 'plugins/installed_plugins.json'))).toBe(true);
+    expect(lstatSync(resolve(volume.homeDir, '.omp/plugins')).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(result.stdout).pluginsDir).toBe(resolve(volume.agentDir, 'plugins'));
+  });
+  it('reinstalls the plugin when it is gone from the volume, and leaves an installed one alone', () => {
+    const volume = omp();
+    run({ ...anchor, ...volume.env });
+    const calls = resolve(volume.agentDir, 'plugin-calls');
+    writeFileSync(calls, '');
+    run({ ...anchor, ...volume.env });
+    expect(readFileSync(calls, 'utf8')).not.toContain('install');
+    rmSync(resolve(volume.agentDir, 'plugins/installed_plugins.json'));
+    writeFileSync(calls, '');
+    const result = run({ ...anchor, ...volume.env });
+    expect(result.status).toBe(0);
+    expect(readFileSync(calls, 'utf8')).toContain('plugin install mattpocock-skills@mattpocock');
+    expect(existsSync(resolve(volume.agentDir, 'plugins/installed_plugins.json'))).toBe(true);
+  });
+  it('AC-3: the omp update at startup is a plain update that never touches plugins', () => {
+    const volume = omp();
+    run({ ...anchor, ...volume.env });
+    run({ ...anchor, ...volume.env });
+    // Second start: the plugin is installed and a newer one may exist; nothing upgrades it.
+    expect(readFileSync(resolve(volume.agentDir, 'calls'), 'utf8')).toBe('seed update\nseed update\n');
+    const plugin = readFileSync(resolve(volume.agentDir, 'plugin-calls'), 'utf8');
+    expect(plugin).not.toMatch(/upgrade|marketplace update|--plugins/);
+  });
+  it('starts anyway, with a warning, when the plugin cannot be installed', () => {
+    const volume = omp();
+    const result = run({ ...anchor, ...volume.env, FAKE_PLUGIN_EXIT: '4' });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).started).toBe(true);
+    expect(result.stderr).toContain('mattpocock-skills');
   });
   it('reports an incomplete image instead of failing opaquely', () => {
     const result = run(anchor, resolve('.cache/does-not-exist'));

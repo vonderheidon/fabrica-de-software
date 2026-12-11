@@ -1,3 +1,4 @@
+import { findingCriteriaLabel } from './finding-criteria.js';
 import { AttemptConditions } from './AttemptConditions.js';
 import { formatDuration } from './duration.js';
 import { AttemptBlockDecision } from './AttemptBlockDecision.js';
@@ -8,7 +9,7 @@ import { CustomSelect } from '../../app/CustomSelect.js';
 import type { ControllerEventNotice } from '../../app/useControllerEvents.js';
 import { setAttemptSelection } from './execution-requests.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { HttpAttemptDetail as AttemptDetail, HttpAttemptResource as AttemptResource, HttpDeliveryDiff as DeliveryDiff, HttpDetailItem as DetailItem, HttpDetailPage as DetailPage, HttpDetailSection as DetailSection, HttpProducerResult as ProducerResult, HttpQuestion as Question } from '#contracts';
+import type { HttpAttemptDetail as AttemptDetail, HttpAttemptResource as AttemptResource, HttpDeliveryDiff as DeliveryDiff, HttpDetailItem as DetailItem, HttpDetailPage as DetailPage, HttpDetailSection as DetailSection, HttpProducerResult as ProducerResult, HttpQuestion as Question, HttpReview as Review } from '#contracts';
 import { HttpError, requestJsonWithMetadata } from '../../api/http.js';
 import { QuestionDecisionCard } from './QuestionDecisionCard.js';
 import { openPendingDecision } from './DecisionNotification.js';
@@ -278,7 +279,7 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
             ? asRecord(item).state === 'pending'
               ? <button key={String(asRecord(item).id ?? index)} type="button" onClick={() => openPendingDecision(attemptId, String(asRecord(item).id))}>Responder decisão pendente</button>
               : <QuestionDecisionCard key={String(asRecord(item).id ?? index)} attemptId={attemptId} summary={item as { id: string; state: Question["state"] }} />
-            : renderRecord(section, item, index, actions.producerResult))}</div>}
+            : renderRecord(section, item, index, actions.producerResult, actions.review))}</div>}
           {sectionState.page?.has_more && <div className="attempt-section-pagination"><span>Mais registros nesta seção</span><button type="button" onClick={() => loadMore(section)} disabled={sectionState.loading}>{sectionState.loading ? 'Carregando…' : 'Carregar continuação'}</button></div>}
         </details>;
       })}</section></details>
@@ -348,10 +349,31 @@ export function AttemptDetailDialog({ attemptId, selectedRound, selectedDelivery
   </section>;
 }
 
-function renderRecord(section: DetailSection, item: DetailItem, index: number, producerResult: ProducerResult) {
+function tddReviewLabel(verdict: NonNullable<Review['tdd_proof_review']>['verdict']): string {
+  return ({ verified: 'Verificada', insufficient: 'Insuficiente', not_applicable: 'Não aplicável' })[verdict];
+}
+
+function ReviewAssessments({ review }: { review: Review }) {
+  if (!review.standards_assessment && !review.tdd_proof_review) return null;
+  return <>
+    {review.standards_assessment && <div>
+      <b>Avaliação Standards</b>
+      <p>Regras conferidas: {review.standards_assessment.checked_rules.join('; ')}</p>
+      {review.standards_assessment.findings.length
+        ? <ul>{review.standards_assessment.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
+        : <p className="muted">Sem achados de Standards.</p>}
+    </div>}
+    {review.tdd_proof_review && <div>
+      <b>Conferência da prova TDD</b>
+      <p>{tddReviewLabel(review.tdd_proof_review.verdict)}: {review.tdd_proof_review.notes}</p>
+    </div>}
+  </>;
+}
+
+function renderRecord(section: DetailSection, item: DetailItem, index: number, producerResult: ProducerResult, review: Review | null) {
   const record = asRecord(item);
   if (section === 'findings' && 'problem' in item && 'resolutions' in item) return <article className="attempt-record" key={item.id}>
-    <h4>{item.problem}</h4><dl className="preparation-facts"><div><dt>Prioridade</dt><dd>{item.priority ? ({ critical: 'Crítica', high: 'Alta', medium: 'Média', low: 'Baixa' })[item.priority] : 'Não registrada no legado'}</dd></div><div><dt>Bloqueante</dt><dd>{item.blocking ? 'Sim' : 'Não'}</dd></div><div><dt>Critérios</dt><dd>{item.criterion_ids.join(', ')}</dd></div></dl>
+    <h4>{item.problem}</h4><dl className="preparation-facts"><div><dt>Prioridade</dt><dd>{item.priority ? ({ critical: 'Crítica', high: 'Alta', medium: 'Média', low: 'Baixa' })[item.priority] : 'Não registrada no legado'}</dd></div><div><dt>Bloqueante</dt><dd>{item.blocking ? 'Sim' : 'Não'}</dd></div><div><dt>Critérios</dt><dd>{findingCriteriaLabel(item.criterion_ids)}</dd></div></dl>
     <h5>Resultado esperado</h5><p>{item.expected_result}</p><h5>Evidências</h5><EvidenceList values={item.evidence} />
     <h5>Resoluções registradas</h5>{item.resolutions.length ? item.resolutions.map((resolution, index) => <div key={index}><p>{resolution.verdict === 'resolved' ? 'Resolvido' : 'Permanece pendente'}</p><EvidenceList values={resolution.evidence} /><details><summary>Versão da resolução</summary><p>{resolution.delivery_id}</p></details></div>) : <p>Sem resolução registrada. Ausência de histórico não comprova resolução.</p>}
     <details><summary>Identidade e versão revisada</summary><dl><div><dt>Achado</dt><dd>{item.id}</dd></div><div><dt>Versão</dt><dd>{item.delivery_id ?? 'Não registrada no legado'}</dd></div><div><dt>Problema de origem</dt><dd>{item.origin_finding_id ?? 'Achado inicial ou origem não registrada'}</dd></div></dl></details>
@@ -360,10 +382,14 @@ function renderRecord(section: DetailSection, item: DetailItem, index: number, p
   const round = typeof record.round === 'number' ? record.round : index + 1;
   const role = record.role === 'implementer' ? 'Implementador' : record.role === 'reviewer' ? 'Revisor' : null;
   if (section === 'passages') {
-    const checks = producerResult && role === 'Implementador' && producerResult.binding.passage_id === record.id && producerResult.binding.delivery_version === record.delivery_id
-      ? producerResult.result.checks : [];
+    const matchesProducer = Boolean(producerResult && role === 'Implementador' && producerResult.binding.passage_id === record.id && producerResult.binding.delivery_version === record.delivery_id);
+    const checks = matchesProducer ? producerResult!.result.checks : [];
+    const tddProofs = matchesProducer ? producerResult!.result.tdd_proofs ?? [] : [];
+    const matchesReview = Boolean(review && role === 'Revisor' && review.passage_id === record.id && review.delivery_id === record.delivery_id);
     return <article className="attempt-record" key={recordId ?? index}><h4>Passagem · {role ?? 'papel registrado'}</h4><PassageFacts passage={item as import('./PassageFacts.js').PassageFactsProps['passage']} />
       {checks.map((check) => <div key={check.id}><code>{check.id}</code><p>{check.outcome}</p><p>{check.evidence}</p></div>)}
+      {tddProofs.map((proof) => <div key={proof.criterion_id}><b>Prova TDD · {proof.criterion_id}</b>{proof.kind === 'tdd' ? <><code>{proof.test_command}</code><p>Antes (vermelho): {proof.red_output}</p><p>Depois (verde): {proof.green_output}</p></> : <p>Sem código: {proof.justification}</p>}</div>)}
+      {matchesReview && review && <ReviewAssessments review={review} />}
     </article>;
   }
   const heading = section === 'rounds' ? `Rodada ${round}`
@@ -380,6 +406,7 @@ function renderRecord(section: DetailSection, item: DetailItem, index: number, p
     {typeof record.text === 'string' && <p>{record.text}</p>}
     {textFields.filter((key) => key !== 'text' && typeof record[key] === 'string').map((key) => <div key={key}><b>{operatorFactLabel(key)}</b><p>{String(record[key])}</p></div>)}
     {section === 'criteria' && <div className="attempt-evidence-columns">{(['producer', 'reviewer'] as const).map((evidenceRole) => { const text = evidenceText(record[evidenceRole]); return text ? <div key={evidenceRole}><b>{evidenceRole === 'producer' ? 'Evidência do Implementador' : 'Evidência do Revisor'}</b><p>{text}</p></div> : null; })}</div>}
+    {section === 'reviews' && review && review.id === record.id && review.delivery_id === record.delivery_id && <ReviewAssessments review={review} />}
   </article>;
 }
 

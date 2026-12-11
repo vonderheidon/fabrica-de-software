@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProfileType } from '#contracts';
 import type { OnboardingController } from './useOnboarding.js';
 import { ProfileForm } from '../projects/ProfileForm.js';
+import { profileRoleLabels, profileRoleSymbols, profileSetupComplete, profileSetupRows } from '../projects/profile-roles.js';
 import { ProjectsFolderPanel } from '../projects/ProjectsFolderPanel.js';
 import { projectsFolderStep } from '../projects/projects-folder.js';
 import { ToolsUnavailableNotice, useToolObservation } from './ToolsSetupPanel.js';
@@ -33,11 +34,13 @@ export function InitialSetupDialog({
   const [stepInitialized, setStepInitialized] = useState(false);
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const [profileType, setProfileType] = useState<ProfileType>('implementer');
+  // The profile being edited; `null` while the form creates one for a role that has none.
+  const [profileEditId, setProfileEditId] = useState<string | null>(null);
   const [profileDirty, setProfileDirty] = useState(false);
   const profileDirtyRef = useRef(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFormKey, setProfileFormKey] = useState(0);
-  const [profileReceipt, setProfileReceipt] = useState<{ role: ProfileType; eventCursor: string | null } | null>(null);
+  const [profileReceipt, setProfileReceipt] = useState<{ role: ProfileType; edited: boolean; eventCursor: string | null } | null>(null);
   const [pendingStep, setPendingStep] = useState<SetupStep | null>(null);
   const [advanceAfterRoot, setAdvanceAfterRoot] = useState(false);
   const showExitPrompt = closePrompt || pendingStep !== null;
@@ -55,8 +58,9 @@ export function InitialSetupDialog({
   const firstOpenStep = initialSetupStep(firstIncomplete, Boolean(rootStep?.confirmed));
   const serverStepIndex = firstIncomplete === null ? steps.length : steps.findIndex((step) => step.id === firstOpenStep);
   const completed = view?.completed_at_ms !== null && view?.completed_at_ms !== undefined;
-  const profileCounts = settings?.profile_counts ?? { all: 0, implementer: 0, reviewer: 0 };
-  const missingProfileType: ProfileType | null = profileCounts.implementer === 0 ? 'implementer' : profileCounts.reviewer === 0 ? 'reviewer' : null;
+  const profileCounts = settings?.profile_counts ?? { all: 0, implementer: 0, reviewer: 0, guide: 0 };
+  const profileRows = settings ? profileSetupRows(settings) : [];
+  const missingProfileType: ProfileType | null = profileRows.find(row => row.count === 0)?.role ?? null;
   const hasUnsaved = !completed && profileDirty;
   const saving = onboarding.busy || profileSaving;
   const blockedByUncertain = onboarding.operation.status === 'uncertain';
@@ -142,15 +146,16 @@ export function InitialSetupDialog({
     setProfileFormKey((value) => value + 1);
   }
 
-  function openProfileForm(nextType: ProfileType): void {
+  function openProfileForm(nextType: ProfileType, editId: string | null): void {
     setProfileType(nextType);
+    setProfileEditId(editId);
     setProfileReceipt(null);
     setProfileFormKey((value) => value + 1);
     setProfileFormOpen(true);
   }
 
   function profileSaved(eventCursor: string | null): void {
-    setProfileReceipt({ role: profileType, eventCursor });
+    setProfileReceipt({ role: profileType, edited: profileEditId !== null, eventCursor });
     setProfileDirty(false);
     profileDirtyRef.current = false;
     setProfileSaving(false);
@@ -172,8 +177,9 @@ export function InitialSetupDialog({
   const canAdvanceRoot = Boolean(rootStep && !rootStep.blocked && rootStep.confirmed && firstIncomplete !== 'projects_root' && !blockedByUncertain);
   const canConfirmRoot = Boolean(rootStep && !rootStep.blocked && !blockedByUncertain && (!rootStep.confirmed || canAdvanceRoot));
   const completionReceiptPending = onboarding.operation.status === 'confirmed' && onboarding.operation.kind === 'complete' && !completed;
-  const canComplete = Boolean(settings && firstIncomplete === null && profileCounts.implementer > 0 && profileCounts.reviewer > 0 && !completed && !completionReceiptPending && !blockedByUncertain && missingTools.length === 0);
-  const latestProfileReceipt = profileReceipt && (profileReceipt.role === 'implementer' ? profileCounts.implementer > 0 : profileCounts.reviewer > 0);
+  const canComplete = Boolean(settings && firstIncomplete === null && profileSetupComplete(profileCounts) && !completed && !completionReceiptPending && !blockedByUncertain && missingTools.length === 0);
+  // An edit does not change the counts, so only a creation waits for the refreshed list.
+  const latestProfileReceipt = profileReceipt && (profileReceipt.edited || profileCounts[profileReceipt.role] > 0);
   const profileReceiptPending = profileReceipt !== null && !latestProfileReceipt;
   // The step title is already the heading of the step and its stepper card, so the dialog title does not repeat it.
   const accessibleTitle = showExitPrompt
@@ -219,7 +225,7 @@ export function InitialSetupDialog({
   const isFinalSetupState = firstIncomplete === null && canComplete;
   const operationMessage = operationFeedback(onboarding.operation);
   const operationBusy = saving;
-  const profileFormShown = activeStep === 'profiles' && profileFormOpen && Boolean(missingProfileType);
+  const profileFormShown = activeStep === 'profiles' && profileFormOpen;
 
   return <div className="initial-setup">
     <div className={`onboarding-content${showExitPrompt ? ' onboarding-content-blocked' : ''}`} aria-hidden={showExitPrompt}>
@@ -253,22 +259,18 @@ export function InitialSetupDialog({
       </>}
       {activeStep === 'profiles' && <>
         {!profileFormShown && <div className="onboarding-profile-progress">
-          {(['implementer', 'reviewer'] as const).map((role) => {
-            const count = profileCounts[role];
-            const existing = settings.profiles.find((profile) => profile.profile_type === role);
-            const label = role === 'implementer' ? 'Implementador' : 'Revisor';
-            return <article key={role} className={`onboarding-profile-card${count > 0 ? ' complete' : ''}`}>
-              <span className="onboarding-profile-icon" aria-hidden="true">{role === 'implementer' ? '✦' : '◉'}</span>
-              <div><b>{label}</b><p>{count > 0 ? existing?.name ?? `${count} perfil(is) disponível(is)` : 'Ainda não há perfil deste tipo.'}</p></div>
-              <span className={`pill ${count > 0 ? '' : 'warn'}`}>{count > 0 ? 'Confirmado' : 'Pendente'}</span>
-            </article>;
-          })}
+          {profileRows.map(({ role, label, count, profile }) => <article key={role} className={`onboarding-profile-card${count > 0 ? ' complete' : ''}`}>
+            <span className="onboarding-profile-icon" aria-hidden="true">{profileRoleSymbols[role]}</span>
+            <div><b>{label}</b><p>{profile ? `${profile.name} · ${profile.model}${profile.effort ? ` · esforço ${profile.effort}` : ''}` : count > 0 ? `${count} perfil(is) disponível(is)` : 'Ainda não há perfil deste tipo.'}</p></div>
+            <span className={`pill ${count > 0 ? '' : 'warn'}`}>{count > 0 ? 'Confirmado' : 'Pendente'}</span>
+            <button type="button" onClick={() => openProfileForm(role, profile?.id ?? null)} disabled={commandBlocked || profileReceiptPending}>{profile ? 'Escolher modelo e esforço' : `Criar perfil de ${label}`}</button>
+          </article>)}
         </div>}
-        {profileReceipt && <div className="save-success" role="status"><p>Perfil de {profileReceipt.role === 'implementer' ? 'Implementador' : 'Revisor'} salvo com sucesso.{!latestProfileReceipt && ' Consultando os perfis atualizados…'}</p>{profileReceiptPending && <button type="button" onClick={() => void onboarding.refresh()}>Atualizar perfis</button>}</div>}
-        {profileFormOpen && missingProfileType && <ProfileForm
+        {profileReceipt && <div className="save-success" role="status"><p>Perfil de {profileRoleLabels[profileReceipt.role]} salvo com sucesso.{!latestProfileReceipt && ' Consultando os perfis atualizados…'}</p>{profileReceiptPending && <button type="button" onClick={() => void onboarding.refresh()}>Atualizar perfis</button>}</div>}
+        {profileFormOpen && <ProfileForm
           key={`${profileFormKey}:${profileType}`}
           projectId={null}
-          profileId={null}
+          profileId={profileEditId}
           initialProfileType={profileType}
           lockInitialProfileType
           onClose={() => {
@@ -283,10 +285,7 @@ export function InitialSetupDialog({
           onSaved={(eventCursor) => profileSaved(eventCursor)}
         />}
         {!profileFormOpen && missingProfileType && <div className="onboarding-profile-create">
-          <p>{missingProfileType === 'implementer' ? 'Comece criando o perfil usado para implementar as issues.' : 'O perfil de Implementador está confirmado. Agora crie o perfil usado na revisão independente.'}</p>
-          <button type="button" className="primary" onClick={() => openProfileForm(missingProfileType)} disabled={commandBlocked || profileReceiptPending}>
-            Criar perfil de {missingProfileType === 'implementer' ? 'Implementador' : 'Revisor'}
-          </button>
+          <p>A fábrica cria os perfis ao conectar a IA. Se algum papel ficou sem perfil, crie-o aqui para poder concluir.</p>
         </div>}
       </>}
     </section>

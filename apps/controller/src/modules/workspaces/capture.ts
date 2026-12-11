@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, realpath, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import { DeclaredFilePath, GitObjectId, OperationId, Delivery, type CaptureWarning } from '#contracts';
@@ -275,6 +275,65 @@ export function createCapturer(dataDirectory?: string, git?: GitReader, canonica
   resolveAttemptRoot?: AttemptRootResolver, resolveAttemptWorkspace?: AttemptWorkspacePathResolver) {
   const run = createCaptureRunner(dataDirectory, git, canonicalize, resolveAttemptRoot, resolveAttemptWorkspace);
   return (input: CaptureInput, expectedDelivery?: Delivery) => run(input, expectedDelivery, { kind: 'delivery' });
+}
+
+/**
+ * Observes workspace paths changed relative to `baseSha` (tracked diff plus untracked
+ * non-ignored files whose bytes differ from `baseSha`), or `null` when no Git workspace
+ * is available on disk to inspect.
+ */
+export function createAttemptChangedFilesObserver(git?: GitReader, canonicalize: (p: string) => Promise<string> = realpath,
+  resolveAttemptWorkspace?: AttemptWorkspacePathResolver) {
+  return async (attemptId: string, baseSha: string): Promise<string[] | null> => {
+    if (!Value.Check(OperationId, attemptId) || !Value.Check(GitObjectId, baseSha)) {
+      throw new CaptureError('CAPTURE_INPUT_INVALID');
+    }
+    if (!git || !resolveAttemptWorkspace) return null;
+    let implementation: string;
+    try {
+      implementation = await resolveAttemptWorkspace(attemptId);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'PROJECT_STORAGE_ROOT_UNAVAILABLE') return null;
+      throw error;
+    }
+    const workspaceStat = await lstat(implementation).catch(() => null);
+    if (!workspaceStat) return null;
+    const metadata = resolve(implementation, '.git');
+    for (const path of [implementation, metadata]) await plainDirectory(path, canonicalize);
+    await noBorrowedObjects(metadata);
+    const sourceArgs = [`--git-dir=${metadata}`, `--work-tree=${implementation}`, '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile='];
+    const run = async (args: string[]) => {
+      const reply = await git(implementation, [...sourceArgs, ...args]);
+      if (reply.exitCode !== 0) throw new CaptureError('CAPTURE_GIT_FAILED');
+      return reply.stdout;
+    };
+    const base = objectId(await run(['rev-parse', '--verify', '--end-of-options', `${baseSha}^{commit}`]));
+    if (base !== baseSha) throw new CaptureError('BASE_IDENTITY_MISMATCH');
+    const diffChanged = nul(await run(['diff', '--name-only', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', base, '--']));
+    const untracked = nul(await run(['ls-files', '--others', '--exclude-standard', '-z']));
+    const changed = new Set(diffChanged);
+    if (untracked.length > 0) {
+      const baseEntries = new Map<string, string>();
+      for (const entry of nul(await run(['ls-tree', '-r', '-z', base]))) {
+        const match = /^([0-7]{6}) (blob|commit) ([a-f0-9]{40}|[a-f0-9]{64})\t([\s\S]+)$/.exec(entry);
+        if (match && gitPath(match[4]!)) baseEntries.set(match[4]!, match[3]!);
+      }
+      for (const path of untracked) {
+        if (!gitPath(path)) continue;
+        const baseOid = baseEntries.get(path);
+        if (!baseOid) { changed.add(path); continue; }
+        const stat = await lstat(resolve(implementation, path)).catch(() => null);
+        if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.size > BigInt(captureLimits.fileBytes)) {
+          changed.add(path);
+          continue;
+        }
+        const value = await readFile(resolve(implementation, path));
+        const oid = createHash(baseOid.length === 64 ? 'sha256' : 'sha1').update(`blob ${value.length}\0`).update(value).digest('hex');
+        if (oid !== baseOid) changed.add(path);
+      }
+    }
+    return [...changed].filter(gitPath).sort();
+  };
 }
 
 export function createWorkspaceSnapshotter(dataDirectory?: string, git?: GitReader, canonicalize: (p: string) => Promise<string> = realpath,

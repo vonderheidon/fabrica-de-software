@@ -5,8 +5,8 @@ Vocabulário exclusivo do produto novo especificado nesta pasta. Não altera o d
 ## Language
 
 **Fábrica**:
-Produto que prepara projetos e conduz implementação, verificação, revisão e entrega de issues produzidas por um sistema externo de descoberta e planejamento.
-_Avoid_: Sistema de descoberta, gerador de especificações
+Produto organizado em torno do fluxo de skills do Matt Pocock: prepara projetos, abre as sessões em que o operador conduz descoberta e planejamento com um agente e conduz implementação, verificação, revisão e entrega das issues resultantes. O estado da descoberta e do planejamento vive nas issues e nos documentos do repositório, nunca na Fábrica.
+_Avoid_: Dono do estado da descoberta, gerador de especificações, ferramenta genérica de agentes
 
 **Esteira**:
 Execução coordenada do trabalho de uma conta responsável, com projetos habilitados, fila e tentativas acompanhadas.
@@ -29,8 +29,36 @@ GitHub Project associado a um projeto e espelhado pela Fábrica como superfície
 _Avoid_: Kanban monitorado, tela do GitHub Projects
 
 **Disponível**:
-Situação de uma issue aberta do Quadro, em Backlog ou Ready, com objetivo e critérios de aceite válidos, sem bloqueadores abertos e sem responsável ou com a conta como única responsável.
+Situação de uma issue aberta do Quadro, em Backlog ou Ready, com o rótulo `ready-for-agent`, objetivo e critérios de aceite válidos, sem sub-issues, sem bloqueadores abertos e sem responsável ou com a conta como única responsável.
 _Avoid_: Pronta para Play, pronta
+
+**Triagem**:
+Raia do Quadro onde ficam as issues abertas que ainda não entraram no fluxo de execução: sem rótulo de estado, `needs-triage`, `needs-info` ou com rótulos de estado em conflito. Cada card diz o motivo, e a ação do card abre o Guia com `/triage` na issue. Só `ready-for-agent` roda na esteira; `ready-for-human` segue como Implementação humana e `wontfix` não aparece.
+_Avoid_: Backlog, fila de entrada
+
+**Mapa**:
+Issue aberta com o rótulo `wayfinder:map`, que registra a exploração conduzida pelo `/wayfinder`. Aparece na raia Mapas com o progresso de seus tickets e nunca roda na esteira.
+_Avoid_: Épico, spec
+
+**Ticket**:
+Sub-issue de um Mapa, com um rótulo `wayfinder:<tipo>` (`research`, `prototype`, `grilling` ou `task`). Não tem card próprio: aparece dentro do Mapa, e a ação "próximo ticket" abre o Guia com `/wayfinder` no ticket da fronteira. Não é a issue executável de uma Spec, que roda como tentativa.
+_Avoid_: Tarefa, issue executável
+
+**Configurar fluxo**:
+Ação do projeto que prepara um projeto existente para o fluxo do Matt Pocock (rótulos, Quadro e bloco `## Agent skills`, como o `/setup-matt-pocock-skills`) e oferece marcar em lote issues abertas como `ready-for-agent`. Tem recibo persistido e pode ser repetida.
+_Avoid_: Setup, reconfigurar projeto
+
+**Implementação humana**:
+Situação de uma issue com `ready-for-human`: pertence à coluna de seu Status, mas a Fábrica não a executa, porque quem implementa é uma pessoa.
+_Avoid_: Bloqueada, indisponível
+
+**Spec**:
+Issue que descreve uma funcionalidade e agrupa como sub-issues os tickets que a implementam. Não roda na esteira; quem roda é cada ticket.
+_Avoid_: PRD, épico, issue executável
+
+**Agent Brief**:
+Comentário que a triagem publica ao marcar uma issue como `ready-for-agent`, com o comportamento esperado e os critérios de aceite. Quando o autor tem permissão de escrita no repositório, o brief mais recente é o contrato da issue e prevalece sobre o corpo.
+_Avoid_: Comentário qualquer, descrição da issue
 
 **Executar**:
 Comando do operador que assume uma issue Disponível para a conta e inicia uma tentativa na hora, se a esteira estiver livre, ou a coloca na Fila Ready, se estiver ocupada.
@@ -80,8 +108,16 @@ Terminal Maestri em que o operador abre a fábrica; os terminais gerenciados nas
 _Avoid_: Terminal do controlador, terminal gerenciado
 
 **Papel**:
-Responsabilidade de Implementador ou Revisor no ciclo, distinta do executor, modelo e especialização.
+Responsabilidade de um agente da Fábrica: Implementador ou Revisor no ciclo de uma tentativa, ou Guia fora dela; distinta do executor, modelo e especialização.
 _Avoid_: Provider, especialização
+
+**Guia**:
+Papel que conversa com o operador fora de tentativa, lê o estado do projeto e indica o fluxo de descoberta, planejamento ou execução adequado. Não comanda outros agentes nem guarda estado próprio.
+_Avoid_: Orquestrador, assistente
+
+**Sessão do Guia**:
+Conversa do operador com o Guia na superfície de interação, mantida enquanto o operador quiser. Chamar o Guia foca a sessão corrente do projeto (ou lhe envia a instrução da ação escolhida); só "Iniciar projeto" e "Nova sessão" abrem outra, e uma nova abre também quando a corrente já foi fechada. A sessão corrente é a que o Maestri ainda mostra, não um registro da Fábrica. A continuidade entre sessões vem das issues e dos documentos do repositório.
+_Avoid_: Conversa permanente do projeto, tentativa, passagem
 
 **Perfil de execução**:
 Escolhas reutilizáveis de executor, modelo, esforço e orientação para um papel; não substituem seus critérios ou permissões.

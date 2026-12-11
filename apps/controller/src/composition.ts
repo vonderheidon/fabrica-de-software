@@ -7,10 +7,11 @@ import { createDeletionCoordinator, createPreparations, createProjectDeletions, 
   type DeletionCoordinator, type Preparations, type ProjectDeletions, type ProjectImports, type Projects, type ProjectsFolder, type Scaffold } from './modules/projects/index.js';
 import { containerInterfaceAddress, createAiLogin, createExecution, createFileAiConnection, createPanelPortal, ExecutionError, withTerminalProcessGroups, type AiLogin, type Execution, type ExecutionHost, type PanelPortal } from './modules/execution/index.js';
 import * as pipelines from './modules/pipeline/index.js';
+import { createGuide, type Guide } from './modules/guide/index.js';
 import { createBoard, createOperatorCommandRegistry, type Board } from './modules/board/index.js';
 import type { Pipeline } from './modules/pipeline/index.js';
 import { createDiagnostics, type Diagnostics } from './modules/diagnostics/index.js';
-import { createToolObserver, observeToolsForCapture, resolveToolPaths, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
+import { createRequiredSkills, createToolObserver, observeToolsForCapture, requiredSkillsMissingError, resolvePluginsDirectory, resolveToolPaths, type RequiredSkills, type ToolObserver, type ToolPaths } from './modules/tools/index.js';
 import { createUpdates, fetchLatestReleaseTag, readInstalledVersion, type Updates } from './modules/updates/index.js';
 
 /** Trusted host composition only. These declarations do not elevate or prove GitHub access: only `gh_config` grants it, a path never does. */
@@ -28,6 +29,8 @@ export interface CompositionPorts {
   execution?: Execution;
   executionFactory?: typeof createExecution;
   toolObserver?: ToolObserver;
+  /** Check of the skills the roles call by name. Without it, the composition reads the plugins directory of the OMP user scope. */
+  skills?: RequiredSkills;
   panelPortal?: PanelPortal;
   githubLogin?: GitHubLogin;
   aiLogin?: AiLogin;
@@ -46,7 +49,7 @@ export interface CompositionOverrides {
   deletionCoordinator?: DeletionCoordinator;
 }
 
-export type FailureScope = 'pipeline' | 'board' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check';
+export type FailureScope = 'pipeline' | 'board' | 'project-deletion' | 'scaffold' | 'project-import' | 'diagnostics' | 'github-login' | 'ai-login' | 'update-check' | 'guide';
 
 export interface CompositionInput {
   configuration: ControllerConfiguration;
@@ -68,7 +71,7 @@ export interface Composition {
   readonly configuration: ControllerConfiguration;
   readonly storage: Storage;
   readonly modules: {
-    projects: Projects; preparations: Preparations; board: Board; pipeline: Pipeline; scaffold: Scaffold;
+    projects: Projects; preparations: Preparations; board: Board; pipeline: Pipeline; scaffold: Scaffold; guide: Guide;
     diagnostics: Diagnostics; projectImports: ProjectImports; projectDeletions: ProjectDeletions;
     deletionCoordinator: DeletionCoordinator; projectsFolder: ProjectsFolder; execution: Execution;
     panelPortal?: PanelPortal; githubLogin?: GitHubLogin; aiLogin?: AiLogin; updates?: Updates;
@@ -129,6 +132,12 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const host = ports.host;
     const toolPaths = host?.toolPaths ?? resolveToolPaths();
     const toolObserver = ports.toolObserver ?? createToolObserver({ paths: toolPaths, ompUpdateFailed: environment.FABRICA_OMP_UPDATE === 'failed' });
+    const skills = ports.skills ?? createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory(environment) });
+    // A role calls skills by name (ADR-0003): without them no agent is launched, whoever asks (Executar, retry, automatic dispatch, Conversar com o Guia).
+    const requireSkills = async (): Promise<void> => {
+      const required = await skills.check();
+      if (required.state === 'missing') throw requiredSkillsMissingError(required.missing, required.recovery);
+    };
     const githubAccess = host?.githubAccess ?? (host?.github ? { kind: host.github.kind, cwd: host.github.cwd } : undefined);
     // The gh path and the Git path are fixed by the image: the capability comes only from the trusted composition, never from a binary on disk.
     const githubContext = host?.github ?? (githubAccess ? { ...githubAccess, executable: toolPaths.gh } : undefined);
@@ -157,6 +166,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
 
     // 5. Execution. The pipeline is created later; until then (and with `overrides.pipeline`) the composition owns its close().
     const pipelineRef: { current?: Pipeline } = {};
+    const resultRules = pipelines.createResultRules({ storage, workspaces });
     const execution: Execution = ports.execution ?? (ports.executionFactory ?? createExecution)({ dataDirectory: configuration.dataDirectory, persistence: storage.executionPersistence(),
       projectStorageRootForAttempt: workspaces.resolveAttemptRoot,
       projectStorageAreaForAttempt: workspaces.resolveAttemptArea,
@@ -165,12 +175,9 @@ export async function composeController(input: CompositionInput): Promise<Compos
         if (!pipeline) throw new ExecutionError('CANCELLED');
         await pipeline.validatePassageScope(binding);
       },
-      validateReviewerResult: async binding => {
-        const review = storage.getReview(binding.deliveryVersion);
-        if (!review || review.passageId !== binding.passageId) throw new ExecutionError('RESOURCE_INVALID');
-        const valid = await workspaces.validateReview(storage.getDelivery(binding.deliveryVersion).delivery, review.id);
-        storage.recordReviewIntegrity(binding, valid);
-      }, ...(host?.execution ? { host: withTerminalProcessGroups({ commitIdentity, ...host.execution }) } : {}) });
+      validateImplementerResult: resultRules.validateImplementerResult,
+      validateReviewerResult: resultRules.validateReviewerResult,
+      ...(host?.execution ? { host: withTerminalProcessGroups({ commitIdentity, ...host.execution }) } : {}) });
     register(execution);
 
     // 4. Missing local tools and Maestri connectivity never hide configuration access.
@@ -189,8 +196,12 @@ export async function composeController(input: CompositionInput): Promise<Compos
         return pipeline.startIssue(request);
       } }));
 
+    const guide = createGuide({ storage, execution, board, requireSkills, logFailure: code => logFailure(code, 'guide') });
+
     // 9. Explicit dependencies: nothing is left to a default of the module.
-    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver });
+    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver, skills,
+      pluginsDirectory: resolvePluginsDirectory(environment),
+      onFlowConfigured: async projectId => { await board.sync(projectId).catch(() => logFailure('BOARD_TICK_FAILED', 'board')); } });
 
     // 10. Deletion (the cycle with the pipeline goes through `pipelineRef`), imports and scaffold.
     const deletionCoordinator: DeletionCoordinator = register(overrides.deletionCoordinator ?? createDeletionCoordinator({ storage, workspaces,
@@ -201,15 +212,16 @@ export async function composeController(input: CompositionInput): Promise<Compos
         await pipeline.prepareProjectDeletion(ids, operationId);
       } }));
     const projectDeletions = createProjectDeletions({ storage, workspaces, coordinator: deletionCoordinator });
-    const projectImports = register(createProjectImports({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'project-import') }));
-    const scaffold = register(createScaffold({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'scaffold') }));
+    const projectImports = register(createProjectImports({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'project-import'), pluginsDirectory: resolvePluginsDirectory(environment) }));
+    const scaffold = register(createScaffold({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'scaffold'), pluginsDirectory: resolvePluginsDirectory(environment) }));
 
     // 11. Pipeline, by the namespace of the module. It closes the execution, so the composition stops owning that close().
     let pipeline: Pipeline;
     if (overrides.pipeline) pipeline = register(overrides.pipeline);
     else {
-      pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, board, publication: { github, workspaces },
+      pipeline = pipelines.createPipeline({ storage, execution, preparations, workspaces, github, board, skills, publication: { github, workspaces },
         observeTools: async () => {
+          await requireSkills();
           const [tools, preflight] = await Promise.all([observeToolsForCapture(toolObserver), execution.preflight()]);
           if (!preflight.ready) throw new OperationError(503, preflight.code ?? 'MAESTRI_CONNECTION_UNAVAILABLE',
             'Não foi possível confirmar a conexão nativa com o Maestri/OMP.', {
@@ -228,8 +240,8 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const diagnostics = register(createDiagnostics({ storage, github, projects, execution, logFailure: code => logFailure(code, 'diagnostics') }));
 
     // 13. Portal, logins and updates, under the same conditions as before.
-    // The panel opens as the portal "Fábrica" of the canvas, so it needs the same Maestri context as the agents.
-    const panelPortal = ports.panelPortal ?? (host?.execution ? createPanelPortal({ host: host.execution, panelUrl: `${configuration.browserOrigin}/` }) : undefined);
+    // The panel opens as the portal of the canvas (FACTORY_PORTAL_NAME), so it needs the same Maestri context as the agents.
+    const panelPortal = ports.panelPortal ?? (host?.execution ? createPanelPortal({ host: host.execution, panelUrl: `${configuration.browserOrigin}/`, portalName: configuration.portalName }) : undefined);
     // The login writes the token to hosts.yml in GH_CONFIG_DIR (the volume) and moves the portal to the device page and back.
     const ghConfigDirectory = environment.GH_CONFIG_DIR;
     const githubLogin = ports.githubLogin ?? (githubContext && ghConfigDirectory ? createGitHubLogin({ executable: githubContext.executable, configDirectory: ghConfigDirectory,
@@ -243,6 +255,8 @@ export async function composeController(input: CompositionInput): Promise<Compos
       relayAddress: configuration.host === '0.0.0.0' ? containerInterfaceAddress() : configuration.host,
       ...(panelPortal ? { portal: panelPortal } : {}), logFailure: code => logFailure(code, 'ai-login') }) : undefined);
     if (aiLogin) register(aiLogin);
+    // The profiles of the first setup come with the AI connection: the operator only picks model and effort.
+    aiLogin?.onConnected(connection => projects.seedDefaultProfiles(connection));
     // The panel tells when a newer release exists. A failed lookup only reaches the log (code), never the student.
     let updates = ports.updates;
     if (!updates) {
@@ -258,7 +272,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
 
     return {
       configuration, storage,
-      modules: { projects, preparations, board, pipeline, scaffold, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
+      modules: { projects, preparations, board, pipeline, scaffold, guide, diagnostics, projectImports, projectDeletions, deletionCoordinator, projectsFolder, execution,
         ...(panelPortal ? { panelPortal } : {}), ...(githubLogin ? { githubLogin } : {}), ...(aiLogin ? { aiLogin } : {}), ...(updates ? { updates } : {}) },
       revoke, close,
     };

@@ -717,7 +717,7 @@ describe('composition contract', () => {
       // Execution: the keys of main.ts, with the host wrapped by withTerminalProcessGroups.
       expect(executionFactory).toHaveBeenCalledOnce();
       const executionOptions = executionFactory.mock.calls[0]![0];
-      expect(keys(executionOptions)).toEqual(['dataDirectory', 'host', 'persistence', 'projectStorageAreaForAttempt', 'projectStorageRootForAttempt', 'validatePassageScope', 'validateReviewerResult']);
+      expect(keys(executionOptions)).toEqual(['dataDirectory', 'host', 'persistence', 'projectStorageAreaForAttempt', 'projectStorageRootForAttempt', 'validateImplementerResult', 'validatePassageScope', 'validateReviewerResult']);
       expect(executionOptions.projectStorageRootForAttempt).toBe(workspaces.resolveAttemptRoot);
       expect(executionOptions.projectStorageAreaForAttempt).toBe(workspaces.resolveAttemptArea);
       expect(withProcessGroups).toHaveBeenCalledOnce();
@@ -726,15 +726,16 @@ describe('composition contract', () => {
 
       // Projects: nothing is left to a default of the module.
       const projectOptions = createProjects.mock.calls[0]![0];
-      expect(keys(projectOptions)).toEqual(['execution', 'github', 'githubSetup', 'projectsFolder', 'storage', 'toolObserver', 'workspaces']);
+      expect(keys(projectOptions)).toEqual(['execution', 'github', 'githubSetup', 'onFlowConfigured', 'pluginsDirectory', 'projectsFolder', 'skills', 'storage', 'toolObserver', 'workspaces']);
       expect(projectOptions.toolObserver).toBe(toolObserver);
       expect(projectOptions.execution).toBe(composition.modules.execution);
       expect(projectOptions.githubSetup).toBe(github);
       expect(projectOptions.github).toBe(github);
+      expect(typeof projectOptions.onFlowConfigured).toBe('function');
 
       // Pipeline, deletion and diagnostics.
       const pipelineOptions = createPipeline.mock.calls[0]![0];
-      expect(keys(pipelineOptions)).toEqual(['board', 'execution', 'github', 'logFailure', 'observeTools', 'preparations', 'publication', 'storage', 'workspaces']);
+      expect(keys(pipelineOptions)).toEqual(['board', 'execution', 'github', 'logFailure', 'observeTools', 'preparations', 'publication', 'skills', 'storage', 'workspaces']);
       expect(pipelineOptions.board).toBe(createBoard.mock.results[0]!.value);
       expect(pipelineOptions.execution).toBe(composition.modules.execution);
       expect(pipelineOptions.github).toBe(github);

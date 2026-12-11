@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createClient, lowQuotaShare, projectCacheTtlMs } from './client.js';
-import { boardDoneItemsQuery, boardItemsQuery, issueObservationQuery } from './queries.js';
+import { boardDoneItemsQuery, boardIssueQuery, boardItemsProbeQuery, boardItemsQuery, boardItemsSummaryQuery, issueBriefCommentsQuery, issueObservationQuery, mapChildrenQuery } from './queries.js';
 import { createGitHub, createObservationCycle } from './index.js';
 import { GraphQLReader, type CommandResponse, type GhRunner } from './transport.js';
 
@@ -58,9 +58,26 @@ describe('GraphQL point cost of the reads', () => {
     expect(graphqlCost('query { users(first:50) { nodes { repositories(first:10) { nodes { issues(first:20) { nodes { id } } } } } } }')).toBe(6);
   });
 
-  it('costs 2 points for a page of the board without Done and 1 point for the Done column', () => {
-    expect(graphqlCost(boardItemsQuery)).toBe(2);
+  it('costs 4 points for a page of the board without Done and 1 point for the Done column', () => {
+    expect(graphqlCost(boardItemsQuery)).toBe(4);
     expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
+  });
+
+  it('AC-5: the sub-issues of a map cost 2 points, and the board page stays at 4', () => {
+    expect(graphqlCost(mapChildrenQuery)).toBe(2);
+    expect(graphqlCost(boardItemsQuery)).toBe(4);
+  });
+
+  it('AC-1: the board probe costs 1 point, summary without comments costs 3, single issue costs 1 and brief comments cost 1', () => {
+    expect(graphqlCost(boardItemsProbeQuery)).toBe(1);
+    expect(graphqlCost(boardItemsSummaryQuery)).toBe(3);
+    expect(graphqlCost(boardIssueQuery)).toBe(1);
+    expect(graphqlCost(issueBriefCommentsQuery)).toBe(1);
+    expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
+    expect(boardItemsProbeQuery).not.toContain('comments(');
+    expect(boardItemsSummaryQuery).not.toContain('comments(');
+    expect(boardDoneItemsQuery).not.toContain('comments(');
+    expect(boardIssueQuery).not.toContain('comments(');
   });
 
   it('keeps the whole observation of an active attempt at 1 point', () => {
@@ -69,10 +86,11 @@ describe('GraphQL point cost of the reads', () => {
 });
 
 describe('board query', () => {
+  const comments = (nodes: unknown[] = [], hasPreviousPage = false) => ({ nodes, pageInfo: { hasPreviousPage } });
   const issueCard = (id: string, number: number, extra: Record<string, unknown> = {}) => ({ id: `ITEM_${id}`, isArchived: false,
     status: { optionId: 'READY', field: { id: 'STATUS' } },
-    content: { __typename: 'Issue', id, number, title: `Issue ${number}`, body: `Body ${number}`, state: 'OPEN', url: `https://github.com/operator/repo/issues/${number}`, updatedAt: '2026-12-08T00:00:00Z',
-      repository, assignees: page([account]), blockedBy: page([]), ...extra } });
+    content: { __typename: 'Issue', id, number, title: `Issue ${number}`, body: `Body ${number}`, state: 'OPEN', labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: { hasNextPage: false, endCursor: null } }, url: `https://github.com/operator/repo/issues/${number}`, updatedAt: '2026-12-08T00:00:00Z',
+      repository, assignees: page([account]), blockedBy: page([]), comments: comments(), ...extra } });
 
   it('asks the server to drop Done and reads assignees, blockers and body with each card, one request per page', async () => {
     const { client, calls } = counted([
@@ -90,11 +108,40 @@ describe('board query', () => {
     expect(calls[1]?.variables).toEqual({ id: 'PVT_1', cursor: 'next' });
     const [first, pull, draft, second] = response.data!;
     expect(first).toMatchObject({ kind: 'issue', position: 1, status: { fieldId: 'STATUS', optionId: 'READY' },
-      issue: { number: 1, body: 'Body 1', state: 'OPEN', assignees: [account], assigneesComplete: false, blockers: [], blockersComplete: true } });
+      issue: { number: 1, body: 'Body 1', state: 'OPEN', assignees: [account], assigneesComplete: false, blockers: [], blockersComplete: true, labels: ['ready-for-agent'], labelsComplete: true } });
     expect(pull).toMatchObject({ kind: 'pull_request', executable: false });
     expect(draft).toMatchObject({ kind: 'draft', executable: false });
     expect(pull).not.toHaveProperty('issue');
     expect(second).toMatchObject({ position: 4, issue: { number: 2, blockers: [{ number: 9, state: 'OPEN' }] } });
+  });
+
+  it('AC-1: carries the latest brief of a writer with the card, ignoring a newer one from anyone else (AC-2, AC-3)', async () => {
+    const { client } = counted([http({ data: { node: { items: page([issueCard('I_1', 1, { comments: comments([
+      { body: '## Agent Brief\nantigo', authorAssociation: 'OWNER' }, { body: '## Agent Brief\nnovo', authorAssociation: 'MEMBER' }, { body: '## Agent Brief\nintruso', authorAssociation: 'NONE' }]) }), issueCard('I_2', 2)]) } } })]);
+    const [first, second] = (await client.listBoardItems('PVT_1')).data!;
+    expect(first?.issue).toMatchObject({ agentBrief: '## Agent Brief\nnovo' });
+    expect(second?.issue).not.toHaveProperty('agentBrief');
+    expect(second?.issue).not.toHaveProperty('agentBriefComplete');
+  });
+
+  it('AC-1: carries the sub-issue progress and the parent of the card without raising the read cost', async () => {
+    const { client } = counted([http({ data: { node: { items: page([
+      issueCard('I_1', 1, { subIssuesSummary: { total: 7, completed: 3 } }), issueCard('I_2', 2, { parent: { number: 1 } }), issueCard('I_3', 3, { subIssuesSummary: { total: 0, completed: 0 }, parent: null })]) } } })]);
+    const [spec, child, plain] = (await client.listBoardItems('PVT_1')).data!;
+    expect(spec?.issue).toMatchObject({ subIssues: { total: 7, completed: 3 } });
+    expect(spec?.issue).not.toHaveProperty('parentNumber');
+    expect(child?.issue).toMatchObject({ parentNumber: 1 });
+    expect(child?.issue).not.toHaveProperty('subIssues');
+    expect(plain?.issue).not.toHaveProperty('subIssues');
+    expect(plain?.issue).not.toHaveProperty('parentNumber');
+    expect(boardItemsQuery).toContain('subIssuesSummary { total completed }');
+    expect(graphqlCost(boardItemsQuery)).toBe(4);
+    expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
+  });
+
+  it('marks the card incomplete when older comments were not read and the newest hold no brief', async () => {
+    const { client } = counted([http({ data: { node: { items: page([issueCard('I_1', 1, { comments: comments([{ body: 'conversa', authorAssociation: 'OWNER' }], true) })]) } } })]);
+    expect((await client.listBoardItems('PVT_1')).data![0]?.issue).toMatchObject({ agentBriefComplete: false });
   });
 
   it('reads the Done column as a single page of the 20 most recent cards, never following its cursor', async () => {
@@ -118,6 +165,65 @@ describe('board query', () => {
   it('refuses an invalid project id without querying', async () => {
     const { client, calls } = counted([]);
     expect(await client.listBoardItems('')).toMatchObject({ state: 'invalid_input', data: null });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('probes the board items minimally with item and content updatedAt, and reads a single issue and brief separately', async () => {
+    const { client, calls } = counted([
+      http({ data: { node: { items: page([{ id: 'ITEM_1', isArchived: false, updatedAt: '2026-12-09T00:00:00Z',
+        status: { optionId: 'READY', field: { id: 'STATUS' } },
+        content: { __typename: 'Issue', id: 'I_1', updatedAt: '2026-12-08T12:00:00Z' } }]) } } }),
+      http({ data: { node: { items: page([issueCard('I_1', 1)]) } } }),
+      http({ data: { node: issueCard('I_1', 1).content } }),
+      http({ data: { node: { __typename: 'Issue', id: 'I_1', comments: comments([{ body: '## Agent Brief\nok', authorAssociation: 'OWNER' }]) } } }),
+    ]);
+
+    const probe = await client.listBoardItems('PVT_1', { probe: true });
+    expect(probe).toMatchObject({ state: 'complete', data: [{ id: 'ITEM_1', kind: 'issue', contentId: 'I_1', itemUpdatedAt: '2026-12-09T00:00:00Z', updatedAt: '2026-12-08T12:00:00Z', status: { fieldId: 'STATUS', optionId: 'READY' }, position: 1 }] });
+    expect(probe.data![0]).not.toHaveProperty('issue');
+    expect(calls[0]?.query).toContain('FactoryBoardItemsProbe');
+
+    const summary = await client.listBoardItems('PVT_1', { comments: false });
+    expect(summary.state).toBe('complete');
+    expect(summary.data![0]?.issue).toMatchObject({ number: 1, labels: ['ready-for-agent'] });
+    expect(summary.data![0]?.issue).not.toHaveProperty('agentBrief');
+    expect(calls[1]?.query).toContain('FactoryBoardItemsSummary');
+
+    const single = await client.getBoardIssue('I_1');
+    expect(single.state).toBe('complete');
+    expect(single.data).toMatchObject({ id: 'I_1', title: 'Issue 1', updatedAt: '2026-12-08T00:00:00Z', issue: { number: 1, body: 'Body 1', labels: ['ready-for-agent'] } });
+    expect(calls[2]?.query).toContain('FactoryBoardIssue');
+
+    const brief = await client.getIssueAgentBrief('I_1');
+    expect(brief).toMatchObject({ state: 'complete', data: { agentBrief: '## Agent Brief\nok' } });
+    expect(calls[3]?.query).toContain('FactoryIssueBriefComments');
+  });
+});
+
+describe('map children', () => {
+  const subIssue = (number: number, extra: Record<string, unknown> = {}) => ({ id: `I_${number}`, number, title: `Ticket ${number}`, url: `https://github.com/operator/repo/issues/${number}`, state: 'OPEN',
+    labels: { nodes: [{ name: 'wayfinder:grilling' }], pageInfo: { hasNextPage: false, endCursor: null } }, assignees: page([]),
+    blockedBy: page([{ number: 9, state: 'CLOSED' }, { number: 10, state: 'OPEN' }]), ...extra });
+
+  it('reads the sub-issues of a map in one request with state, labels, assignees and blockers', async () => {
+    const { client, calls } = counted([http({ data: { node: { subIssues: page([subIssue(2, { state: 'CLOSED' }), subIssue(3, { assignees: page([account]) })]) } } })]);
+    const response = await client.listMapChildren('I_map');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.variables).toEqual({ id: 'I_map' });
+    expect(response.state).toBe('complete');
+    expect(response.data).toEqual({ complete: true, children: [
+      { id: 'I_2', number: 2, title: 'Ticket 2', url: 'https://github.com/operator/repo/issues/2', state: 'CLOSED', labels: ['wayfinder:grilling'], assignees: [], blockers: [{ number: 9, state: 'CLOSED' }, { number: 10, state: 'OPEN' }] },
+      { id: 'I_3', number: 3, title: 'Ticket 3', url: 'https://github.com/operator/repo/issues/3', state: 'OPEN', labels: ['wayfinder:grilling'], assignees: [account], blockers: [{ number: 9, state: 'CLOSED' }, { number: 10, state: 'OPEN' }] }] });
+  });
+
+  it('says the read is not complete when GitHub has more sub-issues than the page', async () => {
+    const { client } = counted([http({ data: { node: { subIssues: page([subIssue(2)], 'more') } } })]);
+    expect((await client.listMapChildren('I_map')).data).toMatchObject({ complete: false });
+  });
+
+  it('refuses an invalid issue id without querying', async () => {
+    const { client, calls } = counted([]);
+    expect(await client.listMapChildren('')).toMatchObject({ state: 'invalid_input', data: null });
     expect(calls).toHaveLength(0);
   });
 });

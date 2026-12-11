@@ -67,6 +67,8 @@ export type ProjectItem = Static<typeof ProjectItem>;
 export const IssueComment = Type.Object({
   id: GitHubId, url: text(), body: Type.String({ maxLength: 1_000_000 }),
   author: Type.Union([Type.Object({ login: text(100), id: Type.Optional(GitHubId) }, closed), Type.Null()]), updatedAt: text(64),
+  /** GitHub's `authorAssociation` of the comment (OWNER, MEMBER, COLLABORATOR, NONE…): whether the author can write to the repository. */
+  authorAssociation: Type.Optional(text(32)),
 }, closed);
 export type IssueComment = Static<typeof IssueComment>;
 export const IssueBlocker = Type.Object({
@@ -82,19 +84,42 @@ export type IssueMembership = Static<typeof IssueMembership>;
 export const IssueContext = Type.Object({
   id: GitHubId, number: Type.Integer({ minimum: 1 }), url: text(), title: text(65536), body: Type.String({ maxLength: 1_000_000 }),
   state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
-  assignees: Type.Array(GitHubAccount), comments: Type.Array(IssueComment), blockers: Type.Array(IssueBlocker),
+  assignees: Type.Array(GitHubAccount), labels: Type.Array(text(100), { maxItems: 50 }), comments: Type.Array(IssueComment), blockers: Type.Array(IssueBlocker),
   memberships: Type.Array(IssueMembership), references: Type.Array(text(4096)),
 }, closed);
 export type IssueContext = Static<typeof IssueContext>;
+/** Sub-issues of an issue as GitHub summarizes them: how many exist and how many are closed. */
+export const SubIssuesProgress = Type.Object({ total: Type.Integer({ minimum: 1 }), completed: Type.Integer({ minimum: 0 }) }, closed);
+export type SubIssuesProgress = Static<typeof SubIssuesProgress>;
 /** An issue as the board query reads it: connections are capped, and `*Complete` is false when GitHub has more than were read. */
 export const BoardIssue = Type.Object({
   number: Type.Integer({ minimum: 1 }), body: Type.String({ maxLength: 1_000_000 }),
   state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]), repository: GitHubRepository,
   assignees: Type.Array(GitHubAccount), assigneesComplete: Type.Boolean(),
   blockers: Type.Array(IssueBlocker), blockersComplete: Type.Boolean(),
+  labels: Type.Array(text(100), { maxItems: 50 }), labelsComplete: Type.Boolean(),
+  /** The Agent Brief in force (the whole comment); absent when the issue has none. */
+  agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })),
+  /** False when the card read only the latest comments and none of them is a brief: an older brief may exist. Absent means complete. */
+  agentBriefComplete: Type.Optional(Type.Boolean()),
+  /** Progress of the sub-issues of the issue (closed of total); absent when it has none. An issue with sub-issues is a Spec. */
+  subIssues: Type.Optional(SubIssuesProgress),
+  /** The number of the parent issue, when the issue is a sub-issue. */
+  parentNumber: Type.Optional(Type.Integer({ minimum: 1 })),
 }, closed);
 export type BoardIssue = Static<typeof BoardIssue>;
-export const BoardItem = Type.Object({ ...ProjectItem.properties, issue: Type.Optional(BoardIssue) }, closed);
+/** A sub-issue of a map as the extra read of the sync sees it: enough to place it in the frontier, the blocked or the decisions. */
+export const MapChild = Type.Object({
+  id: GitHubId, number: Type.Integer({ minimum: 1 }), title: text(65536), url: text(),
+  state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]),
+  labels: Type.Array(text(100), { maxItems: 20 }), assignees: Type.Array(GitHubAccount, { maxItems: 5 }),
+  blockers: Type.Array(Type.Object({ number: Type.Integer({ minimum: 1 }), state: Type.Union([Type.Literal('OPEN'), Type.Literal('CLOSED')]) }, closed), { maxItems: 20 }),
+}, closed);
+export type MapChild = Static<typeof MapChild>;
+/** The sub-issues of a map; `complete` is false when GitHub has more than the page read. */
+export const MapChildren = Type.Object({ children: Type.Array(MapChild, { maxItems: 50 }), complete: Type.Boolean() }, closed);
+export type MapChildren = Static<typeof MapChildren>;
+export const BoardItem = Type.Object({ ...ProjectItem.properties, itemUpdatedAt: Type.Optional(text(64)), issue: Type.Optional(BoardIssue) }, closed);
 export type BoardItem = Static<typeof BoardItem>;
 
 // Configuration-family DTOs. GitHub adapter models and external GraphQL keys

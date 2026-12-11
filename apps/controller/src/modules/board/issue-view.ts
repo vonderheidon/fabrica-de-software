@@ -13,10 +13,10 @@ export function lockOf(card: Pick<BoardCard, 'kind' | 'column' | 'situation'> | 
   return card.kind === 'issue' && (card.column === 'backlog' || card.column === 'ready') && executable.has(card.situation.code) ? null : 'not_executable';
 }
 
-/** Objective and criteria exactly as the attempt will read them from the issue body. */
+/** Objective and criteria exactly as the attempt will read them from the issue (its Agent Brief, else its body). */
 export function contentOf(item: BoardItem | undefined): Pick<IssueView, 'objective' | 'criteria' | 'criteria_valid'> {
   if (!item?.issue || item.kind !== 'issue') return { objective: null, criteria: null, criteria_valid: false };
-  const preview = readCriteria(item.title, item.issue.body);
+  const preview = readCriteria({ title: item.title, body: item.issue.body, agentBrief: item.issue.agentBrief ?? null });
   return { objective: preview.objective, criteria: preview.criteria.map(({ id, text }) => ({ id, text })), criteria_valid: preview.executable };
 }
 

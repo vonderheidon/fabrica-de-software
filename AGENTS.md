@@ -17,7 +17,7 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 
 - TypeScript strict, ESM e resolução NodeNext; Node.js 24.x; dependências fixadas no lockfile.
 - Backend Fastify 5 com schemas TypeBox e SQLite via better-sqlite3. Frontend React 18 com Vite. Testes Vitest.
-- `apps/controller/src/`: `main.ts` (bootstrap do processo), `composition.ts` (composição e ciclo de vida), `config.ts` (bootstrap), `http/` (rotas, segurança, assets) e `modules/` (projects, board, github, pipeline, workspaces, execution, verification, publication, storage, queries, diagnostics).
+- `apps/controller/src/`: `main.ts` (bootstrap do processo), `composition.ts` (composição e ciclo de vida), `config.ts` (bootstrap), `http/` (rotas, segurança, assets) e `modules/` (projects, board, guide, github, pipeline, workspaces, execution, verification, publication, storage, queries, diagnostics, tools, updates; `guide` abre as Sessões do Guia, `tools` observa as ferramentas locais e as skills obrigatórias, `updates` avisa de nova release).
 - `apps/web/src/`: `app/` (estrutura), `api/` (cliente HTTP) e `features/`.
 - `packages/contracts/src/`: schemas e tipos compartilhados, sem IO.
 - `resources/`: recursos distribuídos. Em `storage/` ficam o schema inicial, as migrações e o reconhecimento de bases antigas; preserve as versões históricas.
@@ -52,9 +52,9 @@ Requisitos novos dependem do escopo aprovado pelo usuário. Registre conflitos a
 
 ## Validação
 
-- Os comandos `npm` rodam no contêiner de desenvolvimento (Linux x64), nunca no sistema do computador: `docker compose -f compose.dev.yaml run --rm dev npm run <script>`. Ciclo completo em `docs/operation/README.md#ciclo-do-mantenedor`.
+- Os comandos `npm` rodam no contêiner de desenvolvimento (Linux x64), nunca no sistema do computador: `scripts/dev.sh npm run <script>`, de qualquer worktree. Ciclo completo em `docs/operation/README.md#ciclo-do-mantenedor`.
 - Base: `npm run typecheck`, `npm run lint`, `npm test` e `npm run build` no contêiner. Rode o `build` antes do `typecheck` num checkout sem `dist/`. Selecione os demais scripts do `package.json` conforme a superfície alterada.
-- `npm start` (no contêiner) usa o bundle de `dist/`: depois de alterar o código, rode o build antes de iniciar. Depois de alterar `package.json` ou o lockfile, rode `npm ci` no contêiner de desenvolvimento.
+- `npm start` (no contêiner) usa o bundle de `dist/`: depois de alterar o código, rode o build antes de iniciar. Depois de alterar `package.json` ou o lockfile, o `scripts/dev.sh` instala as dependências da nova versão sozinho, num volume próprio.
 - A suíte padrão não chama providers, não recruta terminais e não publica recursos externos. Execuções reais com Maestri/OMP/GitHub exigem autorização, com custo e efeitos conhecidos.
 - Compilação e typecheck não comprovam integração nem interface; valide a UI no navegador.
 - Informe o que mudou, o que foi comprovado e o que ficou sem validação. Falha ou evidência parcial não é sucesso.

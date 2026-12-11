@@ -1,5 +1,6 @@
 import type { BoardColumnKey, BoardItem, BoardSituation } from '#contracts';
 import { compareText, type Mapping } from './context.js';
+import { placeOf, type FlowPlace } from './flow.js';
 import { factsOfItem, isEligible, readCriteria } from './issue-facts.js';
 
 const columnByKey = { backlog: 'backlog', ready: 'ready', in_progress: 'in_progress', in_review: 'in_review', delivered: 'done' } as const satisfies Record<keyof Mapping['status_option_ids'], BoardColumnKey>;
@@ -20,9 +21,17 @@ export interface Assessment {
   closed: boolean;
   openBlockers: number[];
   criteriaInvalid: boolean;
+  /** Where the labels put the issue: Triagem, Mapas, inside a map, out of the Board, or the column of its Status. */
+  place: FlowPlace;
+  /** Progress of its sub-issues when the issue is a Spec, else null. */
+  spec: { total: number; completed: number } | null;
+  /** The number of its parent issue, when it is a sub-issue. */
+  parentNumber: number | null;
   incomplete: boolean;
   position: number | null;
 }
+
+const pipeline: FlowPlace = { lane: 'pipeline', human: false };
 
 export interface ProjectRule { mapping: Mapping; repositoryId: string | null; accountId: string | null }
 
@@ -38,12 +47,16 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const base = { itemId: item.id, kind: item.kind, issueId: item.contentId, title: item.title, url: item.url, column, ready: column === 'ready', position: item.position ?? null };
   const facts = factsOfItem(item, rule.mapping);
   if (!facts) {
-    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
+    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, place: pipeline, spec: null, parentNumber: null, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
   }
-  const criteriaInvalid = !readCriteria(facts.title, facts.body).executable;
+  const closed = facts.state !== 'OPEN';
+  // Done and closed issues keep their column: only open issues still on the way are sorted by label.
+  const labeled = placeOf(facts.labels);
+  const place = (labeled.lane === 'triage' || labeled.lane === 'maps') && (closed || column === 'done') ? pipeline : labeled;
+  const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
-  return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed: facts.state !== 'OPEN',
-    openBlockers: [...facts.openBlockers], criteriaInvalid, incomplete: !facts.complete };
+  return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed,
+    openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, parentNumber: item.issue?.parentNumber ?? null, incomplete: !facts.complete };
 }
 
 /** Order inside a project: Board position (when enabled and every item has one), then issue number, then ID. */
@@ -70,6 +83,11 @@ export function situationOf(a: Assessment, facts: SituationFacts): BoardSituatio
   if (a.kind === 'issue' && facts.activeAttemptId !== null) return { code: 'running', attempt_id: facts.activeAttemptId };
   if (a.kind !== 'issue' || a.incomplete) return { code: 'unreadable' };
   if (a.closed) return { code: 'unavailable' };
+  if (a.place.lane === 'hidden' || a.place.lane === 'inmap') return { code: 'unavailable' };
+  if (a.place.lane === 'maps') return { code: 'map' };
+  if (a.place.lane === 'triage') return { code: 'triage' };
+  if (a.spec) return { code: 'spec' };
+  if (a.place.lane === 'pipeline' && a.place.human) return { code: 'human' };
   if (a.assignees.length > 1) return { code: 'co_assigned' };
   const other = a.assignees.length === 1 && a.assignees[0]!.id !== facts.accountId ? a.assignees[0]! : null;
   if (other) return { code: 'teammate', login: other.login };

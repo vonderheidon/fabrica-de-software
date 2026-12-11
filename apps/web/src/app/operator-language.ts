@@ -42,7 +42,7 @@ const codeLabels: Readonly<Record<string, string>> = {
   PROJECT_FOLDER_UNAVAILABLE: 'Pasta do projeto indisponível', PROJECTS_FOLDER_NOT_MOUNTED: 'Pasta dos projetos não montada',
   PROJECTS_FOLDER_NOT_WRITABLE: 'Pasta dos projetos sem permissão de escrita', PROJECT_FOLDER_INVALID: 'Pasta fora da lista de /projetos',
   CONFIGURATION_RECORDED: 'Configuração consultada', EXECUTION_REVALIDATION_REQUIRED: 'Nova validação necessária antes de iniciar',
-  IMPLEMENTER_PROFILE_REQUIRED: 'Perfil de Implementador necessário', REVIEWER_PROFILE_REQUIRED: 'Perfil de Revisor necessário',
+  IMPLEMENTER_PROFILE_REQUIRED: 'Perfil de Implementador necessário', REVIEWER_PROFILE_REQUIRED: 'Perfil de Revisor necessário', GUIDE_PROFILE_REQUIRED: 'Perfil de Guia necessário',
   PROFILE_REQUIRED: 'Perfil de execução necessário', PROFILE_TYPE_CHANGE_BLOCKED: 'Perfil ainda usado por projetos',
   PROFILE_DELETE_BLOCKED: 'Perfil ainda usado por projetos', PROFILE_ACTIVE_ATTEMPT_BLOCKED: 'Tentativa ativa usa este perfil',
   ACCOUNT_SWITCH_ATTEMPT_ACTIVE: 'Tentativa ativa impede a troca de conta', KANBAN_DIVERGENCE: 'Status do quadro divergente',
@@ -96,6 +96,16 @@ const projectImportCopy: Readonly<Record<string, OperatorCopy>> = {
   PROJECTS_FOLDER_NOT_WRITABLE: { title: 'Pasta dos projetos sem permissão de escrita', cause: 'O contêiner não consegue gravar em /projetos.', nextAction: 'Ajuste as permissões de ./projetos no computador e verifique de novo.' },
   PROJECT_FOLDER_INVALID: { title: 'Pasta fora da lista de /projetos', cause: 'A pasta escolhida não é um checkout Git direto de /projetos.', nextAction: 'Escolha um item da lista de /projetos.' },
   SOURCE_KIND_UNSUPPORTED: { title: 'Cadastro por URL indisponível aqui', cause: 'A origem GitHub não é gravada diretamente; o cadastro por URL clona o repositório para a Pasta do projeto.', nextAction: 'Use Adicionar existente → Repositório GitHub ou escolha um checkout da lista de /projetos.' },
+  LOCAL_COMMIT_PENDING_PUSH: { title: 'Commit local pendente de push', cause: 'O setup gravou os arquivos de engenharia na branch base local sem enviar para o GitHub.', nextAction: 'Execute git push na pasta do projeto quando quiser publicar esse commit.' },
+  SETUP_TEMPLATES_UNAVAILABLE: { title: 'Modelos de setup indisponíveis', cause: 'Os arquivos de modelo do plugin mattpocock-skills não foram encontrados.', nextAction: 'Reinicie a Fábrica com `fabrica` para reinstalar o plugin.' },
+  IMPORT_SETUP_FAILED: { title: 'Falha no setup inicial', cause: 'Não foi possível concluir o setup inicial após o registro do projeto.', nextAction: 'Consulte o estado do projeto e tente reconciliar os itens pendentes.' },
+  IMPORT_SETUP_WORKTREE_DIRTY: { title: 'Setup inicial parado por alterações não commitadas', cause: 'A Pasta do projeto tem alterações não commitadas em arquivos que o setup grava (CLAUDE.md, AGENTS.md, docs/agents ou o workflow de formato).', nextAction: 'Faça commit ou descarte essas alterações na Pasta do projeto e configure o fluxo de novo.' },
+  IMPORT_LABELS_NOT_AUTHORIZED: { title: 'Criação de rótulos não autorizada', cause: 'O controlador não recebeu autorização para criar rótulos neste repositório.', nextAction: 'Confira a autorização do repositório e tente novamente.' },
+  IMPORT_LABELS_UNCONFIRMED: { title: 'Rótulos não confirmados', cause: 'Não foi possível confirmar a criação dos rótulos obrigatórios no GitHub.', nextAction: 'Verifique a conexão e tente novamente.' },
+  IMPORT_BOARD_UNAVAILABLE: { title: 'GitHub Projects indisponíveis', cause: 'Não foi possível consultar os GitHub Projects ligados ao repositório.', nextAction: 'Confira as permissões da conta conectada e tente novamente.' },
+  IMPORT_BOARD_UNRESOLVED: { title: 'GitHub Project sem confirmação', cause: 'A associação ou criação do quadro Kanban ainda precisa de confirmação no GitHub.', nextAction: 'Confira o quadro no GitHub e retome a operação.' },
+  IMPORT_BOARD_FAILED: { title: 'Falha ao configurar GitHub Project', cause: 'O GitHub recusou configurar o campo Status ou a visão Kanban no Project selecionado.', nextAction: 'Confira as permissões e estrutura do Project e tente novamente.' },
+  IMPORT_REMOTE_CONTEXT_UNCONFIRMED: { title: 'Contexto GitHub não confirmado', cause: 'A conta conectada ou o repositório não pôde ser confirmado durante o setup.', nextAction: 'Confira a conta vinculada em Configuração e tente novamente.' },
 };
 
 const diagnosticCopy: Readonly<Record<string, OperatorCopy>> = {
@@ -440,10 +450,15 @@ const eventLabels: Readonly<Record<string, string>> = {
   'creation.reconciled': 'Efeitos da criação conferidos',
   'publication.completed': 'Efeitos de entrega concluídos', 'publication.reconciled': 'Efeitos de entrega reconciliados',
   'project_import.accepted': 'Cadastro por URL aceito', 'project_import.completed': 'Cadastro por URL concluído', 'project_import.failed': 'Cadastro por URL falhou',
+  'project_import.setup.committed': 'Cadastro por URL · Setup: commit local criado',
+  'project_import.setup.files_preserved': 'Cadastro por URL · Setup: arquivos existentes preservados',
+  'project_import.setup.labels_done': 'Cadastro por URL · Setup: rótulos confirmados',
+  'project_import.setup.awaiting_choice': 'Cadastro por URL · Setup: aguardando escolha de Project',
+  'project_import.setup.board_selected': 'Cadastro por URL · Setup: Project selecionado',
 };
 
 export const projectImportStepLabels: Readonly<Record<string, string>> = {
-  repository: 'Conferir repositório', reservation: 'Reservar pasta', clone: 'Clonar', verification: 'Verificar', registration: 'Registrar projeto',
+  repository: 'Conferir repositório', reservation: 'Reservar pasta', clone: 'Clonar', verification: 'Verificar', registration: 'Registrar projeto', setup: 'Configurar engenharia',
 };
 
 export function operatorEventLabel(eventType: string): string {
@@ -477,8 +492,21 @@ export function operatorEventLabel(eventType: string): string {
     const labels: Record<string, string> = { directory: 'Pasta do projeto', files: 'Arquivos do projeto', git: 'Repositório Git local', baseline: 'Commit inicial', registration: 'Cadastro do projeto' };
     return `${labels[step[1]!]}: ${operatorState(step[2]).label}`;
   }
-  const importStep = /^project_import\.(repository|reservation|clone|verification|registration)\.(not_started|running|confirmed|skipped|failed)$/.exec(normalized);
+  const importStep = /^project_import\.(repository|reservation|clone|verification|registration|setup)\.(not_started|running|confirmed|skipped|failed)$/.exec(normalized);
   if (importStep) return `Cadastro por URL · ${projectImportStepLabels[importStep[1]!]}: ${operatorState(importStep[2]).label}`;
+  const importBoard = /^project_import\.board\.(create_board|configure_status|link_repository|configure_view|verify_board)\.(accepted|running|sent|confirmed|failed_known|unknown)$/.exec(normalized);
+  if (importBoard) {
+    const operations: Record<string, string> = {
+      create_board: 'Criação do quadro Kanban', configure_status: 'Configuração das colunas do Kanban',
+      link_repository: 'Vínculo do repositório ao Kanban', configure_view: 'Configuração da visualização Kanban',
+      verify_board: 'Verificação do quadro Kanban',
+    };
+    const states: Record<string, string> = {
+      accepted: 'solicitada', running: 'em andamento', sent: 'solicitação enviada ao GitHub',
+      confirmed: 'confirmada', failed_known: 'falhou', unknown: 'resultado sem confirmação',
+    };
+    return `${operations[importBoard[1]!]}: ${states[importBoard[2]!]}`;
+  }
   return 'Evento sem descrição disponível';
 }
 

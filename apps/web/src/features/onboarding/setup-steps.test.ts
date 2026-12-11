@@ -22,6 +22,7 @@ const observation = (states: Partial<Record<'git' | 'gh' | 'omp' | 'maestri', 'o
   return {
     tools: { git: tool(states.git ?? 'observed'), gh: tool(states.gh ?? 'observed'), omp: tool(states.omp ?? 'observed'), maestri: tool(states.maestri ?? 'observed') },
     maestri_connection: { state: 'connected', diagnostic: null },
+    skills: { state: 'complete', list_version: 1, missing: [], recovery: null },
     observed_at_ms: 1,
   } as ToolOptions;
 };

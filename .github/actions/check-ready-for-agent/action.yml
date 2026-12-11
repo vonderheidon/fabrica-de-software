@@ -1,0 +1,25 @@
+name: Conferir ready-for-agent
+description: >-
+  Confere se a issue com o rótulo ready-for-agent tem objective, critérios de aceite em checklist e body sem
+  quebras duplicadas nem acentuação corrompida. Se não passa, comenta o problema e remove o rótulo.
+  Usa o leitor de critérios da Fábrica (apps/controller/src/modules/pipeline/criteria.ts) deste repositório,
+  sem construir o app: com um Agent Brief (comentário do /triage) na issue, o brief é o contrato; sem ele, o corpo. Issues com sub-issues (Spec) não são verificadas.
+inputs:
+  issue:
+    description: Número da issue a check.
+    default: ${{ github.event.issue.number }}
+  token:
+    description: Token com permissão issues:write no repositório da issue.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - name: Conferir a issue
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        ISSUE_NUMBER: ${{ inputs.issue }}
+      run: node "${{ github.action_path }}/main.ts"

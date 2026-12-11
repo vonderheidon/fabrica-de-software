@@ -23,7 +23,7 @@ async function mount(diagnostics = view(), github?: GitHubSetupOptions, accountI
       projects_root: 'C:\\saved', automation_enabled: false, revision: 1, created_at_ms: 1, updated_at_ms: 1,
       time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } },
       artifact_policy: { format_version: 1, automatic_deletion: false } },
-    profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0 }, event_cursor: '1',
+    profiles: [], profile_counts: { all: 0, implementer: 0, reviewer: 0, guide: 0 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
     projects_folder: { container_path: '/projetos', host_path: null, state: 'ready', diagnostic: null },
   };

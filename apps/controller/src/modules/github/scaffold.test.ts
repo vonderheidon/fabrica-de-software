@@ -17,9 +17,22 @@ const response = (data: unknown) => ({ exitCode: 0,stdout: 'HTTP/1.1 200 OK\r\nc
   (githubBehindMs === null ? '' : `date: ${new Date(githubNow()).toUTCString()}\r\n`)+'\r\n'+JSON.stringify({ data }) });
 function fixture(mode = '',grant: ScaffoldAuthorization | undefined = authorization, monotonicNow: () => number = () => performance.now()) {
   let repository: Record<string,unknown> | null = mode === 'exists' ? { id: 'R_existing',name: 'new-repo' } : null;
-  let mutations = 0; let viewer = 'ACCOUNT_test';
+  let mutations = 0; let viewer = 'ACCOUNT_test'; const labels: string[] = []; const createdLabels: { name: string; color: string }[] = [];
   const runner = vi.fn<GhRunner>(async (text, onSend) => {
     const request = JSON.parse(text) as { query: string; variables: Record<string,unknown> };
+    if (request.query.includes('query FactoryRepositoryLabels')) {
+      const after = request.variables.after as string | null;
+      const page = after ? labels.slice(100) : labels.slice(0, 100);
+      return response({ viewer: { id: viewer },node: { id: 'R_created',labels: { nodes: page.map(name => ({ name })),pageInfo: { hasNextPage: !after && labels.length > 100,endCursor: !after && labels.length > 100 ? 'page2' : null } } } });
+    }
+    if (request.query.includes('mutation FactoryCreateLabel')) {
+      onSend?.();
+      const input = request.variables.input as Record<string,unknown>;
+      expect(input).toMatchObject({ repositoryId: 'R_created' });
+      if (labels.some(name => name.toLowerCase() === String(input.name).toLowerCase())) return response(null);
+      labels.push(String(input.name)); createdLabels.push({ name: String(input.name),color: String(input.color) });
+      return response({ createLabel: { clientMutationId: input.clientMutationId,label: { id: `L_${labels.length}`,name: input.name } } });
+    }
     if (request.query.includes('mutation FactoryDescribeRepository')) {
       onSend?.();
       const input = request.variables.input as Record<string,unknown>;
@@ -42,7 +55,7 @@ function fixture(mode = '',grant: ScaffoldAuthorization | undefined = authorizat
     return response({ viewer: { id: viewer },node: { __typename: 'Organization',id: 'OWNER_test',login: 'test-org',repositories: { nodes: nodes.map(n => ({ ...n,owner: { id: 'OWNER_test' } })),pageInfo: { hasNextPage: paginated && !after,endCursor: paginated && !after ? 'next' : null } } } });
   });
   const reader = new GraphQLReader(runner,Date.now,{ retryAtMs: 0 },undefined,new Set(),monotonicNow);
-  return { runner,reader,api: createRemoteScaffolder(reader,grant),mutations: () => mutations,setViewer: () => { viewer = 'OTHER'; },
+  return { runner,reader,api: createRemoteScaffolder(reader,grant),mutations: () => mutations,labels,createdLabels,setViewer: () => { viewer = 'OTHER'; },
     change: (key: string,value: unknown) => { if (repository) repository[key] = value; } };
 }
 function deferred<T>() {
@@ -459,6 +472,36 @@ describe('remote scaffold GitHub adapter (controlled GraphQL)',() => {
     expect((await api.reconcileScaffoldRepository({ ...e,state: 'unknown' },'ACCOUNT_test')).state).toBe('unknown'); expect(runner).toHaveBeenCalledTimes(1);
     const malformed = createRemoteScaffolder(new GraphQLReader(async () => response({ viewer: { id: 'ACCOUNT_test' },node: { __typename: 'Organization',id: 'OWNER_test',login: 'test-org',repositories: { nodes: [],pageInfo: { hasNextPage: true,endCursor: null } } } })),authorization);
     expect((await malformed.inspectScaffoldRemote({ ownerId: 'OWNER_test',name: 'new-repo',visibility: 'private' },'ACCOUNT_test')).state).toBe('unavailable');
+  });
+  describe('default labels of the repository', () => {
+    const wanted = [{ name: 'needs-triage',color: 'fbca04',description: 'a' },{ name: 'wontfix',color: 'ffffff',description: 'b' },{ name: 'wayfinder:map',color: '5319e7',description: 'c' }];
+    const confirmedRepository = async (f: ReturnType<typeof fixture>) => {
+      const e = effect(); const created = await f.api.createScaffoldRepository(e,'ACCOUNT_test',async () => {});
+      return { ...e,state: 'confirmed' as const,receipt: created.receipt,confirmedIdentity: created.receipt };
+    };
+    it('AC-4: creates the labels the repository lacks, ignoring the case of the ones it has, and creates none the second time', async () => {
+      const f = fixture(); const repository = await confirmedRepository(f); f.labels.push('Needs-Triage','bug');
+      const first = await f.api.ensureScaffoldLabels(repository,'ACCOUNT_test',wanted,async () => {});
+      expect(first.state).toBe('confirmed');
+      expect(f.createdLabels).toEqual([{ name: 'wontfix',color: 'ffffff' },{ name: 'wayfinder:map',color: '5319e7' }]);
+      expect(f.labels).toEqual(['Needs-Triage','bug','wontfix','wayfinder:map']);
+      expect((await f.api.ensureScaffoldLabels(repository,'ACCOUNT_test',wanted,async () => {})).state).toBe('confirmed');
+      expect(f.createdLabels).toHaveLength(2);
+    });
+    it('AC-4: reads every page of labels before deciding which are missing', async () => {
+      const f = fixture(); const repository = await confirmedRepository(f);
+      for (let index = 0; index < 100; index++) f.labels.push(`filler-${index}`);
+      f.labels.push('wontfix');
+      expect((await f.api.ensureScaffoldLabels(repository,'ACCOUNT_test',wanted,async () => {})).state).toBe('confirmed');
+      expect(f.createdLabels.map(label => label.name)).toEqual(['needs-triage','wayfinder:map']);
+    });
+    it('AC-4: sends nothing when the authorization is revoked, and for a repository that is not the confirmed one', async () => {
+      const f = fixture(); const repository = await confirmedRepository(f);
+      const revoked = await f.api.ensureScaffoldLabels(repository,'ACCOUNT_test',wanted,async () => { throw new Error('Revoked'); });
+      expect(revoked.state).not.toBe('confirmed'); expect(f.createdLabels).toEqual([]);
+      const unconfirmed = await f.api.ensureScaffoldLabels({ ...repository,state: 'running' },'ACCOUNT_test',wanted,async () => {});
+      expect(unconfirmed.state).not.toBe('confirmed'); expect(f.createdLabels).toEqual([]);
+    });
   });
   describe('clock skew between the controller and GitHub',() => {
     it('confirms a creation when the local clock is ahead within the limit',async () => {

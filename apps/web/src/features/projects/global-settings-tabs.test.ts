@@ -12,7 +12,7 @@ let sequence = 0;
 const emptyDiagnostics: HttpDiagnosticsView = { context: { scope: 'host' }, supported_checks: ['configuration', 'maestri_context', 'github_identity'], event_cursor: '1', reports: [], diagnostics: [] };
 const toolOptions = {
   tools: { git: { state: 'observed', version: '2.45.1', diagnostic: null }, gh: { state: 'observed', version: '2.50.0', diagnostic: null }, omp: { state: 'observed', version: '3.0.0', diagnostic: null }, maestri: { state: 'observed', version: '1.2.3', diagnostic: null } },
-  maestri_connection: { state: 'connected', diagnostic: null }, observed_at_ms: 1,
+  maestri_connection: { state: 'connected', diagnostic: null }, skills: { state: 'complete', list_version: 1, missing: [], recovery: null }, observed_at_ms: 1,
 };
 
 async function mount(notificationSettings?: ReactNode, tools: unknown = toolOptions) {
@@ -22,7 +22,7 @@ async function mount(notificationSettings?: ReactNode, tools: unknown = toolOpti
       projects_root: '/projetos', automation_enabled: false, revision: 1, created_at_ms: 1, updated_at_ms: 1,
       time_defaults: { format_version: 1, polling_interval_ms: 15000, passage_active_time_ms: 1800000, question_ttl: { state: 'not_configured' } },
       artifact_policy: { format_version: 1, automatic_deletion: false } },
-    profiles: [], profile_counts: { all: 2, implementer: 1, reviewer: 1 }, event_cursor: '1',
+    profiles: [], profile_counts: { all: 3, implementer: 1, reviewer: 1, guide: 1 }, event_cursor: '1',
     onboarding: { suppressed: true, completed_at_ms: null, first_incomplete_step: null, prerequisites: [] },
     projects_folder: { container_path: '/projetos', host_path: '/home/aluno/projetos', state: 'ready', diagnostic: null },
   };

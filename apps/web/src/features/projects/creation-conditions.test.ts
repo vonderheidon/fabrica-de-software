@@ -6,6 +6,7 @@ import type { HttpCreationView } from '#contracts';
 import { CreationResult, ProjectCreationDialog } from './ProjectCreationDialog.js';
 import { visibleCreationEffects } from './creation-effects.js';
 import { HttpError } from '../../api/http.js';
+import { ToastProvider } from '../../app/Toast.js';
 
 const { request, metadata } = vi.hoisted(() => ({ request: vi.fn(), metadata: vi.fn() }));
 vi.mock('../../api/http.js', async (original) => ({ ...await original<typeof import('../../api/http.js')>(), requestJson: request, requestJsonWithMetadata: metadata }));
@@ -35,7 +36,7 @@ async function mount() {
     if (path.includes('/operations/')) throw new Error('Offline');
     return { supported_checks: ['resources', 'configuration', 'github_identity', 'maestri_context'], reports: [], diagnostics: [], event_cursor: '1' };
   });
-  await act(async () => root.render(createElement(CreationResult, { creationId: id, load: { status: 'ready', view, etag: '"one"' }, onRefresh: vi.fn(), onOpenProject: vi.fn(), canReconcile: false, reconciling: false, reconcileUncertain: false, reconcileNotice: '', onReconcile: vi.fn(), onConsultReconcile: vi.fn() })));
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(CreationResult, { creationId: id, load: { status: 'ready', view, etag: '"one"' }, onRefresh: vi.fn(), onOpenProject: vi.fn(), canReconcile: false, reconciling: false, reconcileUncertain: false, reconcileNotice: '', onReconcile: vi.fn(), onConsultReconcile: vi.fn() }))));
   return container;
 }
 function button(container: HTMLElement, name: string) { const node = [...container.querySelectorAll('button')].find((item) => item.textContent === name); if (!node) throw new Error(name); return node; }
@@ -58,6 +59,10 @@ it('keeps completion independent, renders each remote effect once and opens with
   expect(container.textContent).not.toContain('Maestri');
   expect(button(container, 'Abrir configuração do projeto')).toBeDefined();
   expect(request.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+});
+it('AC-1: a completed creation offers Iniciar projeto', async () => {
+  const container = await mount();
+  expect(button(container, 'Iniciar projeto')).toBeDefined();
 });
 it('merges only matching remote operation identities and never mutates the sources', () => {
   const data = structuredClone(view);

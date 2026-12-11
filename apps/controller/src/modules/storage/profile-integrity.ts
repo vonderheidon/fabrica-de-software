@@ -55,7 +55,7 @@ export function assertPreparationProfileRoles(
   configuration: ProjectConfiguration,
   choices: PreparationChoices,
 ): void {
-  const selectedId = (role: ProfileRole): string | null => {
+  const selectedId = (role: Exclude<ProfileRole, 'guide'>): string | null => {
     const choice = choices.overrides[`${role}_profile`];
     if (choice?.kind === 'value') return null;
     return choice?.kind === 'reference' ? choice.id : configuration[`${role}_profile_id`];

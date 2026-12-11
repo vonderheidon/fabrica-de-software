@@ -1,7 +1,8 @@
 import { createClient } from './client.js';
 import type { IssueObservation, IssueQueueContext } from './client.js';
 import { createEffectWriter, createOperatorCommandWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization, type OperatorCommandAuthorization, type GitHubEffectRequest } from './effects.js';
-export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandRequest, OperatorCommandResult, OperatorCommandAuthorization, OperatorCommandGrant, OperatorCommandRegistry } from './effects.js';
+export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandKind, OperatorCommandRequest, OperatorCommandResult, OperatorCommandAuthorization, OperatorCommandGrant, OperatorCommandRegistry } from './effects.js';
+export type { RepositoryLabel, RepositoryLabelEntry, RepositoryLabelsTarget, ScaffoldAuthorization } from './scaffold.js';
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
 import { observeGitHubCli } from './cli.js';
@@ -13,12 +14,12 @@ import { inspectPullRequest } from './pull-requests.js';
 import { createRemoteScaffolder, type ScaffoldAuthorization } from './scaffold.js';
 import { createBoardOperations } from './board.js';
 import type { GitHubQueryResult, IssueContext, ProjectItem } from '#contracts';
-export type { ScaffoldAuthorization } from './scaffold.js';
 
 export { assessIssueReadiness } from './client.js';
 ;
 export type { GitHubRateLimitSnapshot } from './transport.js';
-export type { IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './client.js';
+export { agentBriefOf } from './agent-brief.js';
+export type { IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext, RepositoryOpenIssue } from './client.js';
 export type { GitHubContext, GitHubHostAccess } from './transport.js';
 export type { GitHubBeforeSendContext } from './transport.js';
 import type { GitHubProviderErrorObservation } from './transport.js';

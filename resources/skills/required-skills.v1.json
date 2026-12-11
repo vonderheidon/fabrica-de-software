@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "plugin": "mattpocock-skills",
+  "marketplace": "mattpocock",
+  "skills": [
+    "ask-matt",
+    "grill-with-docs",
+    "grilling",
+    "domain-modeling",
+    "wayfinder",
+    "triage",
+    "to-spec",
+    "to-tickets",
+    "tdd",
+    "code-review",
+    "setup-matt-pocock-skills"
+  ]
+}

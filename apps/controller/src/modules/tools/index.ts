@@ -4,6 +4,8 @@ import { posix } from 'node:path';
 import type { ToolObservation } from '#contracts';
 import { gitSafety } from '../workspaces/index.js';
 
+export { createRequiredSkills, installedPluginPaths, requiredSkillNames, requiredSkillsMissingError, resolvePluginsDirectory, type LoadedSkill, type RequiredSkills, type RequiredSkillsDependencies } from './skills.js';
+
 type FixedTool = 'git' | 'gh' | 'omp' | 'maestri';
 export type ToolPaths = Readonly<Record<FixedTool, string>>;
 type Runner = (path: string, args: readonly string[], timeoutMs: number) => Promise<string>;
