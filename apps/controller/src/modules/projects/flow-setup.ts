@@ -199,6 +199,10 @@ export function createFlowSetup({
       if (!registration.finished) {
         throw new OperationError(409, 'OPERATION_IN_PROGRESS', 'Configurar fluxo ainda está em andamento para esta operação.');
       }
+      // A failed attempt has no result to give back: answering "completed" with empty lists would hide what it did before failing.
+      if (registration.outcome === 'failed') {
+        throw new OperationError(409, 'FLOW_SETUP_PREVIOUS_ATTEMPT_FAILED', 'A tentativa anterior de Configurar fluxo falhou. Execute Configurar fluxo de novo, com uma nova operação.');
+      }
       const receipt = storage.finishFlowSetupCommand(operationId, projectId, registration.outcome ?? 'completed');
       const current = storage.getConfiguration(projectId).view.configuration;
       return {
