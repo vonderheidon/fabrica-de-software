@@ -22,7 +22,7 @@ interface FinalizationContext extends FinalizeProjectDeletion {
 const removalOrder: readonly DeletionTable[] = [
   'notification_dispatches',
   'attempt_stage_intervals',
-  'events', 'effects', 'diagnostic_runs', 'creation_reconciliations', 'creation_board_operations', 'creation_steps',
+  'events', 'effects', 'diagnostic_runs', 'creation_reconciliations', 'creation_board_operations', 'project_import_board_operations', 'project_flow_board_operations', 'creation_steps',
   'delivery_targets', 'publication_target_selections', 'publication_upgrades', 'publication_requests', 'resource_removals', 'native_open_requests',
   'attempt_decisions', 'cancellation_requests', 'queue_consumptions', 'queue_cycles', 'issue_settings', 'attempt_authority',
   'finding_disputes', 'finding_assessments', 'attempt_blocks', 'finding_resolutions', 'findings', 'reviews',

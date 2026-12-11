@@ -9,6 +9,7 @@ export type { DeliveryTargetPlan } from './delivery-targets.js';
 import { acceptCreation, acceptCreationReconciliation, finishCreationReconciliation, completeCreation, failCreation, interruptCreations, readCreation, recordCreationStep, recoverCreation, type CreationCommand, type ReconcileCreationCommand } from './creations.js';
 import { claimCreationBoardOperation, finishCreationBoardOperation, getCreationBoardOperation, markCreationBoardOperationSent, recordCreationBoardIntent, type BoardOperationIntent } from './creation-board.js';
 import { claimImportBoardOperation, finishImportBoardOperation, listImportBoardOperations, markImportBoardOperationSent, recordImportBoardIntent, type ImportBoardOperationIntent } from './import-board.js';
+import { claimFlowBoardOperation, finishFlowBoardOperation, listFlowBoardOperations, markFlowBoardOperationSent, recordFlowBoardIntent, type FlowBoardOperationIntent } from './flow-board.js';
 import type { CreationBoardOperation, CreationStep } from '#contracts';
 ;
 import {
@@ -174,6 +175,11 @@ export interface Storage {
   claimImportBoardOperation(operationId: string, revision: number): CreationBoardOperation | null;
   markImportBoardOperationSent(operationId: string, revision: number): CreationBoardOperation;
   finishImportBoardOperation(operationId: string, revision: number, state: 'confirmed' | 'failed_known' | 'unknown', receipt: NonNullable<CreationBoardOperation['receipt']> | null, reason: string | null): CreationBoardOperation;
+  listFlowBoardOperations(projectId: string): CreationBoardOperation[];
+  recordFlowBoardIntent(input: FlowBoardOperationIntent): CreationBoardOperation;
+  claimFlowBoardOperation(operationId: string, revision: number): CreationBoardOperation | null;
+  markFlowBoardOperationSent(operationId: string, revision: number): CreationBoardOperation;
+  finishFlowBoardOperation(operationId: string, revision: number, state: 'confirmed' | 'failed_known' | 'unknown', receipt: NonNullable<CreationBoardOperation['receipt']> | null, reason: string | null): CreationBoardOperation;
   recordCreationBoardIntent(input: BoardOperationIntent): CreationBoardOperation;
   getCreationBoardOperation(operationId: string): CreationBoardOperation;
   claimCreationBoardOperation(operationId: string, revision: number): CreationBoardOperation | null;
@@ -523,6 +529,11 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       claimImportBoardOperation: (id, revision) => guarded(() => claimImportBoardOperation(connection, id, revision)),
       markImportBoardOperationSent: (id, revision) => guarded(() => markImportBoardOperationSent(connection, id, revision)),
       finishImportBoardOperation: (id, revision, state, receipt, reason) => guarded(() => finishImportBoardOperation(connection, id, revision, state, receipt, reason)),
+      listFlowBoardOperations: projectId => guarded(() => connection.transaction(() => listFlowBoardOperations(connection, projectId))()),
+      recordFlowBoardIntent: input => guarded(() => recordFlowBoardIntent(connection, input)),
+      claimFlowBoardOperation: (id, revision) => guarded(() => claimFlowBoardOperation(connection, id, revision)),
+      markFlowBoardOperationSent: (id, revision) => guarded(() => markFlowBoardOperationSent(connection, id, revision)),
+      finishFlowBoardOperation: (id, revision, state, receipt, reason) => guarded(() => finishFlowBoardOperation(connection, id, revision, state, receipt, reason)),
       recordCreationBoardIntent: input => recordCreationBoardIntent(connection, input),
       getCreationBoardOperation: id => guarded(() => connection.transaction(() => getCreationBoardOperation(connection, id))()),
       claimCreationBoardOperation: (id, revision) => claimCreationBoardOperation(connection, id, revision),

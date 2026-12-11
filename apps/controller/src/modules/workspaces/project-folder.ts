@@ -7,8 +7,8 @@ import type { CommitIdentityResolver } from './commit-identity.js';
 import type { GitReader } from './git.js';
 import { githubReference, validBranch } from './inspect.js';
 
-/** Codes are the import diagnostics the coordinator records; nothing here carries paths or URLs. */
-export class ProjectFolderError extends Error { constructor(readonly code: string) { super(code); } }
+/** Codes are the import diagnostics the coordinator records. `paths` are repository-relative setup files (`IMPORT_SETUP_WORKTREE_DIRTY` lists the ones with uncommitted changes); no machine paths or URLs. */
+export class ProjectFolderError extends Error { constructor(readonly code: string, readonly paths: readonly string[] = []) { super(code); } }
 const fail = (code: string): never => { throw new ProjectFolderError(code); };
 const cloneTimeoutMs = 30 * 60_000;
 const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -169,6 +169,11 @@ export function createProjectFolderWorkspace(github: Pick<GitHub, 'getRepository
       }
       const head = await git(input.root, ['symbolic-ref', '--quiet', 'HEAD']);
       if (head.exitCode === 0 && head.stdout.trim() === baseRef) {
+        // The base branch is checked out: the setup writes its files into the working tree, so it never runs over changes that are not committed (staged, modified, untracked or ignored).
+        const status = await git(input.root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--', ...input.files.map(file => `:(literal)${file.path}`)]);
+        if (status.exitCode !== 0) fail('IMPORT_SETUP_COMMIT_FAILED');
+        const dirty = status.stdout.split('\0').filter(entry => entry.length > 3).map(entry => entry.slice(3));
+        if (dirty.length > 0) throw new ProjectFolderError('IMPORT_SETUP_WORKTREE_DIRTY', dirty);
         const writtenPaths: string[] = [];
         for (const file of input.files) {
           const target = join(input.root, file.path);

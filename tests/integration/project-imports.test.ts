@@ -37,6 +37,8 @@ interface Marker {
   localHeads?: Record<string, string>;
   remoteHeads?: Record<string, string>;
   commits?: RecordedCommit[];
+  /** Porcelain entries `git status` reports for the paths asked about. */
+  dirty?: string[];
 }
 const markerPath = (directory: string) => join(directory, '.git', 'fake.json');
 function writeMarker(directory: string, marker: Marker): void {
@@ -288,6 +290,7 @@ function createGit(behavior: GitBehavior): GitReader {
       const content = marker.baseFiles?.[filePath];
       return content === undefined ? { exitCode: 128, stdout: '' } : output(content);
     }
+    if (args[0] === 'status') return marker ? output((marker.dirty ?? []).map(entry => `${entry}\0`).join('')) : { exitCode: 128, stdout: '' };
     if (args[0] === 'add') return marker ? output('') : { exitCode: 128, stdout: '' };
     if (args.includes('commit')) {
       if (!marker || !marker.head) return { exitCode: 128, stdout: '' };
@@ -510,6 +513,18 @@ describe('registration by GitHub URL clones into the Pasta do projeto', () => {
     const f = await setup();
     writeMarker(join(f.root, 'widgets'), { url: 'https://github.com/acme/widgets', head: 'develop', branches: ['main', 'develop'] });
     expect(await runImport(f, request('Widgets', 'widgets'))).toMatchObject({ state: 'completed', adopted: true });
+  });
+
+  it('does not write the setup over uncommitted edits of an adopted clone on the base branch: the import stops with a diagnostic and the edit stays', async () => {
+    const f = await setup();
+    const folder = join(f.root, 'widgets');
+    writeMarker(folder, { url: 'https://github.com/acme/widgets', head: 'main', branches: ['main'], baseFiles: { 'CLAUDE.md': '# Meu projeto\n' }, dirty: [' M CLAUDE.md'] });
+    writeFileSync(join(folder, 'CLAUDE.md'), '# Meu projeto\n\nEdição ainda não commitada.\n', 'utf8');
+    const view = await runImport(f, request('Widgets', 'widgets'));
+    expect(view).toMatchObject({ state: 'failed', diagnostic: 'IMPORT_SETUP_WORKTREE_DIRTY' });
+    expect(readFileSync(join(folder, 'CLAUDE.md'), 'utf8')).toBe('# Meu projeto\n\nEdição ainda não commitada.\n');
+    expect(readMarker(folder)?.commits ?? []).toEqual([]);
+    expect(f.ghSim.createdLabels).toEqual([]);
   });
 
   it('blocks a destination with other content and never touches it', async () => {

@@ -1,19 +1,18 @@
 import { Value } from '@sinclair/typebox/value';
 import {
-  FlowSetupRequest, type CreationBoardOperation, type FlowSetupBoardMode,
+  FlowSetupRequest, READY_FOR_AGENT_LABEL, WAYFINDER_LABEL_PREFIX, isTriageStateLabel, type FlowSetupBoardMode,
   type FlowSetupIssueCandidate, type FlowSetupPreview, type FlowSetupResult, type ProjectImportSetupCandidate,
 } from '#contracts';
 import type { GitHub, GitHubBeforeSendContext, RepositoryOpenIssue } from '../github/index.js';
 import { interpretIssue } from '../pipeline/index.js';
 import { OperationError, type Storage } from '../storage/index.js';
 import { resolvePluginsDirectory } from '../tools/index.js';
-import { githubReference, type Workspaces } from '../workspaces/index.js';
+import { ProjectFolderError, githubReference, type Workspaces } from '../workspaces/index.js';
 import { executeBoardSetup, inspectRepositoryBoardChoice, type BoardSetupInput } from './board-setup.js';
 import { loadSetupTemplates, planBaseSetupFiles, setupInstructionAndDocPaths, setupLabels } from './matt-setup.js';
+import { commitSetupFiles, confirmSetupRemote, ensureSetupLabels, type SetupRemote } from './setup-common.js';
 import type { ProjectsFolder } from './projects-folder.js';
 
-const STATE_LABELS = new Set(['needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'wontfix']);
-const READY_FOR_AGENT = 'ready-for-agent';
 const RECENT_RESULTS = 100;
 
 export interface FlowSetupDependencies {
@@ -21,6 +20,7 @@ export interface FlowSetupDependencies {
     Storage,
     | 'getSettings' | 'getProject' | 'getConfiguration' | 'registerFlowSetupCommand' | 'assertFlowSetupCommandRegistered'
     | 'finishFlowSetupCommand' | 'setProjectGitHubMapping'
+    | 'listFlowBoardOperations' | 'recordFlowBoardIntent' | 'claimFlowBoardOperation' | 'markFlowBoardOperationSent' | 'finishFlowBoardOperation'
   >;
   github: Pick<GitHub, 'getIdentity'>
     & Partial<Pick<
@@ -36,23 +36,27 @@ export interface FlowSetupDependencies {
   onFlowConfigured?: (projectId: string) => Promise<void>;
 }
 
-interface ResolvedFlowContext {
+interface ResolvedFlowContext extends SetupRemote {
   projectId: string;
   root: string;
   baseBranch: string;
   projectName: string;
   repositoryId: string;
-  accountId: string;
-  repoOwnerId: string;
-  repoName: string;
-  visibility: 'private' | 'public';
   githubProject: ReturnType<Storage['getConfiguration']>['view']['configuration']['github_project'];
 }
 
 export function isReadyForAgentCandidate(issue: Pick<RepositoryOpenIssue, 'title' | 'body' | 'labels' | 'labelsComplete' | 'agentBrief' | 'subIssues'>): boolean {
   if (!issue.labelsComplete || issue.subIssues !== null) return false;
-  if (issue.labels.some(label => label.toLowerCase().startsWith('wayfinder:') || STATE_LABELS.has(label.toLowerCase()))) return false;
+  if (issue.labels.some(label => label.toLowerCase().startsWith(WAYFINDER_LABEL_PREFIX) || isTriageStateLabel(label.toLowerCase()))) return false;
   return interpretIssue({ title: issue.title, body: issue.body, agentBrief: issue.agentBrief }).executable;
+}
+
+/** The refusal for a setup that would write over uncommitted changes of the Pasta do projeto: the operator has to commit or discard them first. */
+function worktreeConflict(error: unknown): OperationError | null {
+  if (!(error instanceof ProjectFolderError) || error.code !== 'IMPORT_SETUP_WORKTREE_DIRTY') return null;
+  return new OperationError(409, 'FLOW_SETUP_WORKTREE_DIRTY', `A Pasta do projeto tem alterações não commitadas em arquivos que o setup grava: ${error.paths.join(', ')}.`, {
+    recovery: 'Faça commit ou descarte essas alterações na Pasta do projeto e configure o fluxo de novo.',
+  });
 }
 
 function toIssueCandidate(issue: Pick<RepositoryOpenIssue, 'id' | 'number' | 'title' | 'url'>): FlowSetupIssueCandidate {
@@ -103,22 +107,15 @@ export function createFlowSetup({
     }
     const reference = githubReference(repositoryUrl);
     if (!reference) throw new OperationError(409, 'REMOTE_UNCONFIRMED', 'A origem GitHub do projeto é inválida.');
-    const [repoResult, identity] = await Promise.all([github.getRepository(reference), github.getIdentity()]);
-    const repoData = repoResult.state === 'complete' ? repoResult.data : null;
-    const accountId = storage.getSettings().account_id ?? (identity.state === 'complete' ? identity.data?.id ?? null : null);
-    if (!repoData || repoData.id !== repositoryId || !accountId || (identity.state === 'complete' && identity.data && identity.data.id !== accountId)) {
-      throw new OperationError(409, 'REMOTE_UNCONFIRMED', 'Não foi possível confirmar o repositório e a conta ativa no GitHub.');
-    }
+    const remote = await confirmSetupRemote({ getRepository: github.getRepository.bind(github), getIdentity: github.getIdentity.bind(github) }, storage, reference, repositoryId);
+    if (!remote) throw new OperationError(409, 'REMOTE_UNCONFIRMED', 'Não foi possível confirmar o repositório e a conta ativa no GitHub.');
     return {
       projectId,
       root: config.source.location,
       baseBranch: config.base_branch,
       projectName: storage.getProject(projectId).view.project.name,
       repositoryId,
-      accountId,
-      repoOwnerId: repoData.owner.id,
-      repoName: repoData.name,
-      visibility: repoData.isPrivate ? 'private' : 'public',
+      ...remote,
       githubProject: config.github_project,
     };
   }
@@ -230,17 +227,9 @@ export function createFlowSetup({
       // 1. Local setup files on base_branch (never overwrites edited files; replaces legacy only when confirmed).
       const existingFiles = await adapters.readBaseSetupFiles(ctx.root, ctx.baseBranch, setupInstructionAndDocPaths);
       const filePlan = planBaseSetupFiles(existingFiles, templates, body.replace_legacy_files ?? false);
-      let commitSha: string | null = null;
       const filesWritten = filePlan.changed.map(file => file.path);
-      if (filePlan.changed.length > 0) {
-        const committed = await adapters.commitBaseSetupFiles({
-          root: ctx.root,
-          baseBranch: ctx.baseBranch,
-          files: filePlan.changed,
-          message: 'chore: configura engenharia inicial do projeto',
-        });
-        commitSha = committed.commitSha;
-      }
+      const commitSha = await commitSetupFiles(adapters, { root: ctx.root, baseBranch: ctx.baseBranch, files: filePlan.changed })
+        .catch((error: unknown) => { throw worktreeConflict(error) ?? error; });
       const pendingPush = await workspaces.hasPendingBasePush?.(ctx.root, ctx.baseBranch) ?? (commitSha !== null);
 
       const authorizeGitHub = async (context?: GitHubBeforeSendContext) => {
@@ -254,13 +243,8 @@ export function createFlowSetup({
         throw new OperationError(503, 'FLOW_SETUP_LABELS_UNAVAILABLE', 'Não foi possível consultar os rótulos do repositório no GitHub.');
       }
       const beforeSet = new Set(beforeLabelsResult.data.map(label => label.name.toLowerCase()));
-      const labelsResult = await adapters.ensureRepositoryLabels(
-        { operationId, repositoryId: ctx.repositoryId, remote: { ownerId: ctx.repoOwnerId, name: ctx.repoName, visibility: ctx.visibility } },
-        ctx.accountId,
-        setupLabels,
-        authorizeGitHub,
-      );
-      if (labelsResult.state !== 'confirmed') {
+      const labelsResult = await ensureSetupLabels(adapters, { operationId, repositoryId: ctx.repositoryId, remote: ctx, authorize: authorizeGitHub });
+      if (!labelsResult.confirmed) {
         throw new OperationError(503, labelsResult.reason ?? 'IMPORT_LABELS_UNCONFIRMED', 'Não foi possível confirmar a criação dos rótulos no GitHub.');
       }
       const afterLabelsResult = await adapters.listRepositoryLabels(ctx.repositoryId, ctx.accountId);
@@ -270,7 +254,7 @@ export function createFlowSetup({
       const labelsCreated = setupLabels
         .filter(label => !beforeSet.has(label.name.toLowerCase()))
         .map(label => label.name);
-      const readyForAgentLabelId = afterLabelsResult.data.find(label => label.name.toLowerCase() === READY_FOR_AGENT)?.id ?? null;
+      const readyForAgentLabelId = afterLabelsResult.data.find(label => label.name.toLowerCase() === READY_FOR_AGENT_LABEL)?.id ?? null;
 
       // 3. GitHub Project (skip if already configured; otherwise create/associate/awaiting_choice using shared routine).
       let boardMode: FlowSetupBoardMode = 'configured';
@@ -290,14 +274,13 @@ export function createFlowSetup({
             mode: 'associate', boardId: chosen.id, boardOwnerId: chosen.owner_id, boardName: chosen.title, candidates: inspected.candidates,
           };
         }
-        const boardOps = new Map<string, CreationBoardOperation>();
         const boardOutcome = await executeBoardSetup({
           github: {
             listRepositoryProjects: adapters.listRepositoryProjects,
             createBoardOperation: adapters.createBoardOperation,
             reconcileBoardOperation: adapters.reconcileBoardOperation,
           },
-          scopeId: operationId,
+          scopeId: projectId,
           sourceOperationId: operationId,
           repositoryId: ctx.repositoryId,
           accountId: ctx.accountId,
@@ -307,43 +290,14 @@ export function createFlowSetup({
           defaultBoardName: ctx.projectName,
           markerPrefix: 'Factory-FlowSetupBoard',
           initialSelection,
+          // The selection is inspected again at each attempt; what must survive a restart or a lost response are the effects, kept below.
           recordSelection: () => undefined,
           operations: {
-            list: () => [...boardOps.values()],
-            recordIntent: input => {
-              const op: CreationBoardOperation = {
-                operation_id: input.operationId, creation_id: operationId, kind: input.kind, scope_key: input.scopeKey,
-                state: 'not_started', revision: 1, request_hash: '0'.repeat(64), authorization: input.authorization,
-                expected_identity: input.expectedIdentity, receipt: null, reason: null,
-                created_at_ms: Date.now(), sent_at_ms: null, confirmed_at_ms: null,
-              };
-              boardOps.set(op.operation_id, op);
-              return op;
-            },
-            claim: (id, revision) => {
-              const current = boardOps.get(id);
-              if (!current || current.revision !== revision || current.state !== 'not_started') return null;
-              const next: CreationBoardOperation = { ...current, state: 'running', revision: current.revision + 1 };
-              boardOps.set(id, next);
-              return next;
-            },
-            markSent: (id, revision) => {
-              const current = boardOps.get(id)!;
-              if (current.revision !== revision) throw new OperationError(409, 'IMPORT_REVISION_CONFLICT', 'A operação de quadro mudou.');
-              const next: CreationBoardOperation = { ...current, revision: current.revision + 1, sent_at_ms: current.sent_at_ms ?? Date.now() };
-              boardOps.set(id, next);
-              return next;
-            },
-            finish: (id, revision, state, receipt, reason) => {
-              const current = boardOps.get(id)!;
-              if (current.revision !== revision) throw new OperationError(409, 'IMPORT_REVISION_CONFLICT', 'A operação de quadro mudou.');
-              const next: CreationBoardOperation = {
-                ...current, state, receipt, reason, revision: current.revision + 1,
-                ...(state === 'confirmed' ? { confirmed_at_ms: Date.now() } : {}),
-              };
-              boardOps.set(id, next);
-              return next;
-            },
+            list: () => storage.listFlowBoardOperations(projectId),
+            recordIntent: input => storage.recordFlowBoardIntent({ projectId, ...input }),
+            claim: (id, revision) => storage.claimFlowBoardOperation(id, revision),
+            markSent: (id, revision) => storage.markFlowBoardOperationSent(id, revision),
+            finish: (id, revision, state, receipt, reason) => storage.finishFlowBoardOperation(id, revision, state, receipt, reason),
           },
           authorize: authorizeGitHub,
           isClosing: () => false,
@@ -410,7 +364,7 @@ export function createFlowSetup({
             throw new OperationError(503, writeOutcome.reason ?? 'FLOW_SETUP_LABEL_WRITE_FAILED', 'Não foi possível aplicar o rótulo ready-for-agent no GitHub.');
           }
           const confirmed = await adapters.getIssueObservation(issueId, null);
-          if (confirmed.state !== 'complete' || !confirmed.data?.issue.labels.some(label => label.toLowerCase() === READY_FOR_AGENT)) {
+          if (confirmed.state !== 'complete' || !confirmed.data?.issue.labels.some(label => label.toLowerCase() === READY_FOR_AGENT_LABEL)) {
             throw new OperationError(503, 'FLOW_SETUP_LABEL_NOT_CONFIRMED', 'O GitHub não confirmou a aplicação do rótulo ready-for-agent.');
           }
           applied.push(toIssueCandidate(candidate));

@@ -36,6 +36,8 @@ interface Marker {
   url: string; head: string | null; branches: string[];
   baseFiles?: Record<string, string>;
   localHeads?: Record<string, string>;
+  /** Porcelain entries `git status` reports for the paths asked about. */
+  dirty?: string[];
   remoteHeads?: Record<string, string>;
   commits?: RecordedCommit[];
 }
@@ -74,6 +76,7 @@ function createGhSimulator(options: {
   remoteLabels?: string[];
   remoteProjects?: SimProjectInput[];
   issues?: SimIssueInput[];
+  loseResponseOnce?: string[];
 } = {}) {
   const labels = new Map<string, Map<string, string>>();
   const initialLabelNames = options.remoteLabels ?? [];
@@ -113,7 +116,7 @@ function createGhSimulator(options: {
     return null;
   };
 
-  const runner: GhRunner = async (input, onSend) => {
+  const handle: GhRunner = async (input, onSend) => {
     const body = JSON.parse(input) as { query?: string; variables?: Record<string, unknown> };
     const query = body.query ?? '';
     const variables = body.variables ?? {};
@@ -345,6 +348,14 @@ function createGhSimulator(options: {
     }
     throw new Error(`unscripted gh graphql: ${query.slice(0, 100)}`);
   };
+  // A lost response: the effect happened on GitHub, but the caller never hears of it.
+  const lost = new Set(options.loseResponseOnce ?? []);
+  const runner: GhRunner = async (input, onSend) => {
+    const response = await handle(input, onSend);
+    const name = [...lost].find(candidate => input.includes(candidate));
+    if (name) { lost.delete(name); throw new Error('simulated lost response'); }
+    return response;
+  };
   return { runner, createdLabels, labels, projects, createdBoards, issues, addedIssueLabels };
 }
 
@@ -390,6 +401,7 @@ function createGit(): GitReader {
       const content = marker.baseFiles?.[filePath];
       return content === undefined ? { exitCode: 128, stdout: '' } : output(content);
     }
+    if (args[0] === 'status') return marker ? output((marker.dirty ?? []).map(entry => `${entry}\0`).join('')) : { exitCode: 128, stdout: '' };
     if (args[0] === 'add') return marker ? output('') : { exitCode: 128, stdout: '' };
     if (args.includes('commit')) {
       if (!marker || !marker.head) return { exitCode: 128, stdout: '' };
@@ -445,6 +457,8 @@ async function setup(options: {
   remoteLabels?: string[];
   remoteProjects?: SimProjectInput[];
   issues?: SimIssueInput[];
+  loseResponseOnce?: string[];
+  dirty?: string[];
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-flow-setup-')); directories.push(directory);
   const root = join(directory, 'projects'); mkdirSync(root);
@@ -456,7 +470,7 @@ async function setup(options: {
     mkdirSync(join(target, '..'), { recursive: true });
     writeFileSync(target, content, 'utf8');
   }
-  writeMarker(projectDir, { url: 'https://github.com/acme/widgets', head: 'main', branches: ['main'], baseFiles });
+  writeMarker(projectDir, { url: 'https://github.com/acme/widgets', head: 'main', branches: ['main'], baseFiles, ...(options.dirty ? { dirty: options.dirty } : {}) });
 
   const storage = openStorage({ dataDirectory: directory, busyTimeoutMs: 25 });
   const settings = storage.getGlobalConfiguration();
@@ -870,5 +884,102 @@ describe('Configurar fluxo para projetos já cadastrados', () => {
     });
     expect(unregistered).toMatchObject({ sent: false, reason: 'OPERATION_NOT_REGISTERED' });
     expect(f.ghSim.addedIssueLabels).toHaveLength(0);
+  });
+});
+
+describe('Configurar fluxo: efeitos no GitHub Project com recibo persistido', () => {
+  const post = (f: Awaited<ReturnType<typeof setup>>) => f.app.inject({
+    method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload: {},
+  });
+  const kinds = (f: Awaited<ReturnType<typeof setup>>) => f.storage.listFlowBoardOperations(f.projectId).map(operation => `${operation.kind}:${operation.state}`);
+
+  it('uma resposta perdida no meio da criação do Project não cria um segundo Project na tentativa seguinte, nem depois de reiniciar', async () => {
+    const f = await setup({ loseResponseOnce: ['FactoryLinkBoardRepository'] });
+    const first = await post(f);
+    expect(first.statusCode).toBeGreaterThanOrEqual(400);
+    expect(f.ghSim.createdBoards).toHaveLength(1);
+    expect(f.storage.getConfiguration(f.projectId).view.configuration.github_project).toBeNull();
+    // The effects reached GitHub and were recorded before being sent: the link is the one whose result is not known.
+    expect(kinds(f)).toEqual(['create_board:confirmed', 'configure_status:confirmed', 'link_repository:unknown']);
+
+    // A restart finds nothing running and forgets nothing.
+    f.storage.interruptCreations();
+    expect(kinds(f)).toEqual(['create_board:confirmed', 'configure_status:confirmed', 'link_repository:unknown']);
+
+    const second = await post(f);
+    expect(second.statusCode).toBe(200);
+    expect(f.ghSim.createdBoards).toHaveLength(1);
+    expect(second.json<{ state: string; board_id: string | null }>()).toMatchObject({ state: 'completed', board_id: f.ghSim.createdBoards[0] });
+    expect(f.storage.getConfiguration(f.projectId).view.configuration.github_project?.id).toBe(f.ghSim.createdBoards[0]);
+    expect(kinds(f).every(item => item.endsWith(':confirmed'))).toBe(true);
+    expect(f.ghSim.projects.get(f.ghSim.createdBoards[0]!)?.repositories).toEqual(['REPO_1']);
+  });
+
+  it('um efeito em voo quando o controlador cai fica desconhecido e é conferido no GitHub, nunca reenviado às cegas', async () => {
+    const f = await setup();
+    const operationId = randomUUID();
+    f.storage.registerFlowSetupCommand({ operationId, projectId: f.projectId, body: {} });
+    const authorization = {
+      format_version: 1 as const, source_operation_id: operationId, plan_hash: 'a'.repeat(64), account_id: 'ACCOUNT_test', creation_id: f.projectId,
+      actions: ['create_board', 'configure_status', 'link_repository', 'configure_view', 'verify_board'] as ('create_board' | 'configure_status' | 'link_repository' | 'configure_view' | 'verify_board')[],
+    };
+    const expectedIdentity = {
+      format_version: 1 as const, owner_id: 'OWNER_acme', board_name: 'Widgets', marker: `Factory-FlowSetupBoard:${f.projectId}:${'a'.repeat(64)}`, repository_id: 'REPO_1',
+      project_id: null, status_field_id: null, expected_status_names: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], view_id: null, view_name: 'Kanban', view_layout: 'BOARD_LAYOUT' as const,
+    };
+    const intent = f.storage.recordFlowBoardIntent({ projectId: f.projectId, operationId: randomUUID(), kind: 'create_board', scopeKey: 'board', authorization, expectedIdentity });
+    const claimed = f.storage.claimFlowBoardOperation(intent.operation_id, intent.revision)!;
+    f.storage.markFlowBoardOperationSent(claimed.operation_id, claimed.revision);
+    expect(kinds(f)).toEqual(['create_board:running']);
+
+    f.storage.interruptCreations();
+    expect(f.storage.listFlowBoardOperations(f.projectId)).toMatchObject([{ operation_id: intent.operation_id, state: 'unknown', reason: 'IMPORT_INTERRUPTED' }]);
+    expect(f.storage.getOperation(intent.operation_id)).toMatchObject({ kind: 'project.flow_board.effect', resource: { type: 'project', id: f.projectId }, state: 'unknown' });
+  });
+
+  it('um efeito que falhou com resultado conhecido não é retomado: a tentativa seguinte registra uma nova intenção e mantém o que já foi confirmado', async () => {
+    const f = await setup();
+    const operationId = randomUUID();
+    f.storage.registerFlowSetupCommand({ operationId, projectId: f.projectId, body: {} });
+    const actions = ['create_board', 'configure_status', 'link_repository', 'configure_view', 'verify_board'] as ('create_board' | 'configure_status' | 'link_repository' | 'configure_view' | 'verify_board')[];
+    const authorization = { format_version: 1 as const, source_operation_id: operationId, plan_hash: 'b'.repeat(64), account_id: 'ACCOUNT_test', creation_id: f.projectId, actions };
+    const expectedIdentity = {
+      format_version: 1 as const, owner_id: 'OWNER_acme', board_name: 'Widgets', marker: `Factory-FlowSetupBoard:${f.projectId}:${'b'.repeat(64)}`, repository_id: 'REPO_1',
+      project_id: null, status_field_id: null, expected_status_names: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], view_id: null, view_name: 'Kanban', view_layout: 'BOARD_LAYOUT' as const,
+    };
+    const record = () => f.storage.recordFlowBoardIntent({ projectId: f.projectId, operationId: randomUUID(), kind: 'create_board', scopeKey: 'board', authorization, expectedIdentity });
+    const first = record();
+    expect(record().operation_id).toBe(first.operation_id);
+    const claimed = f.storage.claimFlowBoardOperation(first.operation_id, first.revision)!;
+    f.storage.finishFlowBoardOperation(claimed.operation_id, claimed.revision, 'failed_known', null, 'BOARD_TARGET_NOT_AUTHORIZED');
+    expect(f.storage.listFlowBoardOperations(f.projectId)).toEqual([]);
+    const retried = record();
+    expect(retried.operation_id).not.toBe(first.operation_id);
+    expect(retried.scope_key).toBe('board#2');
+    expect(f.storage.listFlowBoardOperations(f.projectId).map(operation => operation.operation_id)).toEqual([retried.operation_id]);
+  });
+
+  it('as operações de Project do fluxo pertencem ao projeto: entram no inventário de exclusão com seus recibos', async () => {
+    const f = await setup();
+    expect((await post(f)).statusCode).toBe(200);
+    const inventory = f.storage.getProjectDeletionInventory(f.projectId);
+    const operations = f.storage.listFlowBoardOperations(f.projectId);
+    expect(operations).toHaveLength(5);
+    expect(inventory.keys.project_flow_board_operations).toEqual(operations.map(operation => JSON.stringify([operation.operation_id])).sort());
+    for (const operation of operations) expect(inventory.keys.operation_requests).toContain(JSON.stringify([operation.operation_id]));
+  });
+});
+
+describe('Configurar fluxo: setup sobre alterações não commitadas', () => {
+  it('recusa, nomeando os arquivos, quando o setup gravaria sobre uma edição não commitada na branch em checkout, antes de qualquer escrita no GitHub', async () => {
+    const f = await setup({ baseFiles: { 'CLAUDE.md': '# Meu projeto\n' }, dirty: [' M CLAUDE.md'] });
+    writeFileSync(join(f.projectDir, 'CLAUDE.md'), '# Meu projeto\n\nEdição ainda não commitada.\n', 'utf8');
+    const response = await f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload: {} });
+    expect(response.statusCode).toBe(409);
+    expect(response.json<{ code: string; message: string; recovery?: string }>()).toMatchObject({ code: 'FLOW_SETUP_WORKTREE_DIRTY', message: expect.stringContaining('CLAUDE.md') });
+    expect(readFileSync(join(f.projectDir, 'CLAUDE.md'), 'utf8')).toBe('# Meu projeto\n\nEdição ainda não commitada.\n');
+    expect(readMarker(f.projectDir)?.commits).toEqual([]);
+    expect(f.ghSim.createdLabels).toEqual([]);
+    expect(f.ghSim.createdBoards).toEqual([]);
   });
 });
