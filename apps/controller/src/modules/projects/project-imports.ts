@@ -9,7 +9,7 @@ import type { GitHub, GitHubBeforeSendContext } from '../github/index.js';
 import { OperationError, type ProjectImportAdvance, type ProjectImportCleanup, type ProjectImportWork, type Storage, type StoredOperation } from '../storage/index.js';
 import { resolvePluginsDirectory } from '../tools/index.js';
 import { executeBoardSetup } from './board-setup.js';
-import { applyMattSetup, loadSetupTemplates, setupInstructionAndDocPaths, setupLabels } from './matt-setup.js';
+import { applyMattSetup, formatWorkflowPath, loadSetupTemplates, setupInstructionAndDocPaths, setupLabels } from './matt-setup.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { ProjectFolderError, githubReference, validBranch, type Workspaces } from '../workspaces/index.js';
 
@@ -118,22 +118,21 @@ export function createProjectImports({ storage, github, workspaces, projectsFold
         const hasExistingDocs = await workspaces.hasBaseSetupDirectory(work.destination, baseBranch, 'docs/agents');
         if (closing) return;
         let commitSha: string | null = null;
-        if (!hasExistingDocs) {
-          const templates = await loadSetupTemplates(pluginsDirectory);
-          const existing = await workspaces.readBaseSetupFiles(work.destination, baseBranch, setupInstructionAndDocPaths);
-          if (closing) return;
-          const before = new Map(existing.map(file => [file.path, file.content]));
-          const applied = applyMattSetup(existing, templates);
-          const changed = applied.files.filter(file => before.get(file.path) !== file.content);
-          if (changed.length > 0) {
-            const committed = await workspaces.commitBaseSetupFiles({
-              root: work.destination,
-              baseBranch,
-              files: changed,
-              message: 'chore: configura engenharia inicial do projeto',
-            });
-            commitSha = committed.commitSha;
-          }
+        const templates = await loadSetupTemplates(pluginsDirectory);
+        const existing = await workspaces.readBaseSetupFiles(work.destination, baseBranch, setupInstructionAndDocPaths);
+        if (closing) return;
+        const before = new Map(existing.map(file => [file.path, file.content]));
+        const applied = applyMattSetup(existing, templates);
+        // A project that already carries docs/agents keeps its engineering setup untouched; only the format workflow is added when missing.
+        const changed = applied.files.filter(file => before.get(file.path) !== file.content && (!hasExistingDocs || file.path === formatWorkflowPath));
+        if (changed.length > 0) {
+          const committed = await workspaces.commitBaseSetupFiles({
+            root: work.destination,
+            baseBranch,
+            files: changed,
+            message: 'chore: configura engenharia inicial do projeto',
+          });
+          commitSha = committed.commitSha;
         }
         if (closing) return;
         storage.recordProjectImportSetupFiles(id, work.revision, commitSha);

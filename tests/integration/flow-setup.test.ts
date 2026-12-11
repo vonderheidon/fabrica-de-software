@@ -532,6 +532,8 @@ describe('Configurar fluxo para projetos já cadastrados', () => {
     expect(readFileSync(join(f.projectDir, 'docs', 'agents', 'triage-labels.md'), 'utf8')).toBe(mattTemplates['triage-labels.md']);
     expect(readFileSync(join(f.projectDir, 'docs', 'agents', 'domain.md'), 'utf8')).toBe(mattTemplates['domain.md']);
     expect(readFileSync(join(f.projectDir, 'AGENTS.md'), 'utf8')).toContain('## Agent skills');
+    expect(body.files_written).toContain('.github/workflows/check-ready-for-agent.yaml');
+    expect(readFileSync(join(f.projectDir, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toContain('check-ready-for-agent@');
     expect(f.ghSim.createdLabels.map(l => l.name).sort()).toEqual([
       'needs-info', 'needs-triage', 'ready-for-agent', 'ready-for-human',
       'wayfinder:grilling', 'wayfinder:map', 'wayfinder:prototype', 'wayfinder:research', 'wayfinder:task', 'wontfix',
@@ -541,6 +543,25 @@ describe('Configurar fluxo para projetos já cadastrados', () => {
     const boardId = f.ghSim.createdBoards[0]!;
     expect(body.board_id).toBe(boardId);
     expect(f.storage.getConfiguration(f.projectId).view.configuration.github_project?.id).toBe(boardId);
+  });
+
+  it('AC-2: Configurar fluxo acrescenta o workflow de formato a um projeto cadastrado que já tem o restante e não o duplica depois', async () => {
+    const f = await setup({ baseFiles: { 'docs/agents/domain.md': mattTemplates['domain.md'], 'docs/agents/issue-tracker.md': mattTemplates['issue-tracker-github.md'], 'docs/agents/triage-labels.md': mattTemplates['triage-labels.md'] } });
+    const run = () => f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload: {} });
+    const first = await run();
+    expect(first.json<{ files_written: string[] }>().files_written).toContain('.github/workflows/check-ready-for-agent.yaml');
+    expect(readMarker(f.projectDir)?.commits?.[0]?.files).toContain('.github/workflows/check-ready-for-agent.yaml');
+    const second = await run();
+    expect(second.json<{ files_written: string[]; commit_sha: string | null }>()).toMatchObject({ files_written: [], commit_sha: null });
+    expect(readMarker(f.projectDir)?.commits).toHaveLength(1);
+  });
+
+  it('AC-3: Configurar fluxo não sobrescreve o workflow de formato que já existe, editado à mão', async () => {
+    const handEdited = '# editado à mão\nname: meu\n';
+    const f = await setup({ baseFiles: { '.github/workflows/check-ready-for-agent.yaml': handEdited } });
+    const response = await f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload: {} });
+    expect(response.json<{ files_written: string[] }>().files_written).not.toContain('.github/workflows/check-ready-for-agent.yaml');
+    expect(readFileSync(join(f.projectDir, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toBe(handEdited);
   });
 
   it('AC-2: Executar Configurar fluxo duas vezes seguidas não altera nada na segunda', async () => {

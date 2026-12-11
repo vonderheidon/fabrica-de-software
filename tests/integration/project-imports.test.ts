@@ -739,7 +739,7 @@ describe('Configurar projeto', () => {
 });
 
 describe('setup do projeto no clone', () => {
-  it('AC-1: cloning a repository without docs/agents/ leaves the plugin files in a local commit on the base branch without pushing, and warns about the pending commit', async () => {
+  it('AC-1: cloning a repository without docs/agents/ leaves the plugin files and the format workflow in a local commit on the base branch without pushing, and warns about the pending commit', async () => {
     const f = await setup();
     const view = await runImport(f, request('Widgets', 'widgets'));
     expect(view.state).toBe('completed');
@@ -754,6 +754,8 @@ describe('setup do projeto no clone', () => {
     expect(readFileSync(join(clone, 'docs', 'agents', 'triage-labels.md'), 'utf8')).toBe(mattTemplates['triage-labels.md']);
     expect(readFileSync(join(clone, 'docs', 'agents', 'domain.md'), 'utf8')).toBe(mattTemplates['domain.md']);
     expect(readFileSync(join(clone, 'AGENTS.md'), 'utf8')).toContain('## Agent skills');
+    expect(readFileSync(join(clone, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toContain('check-ready-for-agent@');
+    expect(readMarker(clone)?.commits?.[0]?.files).toContain('.github/workflows/check-ready-for-agent.yaml');
     const detail = (await f.app.inject({ method: 'GET', url: `/api/v1/projects/${view.project_id}`, headers: f.headers })).json<{
       project: { folder?: { pending_push?: boolean }; prerequisites: Array<{ code: string }> };
       prerequisites: Array<{ code: string }>;
@@ -762,9 +764,10 @@ describe('setup do projeto no clone', () => {
     expect(detail.prerequisites.map(item => item.code)).toContain('LOCAL_COMMIT_PENDING_PUSH');
   });
 
-  it('AC-2: cloning a repository that already has docs/agents/ creates no commit and never alters those files', async () => {
+  it('AC-2: cloning a repository that already has docs/agents/ and the format workflow creates no commit and never alters those files', async () => {
     const customDomain = '# Custom domain docs\nDo not overwrite.\n';
-    const f = await setup({ remoteFiles: { 'docs/agents/domain.md': customDomain, 'docs/agents/notes.md': 'existing team rules\n' } });
+    const handEdited = '# editado à mão\nname: meu\n';
+    const f = await setup({ remoteFiles: { 'docs/agents/domain.md': customDomain, 'docs/agents/notes.md': 'existing team rules\n', '.github/workflows/check-ready-for-agent.yaml': handEdited } });
     const view = await runImport(f, request('Widgets', 'widgets'));
     expect(view.state).toBe('completed');
     expect(view.setup.files_done).toBe(true);
@@ -773,6 +776,7 @@ describe('setup do projeto no clone', () => {
     const clone = join(f.root, 'widgets');
     expect(readMarker(clone)?.commits).toEqual([]);
     expect(readFileSync(join(clone, 'docs', 'agents', 'domain.md'), 'utf8')).toBe(customDomain);
+    expect(readFileSync(join(clone, '.github', 'workflows', 'check-ready-for-agent.yaml'), 'utf8')).toBe(handEdited);
     expect(existsSync(join(clone, 'docs', 'agents', 'issue-tracker.md'))).toBe(false);
     const detail = (await f.app.inject({ method: 'GET', url: `/api/v1/projects/${view.project_id}`, headers: f.headers })).json<{
       project: { folder?: { pending_push?: boolean } };
@@ -780,6 +784,18 @@ describe('setup do projeto no clone', () => {
     }>();
     expect(detail.project.folder?.pending_push).toBeUndefined();
     expect(detail.prerequisites.map(item => item.code)).not.toContain('LOCAL_COMMIT_PENDING_PUSH');
+  });
+
+  it('AC-1: cloning a repository that already has docs/agents/ but no format workflow commits only the workflow', async () => {
+    const customDomain = '# Custom domain docs\nDo not overwrite.\n';
+    const f = await setup({ remoteFiles: { 'docs/agents/domain.md': customDomain } });
+    const view = await runImport(f, request('Widgets', 'widgets'));
+    expect(view.state).toBe('completed');
+    const clone = join(f.root, 'widgets');
+    expect(readMarker(clone)?.commits).toHaveLength(1);
+    expect(readMarker(clone)?.commits?.[0]?.files).toEqual(['.github/workflows/check-ready-for-agent.yaml']);
+    expect(readFileSync(join(clone, 'docs', 'agents', 'domain.md'), 'utf8')).toBe(customDomain);
+    expect(existsSync(join(clone, 'docs', 'agents', 'issue-tracker.md'))).toBe(false);
   });
 
   it('AC-4: creates only the missing triage and wayfinder labels on GitHub', async () => {

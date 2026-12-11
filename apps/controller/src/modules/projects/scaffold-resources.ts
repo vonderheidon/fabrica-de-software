@@ -9,7 +9,7 @@ import { OperationError } from '../storage/index.js';
 import { applyMattSetup, type InstructionFile, type SetupTemplates } from './matt-setup.js';
 
 /** Stands in for the plugin templates when the catalog is validated: only the paths they add matter there. */
-const probeTemplates: SetupTemplates = { issueTracker: 'x', triageLabels: 'x', domain: 'x' };
+const probeTemplates: SetupTemplates = { issueTracker: 'x', triageLabels: 'x', domain: 'x', formatWorkflow: 'x' };
 
 export function scaffoldDigest(value: unknown): string {
   const canonical = (v: unknown): string => Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : v !== null && typeof v === 'object'
@@ -59,7 +59,7 @@ export async function loadScaffoldCatalog(directory = fileURLToPath(new URL('../
       const keys = template.files.map(f => f.path.toLowerCase());
       if (new Set(keys).size !== keys.length || keys.some(k => keys.some(other => other.startsWith(`${k}/`))) || template.files.some(f => !safeTemplatePath(f.path) || Buffer.byteLength(f.content) > 65536) ||
         template.files.some(f => f.path.toLowerCase() === '.gitignore' && f.path !== '.gitignore') ||
-        template.files.some(f => ['docs/agents/issue-tracker.md', 'docs/agents/domain.md', 'docs/agents/triage-labels.md'].includes(f.path.toLowerCase()))) throw new Error('TEMPLATE_INVALID');
+        template.files.some(f => ['docs/agents/issue-tracker.md', 'docs/agents/domain.md', 'docs/agents/triage-labels.md', '.github/workflows/check-ready-for-agent.yaml'].includes(f.path.toLowerCase()))) throw new Error('TEMPLATE_INVALID');
       renderEngineering(template.files, probeTemplates);
       return { ...template, digest: scaffoldDigest([digest, template]) };
     });
