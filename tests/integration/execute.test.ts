@@ -588,7 +588,8 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
       if (command.kind === 'set_status') base.issue.memberships[0]!.statusValues[0]!.optionId = STATUS[command.to];
       return { sent: true, reason: null, retryAtMs: null };
     });
-    const github = layered(createGitHub(), { listBoardItems: boardGitHub(base.github).listBoardItems, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },
+    const reader = boardGitHub(base.github);
+    const github = layered(createGitHub(), { listBoardItems: reader.listBoardItems, getBoardIssue: reader.getBoardIssue, getIssueAgentBrief: reader.getIssueAgentBrief, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },
       { getIssueContextById: purposeIssueReader(base.github) }, base.github);
     const f = await composeAttemptFixture(base, { ports: { github } }); resources.push(f);
     const app = createApp(f.composition); resources.push(app);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createClient, lowQuotaShare, projectCacheTtlMs } from './client.js';
-import { boardDoneItemsQuery, boardItemsQuery, issueObservationQuery, mapChildrenQuery } from './queries.js';
+import { boardDoneItemsQuery, boardIssueQuery, boardItemsProbeQuery, boardItemsQuery, boardItemsSummaryQuery, issueBriefCommentsQuery, issueObservationQuery, mapChildrenQuery } from './queries.js';
 import { createGitHub, createObservationCycle } from './index.js';
 import { GraphQLReader, type CommandResponse, type GhRunner } from './transport.js';
 
@@ -66,6 +66,18 @@ describe('GraphQL point cost of the reads', () => {
   it('AC-5: the sub-issues of a map cost 2 points, and the board page stays at 4', () => {
     expect(graphqlCost(mapChildrenQuery)).toBe(2);
     expect(graphqlCost(boardItemsQuery)).toBe(4);
+  });
+
+  it('AC-1: the board probe costs 1 point, summary without comments costs 3, single issue costs 1 and brief comments cost 1', () => {
+    expect(graphqlCost(boardItemsProbeQuery)).toBe(1);
+    expect(graphqlCost(boardItemsSummaryQuery)).toBe(3);
+    expect(graphqlCost(boardIssueQuery)).toBe(1);
+    expect(graphqlCost(issueBriefCommentsQuery)).toBe(1);
+    expect(graphqlCost(boardDoneItemsQuery)).toBe(1);
+    expect(boardItemsProbeQuery).not.toContain('comments(');
+    expect(boardItemsSummaryQuery).not.toContain('comments(');
+    expect(boardDoneItemsQuery).not.toContain('comments(');
+    expect(boardIssueQuery).not.toContain('comments(');
   });
 
   it('keeps the whole observation of an active attempt at 1 point', () => {
@@ -154,6 +166,37 @@ describe('board query', () => {
     const { client, calls } = counted([]);
     expect(await client.listBoardItems('')).toMatchObject({ state: 'invalid_input', data: null });
     expect(calls).toHaveLength(0);
+  });
+
+  it('probes the board items minimally with item and content updatedAt, and reads a single issue and brief separately', async () => {
+    const { client, calls } = counted([
+      http({ data: { node: { items: page([{ id: 'ITEM_1', isArchived: false, updatedAt: '2026-12-09T00:00:00Z',
+        status: { optionId: 'READY', field: { id: 'STATUS' } },
+        content: { __typename: 'Issue', id: 'I_1', updatedAt: '2026-12-08T12:00:00Z' } }]) } } }),
+      http({ data: { node: { items: page([issueCard('I_1', 1)]) } } }),
+      http({ data: { node: issueCard('I_1', 1).content } }),
+      http({ data: { node: { __typename: 'Issue', id: 'I_1', comments: comments([{ body: '## Agent Brief\nok', authorAssociation: 'OWNER' }]) } } }),
+    ]);
+
+    const probe = await client.listBoardItems('PVT_1', { probe: true });
+    expect(probe).toMatchObject({ state: 'complete', data: [{ id: 'ITEM_1', kind: 'issue', contentId: 'I_1', itemUpdatedAt: '2026-12-09T00:00:00Z', updatedAt: '2026-12-08T12:00:00Z', status: { fieldId: 'STATUS', optionId: 'READY' }, position: 1 }] });
+    expect(probe.data![0]).not.toHaveProperty('issue');
+    expect(calls[0]?.query).toContain('FactoryBoardItemsProbe');
+
+    const summary = await client.listBoardItems('PVT_1', { comments: false });
+    expect(summary.state).toBe('complete');
+    expect(summary.data![0]?.issue).toMatchObject({ number: 1, labels: ['ready-for-agent'] });
+    expect(summary.data![0]?.issue).not.toHaveProperty('agentBrief');
+    expect(calls[1]?.query).toContain('FactoryBoardItemsSummary');
+
+    const single = await client.getBoardIssue('I_1');
+    expect(single.state).toBe('complete');
+    expect(single.data).toMatchObject({ id: 'I_1', title: 'Issue 1', updatedAt: '2026-12-08T00:00:00Z', issue: { number: 1, body: 'Body 1', labels: ['ready-for-agent'] } });
+    expect(calls[2]?.query).toContain('FactoryBoardIssue');
+
+    const brief = await client.getIssueAgentBrief('I_1');
+    expect(brief).toMatchObject({ state: 'complete', data: { agentBrief: '## Agent Brief\nok' } });
+    expect(calls[3]?.query).toContain('FactoryIssueBriefComments');
   });
 });
 
