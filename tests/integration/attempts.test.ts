@@ -276,7 +276,8 @@ describe('manual attempt composition and HTTP', () => {
     expect(f.db.prepare('SELECT state FROM terminal_occupancies WHERE attempt_id=?').all(first.id)).toEqual([{ state: 'occupied' }]);
     const capture = f.storage.getAttemptCapture(first.id);
     const result = { formatVersion: 1 as const, summary: 'Implemented', writesStopped: true as const,
-      criteria: capture.criteria.map(c => ({ criterionId: c.id, verdict: 'passed' as const, evidence: ['Observed'] })), checks: [] };
+      criteria: capture.criteria.map(c => ({ criterionId: c.id, verdict: 'passed' as const, evidence: ['Observed'] })), checks: [],
+      tddProofs: capture.criteria.map(c => ({ criterionId: c.id, kind: 'tdd' as const, testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
     f.persistence.acceptResult({ binding: f.persistence.getPassage(firstHandle).binding, result, sha256: digest(result) });
     expect(f.db.prepare('SELECT state FROM terminal_occupancies WHERE attempt_id=?').all(first.id)).toEqual([{ state: 'released' }]);
     expect(f.db.prepare('SELECT state FROM managed_terminals WHERE id=?').get(firstSession.managedTerminalId)).toEqual({ state: 'available' });

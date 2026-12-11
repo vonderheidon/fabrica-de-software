@@ -40,8 +40,8 @@ function profileComposition(role: 'implementer' | 'reviewer', profile: NonNullab
     guidance: redactProfileText(profile.guidance),
     compositionVersion: 'composition_version' in profile ? profile.composition_version ?? null : null,
     contextSummary, technicalContractSummary: role === 'implementer'
-      ? 'Contrato do Implementador v1. O controlador fixa tentativa, papel, rodada, versão e IDs de critérios; execution_complete e execution_question usam schemas fechados e validação do servidor. Guidance não altera permissões, checkout, autorização de publicação ou limites.'
-      : 'Contrato do Revisor v1. O controlador fixa tentativa, papel, rodada, versão, IDs de critérios e achados; execution_complete e execution_question usam schemas fechados e validação do servidor. Guidance não concede escrita no produto, altera a versão revisada nem muda limites.',
+      ? 'Contrato do Implementador v2. O controlador fixa tentativa, papel, rodada, versão e IDs de critérios; execution_complete e execution_question usam schemas fechados e validação do servidor. Guidance não altera permissões, checkout, autorização de publicação ou limites.'
+      : 'Contrato do Revisor v2. O controlador fixa tentativa, papel, rodada, versão, IDs de critérios e achados; execution_complete e execution_question usam schemas fechados e validação do servidor. Guidance não concede escrita no produto, altera a versão revisada nem muda limites.',
     credentialsRedacted: true,
   };
 }

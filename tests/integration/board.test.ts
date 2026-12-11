@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardView, GitHubQueryResult, IssueContext, IssueSettingsInput, IssueSettingsSaved, IssueView, MapChild, ProfileChanges, ProjectItem } from '#contracts';
+import { createBoard } from '../../apps/controller/src/modules/board/index.js';
+import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createPipeline } from '../../apps/controller/src/modules/pipeline/index.js';
 import { PRESENCE_GRACE_MS } from '../../apps/controller/src/modules/board/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
@@ -16,7 +18,7 @@ const fixtures: AttemptFixture[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)) { await f.pipeline.close(); await f.close(); } });
 
 const STATUS = { fieldId: 'FIELD_test', ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' };
-interface Seed extends IssueRelations { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string; labels?: string[] }
+interface Seed extends IssueRelations { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string; labels?: string[]; comments?: IssueContext['comments'] }
 
 /** Two projects with automation on — "Project" (the fixture's) and "Alpha", registered later but first in the rotation — and the issues each Board shows. */
 async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?: string } = {}) {
@@ -44,7 +46,8 @@ async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?
   const items = new Map<string, ProjectItem[]>();
   function seed(entry: Seed): void {
     issues.set(entry.id, { ...structuredClone(f.issue), id: entry.id, number: entry.number, url: `${f.issue.repository.url}/issues/${entry.number}`, title: `Issue ${entry.number}`,
-      ...(entry.body ? { body: entry.body } : {}), ...(entry.labels ? { labels: entry.labels } : {}), ...(entry.subIssues ? { subIssues: entry.subIssues } : {}), ...(entry.parentNumber ? { parentNumber: entry.parentNumber } : {}),
+      ...(entry.body ? { body: entry.body } : {}), ...(entry.labels ? { labels: entry.labels } : {}), ...(entry.comments ? { comments: entry.comments } : {}),
+      ...(entry.subIssues ? { subIssues: entry.subIssues } : {}), ...(entry.parentNumber ? { parentNumber: entry.parentNumber } : {}), ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
       assignees: (entry.assignees ?? ['ACCOUNT_test']).map(id => ({ id, login: id === 'ACCOUNT_test' ? 'test-user' : id.toLowerCase() })), blockers: entry.blockers ?? [],
       memberships: [{ itemId: entry.item, projectId: entry.project, archived: false, statusValues: [{ fieldId: STATUS.fieldId, optionId: entry.status ?? STATUS.ready, name: 'x' }] }] });
     const list = items.get(entry.project) ?? [];
@@ -369,6 +372,17 @@ describe('fluxo do Matt (rótulos)', () => {
     expect(Object.values(view.columns).flat().map(card => card.number)).not.toContain(46);
     board.view(f.projectId, { done: '20' });
     await vi.waitFor(() => expect(board.view(f.projectId, { done: '20' }).done.cards.map(card => card.number)).toEqual([48]));
+  });
+
+  it('AC-2: ready-for-agent without criteria nor Agent Brief gets missing_criteria in its Status column', async () => {
+    const { f } = await world({ automation: false, seeds: [
+      { id: 'I_bare_agent', number: 55, item: 'ITEM_bare_agent', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], body: 'Sem critérios.' },
+    ] });
+    const board = dispatchBoard(f, { now });
+    await board.sync(f.projectId);
+    const card = board.view(f.projectId).columns.backlog.find(item => item.number === 55)!;
+    expect(card.situation).toEqual({ code: 'missing_criteria' });
+    expect(board.issue(f.projectId, 'I_bare_agent').view.settings.locked_reason).toBe('not_executable');
   });
 });
 
@@ -817,5 +831,259 @@ describe('Ajustes da issue', () => {
     expect(view).toMatchObject({ last_attempt: { id: attempt.id, active: true }, settings: { editable: false, locked_reason: 'attempt_active' } });
     expect(() => board.changeIssueSettings(attempt.projectId, attempt.issueId, none, randomUUID(), view.settings.etag)).toThrow(expect.objectContaining({ code: 'ISSUE_ATTEMPT_ACTIVE' }));
     expect(() => board.changeIssueSettings(attempt.projectId, attempt.issueId, null, randomUUID(), view.settings.etag)).toThrow(expect.objectContaining({ code: 'ISSUE_ATTEMPT_ACTIVE' }));
+  });
+});
+
+function graphqlCost(query: string): number {
+  const stack: { first: number | null; requests: number }[] = [{ first: null, requests: 0 }];
+  let index = 0; let pending: number | null = null;
+  const identifier = /^[A-Za-z_][A-Za-z0-9_]*/;
+  while (index < query.length) {
+    const char = query[index]!;
+    if (char === '(') {
+      let depth = 0; let end = index;
+      for (; end < query.length; end++) { if (query[end] === '(') depth++; if (query[end] === ')' && --depth === 0) break; }
+      const first = /\b(?:first|last):\s*(\d+)/.exec(query.slice(index, end + 1));
+      pending = first ? Number(first[1]) : null; index = end + 1; continue;
+    }
+    if (char === '{') { stack.push({ first: pending, requests: 0 }); pending = null; index++; continue; }
+    if (char === '}') {
+      const frame = stack.pop()!;
+      const own = frame.first === null ? frame.requests : 1 + frame.first * frame.requests;
+      stack[stack.length - 1]!.requests += frame.first === null ? frame.requests : own;
+      index++; continue;
+    }
+    const word = identifier.exec(query.slice(index));
+    if (word) { pending = null; index += word[0].length; continue; }
+    index++;
+  }
+  return Math.max(1, Math.round(stack[0]!.requests / 100));
+}
+
+describe('leitura incremental do Quadro', () => {
+  const emptyPage = { hasNextPage: false, endCursor: null };
+  const http = (body: unknown) => ({ exitCode: 0, stdout: `HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n${JSON.stringify(body)}` });
+
+  it('AC-1: an unchanged board sync cycle costs at most 1 GraphQL point', async () => {
+    const { f } = await world({ automation: false });
+    const queries: string[] = [];
+    const issueNode = { __typename: 'Issue', id: 'I_test', number: 17, title: 'Executable issue', body: '## Objetivo\nX\n## Critérios de aceite\n- A', state: 'OPEN',
+      url: `${f.issue.repository.url}/issues/17`, updatedAt: '2026-12-08T00:00:00Z',
+      repository: { id: f.issue.repository.id, name: f.issue.repository.name, owner: f.issue.repository.owner, url: f.issue.repository.url, defaultBranchRef: { name: 'main' }, isPrivate: true, isArchived: false },
+      assignees: { nodes: [{ id: 'ACCOUNT_test', login: 'test-user' }], pageInfo: emptyPage },
+      labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: emptyPage },
+      blockedBy: { nodes: [], pageInfo: emptyPage }, subIssuesSummary: { total: 0, completed: 0 }, parent: null };
+    const itemNode = { id: 'ITEM_test', isArchived: false, updatedAt: '2026-12-08T00:00:00Z',
+      status: { optionId: STATUS.ready, field: { id: STATUS.fieldId } }, content: issueNode };
+    const github = createGitHub({
+      context: { kind: 'gh_config', cwd: f.directory, executable: 'gh' },
+      runnerFactory: () => async (input) => {
+        const { query } = JSON.parse(input) as { query: string };
+        queries.push(query);
+        if (query.startsWith('query FactoryProjectFields')) return http({ data: { node: { fields: { nodes: [{ __typename: 'ProjectV2SingleSelectField', id: STATUS.fieldId, name: 'Status',
+          options: [{ id: 'BACKLOG', name: 'Backlog' }, { id: 'READY', name: 'Ready' }, { id: 'PROGRESS', name: 'In progress' }, { id: 'REVIEW', name: 'In review' }, { id: 'DELIVERED', name: 'Done' }] }], pageInfo: emptyPage } } } });
+        if (query.startsWith('query FactoryProject(')) return http({ data: { node: { ...f.project.project, __typename: 'ProjectV2', owner: { ...f.project.project.owner, __typename: 'Organization' } } } });
+        if (query.startsWith('query FactoryBoardItemsProbe')) return http({ data: { node: { items: { nodes: [{ ...itemNode, content: { __typename: 'Issue', id: 'I_test', updatedAt: '2026-12-08T00:00:00Z' } }], pageInfo: emptyPage } } } });
+        return http({ data: { node: { items: { nodes: [itemNode], pageInfo: emptyPage } } } });
+      },
+    });
+    const board = createBoard({ storage: f.storage, github, now, tickMs: 2_147_483_647 });
+    const stream = board.presence.open({ view: 'board', projectId: f.projectId, visible: true });
+    await board.tick();
+    expect(board.view(f.projectId).columns.ready).toHaveLength(1);
+    queries.length = 0;
+
+    await step(board, 65_000);
+    const totalCost = queries.reduce((sum, query) => sum + graphqlCost(query), 0);
+    expect(queries.length).toBe(1);
+    expect(totalCost).toBeLessThanOrEqual(1);
+    stream.close(); board.close();
+  });
+
+  it('AC-6: after a restart, the first sync performs a full read because in-memory state starts empty', async () => {
+    const { f } = await world({ automation: true, seeds: [
+      { id: 'I_test', number: 17, item: 'ITEM_test', project: 'PVT_test', updatedAt: '2026-12-08T00:00:00Z' },
+    ] });
+    const first = dispatchBoard(f, { now });
+    await first.tick();
+    expect(first.view(f.projectId).columns.ready).toHaveLength(1);
+    first.close();
+
+    const restarted = dispatchBoard(f, { now });
+    expect(restarted.view(f.projectId).sync.state).toBe('never');
+    await restarted.tick();
+    expect(restarted.github.listBoardItems).toHaveBeenCalledWith('PVT_test', { comments: false });
+    expect(restarted.view(f.projectId).columns.ready).toHaveLength(1);
+    restarted.close();
+  });
+
+  it('AC-2: when one issue changes, only that issue is re-read in full while the rest come from memory', async () => {
+    const { f, issues, items } = await world({ automation: true, seeds: [
+      { id: 'I_1', number: 101, item: 'ITEM_1', project: 'PVT_test', updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_2', number: 102, item: 'ITEM_2', project: 'PVT_test', updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_3', number: 103, item: 'ITEM_3', project: 'PVT_test', updatedAt: '2026-12-08T00:00:00Z' },
+    ] });
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    board.github.listBoardItems.mockClear();
+    board.github.getBoardIssue.mockClear();
+
+    const edited = issues.get('I_2')! as IssueContext & { updatedAt?: string };
+    edited.title = 'Issue 102 edited';
+    edited.assignees = [];
+    edited.updatedAt = '2026-12-08T00:01:00Z';
+
+    await step(board, 16_000);
+    expect(board.github.listBoardItems.mock.calls.filter(([id]) => id === 'PVT_test')).toEqual([['PVT_test', { probe: true }]]);
+    expect(board.github.getBoardIssue.mock.calls).toEqual([['I_2']]);
+    const ready = board.view(f.projectId).columns.ready;
+    expect(ready.map(card => card.number)).toEqual([101, 102, 103]);
+    expect(ready.find(card => card.number === 102)).toMatchObject({ title: 'Issue 102 edited', situation: { code: 'available' } });
+
+    // Moving a card on the Project (Status/itemUpdatedAt change only, Issue.updatedAt unchanged) uses memory with zero issue reads.
+    board.github.listBoardItems.mockClear();
+    board.github.getBoardIssue.mockClear();
+    issues.get('I_1')!.memberships[0]!.statusValues[0]!.optionId = STATUS.backlog;
+    (items.get('PVT_test')![0]! as ProjectItem & { itemUpdatedAt?: string }).itemUpdatedAt = '2026-12-08T00:02:00Z';
+    await step(board, 16_000);
+    expect(board.github.listBoardItems.mock.calls.filter(([id]) => id === 'PVT_test')).toEqual([['PVT_test', { probe: true }]]);
+    expect(board.github.getBoardIssue).not.toHaveBeenCalled();
+    expect(board.view(f.projectId).columns.backlog.map(card => card.number)).toEqual([101]);
+    board.close();
+  });
+
+  it('AC-3: a new ## Agent Brief comment appears on the Board on the next sync cycle after the change', async () => {
+    const { f, issues } = await world({ automation: true, seeds: [
+      { id: 'I_brief', number: 110, item: 'ITEM_brief', project: 'PVT_test', status: STATUS.backlog, body: 'Sem critérios.', labels: ['ready-for-agent'], updatedAt: '2026-12-08T00:00:00Z', comments: [] },
+    ] });
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    expect(board.view(f.projectId).columns.backlog[0]!.situation.code).toBe('missing_criteria');
+
+    const issue = issues.get('I_brief')! as IssueContext & { updatedAt?: string };
+    issue.comments.push({ id: 'C_brief', url: 'https://github.com/test-org/repo/issues/110#issuecomment-1',
+      body: '## Agent Brief\n\n**Summary:** Fazer.\n\n**Acceptance criteria:**\n- [ ] Entrega válida', author: { login: 'test-user' }, updatedAt: '2026-12-08T00:01:00Z', authorAssociation: 'OWNER' });
+    issue.updatedAt = '2026-12-08T00:01:00Z';
+
+    await step(board, 16_000);
+    expect(board.view(f.projectId).columns.backlog[0]!.situation.code).toBe('mine_available');
+    expect(board.issue(f.projectId, 'I_brief').view).toMatchObject({ criteria_valid: true, criteria: [{ id: 'ac-1', text: 'Entrega válida' }] });
+    board.close();
+  });
+
+  it('AC-4: issues without ready-for-agent or with valid criteria in their body do not have their comments read', async () => {
+    const { f, issues } = await world({ automation: true, seeds: [
+      { id: 'I_triage', number: 120, item: 'ITEM_120', project: 'PVT_test', status: STATUS.backlog, body: 'Sem critérios.', labels: ['needs-triage'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_human', number: 121, item: 'ITEM_121', project: 'PVT_test', status: STATUS.backlog, body: 'Sem critérios.', labels: ['ready-for-human'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_unlabeled', number: 122, item: 'ITEM_122', project: 'PVT_test', status: STATUS.backlog, body: 'Sem critérios.', labels: [], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_body_ok', number: 123, item: 'ITEM_123', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_need_brief', number: 124, item: 'ITEM_124', project: 'PVT_test', status: STATUS.backlog, body: 'Sem critérios.', labels: ['ready-for-agent'], updatedAt: '2026-12-08T00:00:00Z' },
+    ] });
+    const board = dispatchBoard(f, { now });
+    await board.tick();
+    expect(board.github.getIssueAgentBrief.mock.calls).toEqual([['I_need_brief']]);
+
+    board.github.getIssueAgentBrief.mockClear();
+    board.github.getBoardIssue.mockClear();
+    for (const id of ['I_triage', 'I_human', 'I_unlabeled', 'I_body_ok', 'I_need_brief']) {
+      (issues.get(id)! as IssueContext & { updatedAt?: string }).updatedAt = '2026-12-08T00:01:00Z';
+    }
+    await step(board, 16_000);
+    expect(board.github.getBoardIssue).toHaveBeenCalledTimes(5);
+    expect(board.github.getIssueAgentBrief.mock.calls).toEqual([['I_need_brief']]);
+    board.close();
+  });
+
+  it('AC-5: without changes the sync interval grows up to 60 s, and a change or an operator action on the Board returns it to default', async () => {
+    const { f, issues } = await world({ automation: true, seeds: [
+      { id: 'I_test', number: 17, item: 'ITEM_test', project: 'PVT_test', status: STATUS.backlog, assignees: [], updatedAt: '2026-12-08T00:00:00Z' },
+    ] });
+    const board = dispatchBoard(f, { now });
+    const calls = () => board.github.listBoardItems.mock.calls.filter(([id]) => id === 'PVT_test').length;
+    await board.tick();
+
+    // Advance unchanged cycles until the adaptive interval reaches 60 s.
+    for (const ms of [16_000, 16_000, 31_000, 61_000]) await step(board, ms);
+    board.github.listBoardItems.mockClear();
+    await step(board, 16_000); expect(calls()).toBe(0);
+    await step(board, 30_000); expect(calls()).toBe(0);
+    await step(board, 15_000); expect(calls()).toBe(1);
+    // Stays capped at 60 s.
+    board.github.listBoardItems.mockClear();
+    await step(board, 59_000); expect(calls()).toBe(0);
+    await step(board, 2_000); expect(calls()).toBe(1);
+
+    // A change on the Project brings the interval back to default (15 s).
+    (issues.get('I_test')! as IssueContext & { updatedAt?: string }).updatedAt = '2026-12-08T00:01:00Z';
+    await step(board, 61_000);
+    board.github.listBoardItems.mockClear();
+    await step(board, 16_000); expect(calls()).toBe(1);
+
+    // Grow again to 60 s, then act as operator (Ajustes da issue) -> interval returns to default (15 s).
+    for (const ms of [16_000, 16_000, 31_000, 61_000]) await step(board, ms);
+    board.github.listBoardItems.mockClear();
+    await step(board, 16_000); expect(calls()).toBe(0);
+    await step(board, 45_000); expect(calls()).toBe(1);
+
+    const etag = board.issue(f.projectId, 'I_test').view.settings.etag;
+    board.changeIssueSettings(f.projectId, 'I_test', { delivery_mode: 'icr', implementer_profile_id: null, reviewer_profile_id: null, delivery_branch: null, guidance: 'Foco' }, randomUUID(), etag);
+    board.github.listBoardItems.mockClear();
+    await step(board, 16_000); expect(calls()).toBe(1);
+
+    // Grow again to 60 s, then explicit Sincronizar -> interval returns to default (15 s).
+    for (const ms of [16_000, 16_000, 31_000, 61_000]) await step(board, ms);
+    await board.sync(f.projectId);
+    board.github.listBoardItems.mockClear();
+    await step(board, 16_000); expect(calls()).toBe(1);
+    board.close();
+  });
+
+  it('AC-7: lanes, seals, and Board actions match a full read for the same Project state', async () => {
+    const link = (number: number) => `https://github.com/test-org/repo/issues/${number}`;
+    const mapChild = (number: number, state: 'OPEN' | 'CLOSED', type: string): MapChild =>
+      ({ id: `I_mc${number}`, number, title: `Map ticket ${number}`, url: link(number), state, labels: [`wayfinder:${type}`], assignees: [], blockers: [] });
+    const seeds: Seed[] = [
+      { id: 'I_triage', number: 201, item: 'ITEM_201', project: 'PVT_test', status: STATUS.backlog, labels: ['needs-triage'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_human', number: 202, item: 'ITEM_202', project: 'PVT_test', status: STATUS.ready, labels: ['ready-for-human'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_wont', number: 203, item: 'ITEM_203', project: 'PVT_test', status: STATUS.backlog, labels: ['wontfix'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_map', number: 204, item: 'ITEM_204', project: 'PVT_test', status: STATUS.backlog, labels: ['wayfinder:map'], body: `## Destination\nGo\n\n## Decisions so far\n- [Map ticket 1](${link(1)}): Done`, updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_spec', number: 205, item: 'ITEM_205', project: 'PVT_test', status: STATUS.ready, labels: ['ready-for-agent'], subIssues: { total: 2, completed: 0 }, updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_child', number: 206, item: 'ITEM_206', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], parentNumber: 205, body: 'Sem critérios.', updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_mate', number: 207, item: 'ITEM_207', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], assignees: ['COLEGA'], updatedAt: '2026-12-08T00:00:00Z' },
+      { id: 'I_done', number: 208, item: 'ITEM_208', project: 'PVT_test', status: STATUS.done, labels: ['ready-for-agent'], updatedAt: '2026-12-08T00:00:00Z' },
+    ];
+    const { f, issues, items } = await world({ automation: true, seeds });
+    items.get('PVT_test')!.push({ id: 'ITEM_draft', archived: false, kind: 'draft', contentId: null, title: 'Draft note', url: null, executable: false, status: { fieldId: STATUS.fieldId, optionId: STATUS.backlog } });
+    const mapChildren = new Map<string, readonly MapChild[]>([['I_map', [mapChild(1, 'CLOSED', 'research'), mapChild(2, 'OPEN', 'grilling')]]]);
+
+    const incremental = dispatchBoard(f, { now, mapChildren });
+    await incremental.tick();
+
+    // Apply multiple changes across cycles: add an Agent Brief to I_child, move I_triage to Ready, change I_mate assignee.
+    const child = issues.get('I_child')! as IssueContext & { updatedAt?: string };
+    child.comments.push({ id: 'C_206', url: `${link(206)}#issuecomment-1`,
+      body: '## Agent Brief\n\n**Summary:** Implementar.\n\n**Acceptance criteria:**\n- [ ] Critério 1', author: { login: 'test-user' }, updatedAt: '2026-12-08T00:01:00Z', authorAssociation: 'OWNER' });
+    child.updatedAt = '2026-12-08T00:01:00Z';
+    issues.get('I_triage')!.memberships[0]!.statusValues[0]!.optionId = STATUS.ready;
+    (items.get('PVT_test')![0]! as ProjectItem & { itemUpdatedAt?: string }).itemUpdatedAt = '2026-12-08T00:01:00Z';
+
+    await step(incremental, 16_000);
+    incremental.view(f.projectId, { done: '20' });
+    await vi.waitFor(() => expect(incremental.view(f.projectId, { done: '20' }).done.loaded).toBe(true));
+
+    const incView = incremental.view(f.projectId, { done: '20' });
+    const stripCursor = ({ event_cursor: _ec, ...rest }: IssueView) => rest;
+    const incIssues = ['I_triage', 'I_human', 'I_map', 'I_spec', 'I_child', 'I_mate', 'I_done'].map(id => stripCursor(incremental.issue(f.projectId, id).view));
+    incremental.close();
+
+    const full = dispatchBoard(f, { now, mapChildren });
+    await full.sync(f.projectId, { done: '20' });
+    const fullView = full.view(f.projectId, { done: '20' });
+    const fullIssues = ['I_triage', 'I_human', 'I_map', 'I_spec', 'I_child', 'I_mate', 'I_done'].map(id => stripCursor(full.issue(f.projectId, id).view));
+    full.close();
+
+    expect(incView.columns).toEqual(fullView.columns);
+    expect(incView.done.cards).toEqual(fullView.done.cards);
+    expect(incIssues).toEqual(fullIssues);
   });
 });

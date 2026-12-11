@@ -50,7 +50,8 @@ async function legacyInstallation() {
   const passage = f.persistence.getPassage({ passageId: f.storage.getAttempt(attemptId).passageId });
   const result: ImplementerResult = { formatVersion: 1, summary: 'Implemented captured scope', writesStopped: true, additionalChangesJustification: null,
     criteria: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed integration result'] })),
-    checks: [{ id: 'npm.cmd run typecheck', outcome: 'passed', evidence: 'Observed integration result' }] };
+    checks: [{ id: 'npm.cmd run typecheck', outcome: 'passed', evidence: 'Observed integration result' }],
+    tddProofs: ['ac-1', 'ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
   f.persistence.acceptResult({ binding: passage.binding, result, sha256: digest(result) }); await f.pipeline.drain();
   await f.pipeline.close();
   const deliveryId = f.storage.getAttempt(attemptId).deliveryId!;

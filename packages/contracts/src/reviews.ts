@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { OperationId } from './base.js';
-import { CriterionOutcome, ReviewerResult, ImplementerResult, PassageBinding, ReviewCommandRepetition } from './execution.js';
+import { CriterionOutcome, ReviewerResult, ImplementerResult, PassageBinding, ReviewCommandRepetition, StandardsAssessment, TddProofReview } from './execution.js';
 
 const closed = { additionalProperties: false } as const;
 export const Finding = Type.Object({
@@ -13,6 +13,8 @@ export const Finding = Type.Object({
 export type Finding = Static<typeof Finding>;
 export const Review = Type.Object({
   commandRepetitions: Type.Optional(Type.Array(ReviewCommandRepetition, { maxItems: 100 })),
+  standardsAssessment: Type.Optional(StandardsAssessment),
+  tddProofReview: Type.Optional(TddProofReview),
   id: OperationId, deliveryId: OperationId, attemptId: OperationId, passageId: OperationId,
   implementerPassageId: OperationId, contentIdentity: Type.String(),
   state: Type.Union(['pending', 'approved', 'rejected'].map(v => Type.Literal(v))),

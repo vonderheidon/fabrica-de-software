@@ -2,7 +2,7 @@ import { captureRetryBody, removeResourceBody } from './execution-requests.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Static } from '@sinclair/typebox';
 import { HttpAttemptResources as AttemptResourcesSchema, HttpFolderSurface as FolderSurfaceSchema, HttpPassageInteraction as PassageInteractionSchema, HttpPassageSummary } from '#contracts';
-import type { HttpAttemptDetail as AttemptDetail, HttpAttemptResource as AttemptResource, OperationAccepted, OperationView, HttpProducerResult as ProducerResult, HttpRemovalPlan as RemovalPlan } from '#contracts';
+import type { HttpAttemptDetail as AttemptDetail, HttpAttemptResource as AttemptResource, OperationAccepted, OperationView, HttpProducerResult as ProducerResult, HttpRemovalPlan as RemovalPlan, HttpReview as Review } from '#contracts';
 import { HttpError, requestJson, requestJsonWithMetadata } from '../../api/http.js';
 
 type AttemptResources = Static<typeof AttemptResourcesSchema>;
@@ -10,10 +10,10 @@ type FolderSurface = Static<typeof FolderSurfaceSchema>;
 type PassageInteraction = Static<typeof PassageInteractionSchema>;
 type OperationKind = 'cancel' | 'capture' | 'remove' | 'open-terminal' | 'revalidate';
 type ActionOperation = { kind: OperationKind; id: string; accepted: OperationAccepted | null; view: OperationView | null; uncertain: boolean };
-type Snapshot = { passages: Static<typeof HttpPassageSummary>[]; resources: AttemptResources | null; producerResult: ProducerResult; plans: Record<string, { value: RemovalPlan; etag: string | null }>; folders: Record<string, FolderSurface>; interactions: Record<string, PassageInteraction>; surfaceErrors: Record<string, string>; error: string | null };
+type Snapshot = { passages: Static<typeof HttpPassageSummary>[]; resources: AttemptResources | null; producerResult: ProducerResult; review: Review | null; plans: Record<string, { value: RemovalPlan; etag: string | null }>; folders: Record<string, FolderSurface>; interactions: Record<string, PassageInteraction>; surfaceErrors: Record<string, string>; error: string | null };
 type ActionState = Snapshot & { identity: string; operation: ActionOperation | null; busy: boolean; actionErrors: Record<string, string>; copied: string | null };
 
-const emptySnapshot = (): Snapshot => ({ passages: [], resources: null, producerResult: null, plans: {}, folders: {}, interactions: {}, surfaceErrors: {}, error: null });
+const emptySnapshot = (): Snapshot => ({ passages: [], resources: null, producerResult: null, review: null, plans: {}, folders: {}, interactions: {}, surfaceErrors: {}, error: null });
 
 function messageFor(error: unknown): string {
   return error instanceof HttpError ? error.message : 'Não foi possível concluir a ação. Consulte a operação antes de tentar novamente.';
@@ -35,15 +35,17 @@ export function useAttemptActions(attemptId: string, attempt: AttemptDetail | nu
     const isCurrent = (): boolean => active.current && selectionRef.current === selection && sequence === refreshSequence.current;
     const base = `/api/v1/attempts/${encodeURIComponent(attemptId)}` as const;
     try {
-      const [resources, producerResult, passageDetail] = await Promise.all([
+      const [resources, producerResult, rawReview, passageDetail] = await Promise.all([
         requestJson<AttemptResources>(`${base}/resources`),
         deliveryId ? requestJson<ProducerResult>(`/api/v1/deliveries/${encodeURIComponent(deliveryId)}/producer-result`).catch(() => null) : Promise.resolve(null),
+        deliveryId ? requestJson<Review | null>(`/api/v1/deliveries/${encodeURIComponent(deliveryId)}/review`).catch(() => null) : Promise.resolve(null),
         requestJson<AttemptDetail>(`${base}?section=passages&limit=100`),
       ]);
+      const review = rawReview && typeof rawReview === 'object' && 'implementer_passage_id' in rawReview && rawReview.delivery_id === deliveryId ? rawReview : null;
       if (!isCurrent()) return;
       setLoadedIdentity(snapshotIdentity);
       const passages = (passageDetail.details?.items ?? []).filter((item): item is Static<typeof HttpPassageSummary> => 'tracking' in item && 'role' in item && 'id' in item);
-      setState(current => ({ ...current, passages, resources, producerResult, error: null }));
+      setState(current => ({ ...current, passages, resources, producerResult, review, error: null }));
       const plans: Snapshot['plans'] = {};
       const folders: Snapshot['folders'] = {};
       const interactions: Snapshot['interactions'] = {};
@@ -64,7 +66,7 @@ export function useAttemptActions(attemptId: string, attempt: AttemptDetail | nu
           surfaceErrors[resource.id] = messageFor(reason);
         }
       }));
-      if (isCurrent()) setState(current => ({ ...current, resources, producerResult, plans, folders, interactions, surfaceErrors, error: null }));
+      if (isCurrent()) setState(current => ({ ...current, resources, producerResult, review, plans, folders, interactions, surfaceErrors, error: null }));
     } catch (reason: unknown) {
       if (isCurrent()) setState(current => ({ ...current, error: messageFor(reason) }));
     }

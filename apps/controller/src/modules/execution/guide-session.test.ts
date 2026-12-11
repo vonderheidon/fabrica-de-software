@@ -113,6 +113,17 @@ describe('Sessão do Guia fora de tentativa', () => {
     expect(f.asks[0]).toContain('--raw');
   });
 
+  it('AC-4: newSession with an instruction opens another session already carrying that instruction without asking the open one', async () => {
+    const f = fixture();
+    const first = await f.execution.openGuideSession(f.request());
+    const fresh = await f.execution.openGuideSession(f.request({ newSession: true, instruction: 'Use /triage na issue #42.' }));
+    expect(fresh.action).toBe('opened');
+    expect(fresh.sessionId).not.toBe(first.sessionId);
+    expect(f.recruited).toHaveLength(2);
+    expect(f.asks).toHaveLength(0);
+    expect(f.commands[1]).toContain('Use /triage na issue #42.');
+  });
+
   it('AC-3: when OMP ends, the session is reported ended once and the next open starts a new one', async () => {
     const f = fixture();
     const onEnded = vi.fn();

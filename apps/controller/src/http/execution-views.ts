@@ -18,8 +18,14 @@ function toHttpCriterionOutcome(value: Static<typeof CriterionOutcome>): Static<
   return { criterion_id: value.criterionId, verdict: value.verdict, evidence: value.evidence };
 }
 
+function toHttpTddProof(value: NonNullable<Static<typeof ImplementerResult>['tddProofs']>[number]): NonNullable<Static<typeof HttpImplementerResult>['tdd_proofs']>[number] {
+  return value.kind === 'tdd'
+    ? { criterion_id: value.criterionId, kind: value.kind, test_command: value.testCommand, red_output: value.redOutput, green_output: value.greenOutput }
+    : { criterion_id: value.criterionId, kind: value.kind, justification: value.justification };
+}
+
 function toHttpImplementerResult(value: Static<typeof ImplementerResult>): Static<typeof HttpImplementerResult> {
-  return { additional_changes_justification: value.additionalChangesJustification ?? null, format_version: value.formatVersion, summary: value.summary, writes_stopped: value.writesStopped, ...(value.declaredFiles === undefined ? {} : { declared_files: value.declaredFiles }), ...(value.findingResponses === undefined ? {} : { finding_responses: value.findingResponses.map(entry1 => ({ finding_id: entry1.findingId, response_type: entry1.responseType ?? null, response: entry1.response, evidence: entry1.evidence })) }), criteria: value.criteria.map(entry1 => (toHttpCriterionOutcome(entry1))), checks: value.checks };
+  return { additional_changes_justification: value.additionalChangesJustification ?? null, format_version: value.formatVersion, summary: value.summary, writes_stopped: value.writesStopped, ...(value.declaredFiles === undefined ? {} : { declared_files: value.declaredFiles }), ...(value.findingResponses === undefined ? {} : { finding_responses: value.findingResponses.map(entry1 => ({ finding_id: entry1.findingId, response_type: entry1.responseType ?? null, response: entry1.response, evidence: entry1.evidence })) }), criteria: value.criteria.map(entry1 => (toHttpCriterionOutcome(entry1))), checks: value.checks, ...(value.tddProofs === undefined ? {} : { tdd_proofs: value.tddProofs.map(toHttpTddProof) }) };
 }
 
 
@@ -88,7 +94,7 @@ function toHttpFinding(value: Static<typeof Finding>): Static<typeof HttpFinding
 }
 
 export function toHttpReview(value: Static<typeof Review>): Static<typeof HttpReview> {
-  return { dispute_details_url: `/api/v1/attempts/${value.attemptId}?section=finding_disputes`, command_repetitions: value.commandRepetitions ?? [], id: value.id, delivery_id: value.deliveryId, attempt_id: value.attemptId, passage_id: value.passageId, implementer_passage_id: value.implementerPassageId, content_identity: value.contentIdentity, state: value.state, declared_verdict: value.declaredVerdict, reason: value.reason, independence_state: value.independenceState, diagnostic: value.diagnostic, created_at_ms: value.createdAtMs, completed_at_ms: value.completedAtMs, criteria: value.criteria.map(entry1 => (toHttpCriterionOutcome(entry1))), findings: value.findings.map(entry1 => (toHttpFinding(entry1))), resolutions: value.resolutions.map(entry1 => ({ finding_id: entry1.findingId, verdict: entry1.verdict, evidence: entry1.evidence })) };
+  return { dispute_details_url: `/api/v1/attempts/${value.attemptId}?section=finding_disputes`, command_repetitions: value.commandRepetitions ?? [], ...(value.standardsAssessment === undefined ? {} : { standards_assessment: { checked_rules: value.standardsAssessment.checkedRules, findings: value.standardsAssessment.findings } }), ...(value.tddProofReview === undefined ? {} : { tdd_proof_review: value.tddProofReview }), id: value.id, delivery_id: value.deliveryId, attempt_id: value.attemptId, passage_id: value.passageId, implementer_passage_id: value.implementerPassageId, content_identity: value.contentIdentity, state: value.state, declared_verdict: value.declaredVerdict, reason: value.reason, independence_state: value.independenceState, diagnostic: value.diagnostic, created_at_ms: value.createdAtMs, completed_at_ms: value.completedAtMs, criteria: value.criteria.map(entry1 => (toHttpCriterionOutcome(entry1))), findings: value.findings.map(entry1 => (toHttpFinding(entry1))), resolutions: value.resolutions.map(entry1 => ({ finding_id: entry1.findingId, verdict: entry1.verdict, evidence: entry1.evidence })) };
 }
 
 export function toHttpRoundHistory(value: Static<typeof RoundHistory>): Static<typeof HttpRoundHistory> {

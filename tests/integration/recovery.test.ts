@@ -16,7 +16,8 @@ async function fixture(start = true) {
   if (start) await f.pipeline.drain();
   const context = () => ({ operationId: randomUUID(), expectedRevision: undefined });
   const result: ImplementerResult = { formatVersion: 1, summary: 'Official result', writesStopped: true, checks: [],
-    criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed evidence'] })) };
+    criteria: ['ac-1','ac-2'].map(criterionId => ({ criterionId, verdict: 'passed', evidence: ['Observed evidence'] })),
+    tddProofs: ['ac-1','ac-2'].map(criterionId => ({ criterionId, kind: 'tdd', testCommand: 'npx vitest run', redOutput: 'FAIL', greenOutput: 'PASS' })) };
   return { ...f, prepared, id: op?.resource.id ?? '', context, result };
 }
 async function environmentFixture() {
