@@ -212,7 +212,7 @@ export async function composeController(input: CompositionInput): Promise<Compos
         await pipeline.prepareProjectDeletion(ids, operationId);
       } }));
     const projectDeletions = createProjectDeletions({ storage, workspaces, coordinator: deletionCoordinator });
-    const projectImports = register(createProjectImports({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'project-import') }));
+    const projectImports = register(createProjectImports({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'project-import'), pluginsDirectory: resolvePluginsDirectory(environment) }));
     const scaffold = register(createScaffold({ storage, github, workspaces, projectsFolder, logFailure: code => logFailure(code, 'scaffold'), pluginsDirectory: resolvePluginsDirectory(environment) }));
 
     // 11. Pipeline, by the namespace of the module. It closes the execution, so the composition stops owning that close().

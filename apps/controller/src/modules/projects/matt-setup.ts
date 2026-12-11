@@ -30,6 +30,7 @@ export const setupLabels: readonly SetupLabel[] = [
 const pluginFolder = ['skills', 'engineering', 'setup-matt-pocock-skills'];
 const seeds = { issueTracker: 'issue-tracker-github.md', triageLabels: 'triage-labels.md', domain: 'domain.md' } as const;
 const docPaths = { issueTracker: 'docs/agents/issue-tracker.md', triageLabels: 'docs/agents/triage-labels.md', domain: 'docs/agents/domain.md' } as const;
+export const setupDocPaths = docPaths;
 const unavailable = () => new OperationError(503, 'SETUP_TEMPLATES_UNAVAILABLE', 'The setup templates of the mattpocock-skills plugin are not installed. Restart the Fábrica with `fabrica` so it reinstalls the plugin.');
 
 /** Reads the three seed templates from the installed `mattpocock-skills` plugin (the user plugins directory of OMP). */

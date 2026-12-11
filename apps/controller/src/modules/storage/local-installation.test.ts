@@ -94,7 +94,7 @@ describe('fixed local installation', () => {
     expect(Number(db.pragma('application_id', { simple: true }))).toBe(applicationId);
     expect(Number(db.pragma('user_version', { simple: true }))).toBe(metadata.directInstallUserVersion);
     expect(digest).toBe(metadata.currentSchemaSha256);
-    expect(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND substr(name,1,7)<>'sqlite_'").get()).toEqual({ n: 61 });
+    expect(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND substr(name,1,7)<>'sqlite_'").get()).toEqual({ n: 62 });
     expect(db.prepare('SELECT count(*) AS n FROM schema_migrations').get()).toEqual({ n: 0 });
     expect(db.prepare('SELECT count(*) AS n FROM factory_settings').get()).toEqual({ n: 1 });
     for (const table of ['accounts', 'execution_profiles', 'projects', 'attempts', 'attempt_sessions', 'project_creations']) {
@@ -121,7 +121,7 @@ describe('fixed local installation', () => {
       resources.push(db);
       expect(db.prepare('SELECT count(*) AS n FROM factory_settings').get()).toEqual({ n: 1 });
       expect(db.prepare('SELECT count(*) AS n FROM schema_migrations').get()).toEqual({ n: 0 });
-      expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 65 });
+      expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 66 });
     } finally {
       exec.mockRestore();
     }
@@ -176,6 +176,7 @@ describe('fixed local installation', () => {
       new URL('../../../../../resources/storage/initial-schema.v63.sql', import.meta.url),
       new URL('../../../../../resources/storage/initial-schema.v64.sql', import.meta.url),
       new URL('../../../../../resources/storage/initial-schema.v65.sql', import.meta.url),
+      new URL('../../../../../resources/storage/initial-schema.v66.sql', import.meta.url),
       new URL('../../../../../resources/storage/055_issue_history_repository_reference.sql', import.meta.url),
       new URL('../../../../../resources/storage/056_immediate_controller_shutdown.sql', import.meta.url),
       new URL('../../../../../resources/storage/057_issue_body_effect.sql', import.meta.url),
@@ -186,6 +187,7 @@ describe('fixed local installation', () => {
       new URL('../../../../../resources/storage/062_remove_tool_preferences.sql', import.meta.url),
       new URL('../../../../../resources/storage/063_quadro.sql', import.meta.url),
       new URL('../../../../../resources/storage/064_guide_profile.sql', import.meta.url),
+      new URL('../../../../../resources/storage/065_project_import_setup.sql', import.meta.url),
       new URL('../../../../../resources/storage/schema-recognition.v1.json', import.meta.url),
     ];
     const resourceHashes = resourcePaths.map(url => sha256(readFileSync(url)));
@@ -201,7 +203,7 @@ describe('fixed local installation', () => {
   });
 
   it.each([
-    ['future version', 'PRAGMA user_version = 66', 'DATABASE_NEWER_THAN_APPLICATION'],
+    ['future version', 'PRAGMA user_version = 67', 'DATABASE_NEWER_THAN_APPLICATION'],
     ['unknown identity', 'PRAGMA application_id = 1', 'DATABASE_UNKNOWN'],
     ['partial schema', 'DROP TABLE project_storage_locations', 'DATABASE_SCHEMA_INCOMPATIBLE'],
   ] as const)('refuses %s without changing the current database files', (_name, sql, code) => {

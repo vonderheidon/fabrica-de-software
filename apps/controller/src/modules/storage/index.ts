@@ -8,12 +8,22 @@ import { assertDeliveryTarget, findDeliveryTarget, readDeliveryTarget, sealDeliv
 export type { DeliveryTargetPlan } from './delivery-targets.js';
 import { acceptCreation, acceptCreationReconciliation, finishCreationReconciliation, completeCreation, failCreation, interruptCreations, readCreation, recordCreationStep, recoverCreation, type CreationCommand, type ReconcileCreationCommand } from './creations.js';
 import { claimCreationBoardOperation, finishCreationBoardOperation, getCreationBoardOperation, markCreationBoardOperationSent, recordCreationBoardIntent, type BoardOperationIntent } from './creation-board.js';
+import { claimImportBoardOperation, finishImportBoardOperation, listImportBoardOperations, markImportBoardOperationSent, recordImportBoardIntent, type ImportBoardOperationIntent } from './import-board.js';
 import type { CreationBoardOperation, CreationStep } from '#contracts';
 ;
-import { acceptProjectImport, advanceProjectImport, completeProjectImport, failProjectImport, readProjectImport, readProjectImportWork, recoverProjectImport, resumableProjectImports,
-  type ProjectImportAcceptance, type ProjectImportAdvance, type ProjectImportCleanup, type ProjectImportCommand, type ProjectImportCompletion, type ProjectImportPlan, type ProjectImportWork } from './project-imports.js';
-import type { ProjectImportView } from '#contracts';
-export type {  ProjectImportAdvance, ProjectImportCleanup,    ProjectImportWork } from './project-imports.js';
+import {
+  acceptProjectImport, advanceProjectImport, completeProjectImport, completeProjectImportSetup, failProjectImport,
+  readProjectImport, readProjectImportWork, recordProjectImportSetupBoard, recordProjectImportSetupFiles,
+  recordProjectImportSetupLabels, recoverProjectImport, registerProjectImport, resumableProjectImports, selectProjectImportBoard,
+  type ProjectImportAcceptance, type ProjectImportAdvance, type ProjectImportBoardSelectionAcceptance, type ProjectImportBoardSelectionCommand,
+  type ProjectImportBoardUpdate, type ProjectImportCleanup, type ProjectImportCommand, type ProjectImportCompletion,
+  type ProjectImportPlan, type ProjectImportWork,
+} from './project-imports.js';
+import type { ProjectConfiguration, ProjectImportView } from '#contracts';
+export type {
+  ProjectImportAdvance, ProjectImportBoardSelectionAcceptance, ProjectImportBoardSelectionCommand,
+  ProjectImportBoardUpdate, ProjectImportCleanup, ProjectImportWork,
+} from './project-imports.js';
 import { readAttemptPage, readAttemptDetail, readDeliveryDetail } from './queries.js';
 import type { AttemptListQuery, AttemptDetailQuery, DeliveryDetailQuery } from '#contracts';
 import { recordEffectIntent, readEffect, claimEffect, finishEffect, assertEffectAuthorized, type EffectIntent } from './effects.js';
@@ -150,9 +160,20 @@ export interface Storage {
   getProjectImport(id: string): ProjectImportView;
   getProjectImportWork(id: string): ProjectImportWork;
   advanceProjectImport(id: string, revision: number, patch: ProjectImportAdvance): ProjectImportView;
+  registerProjectImport(id: string, revision: number, completion: ProjectImportCompletion): ProjectImportView;
+  recordProjectImportSetupFiles(id: string, revision: number, commitSha: string | null): ProjectImportView;
+  recordProjectImportSetupLabels(id: string, revision: number): ProjectImportView;
+  recordProjectImportSetupBoard(id: string, revision: number, update: ProjectImportBoardUpdate): ProjectImportView;
+  selectProjectImportBoard(input: ProjectImportBoardSelectionCommand): ProjectImportBoardSelectionAcceptance;
+  completeProjectImportSetup(id: string, revision: number, githubProject: NonNullable<ProjectConfiguration['github_project']> | null): ProjectImportView;
   completeProjectImport(id: string, revision: number, completion: ProjectImportCompletion): ProjectImportView;
   failProjectImport(id: string, revision: number, diagnostic: string, cleanup: ProjectImportCleanup): ProjectImportView;
   resumableProjectImports(): string[];
+  listImportBoardOperations(importId: string): CreationBoardOperation[];
+  recordImportBoardIntent(input: ImportBoardOperationIntent): CreationBoardOperation;
+  claimImportBoardOperation(operationId: string, revision: number): CreationBoardOperation | null;
+  markImportBoardOperationSent(operationId: string, revision: number): CreationBoardOperation;
+  finishImportBoardOperation(operationId: string, revision: number, state: 'confirmed' | 'failed_known' | 'unknown', receipt: NonNullable<CreationBoardOperation['receipt']> | null, reason: string | null): CreationBoardOperation;
   recordCreationBoardIntent(input: BoardOperationIntent): CreationBoardOperation;
   getCreationBoardOperation(operationId: string): CreationBoardOperation;
   claimCreationBoardOperation(operationId: string, revision: number): CreationBoardOperation | null;
@@ -482,9 +503,20 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       getProjectImport: id => readProjectImport(connection, id),
       getProjectImportWork: id => readProjectImportWork(connection, id),
       advanceProjectImport: (id, revision, patch) => advanceProjectImport(connection, id, revision, patch),
+      registerProjectImport: (id, revision, completion) => registerProjectImport(connection, id, revision, completion),
+      recordProjectImportSetupFiles: (id, revision, commitSha) => recordProjectImportSetupFiles(connection, id, revision, commitSha),
+      recordProjectImportSetupLabels: (id, revision) => recordProjectImportSetupLabels(connection, id, revision),
+      recordProjectImportSetupBoard: (id, revision, update) => recordProjectImportSetupBoard(connection, id, revision, update),
+      selectProjectImportBoard: input => selectProjectImportBoard(connection, input),
+      completeProjectImportSetup: (id, revision, githubProject) => completeProjectImportSetup(connection, id, revision, githubProject),
       completeProjectImport: (id, revision, completion) => completeProjectImport(connection, id, revision, completion),
       failProjectImport: (id, revision, diagnostic, cleanup) => failProjectImport(connection, id, revision, diagnostic, cleanup),
       resumableProjectImports: () => guarded(() => resumableProjectImports(connection)),
+      listImportBoardOperations: importId => guarded(() => connection.transaction(() => listImportBoardOperations(connection, importId))()),
+      recordImportBoardIntent: input => guarded(() => recordImportBoardIntent(connection, input)),
+      claimImportBoardOperation: (id, revision) => guarded(() => claimImportBoardOperation(connection, id, revision)),
+      markImportBoardOperationSent: (id, revision) => guarded(() => markImportBoardOperationSent(connection, id, revision)),
+      finishImportBoardOperation: (id, revision, state, receipt, reason) => guarded(() => finishImportBoardOperation(connection, id, revision, state, receipt, reason)),
       recordCreationBoardIntent: input => recordCreationBoardIntent(connection, input),
       getCreationBoardOperation: id => guarded(() => connection.transaction(() => getCreationBoardOperation(connection, id))()),
       claimCreationBoardOperation: (id, revision) => claimCreationBoardOperation(connection, id, revision),

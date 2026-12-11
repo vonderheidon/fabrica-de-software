@@ -354,6 +354,11 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (!Value.Check(GitHubProjectOwner, owner)) return invalid();
     return collect(reader, queries.projectsQuery(owner.kind), { login: owner.login }, (data) => child(data, owner.kind, 'projectsV2'), project);
   }
+  async function listRepositoryProjects(repositoryId: string): Promise<GitHubQueryResult<GitHubProject[]>> {
+    const reader = rootReader.scope();
+    if (!Value.Check(GitHubId, repositoryId)) return invalid();
+    return collect(reader, queries.repositoryProjectsQuery, { id: repositoryId }, (data) => child(data, 'node', 'projectsV2'), project);
+  }
   async function fetchProject(id: string): Promise<GitHubQueryResult<GitHubProjectDetails>> {
     const reader = rootReader.scope();
     const header = mapResponse(await reader.query(queries.projectQuery, { id }), (data) => data.node, project);
@@ -527,7 +532,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, listMapChildren, getIssueObservation, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, getProject, validateProjectSelection, listProjectItems, listBoardItems, listMapChildren, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };

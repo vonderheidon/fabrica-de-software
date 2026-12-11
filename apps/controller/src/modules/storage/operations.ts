@@ -169,10 +169,33 @@ export function readOperation(db: Database.Database, operationId: string): Store
     const imported = db.prepare<[string, string], { state: string; diagnostic: string | null }>('SELECT state,diagnostic FROM project_imports WHERE id=? AND operation_id=?').get(row.resource_id, operationId);
     if (!imported || !receipt || !event || event.entity_type !== 'project_import' || event.entity_id !== row.resource_id ||
         event.event_type !== 'project_import.accepted' || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');
-    const state: StoredOperation['state'] = imported.state === 'completed' ? 'succeeded' : imported.state === 'failed' ? 'failed' : imported.state === 'running' ? 'running' : 'accepted';
+    const state: StoredOperation['state'] = imported.state === 'completed' ? 'succeeded' : imported.state === 'failed' ? 'failed' : (imported.state === 'running' || imported.state === 'awaiting_choice') ? 'running' : 'accepted';
     return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project_import', id: row.resource_id }, state, receipt,
       ...(imported.diagnostic ? { error: { code: imported.diagnostic, message: 'O cadastro por URL não foi concluído.', operation_id: operationId,
         recovery: 'Consulte o cadastro para ver a etapa que falhou e inicie um novo cadastro.' } } : {}) };
+  }
+  if (row.operation_kind === 'project.import.select_project' && row.resource_type === 'project_import') {
+    const imported = db.prepare<[string], { state: string; diagnostic: string | null }>('SELECT state,diagnostic FROM project_imports WHERE id=?').get(row.resource_id);
+    if (!imported || !receipt || !event || event.entity_type !== 'project_import' || event.entity_id !== row.resource_id ||
+        event.event_type !== 'project_import.setup.board_selected' || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) {
+      throw new StorageError('OPERATION_DATA_INVALID');
+    }
+    const state: StoredOperation['state'] = imported.state === 'completed' ? 'succeeded' : imported.state === 'failed' ? 'failed' : 'running';
+    return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project_import', id: row.resource_id }, state, receipt,
+      ...(imported.diagnostic ? { error: { code: imported.diagnostic, message: 'A escolha de Project não foi concluída.', operation_id: operationId } } : {}) };
+  }
+  if (row.operation_kind === 'project_import.board.effect' && row.resource_type === 'project_import') {
+    const board = db.prepare<[string, string], { kind: string; state: string; reason: string | null }>(
+      'SELECT kind,state,reason FROM project_import_board_operations WHERE operation_id=? AND import_id=?').get(operationId, row.resource_id);
+    if (!board || !receipt || !event || event.entity_type !== 'project_import' || event.entity_id !== row.resource_id ||
+        event.event_type !== `project_import.board.${board.kind}.accepted` || receipt.revision !== 1 || receipt.event_cursor !== String(event.seq)) {
+      throw new StorageError('OPERATION_DATA_INVALID');
+    }
+    const state: StoredOperation['state'] = board.state === 'confirmed' ? 'succeeded' : board.state === 'failed_known' ? 'failed' :
+      board.state === 'unknown' ? 'unknown' : board.state === 'running' ? 'running' : 'accepted';
+    return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project_import', id: row.resource_id }, state, receipt,
+      ...(['failed', 'unknown'].includes(state) ? { error: { code: board.reason ?? (state === 'unknown' ? 'BOARD_EFFECT_UNCERTAIN' : 'BOARD_EFFECT_FAILED'),
+        message: 'A configuração do quadro precisa ser conferida antes de continuar.', operation_id: operationId } } : {}) };
   }
   if (row.operation_kind === 'scaffold.board.effect' && row.resource_type === 'creation') {
     const board = db.prepare<[string,string],{ kind: string; state: string; reason: string | null }>(

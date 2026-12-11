@@ -18,11 +18,12 @@ const importId = '00000000-0000-4000-8000-000000000091';
 const projectId = '00000000-0000-4000-8000-000000000092';
 const url = 'https://github.com/acme/app.git';
 const roots: ReturnType<typeof createRoot>[] = [];
-const stepNames = ['repository', 'reservation', 'clone', 'verification', 'registration'] as const;
+const stepNames = ['repository', 'reservation', 'clone', 'verification', 'registration', 'setup'] as const;
 const steps = (...states: ProjectImportStep['state'][]): ProjectImportStep[] => stepNames.map((step, index) => ({ step, state: states[index] ?? 'not_started' }));
+const defaultSetup = { files_done: false, commit_sha: null, pending_push: false, labels_done: false, board_mode: null, board_id: null, board_candidates: [] };
 const importView = (changes: Partial<ProjectImportView>): ProjectImportView => ({
   id: importId, operation_id: importId, state: 'running', name: 'App', repository_url: url, repository_id: 'R_1', base_branch: 'main', destination: 'C:\\projects\\app',
-  adopted: false, steps: steps('confirmed', 'running'), project_id: null, diagnostic: null, cleanup: 'not_needed', revision: 1, created_at_ms: 1, updated_at_ms: 1, ...changes,
+  adopted: false, steps: steps('confirmed', 'running'), setup: defaultSetup, project_id: null, diagnostic: null, cleanup: 'not_needed', revision: 1, created_at_ms: 1, updated_at_ms: 1, ...changes,
 });
 const accepted = { operation_id: '00000000-0000-4000-8000-000000000093', resource: { type: 'project_import', id: importId }, status_url: `/api/v1/operations/${importId}`, request_id: 'req' };
 
@@ -85,7 +86,7 @@ describe('GitHub registration by URL', () => {
     const views = [
       importView({ state: 'accepted', steps: steps() }),
       importView({ steps: steps('confirmed', 'confirmed', 'running') }),
-      importView({ state: 'completed', adopted: true, project_id: projectId, steps: steps('confirmed', 'confirmed', 'skipped', 'confirmed', 'confirmed') }),
+      importView({ state: 'completed', adopted: true, project_id: projectId, steps: steps('confirmed', 'confirmed', 'skipped', 'confirmed', 'confirmed', 'confirmed'), setup: { ...defaultSetup, files_done: true, labels_done: true } }),
     ];
     request.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/api/v1/settings') return { settings: { projects_root: 'C:\\projects' } };
@@ -111,10 +112,10 @@ describe('GitHub registration by URL', () => {
     expect(JSON.parse(post[1].body)).toEqual({ name: 'App', repository_url: url, folder_name: 'app-editado' });
     expect(readUncertainOperations()).toHaveLength(0);
     expect(readProjectImportSession()?.importId).toBe(importId);
-    for (const label of ['Conferir repositório', 'Reservar pasta', 'Clonar', 'Verificar', 'Registrar projeto']) expect(container.textContent).toContain(label);
+    for (const label of ['Conferir repositório', 'Reservar pasta', 'Clonar', 'Verificar', 'Registrar projeto', 'Configurar engenharia']) expect(container.textContent).toContain(label);
     expect(container.textContent).toContain('Cadastro em andamento');
     await tick(2500);
-    expect(container.textContent).toContain('2 de 5 etapas confirmadas');
+    expect(container.textContent).toContain('2 de 6 etapas confirmadas');
     await tick(2500);
     expect(container.textContent).toContain('Cadastro concluído');
     expect(container.textContent).toContain('Pasta reaproveitada');
@@ -156,7 +157,7 @@ describe('GitHub registration by URL', () => {
     });
     const container = await mountRegistration();
     expect(container.textContent).toContain('Cadastro em andamento');
-    expect(container.textContent).toContain('1 de 5 etapas confirmadas');
+    expect(container.textContent).toContain('1 de 6 etapas confirmadas');
     expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
@@ -193,5 +194,50 @@ describe('GitHub registration by URL', () => {
     const keys = request.mock.calls.filter(([path]) => path === '/api/v1/projects/imports').map(([, init]) => new Headers(init.headers).get('Idempotency-Key'));
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('warns about a pending local commit and allows picking a GitHub Project when multiple are linked', async () => {
+    const candidates = [
+      { id: 'PVT_1', number: 1, title: 'Board One', url: 'https://github.com/orgs/acme/projects/1', owner_id: 'OWNER_1', owner_login: 'acme' },
+      { id: 'PVT_2', number: 2, title: 'Board Two', url: 'https://github.com/orgs/acme/projects/2', owner_id: 'OWNER_1', owner_login: 'acme' },
+    ];
+    let selected = false;
+    request.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/v1/settings') return { settings: { projects_root: 'C:\\projects' } };
+      if (path === '/api/v1/branches') return { branches: ['main'], state: 'complete' };
+      if (path === '/api/v1/projects/imports' && init?.method === 'POST') return accepted;
+      if (path === `/api/v1/projects/imports/${importId}/project` && init?.method === 'POST') {
+        selected = true;
+        return accepted;
+      }
+      if (path === `/api/v1/projects/imports/${importId}`) {
+        return selected
+          ? importView({
+              state: 'completed', project_id: projectId,
+              steps: steps('confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed'),
+              setup: { files_done: true, commit_sha: 'a'.repeat(40), pending_push: true, labels_done: true, board_mode: 'associate', board_id: 'PVT_2', board_candidates: candidates },
+            })
+          : importView({
+              state: 'awaiting_choice', project_id: projectId,
+              steps: steps('confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'running'),
+              setup: { files_done: true, commit_sha: 'a'.repeat(40), pending_push: true, labels_done: true, board_mode: 'awaiting_choice', board_id: null, board_candidates: candidates },
+            });
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    const container = await mountRegistration();
+    await fill(container, '#import-nome-do-projeto', 'App');
+    await fill(container, '#import-url-do-reposit-rio-github', url);
+    await act(async () => button(container, 'Adicionar existente').click());
+    expect(container.textContent).toContain('Escolha o GitHub Project');
+    expect(container.textContent).toContain('Commit local pendente de push');
+    expect(container.textContent).toContain('#2 · Board Two');
+    const secondRadio = container.querySelector<HTMLInputElement>('input[type="radio"][value="PVT_2"]')!;
+    await act(async () => { secondRadio.click(); });
+    await act(async () => button(container, 'Associar Project escolhido').click());
+    expect(container.textContent).toContain('Cadastro concluído');
+    expect(container.textContent).toContain('Commit local pendente de push');
+    const selectCall = request.mock.calls.find(([path]) => path === `/api/v1/projects/imports/${importId}/project`)!;
+    expect(JSON.parse(selectCall[1].body)).toEqual({ github_project_id: 'PVT_2' });
   });
 });

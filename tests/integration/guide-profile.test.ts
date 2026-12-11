@@ -56,8 +56,8 @@ it('AC-4: the guide profile is created, listed and edited like the others', () =
 
 it('AC-4: an install on the previous schema receives the guide role and keeps its profiles and the references to them', () => {
   const resources = loadSchemaRecognitionResources();
-  expect(resources.previousDirectInstallUserVersion).toBe(64);
-  expect(resources.directInstallUserVersion).toBe(65);
+  expect(resources.previousDirectInstallUserVersion).toBe(65);
+  expect(resources.directInstallUserVersion).toBe(66);
   const directory = newVolume(); mkdirSync(directory, { recursive: true });
   const filename = join(directory, 'factory.sqlite');
   const old = new Database(filename);
@@ -78,7 +78,7 @@ it('AC-4: an install on the previous schema receives the guide role and keeps it
       old.prepare(`INSERT INTO project_revisions(id,project_id,revision_number,source_kind,source_location,base_branch,status_options_json,implementer_profile_id,queue_order_json,guidance,origin_notes_json,created_at_ms)
         VALUES ('00000000-0000-4000-8000-0000000000b1','00000000-0000-4000-8000-0000000000a1',1,'local','/projetos/p','main','{}','00000000-0000-4000-8000-000000000001','{"useBoardPosition":false}','','[]',1)`).run();
     })();
-    expect(inspectHistory(old)).toEqual({ kind: 'previous-direct', schemaVersion: 64 });
+    expect(inspectHistory(old)).toEqual({ kind: 'older-direct', schemaVersion: 64 });
   } finally { old.close(); }
 
   const storage = openStorage({ dataDirectory: directory });
@@ -90,7 +90,7 @@ it('AC-4: an install on the previous schema receives the guide role and keeps it
 
   const upgraded = new Database(filename, { readonly: true });
   try {
-    expect(inspectHistory(upgraded)).toEqual({ kind: 'direct', schemaVersion: 65 });
+    expect(inspectHistory(upgraded)).toEqual({ kind: 'direct', schemaVersion: 66 });
     expect(upgraded.pragma('foreign_key_check')).toEqual([]);
     expect(upgraded.prepare('SELECT implementer_profile_id FROM project_revisions').all()).toEqual([{ implementer_profile_id: '00000000-0000-4000-8000-000000000001' }]);
     // A fresh install and an upgraded one end with the same schema.
