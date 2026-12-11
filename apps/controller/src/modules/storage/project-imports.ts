@@ -327,24 +327,26 @@ export function selectProjectImportBoard(db: Database.Database, input: ProjectIm
   }).immediate());
 }
 
+export function applyProjectGitHubMapping(db: Database.Database, projectId: string, githubProject: NonNullable<ProjectConfiguration['github_project']>): void {
+  if (!Value.Check(ProjectMapping, githubProject) || new Set(Object.values(githubProject.status_option_ids)).size !== 5) {
+    throw new OperationError(400, 'PROJECT_MAPPING_INVALID', 'O mapeamento do Project deve conter cinco opções distintas de Status.');
+  }
+  const current = readConfiguration(db, projectId);
+  const { id: oldRevId, project_id: _projectId, revision: oldRevNum, created_at_ms: _created, ...rest } = current.configuration;
+  const notes = JSON.parse(db.prepare<[string], { origin_notes_json: string }>('SELECT origin_notes_json FROM project_revisions WHERE id=?').get(oldRevId)?.origin_notes_json ?? '[]') as string[];
+  const nextRevId = randomUUID();
+  const nextRev = oldRevNum + 1;
+  insertRevision(db, projectId, nextRevId, nextRev, { ...rest, github_project: githubProject }, notes);
+  const updated = db.prepare('UPDATE projects SET current_revision_id=?,revision=revision+1,updated_at_ms=? WHERE id=? AND revision=?')
+    .run(nextRevId, Date.now(), projectId, oldRevNum);
+  if (updated.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Project changed.');
+}
+
 export function completeProjectImportSetup(db: Database.Database, id: string, revision: number, githubProject: NonNullable<ProjectConfiguration['github_project']> | null): ProjectImportView {
   return guarded(() => db.transaction(() => {
     const row = activeRow(db, id, revision);
     if (row.step !== 'setup' || row.state !== 'running' || !row.project_id) throw new StorageError('OPERATION_DATA_INVALID');
-    if (githubProject !== null) {
-      if (!Value.Check(ProjectMapping, githubProject) || new Set(Object.values(githubProject.status_option_ids)).size !== 5) {
-        throw new OperationError(400, 'PROJECT_MAPPING_INVALID', 'O mapeamento do Project deve conter cinco opções distintas de Status.');
-      }
-      const current = readConfiguration(db, row.project_id);
-      const { id: oldRevId, project_id: _projectId, revision: oldRevNum, created_at_ms: _created, ...rest } = current.configuration;
-      const notes = JSON.parse(db.prepare<[string], { origin_notes_json: string }>('SELECT origin_notes_json FROM project_revisions WHERE id=?').get(oldRevId)?.origin_notes_json ?? '[]') as string[];
-      const nextRevId = randomUUID();
-      const nextRev = oldRevNum + 1;
-      insertRevision(db, row.project_id, nextRevId, nextRev, { ...rest, github_project: githubProject }, notes);
-      const updated = db.prepare('UPDATE projects SET current_revision_id=?,revision=revision+1,updated_at_ms=? WHERE id=? AND revision=?')
-        .run(nextRevId, Date.now(), row.project_id, oldRevNum);
-      if (updated.changes !== 1) throw new OperationError(412, 'REVISION_CONFLICT', 'Project changed.');
-    }
+    if (githubProject !== null) applyProjectGitHubMapping(db, row.project_id, githubProject);
     const changed = db.prepare("UPDATE project_imports SET state='completed',diagnostic=NULL,setup_board_id=coalesce(?,setup_board_id),setup_board_owner_id=coalesce(?,setup_board_owner_id),revision=revision+1,updated_at_ms=? WHERE id=? AND revision=?")
       .run(githubProject?.id ?? null, githubProject?.owner_id ?? null, Date.now(), id, revision);
     if (changed.changes !== 1) throw new OperationError(409, 'IMPORT_REVISION_CONFLICT', 'O cadastro por URL mudou durante a execução.');

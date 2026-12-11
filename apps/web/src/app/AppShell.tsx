@@ -3,6 +3,7 @@ import { buildHash, dialogIds, labelForTab, parseHash, routeIdentity, tabs, type
 import { useHashRoute } from './useHashRoute.js';
 import { PrincipalScreen } from './PrincipalScreen.js';
 import { ProjectConfigurationForm, ProjectRegistrationForm } from '../features/projects/ProjectForm.js';
+import { FlowSetupDialog } from '../features/projects/FlowSetupDialog.js';
 import { ProfileForm } from '../features/projects/ProfileForm.js';
 import { ProjectCreationDialog } from '../features/projects/ProjectCreationDialog.js';
 import { AuthorityDialog } from '../features/board/AuthorityDialog.js';
@@ -442,7 +443,19 @@ function AppShellContent() {
           <div hidden={wizardClosePrompt}>
             {route.params.get('projectId') ? <ProjectConfigurationForm key={route.params.get('projectId')} projectId={route.params.get('projectId')} onDraftStateChange={updateWizardDraftState} onSaveIssue={() => undefined} /> : <p>Selecione um projeto no catálogo para abrir sua configuração.</p>}
           </div>
-        </> : dialog === 'initial-setup' ? <InitialSetupDialog
+        </> : dialog === 'flow-setup' ? (
+          route.params.get('projectId')
+            ? <FlowSetupDialog
+              key={route.params.get('projectId')}
+              projectId={route.params.get('projectId')!}
+              onClose={closeDialog}
+              onOpenBoard={(projectId) => {
+                closeDialogImmediately();
+                window.location.hash = buildHash('quadro', new URLSearchParams({ projectId }));
+              }}
+            />
+            : <p>Selecione um projeto no catálogo para configurar o fluxo.</p>
+        ) : dialog === 'initial-setup' ? <InitialSetupDialog
           onboarding={onboarding}
           closePrompt={wizardClosePrompt}
           resetKey={wizardResetKey}
@@ -519,7 +532,7 @@ function labelForDialog(dialog: DialogId): string {
     register: 'Adicionar existente', create: 'Criar projeto', 'creation-plan': 'Plano de criação', partial: 'Resultado da criação',
     authority: 'Condições da tentativa', detail: 'Detalhe da tentativa', decision: 'Responder decisão', stop: 'Parada da tentativa',
     delivery: 'Entrega', publication: 'Reconciliação da publicação', diagnostic: 'Diagnóstico', interaction: 'Sessão operacional', profile: 'Perfil',
-    'initial-setup': 'Configuração inicial', 'project-configuration': 'Configuração do projeto', shutdown: 'Encerrar controlador', issue: 'Issue',
+    'initial-setup': 'Configuração inicial', 'project-configuration': 'Configuração do projeto', 'flow-setup': 'Configurar fluxo', shutdown: 'Encerrar controlador', issue: 'Issue',
   };
   return labels[dialog];
 }

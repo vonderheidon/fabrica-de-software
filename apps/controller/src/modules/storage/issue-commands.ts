@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { GitHubId, IssueVersion, OperationId, type IssueExecuteResult } from '#contracts';
+import { FlowSetupRequest, GitHubId, IssueVersion, OperationId, type IssueExecuteResult, type OperationReceipt } from '#contracts';
 import { serializeOperationReceipt } from './common-json.js';
 import { digest, guarded } from './configuration-reads.js';
 import { OperationError } from './operations.js';
@@ -11,6 +11,8 @@ import { assertProjectAvailable } from './project-deletion-barrier.js';
 import { nextEventSeq } from './event-sequence.js';
 
 export type IssueCommandKind = 'execute' | 'status';
+export type OperatorCommandKind = IssueCommandKind | 'flow_setup';
+export type FlowSetupOutcome = 'completed' | 'awaiting_choice' | 'failed';
 /** The issue and the version of it the operator saw: what every command on an issue names. */
 export interface IssueCommandTarget { operationId: string; projectId: string; issueId: string; issueVersion: string }
 /** An operator command on one issue: Executar, or the move between Backlog and Ready by dragging. */
@@ -26,7 +28,7 @@ export function derivedOperationId(operationId: string, purpose: string): string
   const hex = bytes.toString('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-const kinds = { execute: 'issue.execute', status: 'issue.status' } as const;
+const kinds = { execute: 'issue.execute', status: 'issue.status', flow_setup: 'project.flow_setup' } as const;
 
 function commandHash(command: IssueCommand): string {
   if (!Value.Check(OperationId, command.operationId) || !Value.Check(OperationId, command.projectId) || !Value.Check(GitHubId, command.issueId) || !Value.Check(IssueVersion, command.issueVersion)) {
@@ -102,10 +104,69 @@ export function readIssueCommandOperation(db: Database.Database, operationId: st
 /**
  * The writer's own check, from persisted state: the operation exists for this installation and account as one of these command kinds, whatever project it targets.
  */
-export function isIssueCommandRegistered(db: Database.Database, operationId: string, wanted: readonly IssueCommandKind[]): boolean {
+export function isIssueCommandRegistered(db: Database.Database, operationId: string, wanted: readonly OperatorCommandKind[]): boolean {
   const settings = readSettings(db);
   const row = db.prepare<[string], { installation_id: string; account_id: string | null; operation_kind: string }>(
     'SELECT installation_id,account_id,operation_kind FROM operation_requests WHERE operation_id=?').get(operationId);
   return row !== undefined && row.installation_id === settings.installation_id && row.account_id === settings.account_id && wanted.some(kind => kinds[kind] === row.operation_kind);
+}
+
+export function registerFlowSetupCommand(db: Database.Database, input: { operationId: string; projectId: string; body: FlowSetupRequest }): { replayed: boolean; finished: boolean; outcome: FlowSetupOutcome | null } {
+  return guarded(() => db.transaction(() => {
+    if (!Value.Check(OperationId, input.operationId) || !Value.Check(OperationId, input.projectId) || !Value.Check(FlowSetupRequest, input.body)) {
+      throw new OperationError(400, 'FLOW_SETUP_INVALID', 'Os parâmetros de Configurar fluxo são inválidos.');
+    }
+    const hash = digest({ method: 'POST', route: `/api/v1/projects/${input.projectId}/flow-setup`, body: input.body });
+    const settings = readSettings(db);
+    const existing = db.prepare<[string], { request_hash: string; installation_id: string; account_id: string | null; operation_kind: string; resource_id: string }>(
+      'SELECT request_hash,installation_id,account_id,operation_kind,resource_id FROM operation_requests WHERE operation_id=?').get(input.operationId);
+    if (existing) {
+      if (existing.request_hash !== hash || existing.installation_id !== settings.installation_id || existing.account_id !== settings.account_id ||
+          existing.operation_kind !== kinds.flow_setup || existing.resource_id !== input.projectId) {
+        throw new OperationError(409, 'IDEMPOTENCY_CONFLICT', 'A operação conflita com um comando já aceito.');
+      }
+      const event = db.prepare<[string], { event_type: string }>('SELECT event_type FROM events WHERE operation_id=? ORDER BY seq LIMIT 1').get(input.operationId);
+      const prefix = `${kinds.flow_setup}.`;
+      const outcome = event?.event_type.startsWith(prefix) ? event.event_type.slice(prefix.length) as FlowSetupOutcome : null;
+      return { replayed: true, finished: outcome !== null, outcome };
+    }
+    assertProjectAvailable(db, input.projectId);
+    db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
+      VALUES (?,?,?,'project.flow_setup','project',?,?,NULL,NULL)`).run(input.operationId, settings.installation_id, settings.account_id, input.projectId, hash);
+    return { replayed: false, finished: false, outcome: null };
+  }).immediate());
+}
+
+export function assertFlowSetupCommandRegistered(db: Database.Database, operationId: string, projectId: string): void {
+  const settings = readSettings(db);
+  const row = db.prepare<[string], { installation_id: string; account_id: string | null; operation_kind: string; resource_id: string }>(
+    'SELECT installation_id,account_id,operation_kind,resource_id FROM operation_requests WHERE operation_id=?').get(operationId);
+  if (!row || row.operation_kind !== kinds.flow_setup || row.resource_id !== projectId || row.installation_id !== settings.installation_id || row.account_id !== settings.account_id) {
+    throw new OperationError(409, 'OPERATION_NOT_REGISTERED', 'O comando não está registrado como operação.');
+  }
+}
+
+export function finishFlowSetupCommand(db: Database.Database, operationId: string, projectId: string, outcome: FlowSetupOutcome): OperationReceipt {
+  return guarded(() => db.transaction(() => {
+    const existingEvent = db.prepare<[string], { seq: number }>('SELECT seq FROM events WHERE operation_id=? ORDER BY seq LIMIT 1').get(operationId);
+    if (existingEvent) return { revision: 1, event_cursor: String(existingEvent.seq) };
+    const seq = nextEventSeq(db);
+    const receipt: OperationReceipt = { revision: 1, event_cursor: String(seq) };
+    db.prepare(`INSERT INTO events(seq,entity_type,entity_id,project_id,operation_id,event_type,entity_revision,facts_json,occurred_at_ms)
+      VALUES (?,'project',?,?,?,?,1,'{}',?)`).run(seq, projectId, projectId, operationId, `${kinds.flow_setup}.${outcome}`, Date.now());
+    db.prepare('UPDATE operation_requests SET receipt_json=? WHERE operation_id=?').run(serializeOperationReceipt(receipt), operationId);
+    return receipt;
+  }).immediate());
+}
+
+export function readFlowSetupOperation(db: Database.Database, operationId: string, resourceId: string, receipt: { revision?: number; event_cursor?: string } | undefined) {
+  const event = db.prepare<[string], { event_type: string }>('SELECT event_type FROM events WHERE operation_id=? ORDER BY seq LIMIT 1').get(operationId);
+  if (!event) return { operation_id: operationId, kind: kinds.flow_setup, resource: { type: 'project', id: resourceId }, state: 'running' as const, ...(receipt ? { receipt } : {}) };
+  if (!receipt) throw new StorageError('OPERATION_DATA_INVALID');
+  return {
+    operation_id: operationId, kind: kinds.flow_setup, resource: { type: 'project', id: resourceId },
+    state: event.event_type === `${kinds.flow_setup}.failed` ? 'failed' as const : 'succeeded' as const,
+    receipt,
+  };
 }
 export { stateOf as readIssueCommandState };

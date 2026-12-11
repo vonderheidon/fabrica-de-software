@@ -13,6 +13,7 @@ import type { Workspaces } from '../workspaces/index.js';
 import { githubReference } from '../workspaces/index.js';
 import { defaultProfileGuidance, ExecutionError, ompProviderOf, type Execution } from '../execution/index.js';
 import { createRequiredSkills, createToolObserver, resolvePluginsDirectory, type RequiredSkills, type ToolObserver } from '../tools/index.js';
+import { createFlowSetup, type FlowSetupDependencies } from './flow-setup.js';
 import type { ProjectsFolder } from './projects-folder.js';
 import { matchesObservedV3StatusMapping } from './status-mapping.js';
 export { createPreparations, type Preparations, type PreparationDependencies } from './preparations.js';
@@ -25,14 +26,17 @@ export { loadScaffoldCatalog as validateScaffoldResources } from './scaffold-res
 
 export interface ProjectDependencies {
   storage: Storage;
-  github: Pick<GitHub, 'getIdentity' | 'getProjectOwner' | 'listProjects' | 'getProject' | 'validateProjectSelection' | 'listProjectItems' | 'getIssueContextById'>;
+  github: Pick<GitHub, 'getIdentity' | 'getProjectOwner' | 'listProjects' | 'getProject' | 'validateProjectSelection' | 'listProjectItems' | 'getIssueContextById'>
+    & FlowSetupDependencies['github'];
   githubSetup?: Pick<GitHub, 'observeExecutable' | 'getAuthenticationAccounts'>;
   execution?: Pick<Execution, 'getCatalog'> & Partial<Pick<Execution, 'preflight'>>;
-  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition' | 'hasPendingBasePush'>>;
+  workspaces: Pick<Workspaces, 'inspectOrigin'> & Partial<Pick<Workspaces, 'listBranches' | 'inspectProjectStorageTransition' | 'moveProjectStorageTransition' | 'hasPendingBasePush' | 'readBaseSetupFiles' | 'commitBaseSetupFiles'>>;
   projectsFolder: ProjectsFolder;
   toolObserver?: ToolObserver;
   /** The check of the required skills shown beside the tools. Default: the plugins directory of the OMP user scope. */
   skills?: RequiredSkills;
+  pluginsDirectory?: string;
+  onFlowConfigured?: (projectId: string) => Promise<void>;
 }
 export interface CommandContext { operationId: string; expectedRevision: string | undefined }
 export { matchesObservedV3StatusMapping } from './status-mapping.js';
@@ -58,7 +62,12 @@ export function validateProjectConfiguration(configuration: ProjectConfiguration
 }
 
 export function createProjects({ storage, github, githubSetup, execution, workspaces, projectsFolder,
-  toolObserver = createToolObserver(), skills = createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory() }) }: ProjectDependencies) {
+  toolObserver = createToolObserver(), skills = createRequiredSkills({ pluginsDirectory: resolvePluginsDirectory() }),
+  pluginsDirectory = resolvePluginsDirectory(), onFlowConfigured }: ProjectDependencies) {
+  const flowSetup = createFlowSetup({
+    storage, github, workspaces, projectsFolder, pluginsDirectory,
+    ...(onFlowConfigured ? { onFlowConfigured } : {}),
+  });
   const folderUnavailable: Prerequisite = { code: 'PROJECT_FOLDER_UNAVAILABLE', message: 'Pasta do projeto indisponível',
     recovery: `Confira se a pasta do projeto ainda existe em ${projectsFolder.path} (./projetos no computador) e restaure-a antes de continuar.` };
   const localCommitPendingPush = (branch: string): Prerequisite => ({
@@ -386,6 +395,8 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
     getExecutionOptions,
     getToolOptions,
     getConfiguration: configurationView,
+    inspectFlowSetup: flowSetup.inspect,
+    configureFlowSetup: (projectId: string, body: import('#contracts').FlowSetupRequest, context: CommandContext) => flowSetup.configure(projectId, body, context.operationId),
     async transitionStorage(projectId: string, body: StorageTransitionCommandValue, context: CommandContext) {
       if (!Value.Check(StorageTransitionCommand, body)) fail(400, 'STORAGE_TRANSITION_INVALID', 'A autorização de transição é inválida.');
       const prior = storage.getStorageTransition(context.operationId);

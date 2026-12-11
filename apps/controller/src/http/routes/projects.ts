@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import {
-  CatalogQuery, ConfigurationOptions, ConfigurationOptionsQuery, ConfigurationSaved, ConfigurationUpdate, ConfigurationView, ExecutionCatalog, GitHubSetupOptions,
+  CatalogQuery, ConfigurationOptions, ConfigurationOptionsQuery, ConfigurationSaved, ConfigurationUpdate, ConfigurationView, ExecutionCatalog,
+  FlowSetupPreview, FlowSetupRequest, FlowSetupResult, GitHubSetupOptions,
   EmptyQuery, ErrorResponse, OperationAccepted, ProjectDetail, ProjectPage, ProjectParams, ProjectRegistered, ProjectRegistration,
   StorageTransitionCommand,
   BranchOptionsRequest, BranchOptions,
@@ -61,4 +62,6 @@ export function installProjectRoutes(instance: FastifyInstance, projects: Projec
       status_url: statusUrl, ...(operation.receipt ? { receipt: operation.receipt } : {}), request_id: request.id });
   });
   app.get('/api/v1/projects/:projectId/configuration-options', { schema: { params: ProjectParams, querystring: ConfigurationOptionsQuery, response: { 200: ConfigurationOptions, ...errors } } }, async (request) => projects.getConfigurationOptions(request.params.projectId, request.query));
+  app.get('/api/v1/projects/:projectId/flow-setup', { schema: { params: ProjectParams, querystring: EmptyQuery, response: { 200: FlowSetupPreview, ...errors } } }, async (request) => projects.inspectFlowSetup(request.params.projectId));
+  app.post('/api/v1/projects/:projectId/flow-setup', { schema: { params: ProjectParams, querystring: EmptyQuery, body: FlowSetupRequest, response: { 200: FlowSetupResult, ...errors } } }, async (request) => projects.configureFlowSetup(request.params.projectId, request.body, commandHeaders(request)));
 }

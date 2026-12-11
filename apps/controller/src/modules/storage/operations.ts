@@ -5,7 +5,7 @@ import { Value } from '@sinclair/typebox/value';
 import { OperationId, OperationProgress, OperationReceipt, TimeDefaults, type OperationView, type ErrorResponse, type DeletionCompleted } from '#contracts';
 import { readSettings } from './settings.js';
 import { StorageError } from './errors.js';
-import { readIssueCommandOperation } from './issue-commands.js';
+import { readFlowSetupOperation, readIssueCommandOperation } from './issue-commands.js';
 
 export class OperationError extends Error {
   constructor(
@@ -152,6 +152,7 @@ export function readOperation(db: Database.Database, operationId: string): Store
     return { operation_id: operationId, kind: row.operation_kind, resource: { type: 'project', id: row.resource_id }, state: 'succeeded', receipt };
   }
   if ((row.operation_kind === 'issue.execute' || row.operation_kind === 'issue.status') && row.resource_type === 'project') return readIssueCommandOperation(db, operationId, row.operation_kind, row.resource_id, receipt);
+  if (row.operation_kind === 'project.flow_setup' && row.resource_type === 'project') return readFlowSetupOperation(db, operationId, row.resource_id, receipt);
   if (row.operation_kind === 'scaffold.reconcile' && row.resource_type === 'creation') {
     const request = db.prepare<[string,string],{ state: StoredOperation['state']; diagnostic: string | null }>('SELECT state,diagnostic FROM creation_reconciliations WHERE operation_id=? AND creation_id=?').get(operationId,row.resource_id);
     if (!request || !receipt || !event || event.entity_type !== 'creation' || event.entity_id !== row.resource_id || receipt.revision !== event.entity_revision || receipt.event_cursor !== String(event.seq)) throw new StorageError('OPERATION_DATA_INVALID');

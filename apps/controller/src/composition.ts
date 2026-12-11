@@ -234,7 +234,9 @@ export async function composeController(input: CompositionInput): Promise<Compos
     const guide = createGuide({ storage, execution, board, requireSkills, logFailure: code => logFailure(code, 'guide') });
 
     // 9. Explicit dependencies: nothing is left to a default of the module.
-    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver, skills });
+    const projects = createProjects({ storage, github, githubSetup: github, execution, workspaces, projectsFolder, toolObserver, skills,
+      pluginsDirectory: resolvePluginsDirectory(environment),
+      onFlowConfigured: async projectId => { await board.sync(projectId).catch(() => logFailure('BOARD_TICK_FAILED', 'board')); } });
 
     // 10. Deletion (the cycle with the pipeline goes through `pipelineRef`), imports and scaffold.
     const deletionCoordinator: DeletionCoordinator = register(overrides.deletionCoordinator ?? createDeletionCoordinator({ storage, workspaces,

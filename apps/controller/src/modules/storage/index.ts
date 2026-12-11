@@ -12,14 +12,14 @@ import { claimImportBoardOperation, finishImportBoardOperation, listImportBoardO
 import type { CreationBoardOperation, CreationStep } from '#contracts';
 ;
 import {
-  acceptProjectImport, advanceProjectImport, completeProjectImport, completeProjectImportSetup, failProjectImport,
+  acceptProjectImport, advanceProjectImport, applyProjectGitHubMapping, completeProjectImport, completeProjectImportSetup, failProjectImport,
   readProjectImport, readProjectImportWork, recordProjectImportSetupBoard, recordProjectImportSetupFiles,
   recordProjectImportSetupLabels, recoverProjectImport, registerProjectImport, resumableProjectImports, selectProjectImportBoard,
   type ProjectImportAcceptance, type ProjectImportAdvance, type ProjectImportBoardSelectionAcceptance, type ProjectImportBoardSelectionCommand,
   type ProjectImportBoardUpdate, type ProjectImportCleanup, type ProjectImportCommand, type ProjectImportCompletion,
   type ProjectImportPlan, type ProjectImportWork,
 } from './project-imports.js';
-import type { ProjectConfiguration, ProjectImportView } from '#contracts';
+import type { FlowSetupRequest, OperationReceipt, ProjectConfiguration, ProjectImportView } from '#contracts';
 export type {
   ProjectImportAdvance, ProjectImportBoardSelectionAcceptance, ProjectImportBoardSelectionCommand,
   ProjectImportBoardUpdate, ProjectImportCleanup, ProjectImportWork,
@@ -71,8 +71,8 @@ import { recoverConfigurationCommand, registerProject, saveConfiguration, saveSe
 import { closeQueueCycle, latestIssueAttempt, latestProjectIssueAttempt, openQueueCycle, readQueueCycle, recordQueueObservations, type QueueCycle, type QueueCycleObservation } from './queue-cycles.js';
 import { recordBoardUpdate } from './board-events.js';
 import { savePipelineChange, type PipelineChange } from './pipeline-switch.js';
-import { assertIssueCommandRegistered, finishIssueCommand, isIssueCommandRegistered, registerIssueCommand, type IssueCommand, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
-export { derivedOperationId, type IssueCommand, type IssueCommandTarget, type IssueCommandKind, type IssueCommandResult, type IssueCommandState } from './issue-commands.js';
+import { assertFlowSetupCommandRegistered, assertIssueCommandRegistered, finishFlowSetupCommand, finishIssueCommand, isIssueCommandRegistered, registerFlowSetupCommand, registerIssueCommand, type FlowSetupOutcome, type IssueCommand, type IssueCommandKind, type IssueCommandResult, type IssueCommandState, type OperatorCommandKind } from './issue-commands.js';
+export { derivedOperationId, type FlowSetupOutcome, type IssueCommand, type IssueCommandTarget, type IssueCommandKind, type IssueCommandResult, type IssueCommandState, type OperatorCommandKind } from './issue-commands.js';
 import { changeIssueSettings, listAdjustedIssues, readIssueHistory, readIssueSettings, readProfileStates, type IssueHistory, type IssueSettingsCommand, type ProfileState, type StoredIssueSettings } from './issue-settings.js';
 export type { IssueHistory, IssueSettingsCommand, ProfileState, StoredIssueSettings } from './issue-settings.js';
 import { createProjectDeletionPersistence, type FinalizeProjectDeletion } from './project-deletions.js';
@@ -283,8 +283,12 @@ export interface Storage {
   registerIssueCommand(command: IssueCommand): { replayed: boolean; state: IssueCommandState };
   assertIssueCommandRegistered(operationId: string, projectId: string, kind: IssueCommandKind): void;
   /** The operation exists for this installation and account as one of these kinds: what the GitHub writer checks by itself. */
-  isIssueCommandRegistered(operationId: string, kinds: readonly IssueCommandKind[]): boolean;
+  isIssueCommandRegistered(operationId: string, kinds: readonly OperatorCommandKind[]): boolean;
   finishIssueCommand(operationId: string, projectId: string, kind: IssueCommandKind, result: IssueCommandResult): void;
+  registerFlowSetupCommand(input: { operationId: string; projectId: string; body: FlowSetupRequest }): { replayed: boolean; finished: boolean; outcome: FlowSetupOutcome | null };
+  assertFlowSetupCommandRegistered(operationId: string, projectId: string): void;
+  finishFlowSetupCommand(operationId: string, projectId: string, outcome: FlowSetupOutcome): OperationReceipt;
+  setProjectGitHubMapping(projectId: string, githubProject: NonNullable<ProjectConfiguration['github_project']>): void;
   /** Puts the issue in the Fila Ready as an operation (Reexecutar with the esteira busy). */
   openQueueCycle(accountId: string, projectId: string, issueId: string): { opened: boolean; cycleNumber: number };
   /** Ends the open Fila Ready cycle of an issue the operator moved out of Ready. */
@@ -573,6 +577,10 @@ function openStorageWithSchema(options: StorageOptions): Storage {
       assertIssueCommandRegistered: (operationId, projectId, kind) => guarded(() => assertIssueCommandRegistered(connection, operationId, projectId, kind)),
       isIssueCommandRegistered: (operationId, kinds) => guarded(() => isIssueCommandRegistered(connection, operationId, kinds)),
       finishIssueCommand: (operationId, projectId, kind, result) => finishIssueCommand(connection, operationId, projectId, kind, result),
+      registerFlowSetupCommand: input => registerFlowSetupCommand(connection, input),
+      assertFlowSetupCommandRegistered: (operationId, projectId) => guarded(() => assertFlowSetupCommandRegistered(connection, operationId, projectId)),
+      finishFlowSetupCommand: (operationId, projectId, outcome) => finishFlowSetupCommand(connection, operationId, projectId, outcome),
+      setProjectGitHubMapping: (projectId, githubProject) => guarded(() => connection.transaction(() => applyProjectGitHubMapping(connection, projectId, githubProject))()),
       openQueueCycle: (accountId, projectId, issueId) => guarded(() => openQueueCycle(connection, accountId, projectId, issueId)),
       closeQueueCycle: (accountId, projectId, issueId) => guarded(() => closeQueueCycle(connection, accountId, projectId, issueId)),
       getIssueSettings: (projectId, issueId) => readIssueSettings(connection, projectId, issueId),
