@@ -1,6 +1,6 @@
 import { Type } from '@sinclair/typebox';
 import { Value, ValueErrorType } from '@sinclair/typebox/value';
-import { ExecutionQuestion, OperationId, PassageRequest, type PassageResult, type PassageRole } from '#contracts';
+import { ExecutionQuestion, hasCodeChanges, OperationId, PassageRequest, type ImplementerResult, type PassageResult, type PassageRole, type ReviewerResult } from '#contracts';
 import type { AnswerRecord, Execution, ExecutionOptions, PassageHandle, PassageRecord, StopReceipt } from '../../index.js';
 import { ExecutionError, ResultValidationError, type ResultValidationIssue, type ExecutionCode } from '../../errors.js';
 import { canonical, digest, resultSchemaFor, type RoleResource } from '../../roles.js';
@@ -45,7 +45,7 @@ const describeError = (error: unknown) => {
   return error instanceof Error ? { name: error.name, code, message: error.message.slice(0, 1024) } : { name: typeof error, code, message: '' };
 };
 
-function validateResult(request: PassageRequest, payload: unknown): PassageResult {
+function validateResult(request: PassageRequest, payload: unknown, checkNonCodeDeclaredFiles = true): PassageResult {
   const schema = resultSchemaFor(request.binding.role);
   if (!Value.Check(schema, payload)) {
     const issues: ResultValidationIssue[] = [];
@@ -108,6 +108,9 @@ function validateResult(request: PassageRequest, payload: unknown): PassageResul
     const proofSet = new Set(proofIds);
     if (payload.criteria.some(criterion => criterion.verdict === 'passed' && !proofSet.has(criterion.criterionId))) {
       issues.push({ path: '/tddProofs', rule: 'passed_criteria_require_tdd_proof' });
+    }
+    if (checkNonCodeDeclaredFiles && payload.tddProofs.some(proof => proof.kind === 'non_code') && hasCodeChanges(payload.declaredFiles ?? [])) {
+      issues.push({ path: '/tddProofs', rule: 'tdd_proof_required_for_code_changes' });
     }
   }
   if (issues.length) throw new ResultValidationError(issues.slice(0, 8));
@@ -246,8 +249,9 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
     if (!role || canonical(role.reference) !== canonical(request.roleResource)) throw new ExecutionError('RESOURCE_INVALID');
     const terminalName = `factory-${request.binding.passageId}`;
     const initial: PassageRecord = { handle: handleOf(request.binding.passageId), binding: request.binding,
-      requestHash: digest(request), state: 'starting', roleResource: role.reference, terminalName, diagnostic: null,
-      effectiveProfile: null, executorVersion: null };
+      requestHash: digest(request), state: 'starting', roleResource: role.reference,
+      ...(request.skillResource ? { skillResource: request.skillResource } : {}),
+      terminalName, diagnostic: null, effectiveProfile: null, executorVersion: null };
     const sessionCandidate = store.getAttemptSession(initial.handle, request.binding);
     if (sessionCandidate.ompSessionId && sessionCandidate.ompSessionId !== resumedSessionId) throw new ExecutionError('TRACKING_LOST');
     let terminalAvailabilityConfirmed = false;
@@ -371,12 +375,16 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
           let reply: unknown;
           try {
             if (frame.tool === 'execution_complete') {
-              const result = validateResult(entry.request, frame.payload);
+              const result = validateResult(entry.request, frame.payload, !options.validateImplementerResult);
               if (!store.getResult(currentHandle)) await options.validatePassageScope?.(entry.request.binding);
               if (entry.cancelRequested) throw new ExecutionError('CANCELLED');
-              if (entry.request.binding.role === 'reviewer' && !store.getResult(currentHandle)) {
-                if (!options.validateReviewerResult) throw new ExecutionError('RESOURCE_INVALID');
-                await options.validateReviewerResult(entry.request.binding);
+              if (!store.getResult(currentHandle)) {
+                if (entry.request.binding.role === 'reviewer') {
+                  if (!options.validateReviewerResult) throw new ExecutionError('RESOURCE_INVALID');
+                  await options.validateReviewerResult(entry.request.binding, result as ReviewerResult);
+                } else {
+                  await options.validateImplementerResult?.(entry.request.binding, result as ImplementerResult);
+                }
               }
               if (entry.cancelRequested) throw new ExecutionError('CANCELLED');
               const record = store.acceptResult({ binding: entry.request.binding, result, sha256: digest(result) });
@@ -527,7 +535,8 @@ export function createMaestriOmp(options: ExecutionOptions, roles: Map<PassageRo
       if (request.cwd !== entry.request.cwd || entry.handoff) throw new ExecutionError('TRACKING_LOST');
       const handle = handleOf(request.binding.passageId);
       const reserved = store.reserve({ handle, binding: request.binding, requestHash: digest(request), terminalName: `factory-${request.binding.passageId}`,
-        state: 'starting', roleResource: request.roleResource, diagnostic: null, effectiveProfile: null, executorVersion: null }, true);
+        state: 'starting', roleResource: request.roleResource, ...(request.skillResource ? { skillResource: request.skillResource } : {}),
+        diagnostic: null, effectiveProfile: null, executorVersion: null }, true);
       if (!reserved.created) throw new ExecutionError('TRACKING_LOST'); // No blind replay after an uncertain send.
       live.delete(source.passageId); entry.request = structuredClone(request); live.set(handle.passageId, entry);
       try {

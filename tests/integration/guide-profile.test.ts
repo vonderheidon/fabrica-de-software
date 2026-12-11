@@ -56,8 +56,8 @@ it('AC-4: the guide profile is created, listed and edited like the others', () =
 
 it('AC-4: an install on the previous schema receives the guide role and keeps its profiles and the references to them', () => {
   const resources = loadSchemaRecognitionResources();
-  expect(resources.previousDirectInstallUserVersion).toBe(65);
-  expect(resources.directInstallUserVersion).toBe(66);
+  expect(resources.previousDirectInstallUserVersion).toBe(66);
+  expect(resources.directInstallUserVersion).toBe(67);
   const directory = newVolume(); mkdirSync(directory, { recursive: true });
   const filename = join(directory, 'factory.sqlite');
   const old = new Database(filename);
@@ -90,7 +90,7 @@ it('AC-4: an install on the previous schema receives the guide role and keeps it
 
   const upgraded = new Database(filename, { readonly: true });
   try {
-    expect(inspectHistory(upgraded)).toEqual({ kind: 'direct', schemaVersion: 66 });
+    expect(inspectHistory(upgraded)).toEqual({ kind: 'direct', schemaVersion: 67 });
     expect(upgraded.pragma('foreign_key_check')).toEqual([]);
     expect(upgraded.prepare('SELECT implementer_profile_id FROM project_revisions').all()).toEqual([{ implementer_profile_id: '00000000-0000-4000-8000-000000000001' }]);
     // A fresh install and an upgraded one end with the same schema.

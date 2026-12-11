@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ResultValidationError } from '../execution/index.js';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { DeclaredFilePath, ExecutionQuestion, ImplementerResult, OperationId, PassageBinding, ReviewerResult, ScopeChange, type ExecutionProfileValue, type PassageResult } from '#contracts';
+import { DeclaredFilePath, ExecutionQuestion, hasCodeChanges, ImplementerResult, OperationId, PassageBinding, ReviewerResult, ScopeChange, SkillResourceReference, type ExecutionProfileValue, type PassageResult } from '#contracts';
 import { ExecutionError, type AnswerRecord, type AttemptSessionIdentity, type ExecutionCode, type ExecutionEvent, type ExecutionPersistence, type PassageHandle, type PassageRecord, type QuestionRecord, type ResultRecord } from '../execution/index.js';
 import { attemptEvent, readAttempt, readCapture } from './attempts.js';
 import { digest } from './configuration-reads.js';
@@ -14,7 +14,7 @@ import { claimAnswer, questionETag, questionRow as readQuestionRow, recordAnswer
 
 interface PassageRow {
   id: string; attempt_id: string; round_number: number; delivery_version: string; role: 'implementer' | 'reviewer';
-  role_resource_json: string; request_hash: string | null; terminal_name: string; state: PassageRecord['state'];
+  role_resource_json: string; skill_resource_json: string | null; request_hash: string | null; terminal_name: string; state: PassageRecord['state'];
   diagnostic: ExecutionCode | null; effective_profile_json: string | null; executor_version: string | null;
   attempt_session_id: string | null; session_directory_relative: string | null; terminal_generation: number | null;
   managed_terminal_id: string | null; managed_terminal_name: string | null; terminal_id: string | null; workspace_id: string | null;
@@ -37,8 +37,10 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
   }
   function getPassage(handle: PassageHandle): PassageRecord {
     const p = row(handle);
+    const skillResource = p.skill_resource_json ? JSON.parse(p.skill_resource_json) as PassageRecord['skillResource'] : undefined;
     return { handle, binding: { attemptId: p.attempt_id, passageId: p.id, role: p.role, round: p.round_number, deliveryVersion: p.delivery_version },
       requestHash: p.request_hash ?? '', state: p.state, roleResource: JSON.parse(p.role_resource_json) as PassageRecord['roleResource'],
+      ...(skillResource ? { skillResource } : {}),
       terminalName: p.terminal_name, terminalResourceName: p.terminal_name, diagnostic: p.diagnostic,
       ...(p.managed_terminal_name ? { managedTerminalName: p.managed_terminal_name } : {}),
       ...(p.terminal_id ? { terminalId: p.terminal_id } : { terminalId: null }),
@@ -124,7 +126,9 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
       const p = assertBinding(input.binding); active(p);
       capturedInput(p);
       if (input.handle.passageId !== p.id || input.terminalName !== p.terminal_name ||
-        digest(input.roleResource) !== digest(JSON.parse(p.role_resource_json)) || !/^[a-f0-9]{64}$/.test(input.requestHash)) throw new ExecutionError('RESOURCE_INVALID');
+        digest(input.roleResource) !== digest(JSON.parse(p.role_resource_json)) ||
+        (input.skillResource !== undefined && !Value.Check(SkillResourceReference, input.skillResource)) ||
+        !/^[a-f0-9]{64}$/.test(input.requestHash)) throw new ExecutionError('RESOURCE_INVALID');
       if (p.request_hash) {
         if (p.request_hash !== input.requestHash) throw new ExecutionError('RESULT_CONFLICT');
         return { created: false, record: getPassage(input.handle) };
@@ -148,7 +152,8 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
       if (!terminal || (!newTerminal && !reusableTerminal)) throw new ExecutionError('TRACKING_LOST');
       const workspace = db.prepare("SELECT id FROM resources WHERE attempt_id=? AND kind='implementation' AND launch_state='ready' AND owned=1").get(p.attempt_id);
       if (!workspace) throw new ExecutionError('RESOURCE_INVALID');
-      db.prepare('UPDATE passages SET request_hash=? WHERE id=? AND request_hash IS NULL').run(input.requestHash, p.id);
+      db.prepare('UPDATE passages SET request_hash=?,skill_resource_json=? WHERE id=? AND request_hash IS NULL')
+        .run(input.requestHash, input.skillResource ? JSON.stringify(input.skillResource) : null, p.id);
       db.prepare("UPDATE resources SET launch_state='starting',owned=1 WHERE passage_id=? AND kind='terminal' AND launch_state='planned'").run(p.id);
       db.prepare("UPDATE managed_terminals SET generation=?,state=CASE WHEN terminal_id IS NULL THEN 'planned' ELSE 'occupied' END,updated_at_ms=? WHERE id=? AND state IN ('planned','available')")
         .run(p.terminal_generation, Date.now(), p.managed_terminal_id);
@@ -290,6 +295,17 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
         if (new Set(result.resolutions.map(r => r.findingKey)).size !== result.resolutions.length) throw new ResultValidationError([{ path: '/resolutions', rule: 'finding_keys_must_be_unique' }]);
         if (p.round_number === 1 && result.resolutions.length !== 0) throw new ResultValidationError([{ path: '/resolutions', rule: 'must_be_empty_in_first_round' }]);
         if (result.findings.some(f => f.criterionIds.some(id => !required.includes(id)))) throw new ResultValidationError([{ path: '/findings', rule: 'must_use_captured_criterion_ids' }]);
+        if (result.tddProofReview.verdict === 'not_applicable') {
+          const producerSummary = db.prepare<[string], { summary_json: string }>(
+            'SELECT r.summary_json FROM deliveries d JOIN passage_results r ON r.passage_id = d.producer_passage_id WHERE d.id = ?'
+          ).get(p.delivery_version);
+          if (producerSummary) {
+            const parsed = JSON.parse(producerSummary.summary_json) as { declaredFiles?: string[] };
+            if (hasCodeChanges(parsed.declaredFiles ?? [])) {
+              throw new ResultValidationError([{ path: '/tddProofReview/verdict', rule: 'tdd_proof_review_not_applicable_forbidden_for_code_changes' }]);
+            }
+          }
+        }
         if (result.verdict === 'approved') {
           if (result.criteria.some(c => c.verdict !== 'passed')) throw new ResultValidationError([{ path: '/criteria', rule: 'must_be_passed_for_approval' }]);
           if (result.findings.some(f => f.blocking)) throw new ResultValidationError([{ path: '/findings', rule: 'must_not_be_blocking_for_approval' }]);
@@ -302,6 +318,9 @@ export function createExecutionPersistence(db: Database.Database, onResultAccept
       if ('checks' in result) {
         const invalidPath = result.declaredFiles?.findIndex(path => !Value.Check(DeclaredFilePath, path)) ?? -1;
         if (invalidPath !== -1) throw new ResultValidationError([{ path: `/declaredFiles/${invalidPath}`, rule: 'must_be_checkout_relative_file_or_directory' }]);
+        if (result.tddProofs?.some(proof => proof.kind === 'non_code') && hasCodeChanges(result.declaredFiles ?? [])) {
+          throw new ResultValidationError([{ path: '/tddProofs', rule: 'tdd_proof_required_for_code_changes' }]);
+        }
       }
       if ('checks' in result && p.round_number > 1 && result.additionalChangesJustification === undefined) throw new ResultValidationError([{ path: '/additionalChangesJustification', rule: 'required_in_correction_round' }]);
       if ('findings' in result && result.findings.some(f => f.priority === undefined)) throw new ResultValidationError([{ path: '/findings', rule: 'priority_required' }]);

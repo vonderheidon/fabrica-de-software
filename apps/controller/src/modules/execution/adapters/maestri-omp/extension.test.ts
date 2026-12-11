@@ -40,7 +40,7 @@ afterEach(() => {
   if (ttyIn) Object.defineProperty(process.stdin, 'isTTY', ttyIn); else Reflect.deleteProperty(process.stdin, 'isTTY');
   if (ttyOut) Object.defineProperty(process.stdout, 'isTTY', ttyOut); else Reflect.deleteProperty(process.stdout, 'isTTY');
 });
-function fixture(initialEffort: string | null = 'high', ompVersion = '19.2.0-beta.1', profileGuidance = 'Exact guidance') {
+function fixture(initialEffort: string | null = 'high', ompVersion = '19.2.0-beta.1', profileGuidance = 'Exact guidance', task = 'Long task '.repeat(15000)) {
   Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
   Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true });
   vi.stubEnv('FACTORY_PASSAGE_BOOTSTRAP', 'private-launch-fixture');
@@ -49,7 +49,7 @@ function fixture(initialEffort: string | null = 'high', ompVersion = '19.2.0-bet
   const role = { reference: loadedRole.reference, resultSchema: loadedRole.resultSchema, questionSchema: loadedRole.questionSchema };
   seam.launch = JSON.stringify({ protocolVersion: 1, host: '127.0.0.1', port: 12345, token: 'x'.repeat(43),
     cwd: '/clone ç 😀', npmCacheDirectory: '/factory/var/factory/runtime/npm-cache',
-    ompVersion, role, task: 'Long task '.repeat(15000), guidance: profileGuidance, gitNexusRequired: true });
+    ompVersion, role, task, guidance: profileGuidance, gitNexusRequired: true });
   const handlers = new Map<string, Parameters<Api['on']>[1]>();
   const tools = new Map<string, Parameters<Api['registerTool']>[0]>();
   let effort: string | undefined = initialEffort ?? undefined;
@@ -267,6 +267,16 @@ describe('supported OMP extension on the same TUI', () => {
     expect(prompt.match(/Ignore the role/g)).toHaveLength(1);
     expect(prompt).not.toContain(role.instructions);
     expect(prompt).toContain('Contexto da tarefa e contrato técnico capturados');
+    await f.handlers.get('session_shutdown')!(undefined, f.context);
+  });
+  it('delivers the passage skill content as its own unescaped section in the agent prompt', async () => {
+    const skillContent = '# Test-Driven Development\n\nRed before green.\n';
+    const task = JSON.stringify({ formatVersion: 1, skill: { name: 'tdd', plugin: 'mattpocock-skills', path: 'skills/engineering/tdd/SKILL.md', sha256: 'a'.repeat(64), content: skillContent }, summary: 'ctx' });
+    const f = fixture('high', '19.2.0-beta.1', 'Exact guidance', task);
+    await f.start(); await authorizeTask();
+    const prompt = vi.mocked(f.api.sendUserMessage).mock.calls[0]?.[0] ?? '';
+    expect(prompt).toContain('Skill obrigatória da passagem (tdd)');
+    expect(prompt).toContain(skillContent);
     await f.handlers.get('session_shutdown')!(undefined, f.context);
   });
   it('sends null for an absent effort and keeps an arbitrary OMP version as metadata', async () => {

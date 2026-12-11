@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,5 +55,34 @@ describe('required skills of the mattpocock-skills plugin', () => {
     const folder = join(directory, 'cache', 'plugins', 'mattpocock___mattpocock-skills___1.3.2', 'skills', 'engineering', 'wayfinder');
     mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, 'SKILL.md'), '---\nname: wayfinder\n---\n');
     expect((await skills.check()).state).toBe('complete');
+  });
+
+  it('reads SKILL.md content and sha256 from the installed plugin, returning null when missing or empty', async () => {
+    const directory = pluginsDirectory(requiredSkillNames());
+    const tddPath = join(directory, 'cache', 'plugins', 'mattpocock___mattpocock-skills___1.3.2', 'skills', 'engineering', 'tdd', 'SKILL.md');
+    const tddContent = '# Test-Driven Development\n\nWrite failing test first.\n';
+    writeFileSync(tddPath, tddContent, 'utf8');
+    const skills = createRequiredSkills({ pluginsDirectory: directory });
+
+    const loaded = await skills.readSkill('tdd');
+    expect(loaded).toEqual({
+      name: 'tdd',
+      plugin: 'mattpocock-skills',
+      path: 'skills/engineering/tdd/SKILL.md',
+      content: tddContent,
+      sha256: createHash('sha256').update(tddContent, 'utf8').digest('hex'),
+    });
+
+    const updated = '# Test-Driven Development\n\nUpdated rule.\n';
+    writeFileSync(tddPath, updated, 'utf8');
+    expect(await skills.readSkill('tdd')).toMatchObject({
+      content: updated,
+      sha256: createHash('sha256').update(updated, 'utf8').digest('hex'),
+    });
+
+    writeFileSync(tddPath, '   \n', 'utf8');
+    expect(await skills.readSkill('tdd')).toBeNull();
+    expect(await skills.readSkill('unknown-skill')).toBeNull();
+    expect(await createRequiredSkills({ pluginsDirectory: pluginsDirectory([], { registered: false }) }).readSkill('tdd')).toBeNull();
   });
 });

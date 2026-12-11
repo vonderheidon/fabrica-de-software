@@ -33,9 +33,9 @@ it('pins the schema 63 that 1.0.4 shipped as the older direct install', () => {
   const resources = loadSchemaRecognitionResources();
   expect(resources.olderDirectInstallUserVersion).toBe(63);
   expect(resources.olderSchemaSha256).toBe('7c816445958ed50f9316a58a469f28d62db40d77c7683e23d4ba767198ebcb06');
-  expect(resources.olderUpgradeMigrations.map(entry => entry.name)).toEqual(['063_quadro.sql', '064_guide_profile.sql', '065_project_import_setup.sql']);
-  expect(resources.directInstallUserVersion).toBe(66);
-  expect(resources.currentLedgerUserVersion).toBe(65);
+  expect(resources.olderUpgradeMigrations.map(entry => entry.name)).toEqual(['063_quadro.sql', '064_guide_profile.sql', '065_project_import_setup.sql', '066_passage_skill_resource.sql']);
+  expect(resources.directInstallUserVersion).toBe(67);
+  expect(resources.currentLedgerUserVersion).toBe(66);
 });
 
 /** A project with an attempt, a delivery and a change_profile decision that still carries its successor Preparação, as schema 63 stored it. */
@@ -86,6 +86,7 @@ async function legacyInstallation() {
       ${profiles.join(';\n')}; INSERT INTO execution_profiles SELECT * FROM kept_profiles; DROP TABLE kept_profiles;`);
     const imports = schemaSql(63).split('\n\n').filter(statement => /^CREATE (TABLE|INDEX|UNIQUE INDEX|TRIGGER) project_import/u.test(statement));
     db.exec(`DROP TABLE project_import_board_operations; DROP TABLE project_imports; ${imports.join(';\n')};`);
+    db.exec('DROP TRIGGER passage_skill_resource_immutable; ALTER TABLE passages DROP COLUMN skill_resource_json;');
     db.pragma('journal_mode = DELETE');
     db.pragma(`application_id = ${applicationId}`);
     db.pragma('user_version = 63');
@@ -115,8 +116,8 @@ it('opens a schema 63 direct install carrying data at the current direct schema 
 
   const db = new Database(legacy.filename, { readonly: true });
   try {
-    expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 66 });
-    expect(db.pragma('user_version', { simple: true })).toBe(66);
+    expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 67 });
+    expect(db.pragma('user_version', { simple: true })).toBe(67);
     expect(db.prepare('SELECT count(*) AS n FROM schema_migrations').get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='issue_settings'").get()).toEqual({ n: 1 });
     expect(db.pragma('foreign_key_check')).toEqual([]);
@@ -141,11 +142,11 @@ it('opens a schema 63 install whose ledger stops at 062 in one step, appending t
 
   const upgraded = new Database(legacy.filename, { readonly: true });
   try {
-    expect(inspectHistory(upgraded)).toEqual({ kind: 'historical-ledger', schemaVersion: 65 });
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(65);
+    expect(inspectHistory(upgraded)).toEqual({ kind: 'historical-ledger', schemaVersion: 66 });
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(66);
     const ledger = upgraded.prepare<[], { version: number; name: string }>('SELECT version,name FROM schema_migrations ORDER BY version').all();
-    expect(ledger).toHaveLength(65);
-    expect(ledger.slice(-3)).toEqual([{ version: 63, name: '063_quadro.sql' }, { version: 64, name: '064_guide_profile.sql' }, { version: 65, name: '065_project_import_setup.sql' }]);
+    expect(ledger).toHaveLength(66);
+    expect(ledger.slice(-4)).toEqual([{ version: 63, name: '063_quadro.sql' }, { version: 64, name: '064_guide_profile.sql' }, { version: 65, name: '065_project_import_setup.sql' }, { version: 66, name: '066_passage_skill_resource.sql' }]);
     expect(upgraded.pragma('foreign_key_check')).toEqual([]);
   } finally { upgraded.close(); }
   const after = snapshot(legacy.filename);
@@ -174,7 +175,7 @@ it('opens a bare schema 63 direct install of main', () => {
 
   const upgraded = new Database(filename, { readonly: true });
   try {
-    expect(inspectHistory(upgraded)).toEqual({ kind: 'direct', schemaVersion: 66 });
+    expect(inspectHistory(upgraded)).toEqual({ kind: 'direct', schemaVersion: 67 });
     expect(JSON.parse(settings(upgraded).time_defaults_json)).toMatchObject({ pollingIntervalMs: 30_000 });
   } finally { upgraded.close(); }
 });
@@ -202,7 +203,7 @@ it('AC-4: a schema 63 install with profiles reaches 65 keeping the profiles, the
 
   const db = new Database(legacy.filename, { readonly: true });
   try {
-    expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 66 });
+    expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 67 });
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
   } finally { db.close(); }
