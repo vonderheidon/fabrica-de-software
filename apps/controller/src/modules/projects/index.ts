@@ -366,7 +366,8 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
   return {
     async listProjects(query: CatalogQuery) {
       const page = storage.listProjects(query);
-      return { ...page, items: await Promise.all(page.items.map(withFolder)) };
+      const [items, pending] = await Promise.all([Promise.all(page.items.map(withFolder)), flowSetup.setupPending(page.items)]);
+      return { ...page, items: items.map(item => ({ ...item, flow_setup_pending: pending.get(item.id) ?? null })) };
     },
     getProject: projectDetail,
     getSettings: settingsView,

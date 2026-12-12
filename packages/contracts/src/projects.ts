@@ -217,6 +217,8 @@ export const ProjectSummary = Type.Object({
   folder: Type.Optional(ProjectFolder),
   /** Only in the catalogue: whether the project's Quadro has issues ("Iniciar projeto" shows while it has none); null when GitHub could not be read. */
   has_issues: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
+  /** Only in the catalogue: whether Configurar fluxo still has local work (a setup file missing on the base branch, or no GitHub Project mapped); read from the Pasta do projeto, never from GitHub. null when it cannot be told. */
+  flow_setup_pending: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
 }, closed);
 export type ProjectSummary = Static<typeof ProjectSummary>;
 export const ProjectParams = Type.Object({ projectId: OperationId }, closed);

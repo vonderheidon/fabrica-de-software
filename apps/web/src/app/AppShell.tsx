@@ -441,7 +441,7 @@ function AppShellContent() {
             <div className="dialog-prompt-actions"><button type="button" autoFocus onClick={continueWizard}>Continuar editando</button><button type="button" onClick={discardWizard}>Sair e manter rascunho</button></div>
           </section> : null}
           <div hidden={wizardClosePrompt}>
-            {route.params.get('projectId') ? <ProjectConfigurationForm key={route.params.get('projectId')} projectId={route.params.get('projectId')} onDraftStateChange={updateWizardDraftState} onSaveIssue={() => undefined} /> : <p>Selecione um projeto no catálogo para abrir sua configuração.</p>}
+            {route.params.get('projectId') ? <ProjectConfigurationForm key={route.params.get('projectId')} projectId={route.params.get('projectId')} onDraftStateChange={updateWizardDraftState} onSaveIssue={() => undefined} onOpenFlowSetup={(trigger) => openDialog('flow-setup', trigger, { projectId: route.params.get('projectId')! })} /> : <p>Selecione um projeto no catálogo para abrir sua configuração.</p>}
           </div>
         </> : dialog === 'flow-setup' ? (
           route.params.get('projectId')

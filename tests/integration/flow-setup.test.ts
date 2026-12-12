@@ -350,13 +350,15 @@ function createGhSimulator(options: {
   };
   // A lost response: the effect happened on GitHub, but the caller never hears of it.
   const lost = new Set(options.loseResponseOnce ?? []);
+  const calls: string[] = [];
   const runner: GhRunner = async (input, onSend) => {
+    calls.push(input);
     const response = await handle(input, onSend);
     const name = [...lost].find(candidate => input.includes(candidate));
     if (name) { lost.delete(name); throw new Error('simulated lost response'); }
     return response;
   };
-  return { runner, createdLabels, labels, projects, createdBoards, issues, addedIssueLabels };
+  return { runner, createdLabels, labels, projects, createdBoards, issues, addedIssueLabels, calls };
 }
 
 const exit1 = { exitCode: 1, stdout: '' };
@@ -1023,5 +1025,57 @@ describe('Configurar fluxo: resultado da execução', () => {
     const next = await send(randomUUID());
     expect(next.statusCode).toBe(200);
     expect(next.json<{ state: string; board_id: string | null }>()).toMatchObject({ state: 'completed', board_id: f.ghSim.createdBoards[0] });
+  });
+});
+
+describe('Configurar fluxo só aparece quando falta setup', () => {
+  const pending = async (f: Awaited<ReturnType<typeof setup>>) => {
+    const response = await f.app.inject({ url: '/api/v1/projects', headers: f.headers });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ items: Array<{ id: string; flow_setup_pending?: boolean | null }> }>().items.find(item => item.id === f.projectId)?.flow_setup_pending;
+  };
+  const configure = (f: Awaited<ReturnType<typeof setup>>) => f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload: {} });
+
+  it('AC-1: um projeto com os arquivos do setup e o Project configurado não tem setup pendente na lista', async () => {
+    const f = await setup();
+    expect((await configure(f)).json<{ state: string }>().state).toBe('completed');
+    expect(await pending(f)).toBe(false);
+  });
+
+  it('AC-2: um projeto sem os arquivos do setup tem setup pendente', async () => {
+    const f = await setup();
+    expect(await pending(f)).toBe(true);
+  });
+
+  it('AC-2: um projeto configurado a que falta o workflow da Action de formato tem setup pendente', async () => {
+    const f = await setup();
+    await configure(f);
+    const marker = readMarker(f.projectDir)!;
+    const { '.github/workflows/check-ready-for-agent.yaml': _workflow, ...rest } = marker.baseFiles ?? {};
+    writeMarker(f.projectDir, { ...marker, baseFiles: rest });
+    expect(await pending(f)).toBe(true);
+  });
+
+  it('AC-2: um projeto com os arquivos do setup, mas sem o GitHub Project configurado, tem setup pendente', async () => {
+    const f = await setup({ remoteProjects: [{ id: 'PVT_A', number: 10, title: 'Roadmap A' }, { id: 'PVT_B', number: 11, title: 'Sprint B' }] });
+    expect((await configure(f)).json<{ state: string }>().state).toBe('awaiting_choice');
+    expect(Object.keys(readMarker(f.projectDir)?.baseFiles ?? {})).toContain('.github/workflows/check-ready-for-agent.yaml');
+    expect(await pending(f)).toBe(true);
+  });
+
+  it('AC-4: depois de executar Configurar fluxo a próxima listagem já não marca setup pendente', async () => {
+    const f = await setup();
+    expect(await pending(f)).toBe(true);
+    await configure(f);
+    expect(await pending(f)).toBe(false);
+  });
+
+  it('AC-5: a listagem de Projetos não faz chamadas ao GitHub para calcular o estado do setup', async () => {
+    const f = await setup();
+    await configure(f);
+    const count = () => f.ghSim.calls.length + baseGitHub.getRepository.mock.calls.length + baseGitHub.getIdentity.mock.calls.length + baseGitHub.resolveBranch.mock.calls.length;
+    const before = count();
+    expect(await pending(f)).toBe(false);
+    expect(count()).toBe(before);
   });
 });

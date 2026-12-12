@@ -1,7 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import {
   FlowSetupRequest, READY_FOR_AGENT_LABEL, WAYFINDER_LABEL_PREFIX, isTriageStateLabel, type FlowSetupBoardMode,
-  type FlowSetupIssueCandidate, type FlowSetupPreview, type FlowSetupResult, type ProjectImportSetupCandidate,
+  type FlowSetupIssueCandidate, type FlowSetupPreview, type FlowSetupResult, type ProjectImportSetupCandidate, type ProjectSummary,
 } from '#contracts';
 import type { GitHub, GitHubBeforeSendContext, RepositoryOpenIssue } from '../github/index.js';
 import { interpretIssue } from '../pipeline/index.js';
@@ -9,7 +9,7 @@ import { OperationError, type Storage } from '../storage/index.js';
 import { resolvePluginsDirectory } from '../tools/index.js';
 import { ProjectFolderError, githubReference, type Workspaces } from '../workspaces/index.js';
 import { executeBoardSetup, inspectRepositoryBoardChoice, type BoardSetupInput } from './board-setup.js';
-import { loadSetupTemplates, planBaseSetupFiles, setupInstructionAndDocPaths, setupLabels } from './matt-setup.js';
+import { loadSetupTemplates, planBaseSetupFiles, setupInstructionAndDocPaths, setupLabels, type SetupTemplates } from './matt-setup.js';
 import { commitSetupFiles, confirmSetupRemote, ensureSetupLabels, type SetupRemote } from './setup-common.js';
 import type { ProjectsFolder } from './projects-folder.js';
 
@@ -408,7 +408,30 @@ export function createFlowSetup({
     }
   }
 
-  return { inspect, configure };
+  /**
+   * Whether Configurar fluxo still has local work for each project of the list: no GitHub Project mapped, or a setup file missing from the base branch
+   * (the plan that Configurar fluxo itself executes). Labels are left out so the list never reads GitHub; `null` when the project cannot be read.
+   */
+  async function setupPending(projects: readonly Pick<ProjectSummary, 'id' | 'source' | 'base_branch' | 'deletion'>[]): Promise<Map<string, boolean | null>> {
+    let templates: Promise<SetupTemplates | null> | undefined;
+    const loadTemplates = () => templates ??= loadSetupTemplates(pluginsDirectory).catch(() => null);
+    const pending = new Map<string, boolean | null>();
+    await Promise.all(projects.map(async project => {
+      pending.set(project.id, await (async () => {
+        if (project.deletion || project.source.kind !== 'local') return null;
+        try {
+          if (!storage.getConfiguration(project.id).view.configuration.github_project) return true;
+          const loaded = await loadTemplates();
+          if (!loaded || !workspaces.readBaseSetupFiles) return null;
+          const existing = await workspaces.readBaseSetupFiles(project.source.location, project.base_branch, setupInstructionAndDocPaths);
+          return planBaseSetupFiles(existing, loaded, false).changed.length > 0;
+        } catch { return null; }
+      })());
+    }));
+    return pending;
+  }
+
+  return { inspect, configure, setupPending };
 }
 
 export type FlowSetup = ReturnType<typeof createFlowSetup>;

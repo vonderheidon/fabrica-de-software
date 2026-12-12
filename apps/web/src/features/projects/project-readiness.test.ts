@@ -16,7 +16,7 @@ const prerequisite = (code: string): Prerequisite => ({ code, message: `Condiç�
 const projectId = 'ed0ae84a-3f5b-47c3-bfc5-d6e135880356';
 let sequence = 0;
 let savedConfiguration: ConfigurationView;
-async function mount(locked = false, mapped = false, savedDraft?: DraftValue, withProfiles = false) {
+async function mount(locked = false, mapped = false, savedDraft?: DraftValue, withProfiles = false, onOpenFlowSetup?: (trigger: HTMLElement) => void) {
   const identity = configurationDraftIdentity(null, projectId);
   clearDraft(identity, 'project-configuration');
   if (savedDraft !== undefined) setDraft(identity, 'project-configuration', savedDraft);
@@ -61,7 +61,7 @@ async function mount(locked = false, mapped = false, savedDraft?: DraftValue, wi
     return { data: configuration, etag: '"original"' };
   });
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
-  await act(async () => root!.render(createElement(ProjectConfigurationForm, { projectId, onSaveIssue: () => {} })));
+  await act(async () => root!.render(createElement(ProjectConfigurationForm, { projectId, onSaveIssue: () => {}, ...(onOpenFlowSetup ? { onOpenFlowSetup } : {}) })));
   return container;
 }
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.replaceChildren(); request.mockReset(); metadata.mockReset(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -238,4 +238,11 @@ it('shows revalidation as information and gives global correction access', () =>
   const html = renderToStaticMarkup(createElement(ConditionNotices, { items: [prerequisite('EXECUTOR_REVALIDATION_REQUIRED')], section: 'information', projectId }));
   expect(html).toContain('role="note"'); expect(html).not.toContain('blocked'); expect(html.match(/serão revalidados/g)).toHaveLength(1);
   expect(renderToStaticMarkup(createElement(ConditionNotices, { items: [prerequisite('ACCOUNT_CHANGED')], section: 'global', projectId }))).toContain('Abrir Configuração');
+});
+
+it('AC-3: Configurar projeto oferece a ação Configurar fluxo mesmo com o projeto já configurado', async () => {
+  const onOpen = vi.fn();
+  const container = await mount(false, true, undefined, false, onOpen);
+  await act(async () => button(container, 'Configurar fluxo').click());
+  expect(onOpen).toHaveBeenCalledOnce();
 });
