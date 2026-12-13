@@ -11,6 +11,7 @@ export function installGuideRoutes(instance: FastifyInstance, guide: Guide): voi
     const rawTarget = request.body.target;
     const target: GuideTarget | undefined = rawTarget
       ? rawTarget.kind === 'start_project' ? { kind: 'start_project' }
+      : rawTarget.kind === 'generate_tickets' ? { kind: 'generate_tickets', issueNumber: rawTarget.issue_number }
       : rawTarget.kind === 'triage'
         ? { kind: 'triage', issueNumber: rawTarget.issue_number, ...(rawTarget.resume === undefined ? {} : { resume: rawTarget.resume }) }
         : { kind: 'next_ticket', mapNumber: rawTarget.map_number, ticketNumber: rawTarget.ticket_number }

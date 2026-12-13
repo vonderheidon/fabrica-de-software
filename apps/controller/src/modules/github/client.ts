@@ -63,7 +63,9 @@ export interface RepositoryOpenIssue {
   subIssues: { total: number; completed: number } | null;
 }
 
-const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })), subIssues: Type.Optional(SubIssuesProgress) }, { additionalProperties: false });
+const QueueIssueContext = Type.Object({ ...Type.Omit(IssueContext, ['comments', 'references']).properties, agentBrief: Type.Optional(Type.String({ maxLength: 1_000_000 })), subIssues: Type.Optional(SubIssuesProgress),
+  /** The number of the parent issue, when the issue is a sub-issue (read by the observation). */
+  parentNumber: Type.Optional(Type.Integer({ minimum: 1 })) }, { additionalProperties: false });
 export type IssueQueueContext = Static<typeof QueueIssueContext>;
 /** Everything the authority check and the scope check of an attempt need, from a single GraphQL read. `project` is null when none was asked for or it is inaccessible. */
 export interface IssueObservation { identity: GitHubAccount; issue: IssueQueueContext; project: GitHubProjectDetails | null }
@@ -193,6 +195,7 @@ async function readIssueObservation(reader: GraphQLReader, id: string, projectId
     }
     if (agentBrief !== null) issue.agentBrief = agentBrief;
     Object.assign(issue, subIssuesOf(header.data.subIssuesSummary));
+    if (header.data.parent) issue.parentNumber = checked(QueueIssueContext.properties.parentNumber, object(header.data.parent).number);
   } catch { return result('unavailable', null, ['RESPONSE_INVALID'], response.retryAtMs); }
   const memberships = await readMembershipsWithValues(reader, id, connectionHeader);
   parts.push(...memberships.parts);

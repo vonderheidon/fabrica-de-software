@@ -167,6 +167,28 @@ describe('Ações do Guia no Quadro', () => {
   });
 });
 
+describe('Gerar tickets', () => {
+  it('AC-2: Gerar tickets sends the /to-tickets instruction with the Spec reference to the open session, or opens one with it; Em nova sessão opens another', async () => {
+    const f = await httpFixture();
+    const first = await f.post({ target: { kind: 'generate_tickets', issue_number: 162 } });
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ action: 'opened', session_id: 's-1' });
+    const instruction = f.requests[0]!.instruction!;
+    expect(instruction).toContain('/to-tickets na Spec #162');
+    expect(instruction).toContain('sub-issue da Spec #162');
+    expect(instruction).toContain('Status Backlog');
+    expect(instruction).toContain('ready-for-agent (ou ready-for-human');
+
+    const second = await f.post({ target: { kind: 'generate_tickets', issue_number: 163 } });
+    expect(second.json()).toMatchObject({ action: 'instructed', session_id: 's-1' });
+    expect(f.requests[1]!.instruction).toContain('Spec #163');
+
+    const fresh = await f.post({ new_session: true, target: { kind: 'generate_tickets', issue_number: 162 } });
+    expect(fresh.json()).toMatchObject({ action: 'opened' });
+    expect(f.requests[2]).toMatchObject({ newSession: true, instruction });
+  });
+});
+
 describe('Iniciar projeto', () => {
   it('AC-3: Iniciar projeto opens a new session even with another open, and the first instruction is the /grill-with-docs interview with the /wayfinder hand-off', async () => {
     const f = await httpFixture();

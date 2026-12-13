@@ -53,7 +53,7 @@ Situação de uma issue com `ready-for-human`: pertence à coluna de seu Status,
 _Avoid_: Bloqueada, indisponível
 
 **Spec**:
-Issue que descreve uma funcionalidade e agrupa como sub-issues os tickets que a implementam. Não roda na esteira; quem roda é cada ticket.
+Issue que descreve uma funcionalidade e agrupa como sub-issues os tickets que a implementam. Não roda na esteira; quem roda é cada ticket. O Quadro reconhece a Spec pelo título `Spec:` (a `/to-spec` publica assim) ou, já com tickets, pelas sub-issues; uma issue com `Spec:` no título que seja sub-issue de outra é um ticket. Antes dos tickets, o card da Spec mostra **Gerar tickets**, ação do Guia que manda a Sessão do Guia rodar `/to-tickets` sobre ela, e nunca Executar. Com a primeira sub-issue, o card passa a mostrar o progresso dos tickets.
 _Avoid_: PRD, épico, issue executável
 
 **Agent Brief**:

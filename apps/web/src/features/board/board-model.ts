@@ -116,12 +116,12 @@ export function executeLabel(card: Runnable, pipelineBusy: boolean): 'Executar' 
 }
 
 export interface GuideCardAction {
-  label: 'Triar com o Guia' | 'Retomar triagem' | 'Próximo ticket';
+  label: 'Triar com o Guia' | 'Retomar triagem' | 'Próximo ticket' | 'Gerar tickets';
   target: GuideSessionTarget;
 }
 
-/** Guide action of a card in Triagem, a `ready-for-agent` card missing criteria/brief, or a map with a frontier ticket. */
-export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situation' | 'triage' | 'map'>): GuideCardAction | null {
+/** Guide action of a card in Triagem, a `ready-for-agent` card missing criteria/brief, a map with a frontier ticket, or a Spec that has no tickets yet. */
+export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situation' | 'triage' | 'map' | 'spec'>): GuideCardAction | null {
   if (card.kind !== 'issue' || card.number === null) return null;
   if (card.situation.code === 'triage') {
     if (card.triage?.reason === 'awaiting_info') {
@@ -131,6 +131,10 @@ export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situati
   }
   if (card.situation.code === 'missing_criteria') {
     return { label: 'Triar com o Guia', target: { kind: 'triage', issue_number: card.number } };
+  }
+  // A Spec with tickets carries its progress (`card.spec`); without it the Spec still has none to show.
+  if (card.situation.code === 'spec' && !card.spec) {
+    return { label: 'Gerar tickets', target: { kind: 'generate_tickets', issue_number: card.number } };
   }
   if (card.situation.code === 'map') {
     const first = card.map?.frontier[0];

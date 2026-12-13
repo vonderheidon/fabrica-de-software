@@ -49,7 +49,7 @@ export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$pro
     labels(first:50) { nodes { name } ${page} }
     blockedBy(first:100) { nodes { id number title url state } ${page} }
     comments(last:${briefWindow}) { ${briefComments} }
-    subIssuesSummary { total completed }
+    subIssuesSummary { total completed } parent { number }
     projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
   project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
 }`;

@@ -25,6 +25,7 @@ const briefing = [
 export type GuideTarget =
   | { kind: 'triage'; issueNumber: number; resume?: boolean }
   | { kind: 'next_ticket'; mapNumber: number; ticketNumber: number }
+  | { kind: 'generate_tickets'; issueNumber: number }
   | { kind: 'start_project' };
 
 function instructionFor(target: GuideTarget | undefined): string | undefined {
@@ -34,6 +35,9 @@ function instructionFor(target: GuideTarget | undefined): string | undefined {
   }
   if (target.kind === 'start_project') {
     return 'Use /grill-with-docs para entrevistar o operador sobre a ideia do projeto, começando pela entrevista inicial. Quando a ideia não couber numa sessão, proponha passar ao /wayfinder.';
+  }
+  if (target.kind === 'generate_tickets') {
+    return `Use /to-tickets na Spec #${target.issueNumber}: leia o corpo e os comentários dela e proponha a divisão em tickets (fatias verticais, com os bloqueios de cada um). Apresente a divisão ao operador e só publique depois que ele aprovar: cada ticket como sub-issue da Spec #${target.issueNumber}, com bloqueios nativos do GitHub, no Project do repositório com Status Backlog, e com ready-for-agent (ou ready-for-human quando exigir uma pessoa). Não feche nem altere a Spec.`;
   }
   return `Use /wayfinder no mapa #${target.mapNumber} para resolver o ticket #${target.ticketNumber} da fronteira.`;
 }

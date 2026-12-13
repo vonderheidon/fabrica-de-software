@@ -18,7 +18,7 @@ const fixtures: AttemptFixture[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const f of fixtures.splice(0)) { await f.pipeline.close(); await f.close(); } });
 
 const STATUS = { fieldId: 'FIELD_test', ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' };
-interface Seed extends IssueRelations { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string; labels?: string[]; comments?: IssueContext['comments'] }
+interface Seed extends IssueRelations { id: string; number: number; item: string; project: string; status?: string; assignees?: string[]; blockers?: IssueContext['blockers']; body?: string; title?: string; labels?: string[]; comments?: IssueContext['comments'] }
 
 /** Two projects with automation on — "Project" (the fixture's) and "Alpha", registered later but first in the rotation — and the issues each Board shows. */
 async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?: string } = {}) {
@@ -45,13 +45,13 @@ async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?
   const issues = new Map<string, IssueContext>();
   const items = new Map<string, ProjectItem[]>();
   function seed(entry: Seed): void {
-    issues.set(entry.id, { ...structuredClone(f.issue), id: entry.id, number: entry.number, url: `${f.issue.repository.url}/issues/${entry.number}`, title: `Issue ${entry.number}`,
+    issues.set(entry.id, { ...structuredClone(f.issue), id: entry.id, number: entry.number, url: `${f.issue.repository.url}/issues/${entry.number}`, title: entry.title ?? `Issue ${entry.number}`,
       ...(entry.body ? { body: entry.body } : {}), ...(entry.labels ? { labels: entry.labels } : {}), ...(entry.comments ? { comments: entry.comments } : {}),
       ...(entry.subIssues ? { subIssues: entry.subIssues } : {}), ...(entry.parentNumber ? { parentNumber: entry.parentNumber } : {}), ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
       assignees: (entry.assignees ?? ['ACCOUNT_test']).map(id => ({ id, login: id === 'ACCOUNT_test' ? 'test-user' : id.toLowerCase() })), blockers: entry.blockers ?? [],
       memberships: [{ itemId: entry.item, projectId: entry.project, archived: false, statusValues: [{ fieldId: STATUS.fieldId, optionId: entry.status ?? STATUS.ready, name: 'x' }] }] });
     const list = items.get(entry.project) ?? [];
-    list.push({ id: entry.item, archived: false, kind: 'issue', contentId: entry.id, title: `Issue ${entry.number}`, url: `${f.issue.repository.url}/issues/${entry.number}`, executable: true });
+    list.push({ id: entry.item, archived: false, kind: 'issue', contentId: entry.id, title: entry.title ?? `Issue ${entry.number}`, url: `${f.issue.repository.url}/issues/${entry.number}`, executable: true });
     items.set(entry.project, list);
   }
   seeds.forEach(seed);
@@ -426,6 +426,43 @@ describe('Spec', () => {
     expect(view.columns.backlog.find(card => card.number === 61)!.situation.code).toBe('mine_available');
     expect(view.columns.triage.map(card => card.number)).toEqual([62]);
     expect(view.columns.backlog.find(card => card.number === 61)!.spec).toBeUndefined();
+  });
+});
+
+describe('Spec sem tickets', () => {
+  const SEEDS = [
+    { id: 'I_new', number: 70, item: 'ITEM_new', project: 'PVT_test', status: STATUS.ready, labels: ['ready-for-agent'], title: 'Spec: Gerar tickets', body: '## Problema\nX' },
+    { id: 'I_stripped', number: 71, item: 'ITEM_stripped', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-human'], title: 'spec : sem ready-for-agent' },
+    { id: 'I_child', number: 72, item: 'ITEM_child', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], title: 'Spec: com pai', parentNumber: 60 },
+    { id: 'I_plain', number: 73, item: 'ITEM_plain', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], title: 'Corrigir a Spec: tela' },
+  ];
+  async function specsView() {
+    const { f } = await world({ automation: true, seeds: SEEDS });
+    const board = dispatchBoard(f, { now });
+    await board.sync(f.projectId);
+    return { f, board, view: board.view(f.projectId) };
+  }
+
+  it('AC-1: the open issue titled Spec: with no sub-issues nor parent is a spec card without progress, out of the Fila Ready and not executable', async () => {
+    const { f, board, view } = await specsView();
+    const cards = view.columns.ready.concat(view.columns.backlog);
+    for (const number of [70, 71]) {
+      const card = cards.find(item => item.number === number)!;
+      expect(card.situation).toEqual({ code: 'spec' });
+      expect(card.spec).toBeUndefined();
+    }
+    const nominated = board.candidateSummary(f.projectId).nextCandidates.map(candidate => candidate.number);
+    expect(nominated).not.toContain(70);
+    expect(nominated).not.toContain(71);
+    expect(view.pipeline.queue_size).toBe(0);
+    expect(board.issue(f.projectId, 'I_new').view.settings.locked_reason).toBe('not_executable');
+  });
+
+  it('AC-6: a Spec: issue that is a sub-issue, and an ordinary ready-for-agent ticket, stay executable tickets', async () => {
+    const { view } = await specsView();
+    const cards = view.columns.ready.concat(view.columns.backlog);
+    expect(cards.find(item => item.number === 72)!.situation.code).not.toBe('spec');
+    expect(cards.find(item => item.number === 73)!.situation.code).toBe('mine_available');
   });
 });
 

@@ -160,6 +160,10 @@ describe('marcações do fluxo', () => {
       label: 'Próximo ticket', target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 },
     });
     expect(guideActionOf(issue(2, { code: 'map' }, null, { total: 1, decided: 1, complete: true, frontier: [], blocked: [], decisions: [] }))).toBeNull();
+    expect(guideActionOf({ ...issue(60, { code: 'spec' }) })).toEqual({
+      label: 'Gerar tickets', target: { kind: 'generate_tickets', issue_number: 60 },
+    });
+    expect(guideActionOf({ ...issue(61, { code: 'spec' }), spec: { closed: 0, total: 2, tickets: [] } })).toBeNull();
     expect(guideActionOf(issue(5, { code: 'available' }))).toBeNull();
     expect(guideActionOf(issue(6, { code: 'human' }))).toBeNull();
   });
