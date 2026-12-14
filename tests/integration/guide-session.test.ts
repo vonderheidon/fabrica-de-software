@@ -175,9 +175,9 @@ describe('Gerar tickets', () => {
     expect(first.json()).toMatchObject({ action: 'opened', session_id: 's-1' });
     const instruction = f.requests[0]!.instruction!;
     expect(instruction).toContain('/to-tickets na Spec #162');
-    expect(instruction).toContain('sub-issue da Spec #162');
-    expect(instruction).toContain('Status Backlog');
-    expect(instruction).toContain('ready-for-agent (ou ready-for-human');
+    expect(instruction).toContain('sub-issues da Spec #162');
+    const { briefing } = f.requests[0]!;
+    expect(briefing).toMatch(/\/to-tickets.*sub-issue da Spec.*bloqueios nativos.*Status Backlog.*ready-for-agent \(ou ready-for-human/);
 
     const second = await f.post({ target: { kind: 'generate_tickets', issue_number: 163 } });
     expect(second.json()).toMatchObject({ action: 'instructed', session_id: 's-1' });

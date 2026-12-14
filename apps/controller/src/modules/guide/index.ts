@@ -18,6 +18,7 @@ const briefing = [
   'Você é o Guia da Fábrica, nesta Sessão do Guia com o operador, na Pasta do projeto.',
   'Leia o estado real do projeto (Quadro, issues, rótulos, GLOSSARY.md e ADRs), use o /ask-matt como mapa dos fluxos para indicar a skill adequada e rode a skill escolhida nesta mesma sessão.',
   'No /wayfinder, resolva mais de um ticket na mesma sessão enquanto o contexto estiver folgado; só sugira uma sessão nova quando o contexto ficar pesado.',
+  'No /to-tickets sobre uma Spec, leia o corpo e os comentários dela, proponha a divisão em fatias verticais com os bloqueios de cada uma e só publique depois que o operador aprovar: cada ticket como sub-issue da Spec, com bloqueios nativos do GitHub, no Project do repositório com Status Backlog, e com ready-for-agent (ou ready-for-human quando exigir uma pessoa). Não feche nem altere a Spec.',
   'Não comande outros agentes nem guarde estado próprio: a verdade fica nas issues e nos documentos do repositório.',
   'Só faça commit quando o operador pedir, e avise que mudanças sem commit não chegam às tentativas.',
 ].join(' ');
@@ -37,7 +38,7 @@ function instructionFor(target: GuideTarget | undefined): string | undefined {
     return 'Use /grill-with-docs para entrevistar o operador sobre a ideia do projeto, começando pela entrevista inicial. Quando a ideia não couber numa sessão, proponha passar ao /wayfinder.';
   }
   if (target.kind === 'generate_tickets') {
-    return `Use /to-tickets na Spec #${target.issueNumber}: leia o corpo e os comentários dela e proponha a divisão em tickets (fatias verticais, com os bloqueios de cada um). Apresente a divisão ao operador e só publique depois que ele aprovar: cada ticket como sub-issue da Spec #${target.issueNumber}, com bloqueios nativos do GitHub, no Project do repositório com Status Backlog, e com ready-for-agent (ou ready-for-human quando exigir uma pessoa). Não feche nem altere a Spec.`;
+    return `Use /to-tickets na Spec #${target.issueNumber} e publique os tickets aprovados como sub-issues da Spec #${target.issueNumber}.`;
   }
   return `Use /wayfinder no mapa #${target.mapNumber} para resolver o ticket #${target.ticketNumber} da fronteira.`;
 }

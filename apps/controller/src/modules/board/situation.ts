@@ -58,7 +58,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
   return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed,
-    openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, specWithoutTickets: isSpecWithoutTickets({ title: facts.title, subIssues: facts.subIssues, parentNumber: item.issue?.parentNumber ?? null }), parentNumber: item.issue?.parentNumber ?? null, incomplete: !facts.complete };
+    openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, specWithoutTickets: isSpecWithoutTickets(facts), parentNumber: facts.parentNumber, incomplete: !facts.complete };
 }
 
 /** Order inside a project: Board position (when enabled and every item has one), then issue number, then ID. */
