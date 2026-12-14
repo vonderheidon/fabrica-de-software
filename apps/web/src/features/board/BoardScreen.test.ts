@@ -461,6 +461,26 @@ it('AC-3: Próximo ticket sends the map and the first ticket of the frontier, an
   expect(disabledBtn.disabled).toBe(true);
 });
 
+it('AC-2: a Spec without tickets shows Gerar tickets instead of Executar, sends generate_tickets, and "em nova sessão" sends it to another session', async () => {
+  const bare: BoardCard = card(70, 'ready', 'Spec: Gerar tickets', { code: 'spec' });
+  requestJson.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === '/api/v1/projects/p1/guide' && init?.method === 'POST') return { action: 'opened', session_id: 's-1', terminal_name: 'factory-g1' };
+    return view({ columns: { ...view().columns, ready: [bare] } });
+  });
+  await render();
+  const article = [...container.querySelectorAll('article')].find(item => item.textContent?.includes('Gerar tickets'))!;
+  expect([...article.querySelectorAll('button')].map(item => item.textContent)).toEqual(['Spec: Gerar tickets', 'Gerar tickets', 'em nova sessão']);
+  await act(async () => (container.querySelector('button[aria-label="Gerar tickets #70"]') as HTMLButtonElement).click());
+  await settle();
+  await act(async () => (container.querySelector('button[aria-label="Gerar tickets #70 em nova sessão"]') as HTMLButtonElement).click());
+  await settle();
+  const bodies = requestJson.mock.calls.filter(call => call[0] === '/api/v1/projects/p1/guide').map(call => JSON.parse(String((call[1] as RequestInit).body)));
+  expect(bodies).toEqual([
+    { target: { kind: 'generate_tickets', issue_number: 70 } },
+    { new_session: true, target: { kind: 'generate_tickets', issue_number: 70 } },
+  ]);
+});
+
 it('AC-4: "em nova sessão" on a card action sends new_session: true with the target', async () => {
   const newCard: BoardCard = { ...card(40, 'backlog', 'Ideia nova', { code: 'triage' }), triage: { reason: 'new', labels: ['needs-triage'] } };
   requestJson.mockImplementation(async (path: string, init?: RequestInit) => {

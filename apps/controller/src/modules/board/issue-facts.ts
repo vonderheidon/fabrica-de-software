@@ -27,6 +27,8 @@ export interface IssueFacts {
   labels: readonly string[];
   /** Progress of its sub-issues, or null: an issue with sub-issues is a Spec, and the pipeline runs its tickets, never the Spec. */
   subIssues: { total: number; completed: number } | null;
+  /** The number of its parent issue, when it is a sub-issue. */
+  parentNumber: number | null;
   statusOptionId: string | null;
   /** False when the read capped a connection: the facts cannot be trusted. */
   complete: boolean;
@@ -38,16 +40,25 @@ const openBlockersOf = (blockers: readonly { number: number; state: string }[]):
 export function factsOfItem(item: BoardItem, mapping: Mapping): IssueFacts | null {
   const issue = item.issue;
   if (item.kind !== 'issue' || !issue) return null;
-  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null,
+  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null, parentNumber: issue.parentNumber ?? null,
     statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete && issue.labelsComplete && issue.agentBriefComplete !== false };
 }
 
 /** The facts of the issue as GitHub says it now (the `beforeSend` of the writes and the readback). Whole by construction. */
 export function factsOfObservation(observation: IssueObservation, mapping: Mapping): IssueFacts {
   const { issue } = observation;
-  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null,
+  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null, parentNumber: issue.parentNumber ?? null,
     statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
 }
+
+/** The Spec the `/to-spec` publishes carries `Spec:` in its title. */
+const specTitle = /^\s*spec\s*:/i;
+/**
+ * A Spec that has no tickets yet: an issue titled `Spec:`, with no sub-issues and no parent (with a parent it is a ticket). Whatever its labels: the Action may take `ready-for-agent` off it and it is still a Spec.
+ * It is never executable: the Guia turns it into tickets ("Gerar tickets").
+ */
+export const isSpecWithoutTickets = (facts: Pick<IssueFacts, 'title' | 'subIssues' | 'parentNumber'>): boolean =>
+  facts.subIssues === null && facts.parentNumber === null && specTitle.test(facts.title ?? '');
 
 /** Objetivo and Critérios de aceite as the attempt will read them from the issue: from the Agent Brief when it has one, else from the body. The one reading of the criteria rule. */
 export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBrief'>): ReturnType<typeof interpretIssue> => interpretIssue({ title: facts.title ?? '', body: facts.body, agentBrief: facts.agentBrief });
@@ -59,5 +70,5 @@ export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBr
 export function isEligible(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
   return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId
     && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid
-    && facts.subIssues === null && isReadyForAgent(facts.labels);
+    && facts.subIssues === null && !isSpecWithoutTickets(facts) && isReadyForAgent(facts.labels);
 }

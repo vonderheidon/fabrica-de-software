@@ -49,7 +49,7 @@ export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$pro
     labels(first:50) { nodes { name } ${page} }
     blockedBy(first:100) { nodes { id number title url state } ${page} }
     comments(last:${briefWindow}) { ${briefComments} }
-    subIssuesSummary { total completed }
+    subIssuesSummary { total completed } parent { number }
     projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
   project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
 }`;
@@ -66,7 +66,7 @@ export const boardItemsQuery = `query FactoryBoardItems($id:ID!,$cursor:String) 
 /** Single issue fields for incremental Board refresh (without comments), 1 point. */
 export const boardIssueQuery = `query FactoryBoardIssue($id:ID!) { node(id:$id) { __typename ... on Issue { ${boardIssueFields} } } }`;
 /** Newest comments of a single issue to find its latest Agent Brief, 1 point. */
-export const issueBriefCommentsQuery = `query FactoryIssueBriefComments($id:ID!) { node(id:$id) { __typename ... on Issue { comments(last:${briefWindow}) { ${briefComments} } } } }`;
+export const issueBriefCommentsQuery = `query FactoryIssueBriefComments($id:ID!) { node(id:$id) { __typename ... on Issue { id comments(last:${briefWindow}) { ${briefComments} } } } }`;
 /**
  * The sub-issues of one map or Spec, a single page of 50 with what its card needs (state, labels, assignees and blockers) and nothing else:
  * 3 connections per sub-issue, so 2 points per issue, read with the sync of the Board and only for the open maps and Specs it found.

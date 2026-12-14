@@ -1,7 +1,7 @@
 import type { BoardColumnKey, BoardItem, BoardSituation } from '#contracts';
 import { compareText, type Mapping } from './context.js';
 import { placeOf, type FlowPlace } from './flow.js';
-import { factsOfItem, isEligible, readCriteria } from './issue-facts.js';
+import { factsOfItem, isEligible, isSpecWithoutTickets, readCriteria } from './issue-facts.js';
 
 const columnByKey = { backlog: 'backlog', ready: 'ready', in_progress: 'in_progress', in_review: 'in_review', delivered: 'done' } as const satisfies Record<keyof Mapping['status_option_ids'], BoardColumnKey>;
 
@@ -25,6 +25,8 @@ export interface Assessment {
   place: FlowPlace;
   /** Progress of its sub-issues when the issue is a Spec, else null. */
   spec: { total: number; completed: number } | null;
+  /** An open `Spec:` issue with no sub-issues yet: the card is a Spec that offers "Gerar tickets", never Executar. */
+  specWithoutTickets: boolean;
   /** The number of its parent issue, when it is a sub-issue. */
   parentNumber: number | null;
   incomplete: boolean;
@@ -47,7 +49,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const base = { itemId: item.id, kind: item.kind, issueId: item.contentId, title: item.title, url: item.url, column, ready: column === 'ready', position: item.position ?? null };
   const facts = factsOfItem(item, rule.mapping);
   if (!facts) {
-    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, place: pipeline, spec: null, parentNumber: null, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
+    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, place: pipeline, spec: null, specWithoutTickets: false, parentNumber: null, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
   }
   const closed = facts.state !== 'OPEN';
   // Done and closed issues keep their column: only open issues still on the way are sorted by label.
@@ -56,7 +58,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
   return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed,
-    openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, parentNumber: item.issue?.parentNumber ?? null, incomplete: !facts.complete };
+    openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, specWithoutTickets: isSpecWithoutTickets(facts), parentNumber: facts.parentNumber, incomplete: !facts.complete };
 }
 
 /** Order inside a project: Board position (when enabled and every item has one), then issue number, then ID. */
@@ -86,7 +88,7 @@ export function situationOf(a: Assessment, facts: SituationFacts): BoardSituatio
   if (a.place.lane === 'hidden' || a.place.lane === 'inmap') return { code: 'unavailable' };
   if (a.place.lane === 'maps') return { code: 'map' };
   if (a.place.lane === 'triage') return { code: 'triage' };
-  if (a.spec) return { code: 'spec' };
+  if (a.spec || a.specWithoutTickets) return { code: 'spec' };
   if (a.place.lane === 'pipeline' && a.place.human) return { code: 'human' };
   if (a.assignees.length > 1) return { code: 'co_assigned' };
   const other = a.assignees.length === 1 && a.assignees[0]!.id !== facts.accountId ? a.assignees[0]! : null;

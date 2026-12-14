@@ -5,6 +5,8 @@ import { assessIssueReadiness, createClient } from './client.js';
 import { createGitHub } from './index.js';
 import type { GitHubClient, IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext } from './index.js';
 import { GraphQLReader, collect, result, type CommandResponse, type GhRunner } from './transport.js';
+import { issueObservationQuery } from './queries.js';
+import { asGitHubReturns } from '../../../../../tests/fixtures/graphql-selection.js';
 
 const account = { id: 'U_900719925474099312345', login: 'operator' };
 const wireRepository = { id: 'R_1', name: 'actual-repo', owner: account, url: 'https://github.com/operator/actual-repo', defaultBranchRef: { name: 'main' }, isPrivate: true, isArchived: false };
@@ -78,6 +80,12 @@ describe('issue context projections by purpose', () => {
     expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).toMatchObject({ subIssues: { total: 4, completed: 1 } });
     expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).not.toHaveProperty('subIssues');
     expect(calls).toHaveLength(2);
+  });
+
+  it('the observation of an issue reports its parent from what GitHub returns for the observation query', async () => {
+    const { client } = fixture([http({ data: asGitHubReturns(issueObservationQuery, observationData({ parent: { number: 3 } })) }), http({ data: asGitHubReturns(issueObservationQuery, observationData({ parent: null })) })]);
+    expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).toMatchObject({ parentNumber: 3 });
+    expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).not.toHaveProperty('parentNumber');
   });
 
   describe('Agent Brief of the issue', () => {

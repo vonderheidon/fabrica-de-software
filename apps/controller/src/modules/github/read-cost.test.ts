@@ -3,6 +3,7 @@ import { createClient, lowQuotaShare, projectCacheTtlMs } from './client.js';
 import { boardDoneItemsQuery, boardIssueQuery, boardItemsProbeQuery, boardItemsQuery, boardItemsSummaryQuery, issueBriefCommentsQuery, issueObservationQuery, mapChildrenQuery } from './queries.js';
 import { createGitHub, createObservationCycle } from './index.js';
 import { GraphQLReader, type CommandResponse, type GhRunner } from './transport.js';
+import { asGitHubReturns } from '../../../../../tests/fixtures/graphql-selection.js';
 
 const account = { id: 'U_1', login: 'operator' };
 const repository = { id: 'R_1', name: 'repo', owner: account, url: 'https://github.com/operator/repo', defaultBranchRef: { name: 'main' }, isPrivate: true, isArchived: false };
@@ -197,6 +198,12 @@ describe('board query', () => {
     const brief = await client.getIssueAgentBrief('I_1');
     expect(brief).toMatchObject({ state: 'complete', data: { agentBrief: '## Agent Brief\nok' } });
     expect(calls[3]?.query).toContain('FactoryIssueBriefComments');
+  });
+
+  it('reads the brief from what GitHub returns for the brief query, which carries only the selected fields', async () => {
+    const node = { __typename: 'Issue', id: 'I_1', number: 1, comments: comments([{ body: '## Agent Brief\nok', authorAssociation: 'OWNER' }]) };
+    const { client } = counted([http({ data: asGitHubReturns(issueBriefCommentsQuery, { node }) })]);
+    expect(await client.getIssueAgentBrief('I_1')).toMatchObject({ state: 'complete', data: { agentBrief: '## Agent Brief\nok' } });
   });
 });
 
