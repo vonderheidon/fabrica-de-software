@@ -133,6 +133,8 @@ function toHttpControllerEvent(value: Static<typeof ControllerEvent>): Static<ty
     ...(value.context.attemptCreatedAtMs === undefined ? {} : { attempt_created_at_ms: value.context.attemptCreatedAtMs }),
     ...(value.context.round === undefined ? {} : { round: value.context.round }),
     ...(value.context.role === undefined ? {} : { role: value.context.role }),
+    ...(value.context.destination === undefined ? {} : { destination: value.context.destination }),
+    ...(value.context.position === undefined ? {} : { position: value.context.position }),
   } }), seq: value.seq, entity_type: value.entityType, entity_id: value.entityId, operation_id: value.operationId, event_type: value.eventType, entity_revision: value.entityRevision, occurred_at_ms: value.occurredAtMs, facts: value.facts, ...(value.projectId === undefined ? {} : { project_id: value.projectId }), ...(value.attemptId === undefined ? {} : { attempt_id: value.attemptId }) };
 }
 

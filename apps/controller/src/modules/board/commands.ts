@@ -25,6 +25,12 @@ export interface CommandDependencies {
 
 type Write = Parameters<GitHubPorts['mutate']>[0]['command'];
 
+/** The number the Histórico shows for the card; a card of the Quadro that an operator command acts on is always an issue. */
+function numberOf(item: BoardItem): number {
+  if (!item.issue) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'A issue ainda não foi lida no Quadro.', 'Sincronize o Quadro e confira a issue.');
+  return item.issue.number;
+}
+
 /** The operator commands on an issue: Executar and the move between Backlog and Ready. One at a time, each registered before any GitHub write and confirmed by the state each write returns (a read only when the answer was unusable). */
 export function createCommands(ctx: BoardContext, { cards, sync, updates, preparations, start }: { cards: Cards; sync: Sync; updates: Pick<LocalUpdates, 'issueObserved'> } & CommandDependencies) {
   const { storage, github, logFailure, run } = ctx;
@@ -54,7 +60,7 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
             const first = prerequisites[0]!;
             throw new OperationError(409, first.code, first.message, { facts: { prerequisite_codes: prerequisites.map(entry => entry.code).join(',') }, recovery: first.recovery });
           }
-          return () => concludeExecute(scope, item, target.issueVersion, { ...ports, start });
+          return { issueNumber: numberOf(item), conclude: () => concludeExecute(scope, item, target.issueVersion, { ...ports, start }) };
         },
       });
     });
@@ -174,14 +180,14 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
         async beforeRegistering() {
           const { scope, item } = guard.admit(command);
           if (item.status?.optionId === scope.mapping.status_option_ids[to === 'Ready' ? 'ready' : 'backlog']) throw refuse(409, 'STATUS_UNCHANGED', `A issue já está em ${to}.`, 'Sincronize o Quadro.');
-          if (to === 'Backlog') return () => concludeMoveToBacklog(scope, item, target.issueVersion, ports);
+          if (to === 'Backlog') return { issueNumber: numberOf(item), conclude: () => concludeMoveToBacklog(scope, item, target.issueVersion, ports) };
           // A card in Ready is startable by the automatic rotation: the local prerequisites hold before anything is written, as in Executar. The origin repository is not asked of GitHub here: it is checked when the attempt starts.
           const prerequisites = await preparations!.checkStart(projectId, issueId, { origin: false });
           if (prerequisites.length > 0) {
             const first = prerequisites[0]!;
             throw new OperationError(409, first.code, first.message, { facts: { prerequisite_codes: prerequisites.map(entry => entry.code).join(',') }, recovery: first.recovery });
           }
-          return () => concludeMoveToReady(scope, item, target.issueVersion, ports);
+          return { issueNumber: numberOf(item), conclude: () => concludeMoveToReady(scope, item, target.issueVersion, ports) };
         },
       });
     });
