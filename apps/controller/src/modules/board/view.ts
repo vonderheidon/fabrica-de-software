@@ -81,7 +81,8 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
             : 'Os ajustes só podem ser editados em cards que podem ser executados ou enfileirados.', { recovery: 'Sincronize o Quadro e abra a issue de novo.' });
       }
     }
-    const operation = storage.changeIssueSettings({ projectId, issueId, operationId, expectedRevision,
+    const issueNumber = cards.itemOf(projectId, issueId)?.issue?.number ?? storage.getIssueHistory(projectId, issueId)?.number ?? undefined;
+    const operation = storage.changeIssueSettings({ projectId, issueId, operationId, expectedRevision, ...(issueNumber === undefined ? {} : { issueNumber }),
       ...(input === null ? { kind: 'issue_settings.delete' as const } : { kind: 'issue_settings.save' as const, body: input }) });
     return { operationId: operation.operation_id, receipt: operation.receipt!, settings: settingsSection(storage, projectId, issueId, cards.lockFor(projectId, issueId, true)) };
   }
