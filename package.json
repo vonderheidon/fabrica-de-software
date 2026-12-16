@@ -20,7 +20,7 @@
     "lint": "node scripts/check-boundaries.mjs",
     "test": "vitest run",
     "test:compiled": "node scripts/smoke-compiled.mjs",
-    "test:browser": "node tests/browser/attempt-history.mjs && node tests/browser/stage-connection.mjs && node tests/browser/shutdown.mjs",
+    "test:browser": "node tests/browser/attempt-history.mjs && node tests/browser/stage-connection.mjs && node tests/browser/shutdown.mjs && node tests/browser/board-drop-height.mjs",
     "test:http": "vitest run --config config/vitest.http.config.ts",
     "test:execution-compiled": "node scripts/smoke-execution.mjs",
     "test:acceptance": "vitest run tests/acceptance",

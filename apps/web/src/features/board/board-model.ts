@@ -154,3 +154,28 @@ export function dropTarget(column: LaneKey, from: BoardColumnKey | null): 'allow
   if (column === from) return 'origin';
   return column === 'backlog' || column === 'ready' ? 'allowed' : 'forbidden';
 }
+
+/**
+ * A move the operator made that the Board has not caught up with. `checking`: the controller has not answered ("Conferindo no GitHub…", not draggable);
+ * `settled`: answered and kept, shown until the Board snapshot `settledOn` is replaced. `position` is the index in the destination (absent: the end),
+ * which is where a reorder will say it; `to` is a column of the Status (Done joins when dragging to Done exists).
+ */
+export interface PendingMove {
+  projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: Exclude<BoardColumnKey, 'done'>; position?: number;
+  phase: 'checking' | 'settled'; settledOn?: BoardView | null;
+}
+
+/** The columns of the Board with each pending move applied: the card leaves its origin and enters the destination (at `position`, else the end). A card the Board no longer shows in its origin is left alone. */
+export function withPendingMoves(columns: BoardView['columns'], moves: readonly PendingMove[], projectId: string): BoardView['columns'] {
+  const result = { ...columns };
+  for (const move of moves) {
+    if (move.projectId !== projectId) continue;
+    const card = result[move.from].find(candidate => candidate.issue_id === move.issueId);
+    if (!card) continue;
+    result[move.from] = result[move.from].filter(candidate => candidate !== card);
+    const destination = [...result[move.to]];
+    destination.splice(move.position ?? destination.length, 0, { ...card, column: move.to });
+    result[move.to] = destination;
+  }
+  return result;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel, withPendingMoves } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
 const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = [], triage: BoardCard['triage'] = null) => ({ column, situation, assignees, triage });
@@ -166,5 +166,28 @@ describe('marcações do fluxo', () => {
     expect(guideActionOf({ ...issue(61, { code: 'spec' }), spec: { closed: 0, total: 2, tickets: [] } })).toBeNull();
     expect(guideActionOf(issue(5, { code: 'available' }))).toBeNull();
     expect(guideActionOf(issue(6, { code: 'human' }))).toBeNull();
+  });
+});
+
+describe('pending moves over the Board', () => {
+  const full = (number: number, column: 'backlog' | 'ready') => ({ item_id: `ITEM_${number}`, issue_id: `I_${number}`, number, column }) as BoardCard;
+  const columns = (backlog: BoardCard[], ready: BoardCard[]) => ({ triage: [], maps: [], backlog, ready, in_progress: [], in_review: [] });
+
+  it('AC-1: moves the card to the end of the destination and out of the origin', () => {
+    const result = withPendingMoves(columns([full(5, 'backlog'), full(6, 'backlog')], [full(30, 'ready')]), [{ projectId: 'p1', issueId: 'I_5', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1');
+    expect(result.backlog.map(item => item.number)).toEqual([6]);
+    expect(result.ready.map(item => item.number)).toEqual([30, 5]);
+    expect(result.ready[1]!.column).toBe('ready');
+  });
+
+  it('places the card at the position the move carries', () => {
+    const result = withPendingMoves(columns([full(5, 'backlog')], [full(30, 'ready'), full(31, 'ready')]), [{ projectId: 'p1', issueId: 'I_5', from: 'backlog', to: 'ready', position: 1, phase: 'checking' }], 'p1');
+    expect(result.ready.map(item => item.number)).toEqual([30, 5, 31]);
+  });
+
+  it('ignores moves of another project and cards the Board no longer shows in the origin', () => {
+    const board = columns([full(5, 'backlog')], []);
+    expect(withPendingMoves(board, [{ projectId: 'p2', issueId: 'I_5', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1')).toEqual(board);
+    expect(withPendingMoves(board, [{ projectId: 'p1', issueId: 'I_9', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1')).toEqual(board);
   });
 });
