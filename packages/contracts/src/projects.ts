@@ -168,7 +168,6 @@ TypeRegistry.Set(ProjectMappingDistinctKind, (_schema, value) => {
 const ProjectMappingDistinctConstraint = Type.Unsafe({ [Kind]: ProjectMappingDistinctKind, type: 'object' });
 export const ProjectMapping = Type.Intersect([ProjectMappingShape, ProjectMappingDistinctConstraint]);
 export type ProjectMapping = Static<typeof ProjectMapping>;
-export const QueueOrder = Type.Object({ use_board_position: Type.Boolean() }, closed);
 export const ProjectConfiguration = Type.Object({
   source: Type.Object({ ...OriginSource.properties, repository_id: Type.Optional(text(256)), repository_url: Type.Optional(text(4096)) }, closed),
   base_branch: text(1024),
@@ -177,7 +176,7 @@ export const ProjectConfiguration = Type.Object({
   github_project: Type.Union([ProjectMapping, Type.Null()]),
   implementer_profile_id: Type.Union([OperationId, Type.Null()]), reviewer_profile_id: Type.Union([OperationId, Type.Null()]),
   correction_limit: Type.Integer({ minimum: 0, maximum: 5 }),
-  default_delivery_mode: DeliveryMode, automation_enabled: Type.Boolean(), queue_order: QueueOrder,
+  default_delivery_mode: DeliveryMode, automation_enabled: Type.Boolean(),
   guidance: Type.String({ maxLength: 8192 }),
   /** Limpeza do ambiente by default after a successful Commit or PR delivery; off when absent. */
   cleanup_workspace: Type.Optional(Type.Boolean()),
@@ -185,7 +184,7 @@ export const ProjectConfiguration = Type.Object({
 export type ProjectConfiguration = Static<typeof ProjectConfiguration>;
 export const ProjectChanges = Type.Partial(Type.Object({
   ...ProjectConfiguration.properties, github_project: Type.Union([ProjectMapping, Type.Null()]),
-  source: OriginSource, queue_order: Type.Partial(QueueOrder),
+  source: OriginSource,
 }, closed));
 export type ProjectChanges = Static<typeof ProjectChanges>;
 export const ConfigurationUpdate = Type.Object({ project_changes: ProjectChanges, global_changes: Type.Optional(GlobalChanges), profile_changes: Type.Optional(ProfileChanges) }, closed);

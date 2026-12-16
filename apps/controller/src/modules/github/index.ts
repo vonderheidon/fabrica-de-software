@@ -109,7 +109,7 @@ export function createGitHub(options: GitHubOptions = {}) {
     /** The only write outside an attempt: refused unless the host granted `operator_command` and `authorize` (registered operation, issue version) passes in `beforeSend`. */
     mutateOperatorCommand: async (request: import('./effects.js').OperatorCommandRequest) => {
       try { return await writeOperatorCommand(request); }
-      finally { if (request.command.kind === 'set_status') client.invalidateProject(request.command.projectId); }
+      finally { if (request.command.kind === 'set_status' || request.command.kind === 'set_position') client.invalidateProject(request.command.projectId); }
     },
     reconcilePullRequest: (effect: import('#contracts').EffectView, accountId: string) => inspectPullRequest(reader, effect, accountId),
     observeExecutable: () => observeGitHubCli(options.context),

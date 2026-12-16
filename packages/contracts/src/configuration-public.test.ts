@@ -27,7 +27,6 @@ it('rejects aliases even beside canonical keys, including partial nested updates
   for (const value of [
     { project_changes: {}, projectChanges: {} },
     { project_changes: { correction_limit: 0, correctionLimit: 0 } },
-    { project_changes: { queue_order: { use_board_position: true, useBoardPosition: true } } },
     { project_changes: {}, globalChanges: {} },
     { project_changes: {}, profileChanges: [] },
   ]) expect(Value.Check(ConfigurationUpdate, value)).toBe(false);
@@ -40,12 +39,10 @@ it('rejects aliases even beside canonical keys, including partial nested updates
   expect(Value.Check(PreparationChoices, { ...choices, overrides: { correction_limit: 0, correctionLimit: 0 } })).toBe(false);
   expect(Value.Check(ConfigurationUpdate, { project_changes: { checks: [{ id: 'legacy', command: 'npm test', cwd_relative: '.' }] } })).toBe(false);
   expect(Value.Check(PreparationChoices, { ...choices, overrides: { checks: [{ id: 'legacy', command: 'npm test', cwd_relative: '.' }] } })).toBe(false);
-  expect(ProjectConfiguration.properties.queue_order.properties).toHaveProperty('use_board_position');
-  expect(ProjectConfiguration.properties.queue_order.properties).not.toHaveProperty('priority_field_id');
-  expect(ProjectConfiguration.properties.queue_order.properties).not.toHaveProperty('priority_direction');
+  // The order inside a project is always the Board position: no "use_board_position" option, no priority field.
+  expect(ProjectConfiguration.properties).not.toHaveProperty('queue_order');
   for (const queue_order of [
-    { use_board_position: true, priority_field_id: null },
-    { use_board_position: true, priority_direction: 'asc' },
+    { use_board_position: true },
     { use_board_position: false, priority_field_id: 'PRIORITY', priority_direction: 'desc' },
   ]) expect(Value.Check(ConfigurationUpdate, { project_changes: { queue_order } })).toBe(false);
 });
@@ -74,7 +71,7 @@ it('keeps retired manual check definitions out of configuration, preparation and
 it('preserves omission, explicit null and numeric bounds without coercion', () => {
   expect(Value.Check(ConfigurationUpdate, { project_changes: {} })).toBe(true);
   expect(Value.Check(ConfigurationUpdate, { project_changes: { github_project: null, implementer_profile_id: null } })).toBe(true);
-  for (const key of ['base_branch', 'checks', 'correction_limit', 'queue_order']) {
+  for (const key of ['base_branch', 'checks', 'correction_limit']) {
     expect(Value.Check(ConfigurationUpdate, { project_changes: { [key]: null } })).toBe(false);
   }
   for (const correction_limit of [0, 5]) expect(Value.Check(ConfigurationUpdate, { project_changes: { correction_limit } })).toBe(true);

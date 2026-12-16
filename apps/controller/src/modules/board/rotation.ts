@@ -26,7 +26,7 @@ export function createRotation(ctx: BoardContext) {
     if (configuration.source.kind === 'github' && mode !== 'icr') return [];
     const rule = ruleOf(ctx, configuration, mapping);
     const ready = snapshot.items.map(item => assess(item, rule)).filter(card => card.ready && card.eligible && card.issueId !== null);
-    return orderWithinProject(ready, configuration.queue_order.use_board_position).flatMap(card => {
+    return orderWithinProject(ready).flatMap(card => {
       const cycle = storage.getQueueCycle(accountId, project.id, card.issueId!);
       if (!cycle?.ready || cycle.consumedAttemptId !== null) return [];
       if (storage.getLatestProjectIssueAttempt(project.id, configuration.source.repository_id!, card.issueId!)?.active) return [];

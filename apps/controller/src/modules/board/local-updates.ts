@@ -72,7 +72,34 @@ export function createLocalUpdates(ctx: BoardContext) {
     return { ...status, issue: { ...kept, ...(issue.agentBrief !== undefined ? { agentBrief: issue.agentBrief } : {}), state: issue.state, assignees: issue.assignees.slice(0, ASSIGNEES_READ), assigneesComplete: issue.assignees.length <= ASSIGNEES_READ } };
   };
 
+  /**
+   * The card of `itemId` was placed right after `afterItemId` (null: first) on GitHub. `order` is the order the write answered with (the ids of the Project's
+   * items); when it covers every open card of the snapshot it is the new order, else the card is moved after `afterItemId` by hand. The positions are renumbered
+   * as a sync numbers them, so the Fila Ready and the next automatic start follow the new order with no read of the Board.
+   */
+  function placed(projectId: string, itemId: string, afterItemId: string | null, order: readonly string[] | null): void {
+    const snapshot = snapshots.get(projectId);
+    if (!snapshot) return;
+    let items: BoardItem[];
+    if (order && snapshot.items.every(item => order.includes(item.id))) {
+      const rank = new Map(order.map((id, index) => [id, index]));
+      items = [...snapshot.items].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    } else {
+      const moved = snapshot.items.find(item => item.id === itemId);
+      const rest = snapshot.items.filter(item => item !== moved);
+      const at = afterItemId === null ? 0 : rest.findIndex(item => item.id === afterItemId) + 1;
+      if (!moved || at === 0 && afterItemId !== null) return;
+      items = [...rest.slice(0, at), moved, ...rest.slice(at)];
+    }
+    items = items.map((item, index) => item.position === index + 1 ? item : { ...item, position: index + 1 });
+    if (items.every((item, index) => item === snapshot.items[index])) return;
+    snapshot.items = items;
+    announce(projectId, snapshot);
+  }
+
   return {
+    /** The reorder GitHub accepted: the snapshot follows the new order. */
+    placed,
     /** An attempt started: the cards of the project answer `running` from the Fábrica's records, so every tab only has to ask again. */
     attemptStarted(projectId: string): void {
       const snapshot = snapshots.get(projectId);

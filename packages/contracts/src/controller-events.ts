@@ -43,6 +43,7 @@ export const CONTROLLER_EVENT_TYPES: readonly string[] = [...new Set([
   // Operator commands on a card
   'issue.execute.started', 'issue.execute.queued', 'issue.execute.lost_race', 'issue.execute.failed',
   'issue.status.moved', 'issue.status.lost_race', 'issue.status.failed',
+  'issue.reorder.moved', 'issue.reorder.failed',
   // Configurar fluxo, the URL import and the project creation
   'project.flow_setup.completed', 'project.flow_setup.awaiting_choice', 'project.flow_setup.failed',
   ...cross('project.flow_board', boardOperationKinds, boardOperationStates),

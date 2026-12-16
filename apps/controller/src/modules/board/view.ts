@@ -1,9 +1,9 @@
-import type { BoardColumnKey, BoardQuery, BoardView, IssueSettingsInput, IssueSettingsSection, IssueView, OperationReceipt } from '#contracts';
+import type { BoardQuery, BoardView, IssueSettingsInput, IssueSettingsSection, IssueView, OperationReceipt } from '#contracts';
 import { OperationError } from '../storage/index.js';
 import { assess } from './situation.js';
 import { contentOf, settingsSection } from './issue-view.js';
 import { hasActiveAttempt, ruleOf, type BoardContext } from './context.js';
-import type { Cards } from './cards.js';
+import { laneOf, type Cards } from './cards.js';
 import type { Rotation } from './rotation.js';
 import type { Sync } from './sync.js';
 
@@ -32,7 +32,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted }) : [];
     const columns: BoardView['columns'] = { triage: [], maps: [], backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
-      const column: Exclude<BoardColumnKey, 'done'> | 'triage' | 'maps' | null = card.triage ? 'triage' : card.situation.code === 'map' ? 'maps' : card.column === 'done' ? null : card.column;
+      const column = laneOf(card);
       if (column) columns[column].push(card);
     }
     return {

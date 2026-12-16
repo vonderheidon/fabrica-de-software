@@ -630,8 +630,7 @@ export function createProjects({ storage, github, githubSetup, execution, worksp
       precondition(current.etag, context.expectedRevision);
       await validateProfileChanges(body.profile_changes, current.view.profiles);
       const previous = current.view.configuration;
-      let configuration: ProjectConfiguration = { ...previous, ...body.project_changes,
-        queue_order: { ...previous.queue_order, ...body.project_changes.queue_order } };
+      let configuration: ProjectConfiguration = { ...previous, ...body.project_changes };
       // Remove revision metadata before schema validation and the immutable insert.
       const { id: _id, project_id: _project, revision: _revision, created_at_ms: _created, ...fields } = { ...previous, ...configuration };
       configuration = fields;

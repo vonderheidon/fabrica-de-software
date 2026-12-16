@@ -371,6 +371,10 @@ const errorCopy: Readonly<Record<string, string>> = {
   STATUS_UNCHANGED: 'O card já está nessa coluna. Sincronize o Quadro para ver o Status atual.',
   STATUS_NOT_CONFIRMED: 'O GitHub não confirmou o novo Status. Sincronize o Quadro e confira a issue.',
   MOVE_INTERRUPTED: 'O movimento foi interrompido antes de terminar. Confira a issue no GitHub e arraste de novo se for o caso.',
+  REORDER_INTERRUPTED: 'A reordenação foi interrompida antes de terminar. Confira o Quadro e arraste de novo se for o caso.',
+  ISSUE_NOT_REORDERABLE: 'Só os cards de issue de Backlog e de Ready podem ser reordenados. Sincronize o Quadro e confira o card.',
+  POSITION_NOT_CONFIRMED: 'O GitHub não confirmou a nova ordem. Sincronize o Quadro e confira o card.',
+  POSITION_NOT_SENT: 'Não foi possível mudar a posição do card no GitHub.',
   EXECUTE_INTERRUPTED: 'O comando foi interrompido antes de terminar. Confira a issue no GitHub e execute de novo se for o caso.',
   PROJECTS_ROOT_REQUIRED: 'Confirme a pasta dos projetos em Configuração antes de continuar.',
   PROJECTS_ROOT_UNAVAILABLE: 'A pasta dos projetos não está acessível. Confira a montagem de ./projetos e verifique de novo.',
@@ -489,12 +493,16 @@ const commandResultLabels: Readonly<Record<string, Readonly<Record<string, { sub
     lost_race: { subject: 'Mover', result: 'outra pessoa assumiu antes', generic: 'Mover: outra pessoa assumiu antes' },
     failed: { subject: 'Mover', result: 'falhou', generic: 'Mover: falhou' },
   },
+  reorder: {
+    failed: { subject: 'Reordenar', result: 'falhou', generic: 'Reordenar: falhou' },
+  },
 };
 
 /** The text of the event of an operator command on a card: with the issue ("#12 · Executar: …") when the command recorded it, generic otherwise. */
 function commandEventLabel(kind: string, result: string, context: EventCommandContext): string | null {
   const issue = context.issueNumber;
   if (kind === 'status' && result === 'moved') return issue === undefined ? 'Card movido' : `#${issue} movida${context.destination ? ` para ${context.destination}` : ''}`;
+  if (kind === 'reorder' && result === 'moved') return issue === undefined ? 'Card reordenado' : `#${issue} reordenada${context.destination ? ` em ${context.destination}` : ''}`;
   const label = commandResultLabels[kind]?.[result];
   if (!label) return null;
   return issue === undefined ? label.generic : `#${issue} · ${label.subject}: ${label.result}`;
@@ -508,7 +516,7 @@ export function operatorEventLabel(eventType: string, context: EventCommandConte
   const normalized = eventType.toLocaleLowerCase('en');
   if (normalized === 'issue.settings-updated' && context.issueNumber !== undefined) return `#${context.issueNumber} · ${eventLabels[normalized]!}`;
   if (eventLabels[normalized]) return eventLabels[normalized]!;
-  const command = /^issue\.(execute|status)\.(\w+)$/.exec(normalized);
+  const command = /^issue\.(execute|status|reorder)\.(\w+)$/.exec(normalized);
   const commandLabel = command && commandEventLabel(command[1]!, command[2]!, context);
   if (commandLabel) return commandLabel;
   const board = /^creation\.board\.(create_board|configure_status|link_repository|configure_view|verify_board)\.(accepted|running|sent|confirmed|failed_known|unknown)$/.exec(normalized);

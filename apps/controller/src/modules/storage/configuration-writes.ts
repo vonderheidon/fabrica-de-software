@@ -1,4 +1,4 @@
-import { storeStatusOptions, storeQueueOrder } from './configuration-json.js';
+import { storeStatusOptions } from './configuration-json.js';
 import { configurationCommandJson, registrationCommandJson, settingsCommandJson } from './configuration-command-json.js';
 import { serializeOperationReceipt, storeTimeDefaults, storeArtifactPolicy } from './common-json.js';
 import { randomUUID } from 'node:crypto';
@@ -336,7 +336,8 @@ export function insertRevision(db: Database.Database, projectId: string, revisio
     c.source.repository_url ?? null, c.base_branch, c.github_project?.id ?? null, c.github_project?.owner_id ?? null,
     c.github_project?.status_field_id ?? null, JSON.stringify(c.github_project ? storeStatusOptions(c.github_project.status_option_ids) : {}),
     c.implementer_profile_id, c.reviewer_profile_id, c.correction_limit, c.default_delivery_mode, Number(c.automation_enabled),
-    JSON.stringify(storeQueueOrder(c.queue_order)), c.guidance, JSON.stringify(notes), Date.now(), Number(c.cleanup_workspace ?? false)];
+    // The column stays (NOT NULL) but holds nothing: the order inside a project is always the Board position.
+    '{}', c.guidance, JSON.stringify(notes), Date.now(), Number(c.cleanup_workspace ?? false)];
   if (hasBranchChoice) {
     columns.push('delivery_branch_json');
     values.push(c.delivery_branch === undefined ? null : JSON.stringify(c.delivery_branch));
@@ -359,7 +360,7 @@ export function registerProject(db: Database.Database, input: RegisterProject): 
     db.prepare('INSERT INTO projects(id, account_id, name, current_revision_id, revision, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, 1, ?, ?)').run(id, s.account_id, input.body.name, revisionId, now, now);
     insertRevision(db, id, revisionId, 1, { source: input.source, base_branch: input.body.base_branch, github_project: input.githubProject ?? null,
       implementer_profile_id: null, reviewer_profile_id: null, correction_limit: 2, default_delivery_mode: 'commit', automation_enabled: true,
-      cleanup_workspace: true, queue_order: { use_board_position: true }, guidance: '' }, input.originNotes);
+      cleanup_workspace: true, guidance: '' }, input.originNotes);
     return record(db, command, id, 1);
   }).immediate());
 }
@@ -430,7 +431,7 @@ export function saveConfiguration(db: Database.Database, input: SaveConfiguratio
     checkExplicitGlobals(input.body.global_changes ?? {}, input.globalChanges);
     if (!Value.Check(ProjectConfiguration, input.configuration)) throw new OperationError(400, 'CONFIGURATION_INVALID', 'Project configuration is invalid.');
     const { id: oldId, project_id: _projectId, revision: _revision, created_at_ms: _created, ...old } = view.configuration;
-    const allowed = { ...old, ...input.body.project_changes, queue_order: { ...old.queue_order, ...input.body.project_changes.queue_order } };
+    const allowed = { ...old, ...input.body.project_changes };
     if (input.body.project_changes.source !== undefined || input.body.project_changes.base_branch !== undefined) {
       if (allowed.source.kind !== input.configuration.source.kind) throw new OperationError(400, 'SOURCE_KIND_CHANGED', 'Inspected origin kind does not match the selected origin.');
       allowed.source = input.configuration.source;

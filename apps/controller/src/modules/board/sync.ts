@@ -103,7 +103,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     const accountId = rule.accountId; const repositoryId = rule.repositoryId;
     const present = new Set(items.map(item => item.contentId));
     const vanished = previous.filter(item => item.kind === 'issue' && item.contentId && !present.has(item.contentId));
-    const issues = orderWithinProject(items.map(item => assess(item, rule)).filter(card => card.kind === 'issue' && card.issueId !== null && !card.incomplete), configuration.queue_order.use_board_position);
+    const issues = orderWithinProject(items.map(item => assess(item, rule)).filter(card => card.kind === 'issue' && card.issueId !== null && !card.incomplete));
     const observations = [...issues.map(card => {
       const cycle = storage.getQueueCycle(accountId, project.id, card.issueId!);
       const prior = cycle?.consumedAttemptId ? cycle.consumedAttemptId : (!cycle || cycle.cycleNumber === 1) ? storage.getLatestIssueAttempt(repositoryId, card.issueId!)?.id ?? null : null;

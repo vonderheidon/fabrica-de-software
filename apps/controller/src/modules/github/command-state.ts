@@ -28,6 +28,16 @@ function issueOf(raw: Record<string, unknown>, memberships: IssueMembership[]): 
     assignees: assignees.nodes.map(node => checked(GitHubAccount, node)), labels: labels.nodes.map(node => object(node).name), blockers: blockers.nodes, memberships });
 }
 
+/** The ids of the items `updateProjectV2ItemPosition` answered with, in order (its first page), or null when the payload is not the one asked for or is malformed. */
+export function positionOrderOf(data: Record<string, unknown>, operationId: string): readonly string[] | null {
+  try {
+    const payload = object(data.updateProjectV2ItemPosition);
+    if (payload.clientMutationId !== operationId) return null;
+    const ids = connection(payload.items).nodes.map(node => object(node).id);
+    return ids.every((id): id is string => typeof id === 'string' && id.length > 0) ? ids : null;
+  } catch { return null; }
+}
+
 /** The state a mutation returned, validated, or null when the payload is not the one asked for, is incomplete or malformed (the caller then reads). */
 export function commandStateOf(data: Record<string, unknown>, root: string, source: CommandStateSource, operationId: string): CommandIssueState | null {
   try {

@@ -28,7 +28,7 @@ function snapshotFiles(filename: string): Record<string, string | null> {
   return Object.fromEntries(files.map(path => [path, existsSync(path) ? sha256(readFileSync(path)) : null]));
 }
 
-function insertProjectWithRevisions(db: Database.Database, includeLegacyInactiveRevision: boolean): string {
+function insertProjectWithRevisions(db: Database.Database, includeLegacyInactiveRevision: boolean, useBoardPosition = true): string {
   const projectId = randomUUID();
   const activeRevisionId = randomUUID();
   const inactiveRevisionId = randomUUID();
@@ -48,7 +48,7 @@ function insertProjectWithRevisions(db: Database.Database, includeLegacyInactive
     }
     insertRevision.run(activeRevisionId, projectId, 2, 'local', 'C:/projects/fixture', null, null, 'main',
       null, null, null, '{}', null, null, 2, 'icr', 0,
-      JSON.stringify({ useBoardPosition: true }), 'Current mapping is absent by choice', '[]', 20);
+      JSON.stringify({ useBoardPosition }), 'Current mapping is absent by choice', '[]', 20);
   }).immediate();
   return projectId;
 }
@@ -308,6 +308,21 @@ describe('fixed local installation', () => {
     );
 
     expect(snapshotFiles(filename)).toEqual(before);
+  });
+
+  it.each([true, false])('AC-8: a revision saved with the retired "use board position" option (%s) still opens and the option is ignored', value => {
+    const path = directory();
+    const first = openStorage({ dataDirectory: path });
+    first.close();
+    const db = new Database(join(path, 'factory.sqlite'));
+    resources.push(db);
+    db.pragma('foreign_keys = ON');
+    const projectId = insertProjectWithRevisions(db, false, value);
+    const storage = openStorage({ dataDirectory: path });
+    resources.push(storage);
+    const { configuration } = storage.getConfiguration(projectId).view;
+    expect(configuration).toMatchObject({ guidance: 'Current mapping is absent by choice', automation_enabled: false });
+    expect(configuration).not.toHaveProperty('queue_order');
   });
 
   it('rejects a completed creation with a retired plan contract before any file change', () => {

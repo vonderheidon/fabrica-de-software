@@ -1,4 +1,4 @@
-import type { IssueExecuteAccepted, IssueSettingsInput, IssueSettingsSaved, IssueStatusAccepted, IssueStatusTarget, IssueView } from '#contracts';
+import type { IssueExecuteAccepted, IssueReorderAccepted, IssueSettingsInput, IssueSettingsSaved, IssueStatusAccepted, IssueStatusTarget, IssueView } from '#contracts';
 import { requestJsonWithMetadata } from './http.js';
 
 const base = (projectId: string, issueId: string): `/api/v1/${string}` => `/api/v1/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`;
@@ -29,8 +29,14 @@ export async function executeIssue(projectId: string, issueId: string, issueVers
     { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ issue_version: issueVersion }) })).data;
 }
 
-/** `POST …/status`: the card dragged between Backlog and Ready. Answers `moved` only after the controller read the new Status back from GitHub. */
-export async function moveIssue(projectId: string, issueId: string, to: IssueStatusTarget, issueVersion: string, operationId: string): Promise<IssueStatusAccepted> {
+/** `POST …/status`: the card dragged between Backlog and Ready, dropped at `position` (from 1) of the destination when given. Answers `moved` only after the controller confirmed the new Status with what GitHub returned. */
+export async function moveIssue(projectId: string, issueId: string, to: IssueStatusTarget, issueVersion: string, operationId: string, position?: number): Promise<IssueStatusAccepted> {
   return (await requestJsonWithMetadata<IssueStatusAccepted>(`${base(projectId, issueId)}/status`,
-    { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ to, issue_version: issueVersion }) })).data;
+    { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ to, issue_version: issueVersion, ...(position === undefined ? {} : { position }) }) })).data;
+}
+
+/** `POST …/reorder`: the card dropped at `position` (from 1) of its own column, Backlog or Ready. Answers `moved` only after GitHub answered with the new order. */
+export async function reorderIssue(projectId: string, issueId: string, column: IssueStatusTarget, position: number, issueVersion: string, operationId: string): Promise<IssueReorderAccepted> {
+  return (await requestJsonWithMetadata<IssueReorderAccepted>(`${base(projectId, issueId)}/reorder`,
+    { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ column, position, issue_version: issueVersion }) })).data;
 }

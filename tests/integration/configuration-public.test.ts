@@ -131,8 +131,7 @@ it('rejects removed numeric queue fields at direct and nested configuration path
     { project_changes: { priority_field_id: 'PRIORITY' } },
     { project_changes: { priority_direction: 'asc' } },
     { project_changes: { correction_limit: 3, priority_field_id: 'PRIORITY', priority_direction: 'desc' } },
-    { project_changes: { queue_order: { use_board_position: true, priority_field_id: null } } },
-    { project_changes: { queue_order: { use_board_position: true, priority_direction: 'asc' } } },
+    { project_changes: { queue_order: { use_board_position: true } } },
     { project_changes: { guidance: 'Keep this field invalid too', queue_order: { use_board_position: false, priority_field_id: 'PRIORITY', priority_direction: 'desc' } } },
   ];
   for (const payload of configurationBodies) {

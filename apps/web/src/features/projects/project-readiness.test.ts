@@ -39,7 +39,7 @@ async function mount(locked = false, mapped = false, savedDraft?: DraftValue, wi
       source: { kind: 'local', location: 'C:\\source', repository_id: 'R_app', repository_url: 'https://github.com/acme/app.git' }, base_branch: 'main', github_project: mapped ? { id: 'board', owner_id: 'owner', status_field_id: 'status', status_option_ids: { backlog: 'backlog', ready: 'ready', in_progress: 'progress', in_review: 'review', delivered: 'done' } } : null,
       implementer_profile_id: null, reviewer_profile_id: null,
       correction_limit: 2, default_delivery_mode: 'icr', automation_enabled: false,
-      queue_order: { use_board_position: true }, guidance: '' },
+      guidance: '' },
   };
   if (withProfiles) configuration.profiles = (['implementer', 'reviewer'] as const).map((role, index) => ({
     id: `00000000-0000-4000-8000-00000000000${index + 1}`, name: role === 'implementer' ? 'Implementador teste' : 'Revisor teste',
@@ -150,8 +150,8 @@ it('restores current project edits and ignores unsupported draft paths', async (
     },
   });
   expect(container.querySelector<HTMLTextAreaElement>('#project-guidance')?.value).toBe('Orientação preservada');
-  const position = [...container.querySelectorAll('label')].find((item) => item.textContent?.includes('Usar posição do quadro'))?.querySelector<HTMLInputElement>('input');
-  expect(position?.checked).toBe(false);
+  // The retired option is neither offered nor restored from an old draft.
+  expect(container.textContent).not.toContain('Usar posição do quadro');
   const restored = JSON.stringify(getDraft(configurationDraftIdentity(null, projectId), 'project-configuration'));
   expect(restored).not.toContain('unlisted_extension');
   expect(container.textContent?.toLowerCase()).not.toContain('prioridade');
@@ -160,7 +160,7 @@ it('restores current project edits and ignores unsupported draft paths', async (
   const put = metadata.mock.calls.find(([, init]) => init?.method === 'PUT');
   expect(put).toBeDefined();
   const payload = JSON.parse(String(put?.[1]?.body)) as { project_changes: Record<string, unknown> };
-  expect(payload.project_changes.queue_order).toEqual({ use_board_position: false });
+  expect(payload.project_changes).not.toHaveProperty('queue_order');
   expect(JSON.stringify(payload)).not.toMatch(/priority_field_id|priority_direction/);
 });
 it('stacks the configuration sections on one page, with the folder path once and the deletion apart from Save', async () => {

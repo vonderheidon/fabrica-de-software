@@ -148,6 +148,14 @@ describe('operator language', () => {
       expect(operatorEventLabel('issue.status.failed', { issueNumber: 12 })).toBe('#12 · Mover: falhou');
       expect(operatorEventLabel('issue.settings-updated', { issueNumber: 12 })).toBe('#12 · Ajustes da issue salvos');
     });
+
+    it('AC-7: a reorder says "#12 reordenada em Ready", or generically for an event recorded without the issue', () => {
+      expect(operatorEventLabel('issue.reorder.moved', { issueNumber: 12, destination: 'Ready' })).toBe('#12 reordenada em Ready');
+      expect(operatorEventLabel('issue.reorder.moved', { issueNumber: 12, destination: 'Backlog' })).toBe('#12 reordenada em Backlog');
+      expect(operatorEventLabel('issue.reorder.moved')).toBe('Card reordenado');
+      expect(operatorEventLabel('issue.reorder.failed', { issueNumber: 12 })).toBe('#12 · Reordenar: falhou');
+      expect(operatorEventLabel('issue.reorder.failed')).toBe('Reordenar: falhou');
+    });
     it('AC-4: the old events, recorded without an issue, say it generically and without a number', () => {
       expect(operatorEventLabel('issue.status.moved')).toBe('Card movido');
       expect(operatorEventLabel('issue.execute.queued')).toBe('Executar: na Fila Ready');

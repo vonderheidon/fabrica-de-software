@@ -61,9 +61,9 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
     openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, specWithoutTickets: isSpecWithoutTickets(facts), parentNumber: facts.parentNumber, incomplete: !facts.complete };
 }
 
-/** Order inside a project: Board position (when enabled and every item has one), then issue number, then ID. */
-export function orderWithinProject<T extends Pick<Assessment, 'position' | 'number' | 'issueId' | 'itemId'>>(items: readonly T[], useBoardPosition: boolean): T[] {
-  const byPosition = useBoardPosition && items.every(item => item.position !== null);
+/** Order inside a project: Board position (when every item has one), then issue number, then ID. */
+export function orderWithinProject<T extends Pick<Assessment, 'position' | 'number' | 'issueId' | 'itemId'>>(items: readonly T[]): T[] {
+  const byPosition = items.every(item => item.position !== null);
   return [...items].sort((a, b) => (byPosition ? a.position! - b.position! : 0) ||
     (a.number === null ? (b.number === null ? 0 : 1) : b.number === null ? -1 : a.number - b.number) ||
     compareText(a.issueId ?? a.itemId, b.issueId ?? b.itemId));

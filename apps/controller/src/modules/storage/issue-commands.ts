@@ -10,7 +10,7 @@ import { readSettings } from './settings.js';
 import { assertProjectAvailable } from './project-deletion-barrier.js';
 import { nextEventSeq } from './event-sequence.js';
 
-export type IssueCommandKind = 'execute' | 'status';
+export type IssueCommandKind = 'execute' | 'status' | 'reorder';
 export type OperatorCommandKind = IssueCommandKind | 'flow_setup';
 export type FlowSetupOutcome = 'completed' | 'awaiting_choice' | 'failed';
 /**
@@ -18,9 +18,10 @@ export type FlowSetupOutcome = 'completed' | 'awaiting_choice' | 'failed';
  * card's own number, known once the command is admitted, and required to register a command for the first time (a replay only reads).
  */
 export interface IssueCommandTarget { operationId: string; projectId: string; issueId: string; issueVersion: string; issueNumber?: number }
-/** An operator command on one issue: Executar, or the move of the card to a column (`position` is where in it, for the reorder the card is dropped at). */
-export type IssueCommand = (IssueCommandTarget & { kind: 'execute' }) | (IssueCommandTarget & { kind: 'status'; to: CommandDestination; position?: number });
-/** `moved` and `failed` are the results of a move. */
+/** An operator command on one issue: Executar, the move of the card to a column (`position`: where in it the card was dropped) or the reorder inside its own column (`to` is that column). */
+export type IssueCommand = (IssueCommandTarget & { kind: 'execute' }) | (IssueCommandTarget & { kind: 'status'; to: CommandDestination; position?: number })
+  | (IssueCommandTarget & { kind: 'reorder'; to: CommandDestination; position: number });
+/** `moved` and `failed` are the results of a move or a reorder. */
 export type IssueCommandResult = IssueExecuteResult | 'moved';
 export type IssueCommandState = { finished: false } | { finished: true; result: IssueCommandResult; attemptId: string | null };
 
@@ -31,20 +32,20 @@ export function derivedOperationId(operationId: string, purpose: string): string
   const hex = bytes.toString('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-const kinds = { execute: 'issue.execute', status: 'issue.status', flow_setup: 'project.flow_setup' } as const;
+const kinds = { execute: 'issue.execute', status: 'issue.status', reorder: 'issue.reorder', flow_setup: 'project.flow_setup' } as const;
 
 function commandHash(command: IssueCommand): string {
   if (!Value.Check(OperationId, command.operationId) || !Value.Check(OperationId, command.projectId) || !Value.Check(GitHubId, command.issueId) || !Value.Check(IssueVersion, command.issueVersion)) {
     throw new OperationError(400, 'COMMAND_INVALID', 'O comando da issue é inválido.');
   }
-  if (command.kind === 'status' && !Value.Check(CommandDestination, command.to)) throw new OperationError(400, 'COMMAND_INVALID', 'O destino do movimento é inválido.');
+  if (command.kind !== 'execute' && !Value.Check(CommandDestination, command.to)) throw new OperationError(400, 'COMMAND_INVALID', 'O destino do movimento é inválido.');
   const route = `/api/v1/projects/${command.projectId}/issues/${command.issueId}/${command.kind}`;
-  return digest({ method: 'POST', route, issue_version: command.issueVersion, ...(command.kind === 'status' ? { to: command.to, ...(command.position === undefined ? {} : { position: command.position }) } : {}) });
+  return digest({ method: 'POST', route, issue_version: command.issueVersion, ...(command.kind === 'execute' ? {} : { to: command.to, ...(command.position === undefined ? {} : { position: command.position }) }) });
 }
 
 /** What the Histórico shows of the command: the issue and where it went. */
 function targetOf(command: IssueCommand): CommandTarget {
-  const target = { issue_id: command.issueId, issue_number: command.issueNumber, ...(command.kind === 'status' ? { destination: command.to, ...(command.position === undefined ? {} : { position: command.position }) } : {}) };
+  const target = { issue_id: command.issueId, issue_number: command.issueNumber, ...(command.kind === 'execute' ? {} : { destination: command.to, ...(command.position === undefined ? {} : { position: command.position }) }) };
   if (!Value.Check(CommandTarget, target)) throw new OperationError(400, 'COMMAND_INVALID', 'A issue do comando é inválida.');
   return target;
 }
@@ -54,7 +55,7 @@ function stateOf(db: Database.Database, operationId: string): IssueCommandState 
   const prefix = event && Object.values(kinds).map(kind => `${kind}.`).find(candidate => event.event_type.startsWith(candidate));
   if (!event || !prefix) return { finished: false };
   const result = event.event_type.slice(prefix.length) as IssueCommandResult;
-  if (prefix === `${kinds.status}.`) return { finished: true, result, attemptId: null };
+  if (prefix === `${kinds.status}.` || prefix === `${kinds.reorder}.`) return { finished: true, result, attemptId: null };
   // The attempt of an Executar carries the operation derived from its Idempotency-Key.
   const attempt = db.prepare<[string], { id: string }>('SELECT id FROM attempts WHERE operation_id=?').get(derivedOperationId(operationId, 'attempt'));
   return { finished: true, result, attemptId: attempt?.id ?? null };

@@ -5,6 +5,7 @@ import { isEligible, factsOfObservation, observationAfterWrite, readCriteria } f
 import { versionOfItem, versionOfObservation } from './issue-version.js';
 import type { BoardContext, BoardGitHub, Mapping } from './context.js';
 import type { Cards } from './cards.js';
+import { columnOf } from './situation.js';
 import { refuse, wording } from './command-wording.js';
 
 /** What a command acts on once its project, account and repository are known. */
@@ -47,8 +48,8 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
     return item;
   }
 
-  /** What every command checks before registering: outside the rate limit, a configured project and account, and a card the operator can act on. */
-  function admit(command: IssueCommand): { scope: CommandScope; item: BoardItem } {
+  /** What every command checks before registering: outside the rate limit and a configured project and account. */
+  function scopeOf(command: IssueCommand): CommandScope {
     const { kind, projectId, issueId, operationId } = command;
     if (now() < run.blockedUntilMs) throw refuse(503, 'GITHUB_RATE_LIMITED', wording[kind].rateLimited, 'Aguarde o desbloqueio.');
     const configuration = storage.getConfiguration(projectId).view.configuration;
@@ -56,7 +57,33 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
     const accountId = storage.getSettings().account_id;
     const repositoryId = configuration.source.repository_id;
     if (!mapping || !accountId || !repositoryId) throw refuse(409, 'PROJECT_REQUIRED', 'O projeto não tem um quadro GitHub e uma conta configurados.', 'Configure o projeto e a conta do GitHub.');
-    return { scope: { projectId, issueId, operationId, kind, mapping, accountId, repositoryId }, item: assertExecutable(kind, projectId, issueId, mapping, command.issueVersion) };
+    return { projectId, issueId, operationId, kind, mapping, accountId, repositoryId };
+  }
+
+  /** Executar and the move: the scope plus a card the operator can act on (free or the account's, no active attempt, as seen). */
+  function admit(command: IssueCommand): { scope: CommandScope; item: BoardItem } {
+    const scope = scopeOf(command);
+    return { scope, item: assertExecutable(command.kind, command.projectId, command.issueId, scope.mapping, command.issueVersion) };
+  }
+
+  /**
+   * The reorder: any issue card shown in Backlog or Ready, whoever holds it and whether or not it is blocked (the position is priority, not ownership), as the operator saw it.
+   * Only an active attempt, a card outside that column or a changed card stops it.
+   */
+  function admitReorder(command: IssueCommand & { kind: 'reorder' }, columnItemIds: (column: 'backlog' | 'ready') => readonly string[]): { scope: CommandScope; item: BoardItem } {
+    const scope = scopeOf(command);
+    const { projectId, issueId, mapping } = scope;
+    const snapshot = snapshots.get(projectId);
+    if (!snapshot?.mappingValid) throw refuse(409, 'BOARD_NOT_SYNCED', 'O Quadro deste projeto ainda não foi sincronizado.', 'Sincronize o Quadro e tente de novo.');
+    const item = snapshot.items.find(candidate => candidate.contentId === issueId);
+    if (!item) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'A issue não está nas colunas abertas do Quadro.', 'Sincronize o Quadro e confira a issue.');
+    if (storage.getIssueHistory(projectId, issueId)?.active === true) throw refuse(409, 'ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.');
+    const column = command.to === 'Ready' ? 'ready' : 'backlog';
+    if (item.kind !== 'issue' || columnOf(item, mapping) !== column || !columnItemIds(column).includes(item.id)) {
+      throw refuse(409, 'ISSUE_NOT_REORDERABLE', 'Só os cards de issue de Backlog e de Ready podem ser reordenados.', 'Sincronize o Quadro e confira o card.');
+    }
+    if (versionOfItem(item, mapping) !== command.issueVersion) throw refuse(409, 'ISSUE_CHANGED', wording.reorder.stale, wording.reorder.retry);
+    return { scope, item };
   }
 
   /**
@@ -105,5 +132,32 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
     return { beforeSend, send, confirm, current: (): IssueObservation | null => current, refusal: (): OperationError | null => refusal };
   }
 
-  return { admit, writeGuard };
+  /**
+   * The write of a position: puts the card right after the card above it in its column (none: first). One call to GitHub and no read before: its `beforeSend` checks
+   * only local state (the operation is registered, the account is the one that was configured and the card is still in that column of the snapshot).
+   * The order GitHub answers with confirms it and, handed to `placed`, brings the positions of the snapshot along. Answers what stopped it, or null when it is confirmed.
+   */
+  function positionWriter(scope: CommandScope, ports: GitHubPorts, { columnItemIds, placed }: { columnItemIds: (column: 'backlog' | 'ready') => readonly string[]; placed: (itemId: string, afterItemId: string | null, order: readonly string[]) => void }) {
+    const { projectId, operationId, mapping, accountId, kind } = scope;
+    const words = wording[kind];
+    return async function place(itemId: string, column: 'backlog' | 'ready', position: number): Promise<{ code: string; message: string } | null> {
+      const above = columnItemIds(column).filter(id => id !== itemId);
+      const afterId = above[Math.min(position - 1, above.length) - 1] ?? null;
+      const stopped: { by: OperationError | null } = { by: null };
+      const sent = await ports.mutate({ command: { kind: 'set_position', projectId: mapping.id, itemId, afterId }, operationId, accountId, authorize: async context => {
+        try {
+          context.assertActive();
+          storage.assertIssueCommandRegistered(operationId, projectId, kind);
+          if (storage.getSettings().account_id !== accountId) throw refuse(409, 'ACCOUNT_CHANGED', words.account);
+          if (!columnItemIds(column).includes(itemId)) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
+        } catch (error) { if (error instanceof OperationError) stopped.by = error; throw error; }
+      } });
+      if (!sent.sent) return { code: stopped.by?.code ?? sent.reason ?? 'POSITION_NOT_SENT', message: stopped.by?.message ?? 'Não foi possível mudar a posição do card no GitHub.' };
+      if (sent.reason !== null || !sent.order) return { code: 'POSITION_NOT_CONFIRMED', message: 'O GitHub não confirmou a nova ordem. Sincronize o Quadro e confira o card.' };
+      placed(itemId, afterId, sent.order);
+      return null;
+    };
+  }
+
+  return { admit, admitReorder, writeGuard, positionWriter };
 }
