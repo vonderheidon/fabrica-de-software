@@ -1,7 +1,7 @@
 import type { BoardItem } from '#contracts';
 import { OperationError, type IssueCommand, type IssueCommandKind } from '../storage/index.js';
 import type { IssueObservation, OperatorCommandResult } from '../github/index.js';
-import { isEligible, factsOfObservation, observationAfterWrite, readCriteria } from './issue-facts.js';
+import { isEligible, isQueueable, factsOfObservation, observationAfterWrite, readCriteria } from './issue-facts.js';
 import { versionOfItem, versionOfObservation } from './issue-version.js';
 import type { BoardContext, BoardGitHub, Mapping } from './context.js';
 import type { Cards } from './cards.js';
@@ -21,12 +21,15 @@ export function githubPortsOf(github: BoardGitHub): GitHubPorts | null {
   return getIssueObservation && mutateOperatorCommand ? { readObservation: getIssueObservation.bind(github), mutate: mutateOperatorCommand.bind(github) } : null;
 }
 
-/** What the card must still be when the Status is written: in Backlog or Ready, eligible for the account (the issue as GitHub says it now). */
-function queueable(observation: IssueObservation, mapping: Mapping, accountId: string): boolean {
+/**
+ * What the card must still be when the Status is written: in Backlog or Ready, Disponível for the account (the issue as GitHub says it now). `blockers`:
+ * a move also takes a card held back only by open blockers, which waits in the Fila Ready; Executar does not.
+ */
+function queueable(observation: IssueObservation, mapping: Mapping, accountId: string, blockers: boolean): boolean {
   const facts = factsOfObservation(observation, mapping);
   const { backlog, ready } = mapping.status_option_ids;
   return (facts.statusOptionId === null || facts.statusOptionId === backlog || facts.statusOptionId === ready)
-    && isEligible(facts, { repositoryId: observation.issue.repository.id, accountId }, readCriteria(facts).executable);
+    && (blockers ? isQueueable : isEligible)(facts, { repositoryId: observation.issue.repository.id, accountId }, readCriteria(facts).executable);
 }
 
 /** The checks of a command before it writes: those before registering (`admit`) and those at the moment of each write (`writeGuard`). */
@@ -40,7 +43,7 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
     if (!snapshot?.mappingValid) throw refuse(409, 'BOARD_NOT_SYNCED', 'O Quadro deste projeto ainda não foi sincronizado.', 'Sincronize o Quadro e tente de novo.');
     const item = snapshot.items.find(candidate => candidate.contentId === issueId);
     if (!item) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'A issue não está nas colunas abertas do Quadro.', 'Sincronize o Quadro e confira a issue.');
-    const lock = cards.lockFor(projectId, issueId);
+    const lock = cards.lockFor(projectId, issueId, kind === 'status');
     if (lock === 'attempt_active') throw refuse(409, 'ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.');
     if (lock !== null) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', `Este card não pode ser ${words.notAllowed}: confira o selo de situação.`, 'Sincronize o Quadro e confira a issue.');
     if (versionOfItem(item, mapping) !== version) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
@@ -93,7 +96,7 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
         const { issue } = fresh;
         if (issue.id !== issueId || issue.repository.id !== repositoryId || issue.state !== 'OPEN') throw refuse(409, 'ISSUE_CHANGED', words.stale);
         if (check.version !== null && versionOfObservation(fresh, mapping) !== check.version) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
-        if (check.queueable && !queueable(fresh, mapping, accountId)) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
+        if (check.queueable && !queueable(fresh, mapping, accountId, kind === 'status')) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
       } catch (error) { if (error instanceof OperationError) refusal = error; throw error; }
     };
     /** Sends one write under this guard; its answer becomes the state of the command. */

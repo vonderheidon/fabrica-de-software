@@ -21,6 +21,10 @@ export const BoardSituation = Type.Object({
   outcome: Type.Optional(Type.Union((['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code)))),
   login: Type.Optional(text(100)),
   blocked_by: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 20 })),
+  /** `blocked` only: the card meets every condition of Disponível but the open blockers, so it can go to the Fila Ready. */
+  queueable: Type.Optional(Type.Literal(true)),
+  /** `blocked` only: the card is in Ready with its Fila Ready cycle open, waiting for the blockers to close. */
+  in_queue: Type.Optional(Type.Literal(true)),
 }, closed);
 export type BoardSituation = Static<typeof BoardSituation>;
 
