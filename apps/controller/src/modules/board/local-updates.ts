@@ -88,6 +88,8 @@ export function createLocalUpdates(ctx: BoardContext) {
       const rank = new Map(order.map((id, index) => [id, index]));
       items = [...snapshot.items].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
     } else {
+      // The write's answer is only the first 100 items of the Project (`items(first:100)` in the position mutation), so it may not cover every card of a larger Quadro.
+      // Then the card is placed locally right after `afterItemId`, which is where GitHub put it; the order of the others stays as the last sync read it until the next sync.
       const moved = snapshot.items.find(item => item.id === itemId);
       const rest = snapshot.items.filter(item => item !== moved);
       const at = afterItemId === null ? 0 : rest.findIndex(item => item.id === afterItemId) + 1;

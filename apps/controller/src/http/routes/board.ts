@@ -50,7 +50,7 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
   app.post('/api/v1/projects/:projectId/issues/:issueId/status', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueStatus, response: { 202: IssueStatusAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
     const outcome = await board.move({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId }, request.body.to, request.body.position);
-    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}), ...(outcome.teammate ? { teammate: outcome.teammate } : {}),
+    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.partial ? { partial: true } : {}), ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}), ...(outcome.teammate ? { teammate: outcome.teammate } : {}),
       ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Reordenar dentro de Backlog ou Ready: the same pipeline, one write of the position (no assignment). `moved` only after GitHub answered with the new order.

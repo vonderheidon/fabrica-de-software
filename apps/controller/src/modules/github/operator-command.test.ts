@@ -164,8 +164,8 @@ it('AC-1: a position write is only for a registered operation of a project the F
   expect(await foreign.write({ command: { kind: 'set_position', projectId: 'PVT', itemId: 'ITEM_a', afterId: null }, operationId: foreign.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, order: null });
 });
 
-/** The writer with a GitHub that answers the read of the item's issue (`state`) and then the Status mutation. */
-function closingFixture(state: 'OPEN' | 'CLOSED', read: 'ok' | 'null' | 'fail' = 'ok') {
+/** The writer with a GitHub that answers the Status mutation; it never reads the issue: the state the `beforeSend` observed is what `authorize` hands back. */
+function closingFixture() {
   const calls: string[] = [];
   const run = vi.fn<GhRunner>(async (input, onSend) => {
     const request = JSON.parse(input) as { query: string; variables: { input?: { clientMutationId: string } } };
@@ -173,10 +173,6 @@ function closingFixture(state: 'OPEN' | 'CLOSED', read: 'ok' | 'null' | 'fail' =
     const name = /(?:query|mutation) (\w+)/.exec(request.query)![1]!;
     calls.push(name);
     const body = (data: unknown) => `HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n${JSON.stringify({ data })}`;
-    if (name === 'FactoryOperatorItemState') {
-      if (read === 'fail') return { exitCode: 1, stdout: '' };
-      return { exitCode: 0, stdout: body({ node: read === 'null' ? null : { __typename: 'ProjectV2Item', content: { __typename: 'Issue', id: 'I_issue', state } } }) };
-    }
     return { exitCode: 0, stdout: body({ updateProjectV2ItemFieldValue: { clientMutationId: request.variables.input!.clientMutationId } }) };
   });
   const reader = new GraphQLReader(run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now());
@@ -188,21 +184,22 @@ function closingFixture(state: 'OPEN' | 'CLOSED', read: 'ok' | 'null' | 'fail' =
 const toDone = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', to: 'done' } as const;
 
 it('AC-3: the writer takes Done only from a registered status command and only for a closed issue, with the Done option of the configured project', async () => {
-  const closed = closingFixture('CLOSED');
-  expect(await closed.write({ command: toDone, operationId: closed.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true });
-  expect(closed.calls).toEqual(['FactoryOperatorItemState', 'FactoryOperatorStatus']);
-  expect(JSON.parse(closed.run.mock.calls[1]![0])).toMatchObject({ variables: { input: { projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', value: { singleSelectOptionId: 'DONE' }, clientMutationId: closed.operationId } } });
+  const closed = closingFixture();
+  expect(await closed.write({ command: toDone, operationId: closed.operationId, accountId: 'ACCOUNT_me', authorize: async () => ({ issueState: 'CLOSED' }) })).toMatchObject({ sent: true });
+  // No read of its own: the state the beforeSend observed is the guarantee.
+  expect(closed.calls).toEqual(['FactoryOperatorStatus']);
+  expect(JSON.parse(closed.run.mock.calls[0]![0])).toMatchObject({ variables: { input: { projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', value: { singleSelectOptionId: 'DONE' }, clientMutationId: closed.operationId } } });
   // Done belongs to the drag command ("status"), never to Executar or to another command.
   expect(closed.kinds).toEqual([['status']]);
 });
 
-it('AC-3: the writer refuses Done for an open issue, or when the state of the issue cannot be read, sending no Status', async () => {
-  for (const [state, read, reason] of [['OPEN', 'ok', 'ISSUE_NOT_CLOSED'], ['CLOSED', 'null', 'ISSUE_NOT_CLOSED'], ['CLOSED', 'fail', 'ISSUE_STATE_UNCONFIRMED']] as const) {
-    const f = closingFixture(state, read);
-    expect(await f.write({ command: toDone, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason });
-    expect(f.calls).not.toContain('FactoryOperatorStatus');
+it('AC-3: the writer refuses Done for an open issue, or when its beforeSend did not observe the issue, sending no Status', async () => {
+  for (const [observed, reason] of [[{ issueState: 'OPEN' }, 'ISSUE_NOT_CLOSED'], [undefined, 'ISSUE_STATE_UNCONFIRMED']] as const) {
+    const f = closingFixture();
+    expect(await f.write({ command: toDone, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: async () => observed })).toMatchObject({ sent: false, reason });
+    expect(f.run).not.toHaveBeenCalled();
   }
-  const unregistered = closingFixture('CLOSED');
+  const unregistered = closingFixture();
   const refused = createOperatorCommandWriter(new GraphQLReader(unregistered.run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now()), grant({ isRegistered: () => false, statusTarget: () => ({ fieldId: 'FIELD', backlog: 'BACKLOG', ready: 'READY', done: 'DONE' }) }));
   expect(await refused({ command: toDone, operationId: unregistered.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason: 'OPERATION_NOT_REGISTERED' });
   expect(unregistered.run).not.toHaveBeenCalled();

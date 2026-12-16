@@ -45,20 +45,21 @@ it('AC-6: a reorder says where the card went, or why it did not and what the con
   expect(reorderToast({ reference: '#12', to: 'Ready' }, { operation_id: 'op', result: 'failed', code: 'POSITION_NOT_CONFIRMED', message: 'O GitHub não confirmou a nova ordem.' } as never))
     .toMatchObject({ tone: 'attention', title: 'Não foi possível reordenar #12', detail: 'O GitHub não confirmou a nova ordem.' });
   expect(reorderToast({ reference: '#12', to: 'Ready' }, { operation_id: 'op', result: 'failed', code: 'ISSUE_NOT_REORDERABLE' } as never).detail).toContain('Backlog e de Ready');
-  expect(moveOutcomeOf({ to: 'Ready' }, { operation_id: 'op', result: 'moved' } as never)).toBe('confirmed');
-  expect(moveOutcomeOf({ to: 'Ready' }, { operation_id: 'op', result: 'failed', message: 'A issue mudou, confira antes de reordenar o card.' } as never)).toBe('refused');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'moved' } as never)).toBe('confirmed');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', message: 'A issue mudou, confira antes de reordenar o card.' } as never)).toBe('refused');
 });
 
 it('AC-5: a drag whose Status arrived but whose position did not keeps the card in the destination', () => {
-  expect(moveOutcomeOf({ to: 'Backlog' }, { operation_id: 'op', result: 'failed', message: 'A issue está em Backlog, mas a posição escolhida não foi gravada.' } as never)).toBe('partial');
-  expect(moveOutcomeOf({ to: 'Ready' }, { operation_id: 'op', result: 'failed', message: 'A issue está em Ready, mas a posição escolhida não foi gravada.' } as never)).toBe('partial');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', partial: true, message: 'A issue está em Backlog, mas a posição escolhida não foi gravada.' } as never)).toBe('partial');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', partial: true, message: 'A issue está em Ready, mas a posição escolhida não foi gravada.' } as never)).toBe('partial');
 });
 
 it('AC-3/AC-4: a move is refused unless it was confirmed or stopped only short of the Fila Ready', () => {
-  const to = { to: 'Ready' as const };
-  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'moved' } as never)).toBe('confirmed');
-  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'lost_race' } as never)).toBe('refused');
-  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' } as never)).toBe('refused');
-  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'failed', code: 'X', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.' } as never)).toBe('partial');
-  expect(moveOutcomeOf({ to: 'Backlog' }, { operation_id: 'op', result: 'failed', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.' } as never)).toBe('refused');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'moved' } as never)).toBe('confirmed');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'lost_race' } as never)).toBe('refused');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' } as never)).toBe('refused');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', code: 'X', partial: true, message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.' } as never)).toBe('partial');
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', code: 'UNASSIGN_NOT_CONFIRMED', partial: true, message: 'O GitHub não confirmou a remoção da sua atribuição.' } as never)).toBe('partial');
+  // The words of the message decide nothing: only the structured indicator does.
+  expect(moveOutcomeOf({ operation_id: 'op', result: 'failed', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.' } as never)).toBe('refused');
 });

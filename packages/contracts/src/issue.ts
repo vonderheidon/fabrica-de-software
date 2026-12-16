@@ -135,11 +135,13 @@ export type IssueStatus = Static<typeof IssueStatus>;
  * `moved`: GitHub confirmed the new Status by readback; dragged to Ready it also assigned the account and queued the card in the Fila Ready (`pipeline_paused` when the esteira is off, so the queue waits),
  * dragged back to Backlog it removed the account's own assignment, dragged to Done (only a closed issue) it set the Status Done.
  * `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone and the Status was left alone (`teammate`).
- * `failed`: nothing was confirmed; `code` and `message` say why.
+ * `failed`: nothing was confirmed; `code` and `message` say why. With `partial`, the Status write WAS confirmed and a later step failed (the Fila Ready, the removal of the assignment, the position):
+ * the card is in the destination on GitHub, and `message` says what is left to do.
  */
 export const IssueStatusAccepted = Type.Object({
   ...OperationAccepted.properties,
   result: Type.Union([Type.Literal('moved'), Type.Literal('lost_race'), Type.Literal('failed')]),
+  partial: Type.Optional(Type.Boolean()),
   pipeline_paused: Type.Optional(Type.Boolean()),
   teammate: Type.Optional(text(100)),
   code: Type.Optional(text(128)),

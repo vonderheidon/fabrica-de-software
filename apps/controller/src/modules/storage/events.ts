@@ -13,7 +13,7 @@ interface EventRow {
   project_id: string | null; attempt_id: string | null;
   project_name: string | null; issue_number: number | null; issue_title: string | null; attempt_created_at_ms: number | null;
   event_round: number | null; event_role: 'implementer' | 'reviewer' | null;
-  target_number: number | null; target_destination: CommandDestination | null; target_position: number | null;
+  operation_kind: string; target_number: number | null; target_destination: CommandDestination | null; target_position: number | null;
 }
 const technicalTypes = TECHNICAL_EVENT_TYPES.map(type => `'${type}'`).join(',');
 export function readEvents(db: Database.Database, query: EventQuery, through?: string, order: 'asc' | 'desc' = 'asc', includeTechnical = true): EventPage {
@@ -48,7 +48,7 @@ export function readEvents(db: Database.Database, query: EventQuery, through?: s
         coalesce(e.project_id,a.project_id,c.project_id) AS project_id,e.attempt_id,coalesce(p.name,json_extract(c.plan_json,'$.input.name')) AS project_name,
         json_extract(a.capture_json,'$.issue.number') AS issue_number,json_extract(a.capture_json,'$.issue.title') AS issue_title,
         a.created_at_ms AS attempt_created_at_ms,e.context_round AS event_round,e.context_role AS event_role,
-        json_extract(o.command_target_json,'$.issue_number') AS target_number,json_extract(o.command_target_json,'$.destination') AS target_destination,
+        o.operation_kind,json_extract(o.command_target_json,'$.issue_number') AS target_number,json_extract(o.command_target_json,'$.destination') AS target_destination,
         json_extract(o.command_target_json,'$.position') AS target_position${scope}
         ${includeTechnical ? '' : `AND e.event_type NOT IN (${technicalTypes})`}
         AND ${order === 'desc' ? '(? = 0 OR e.seq < ?)' : 'e.seq > ?'} AND e.seq <= ? AND (? IS NULL OR e.operation_id = ?)
@@ -56,7 +56,8 @@ export function readEvents(db: Database.Database, query: EventQuery, through?: s
         .all(settings.installation_id, settings.account_id, ...(order === 'desc' ? [cursor, cursor] : [cursor]), ceiling, query.operationId ?? null, query.operationId ?? null,
           query.projectId ?? null, query.projectId ?? null, query.attemptId ?? null, query.attemptId ?? null, limit + 1) as EventRow[];
       const items = rows.slice(0, limit).map((row) => {
-        const issueNumber = row.target_number ?? row.issue_number;
+        // The event of an operator command on an issue (issue.execute, issue.status, issue.reorder, issue_settings.*) shows the issue its own record names; without one it says nothing, never the issue of an attempt the command happened to start.
+        const issueNumber = /^issue[._]/.test(row.operation_kind) ? row.target_number : row.issue_number;
         const event = {
           seq: String(row.seq), entityType: row.entity_type, entityId: row.entity_id, operationId: row.operation_id,
           eventType: row.event_type, entityRevision: row.entity_revision, occurredAtMs: row.occurred_at_ms, facts: {},

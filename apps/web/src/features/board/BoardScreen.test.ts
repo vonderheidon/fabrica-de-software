@@ -371,7 +371,7 @@ it('AC-3: a failed move and a controller that did not answer also bring the card
 it('AC-4: the partial case (in Ready, outside the Fila Ready) keeps the card in Ready with the controller message', async () => {
   let reached = false;
   requestJson.mockImplementation(async () => reached ? view({ columns: columnsOf([], [card(5, 'ready', 'Livre no backlog')]) }) : view());
-  requestJsonWithMetadata.mockImplementation(async () => { reached = true; return answered({ result: 'failed', code: 'QUEUE_FAILED', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready. Arraste de novo ou use Iniciar agora.' }); });
+  requestJsonWithMetadata.mockImplementation(async () => { reached = true; return answered({ result: 'failed', partial: true, code: 'QUEUE_FAILED', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready. Arraste de novo ou use Iniciar agora.' }); });
   await render();
   fire(cardOf('Livre no backlog'), 'dragstart');
   fire(column('Ready'), 'drop');

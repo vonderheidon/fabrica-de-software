@@ -197,7 +197,7 @@ export function dropIndex(midpoints: readonly number[], y: number | undefined): 
 /**
  * A move the operator made that the Board has not caught up with. `checking`: the controller has not answered ("Conferindo no GitHub…", not draggable);
  * `settled`: answered and kept, shown until the Board snapshot `settledOn` is replaced. `position` is the index in the destination (absent: the end);
- * a reorder is a move whose `from` and `to` are the same column; `to` is a column of the Status (Done joins when dragging to Done exists).
+ * a reorder is a move whose `from` and `to` are the same column; `to` is the destination column: Backlog or Ready, or Done for a closed issue left outside it.
  */
 export interface PendingMove {
   projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: BoardColumnKey; position?: number;

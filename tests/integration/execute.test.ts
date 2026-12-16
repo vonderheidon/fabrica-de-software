@@ -973,6 +973,21 @@ describe('o Quadro acompanha a tentativa em andamento', () => {
 describe('Histórico dos comandos', () => {
   const eventOf = (w: Awaited<ReturnType<typeof setup>>, operationId: string) => w.f.storage.getEvents({ operationId, limit: '10' }).items.map(({ eventType, context }) => ({ eventType, context }));
 
+  it('AC-3: an old command event with no recorded target shows no issue number, even though the attempt it started captured one', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] }]);
+    const started = randomUUID();
+    expect((await w.run('I_test', started)).result).toBe('started');
+    await w.pipeline.drain();
+    expect(eventOf(w, started)[0]!.context).toMatchObject({ issueNumber: 17 });
+    w.f.db.prepare('UPDATE operation_requests SET command_target_json=NULL WHERE operation_id=?').run(started);
+    const [event] = eventOf(w, started);
+    expect(event).toMatchObject({ eventType: 'issue.execute.started' });
+    expect(event!.context).not.toHaveProperty('issueNumber');
+    // An event of the attempt itself keeps the number it captured.
+    const attemptEvents = w.f.storage.getEvents({ limit: '50' }).items.filter(item => item.eventType.startsWith('attempt.') && item.context?.issueNumber === 17);
+    expect(attemptEvents.length).toBeGreaterThan(0);
+  });
+
   it('AC-3: Executar and moving record the issue and the destination, and the events expose them', async () => {
     const w = await setup([
       { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },

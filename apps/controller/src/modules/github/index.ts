@@ -1,7 +1,7 @@
 import { createClient } from './client.js';
 import type { IssueObservation, IssueQueueContext } from './client.js';
 import { createEffectWriter, createOperatorCommandWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization, type OperatorCommandAuthorization, type GitHubEffectRequest } from './effects.js';
-export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandKind, OperatorCommandRequest, OperatorCommandResult, CommandIssueState, OperatorCommandAuthorization, OperatorCommandGrant, OperatorCommandRegistry } from './effects.js';
+export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandKind, OperatorCommandRequest, OperatorCommandResult, ObservedIssue, CommandIssueState, OperatorCommandAuthorization, OperatorCommandGrant, OperatorCommandRegistry } from './effects.js';
 export type { RepositoryLabel, RepositoryLabelEntry, RepositoryLabelsTarget, ScaffoldAuthorization } from './scaffold.js';
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';

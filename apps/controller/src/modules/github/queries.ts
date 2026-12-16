@@ -85,8 +85,6 @@ export const repositoryOpenIssuesQuery = `query FactoryRepositoryOpenIssues($id:
  */
 const commandIssueFields = `id number title url body state repository { ${repositoryFields} } assignees(first:100) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:100) { nodes { id number title url state } ${page} }`;
 const commandAssignable = `assignable { __typename ... on Issue { ${commandIssueFields} projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }`;
-/** The state of the issue behind a Project item: the writer of "levar para Done" reads it itself, so Done is only ever written for an issue GitHub says is closed. */
-export const operatorItemStateQuery = `query FactoryOperatorItemState($id:ID!) { node(id:$id) { __typename ... on ProjectV2Item { content { __typename ... on Issue { id state } } } } }`;
 /** The workflows of a Project (the built-in automations): whether "Item closed" is on. Read only when the operator asks (Configurar fluxo, Sincronizar). */
 export const projectWorkflowsQuery = `query FactoryProjectWorkflows($id:ID!) { node(id:$id) { __typename ... on ProjectV2 { workflows(first:100) { nodes { name enabled } ${page} } } } }`;
 export const operatorAssignMutation = `mutation FactoryOperatorAssign($input:AddAssigneesToAssignableInput!) {

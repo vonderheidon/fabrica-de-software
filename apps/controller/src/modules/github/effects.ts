@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { EffectView, GitHubId, OperationId, type GitHubMutationResult } from '#contracts';
 import { GraphQLReader, object, type GitHubBeforeSendContext, type GitHubQueryOptions } from './transport.js';
 import { inspectPullRequest, pullRequestMutation } from './pull-requests.js';
-import { operatorAssignMutation, operatorItemStateQuery, operatorPositionMutation, operatorStatusMutation, operatorUnassignMutation } from './queries.js';
+import { operatorAssignMutation, operatorPositionMutation, operatorStatusMutation, operatorUnassignMutation } from './queries.js';
 import { commandStateOf, positionOrderOf, type CommandIssueState, type CommandStateSource } from './command-state.js';
 
 /** Granted only by trusted host composition for known real targets. Never sourced from HTTP or environment. */
@@ -41,13 +41,15 @@ export type OperatorCommand =
   | { kind: 'set_status'; projectId: string; itemId: string; to: 'backlog' | 'ready' | 'done' }
   | { kind: 'set_position'; projectId: string; itemId: string; afterId: string | null }
   | { kind: 'add_label'; issueId: string; labelId: string };
+/** The issue as the `beforeSend` of a command observed it on GitHub, handed back to the writer: the only state the writer holds Done against (it reads nothing of its own). */
+export interface ObservedIssue { issueState: 'OPEN' | 'CLOSED' }
 export interface OperatorCommandRequest {
   command: OperatorCommand;
   /** The Idempotency-Key of the registered operation; also the `clientMutationId`. */
   operationId: string;
   accountId: string;
-  /** Runs in `beforeSend`: asserts the issue is still the one the operator saw. Throwing stops the write. */
-  authorize: (context: GitHubBeforeSendContext) => Promise<void>;
+  /** Runs in `beforeSend`: asserts the issue is still the one the operator saw. Throwing stops the write. For Done it must answer the issue it observed: the writer sends the Status only for a CLOSED one. */
+  authorize: (context: GitHubBeforeSendContext) => Promise<void | ObservedIssue>;
 }
 /**
  * `state`: the issue as the mutation itself returned it (assignees, state, labels, blockers, body, Status in the Project), the confirmation of the write
@@ -75,7 +77,7 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
     const { registry } = authorization;
     if (!Value.Check(OperationId, operationId) || !Value.Check(GitHubId, accountId) || typeof authorize !== 'function') return refused('COMMAND_INPUT_INVALID');
     if (accountId !== registry.accountId()) return refused('ACCOUNT_NOT_AUTHORIZED');
-    let query: string; let input: Record<string, unknown>; let returned: { root: string; source: CommandStateSource } | null = null; let positioned = false;
+    let query: string; let input: Record<string, unknown>; let returned: { root: string; source: CommandStateSource } | null = null; let positioned = false; let requiresClosed = false;
     if (command.kind === 'add_assignee' || command.kind === 'remove_assignee') {
       // Only the account itself, in both directions: Executar assigns it (and undoes a lost race); a drag to Ready assigns it and a drag back to Backlog removes it.
       if (command.assigneeId !== accountId || !Value.Check(GitHubId, command.issueId)) return refused('COMMAND_INPUT_INVALID');
@@ -88,12 +90,7 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
       // The field and the option come from the configured mapping: no other Status (In Progress...) can be written, whatever the request says.
       const target = registry.statusTarget(command.projectId);
       if (!target || target.backlog === target.ready || target.done === target.backlog || target.done === target.ready) return refused('TARGET_NOT_AUTHORIZED');
-      if (command.to === 'done') {
-        const closed = await reader.scope().query(operatorItemStateQuery, { id: command.itemId });
-        if (closed.state !== 'complete' || !closed.data) return refused('ISSUE_STATE_UNCONFIRMED');
-        const content = (closed.data.node as { content?: { state?: unknown } } | null)?.content;
-        if (content?.state !== 'CLOSED') return refused('ISSUE_NOT_CLOSED');
-      }
+      if (command.to === 'done') requiresClosed = true;
       ({ mutation: query, ...returned } = returnedState.set_status);
       input = { projectId: command.projectId, itemId: command.itemId, fieldId: target.fieldId, value: { singleSelectOptionId: target[command.to] }, clientMutationId: operationId };
     } else if (command.kind === 'set_position' && Value.Check(GitHubId, command.itemId) && (command.afterId === null || Value.Check(GitHubId, command.afterId)) && command.afterId !== command.itemId && Value.Check(GitHubId, command.projectId)) {
@@ -107,13 +104,17 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
       query = addLabelMutation;
       input = { labelableId: command.issueId, labelIds: [command.labelId], clientMutationId: operationId };
     } else return refused('COMMAND_INPUT_INVALID');
-    let denied = false; let sent = false;
+    let denied = false; let sent = false; let notClosed: string | null = null;
     const response = await reader.scope().query(query, { input }, () => { sent = true; }, 1, {
       beforeSend: async context => {
-        try { await authorize(context); }
+        try {
+          const observed = await authorize(context);
+          // Done is only for an issue already closed: the state the beforeSend observed decides, no read of the writer's own.
+          if (requiresClosed && observed?.issueState !== 'CLOSED') { notClosed = observed ? 'ISSUE_NOT_CLOSED' : 'ISSUE_STATE_UNCONFIRMED'; throw new Error(notClosed); }
+        }
         catch (error) { if (!context.signal.aborted) denied = true; throw error; }
       } });
-    if (!sent) return { sent: false, reason: denied ? 'COMMAND_REFUSED' : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_NOT_SENT', retryAtMs: response.retryAtMs, state: null, order: null };
+    if (!sent) return { sent: false, reason: notClosed ?? (denied ? 'COMMAND_REFUSED' : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_NOT_SENT'), retryAtMs: response.retryAtMs, state: null, order: null };
     const state = returned && response.state === 'complete' && response.data ? commandStateOf(response.data, returned.root, returned.source, operationId) : null;
     const order = positioned && response.state === 'complete' && response.data ? positionOrderOf(response.data, operationId) : null;
     return { sent: true, reason: response.state === 'complete' ? null : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_UNCONFIRMED', retryAtMs: response.retryAtMs, state, order };

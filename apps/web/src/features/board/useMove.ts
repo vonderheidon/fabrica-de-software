@@ -13,16 +13,13 @@ export interface MoveTarget { projectId: string; issueId: string; issueVersion: 
 /** The column a command target names. */
 const columnOf = (to: IssueStatusTarget): PendingMove['to'] => to === 'Ready' ? 'ready' : to === 'Done' ? 'done' : 'backlog';
 
-/** The controller's words when the Status reached the destination but the rest of the command did not (the Fila Ready, the position): the card is there, the move is not refused. */
-const stoppedIn = (to: IssueStatusTarget): string => `A issue está em ${to}`;
-
 /**
- * What the card does when the controller answered: `confirmed` stays in the destination; `partial` (in Ready, outside the Fila Ready) also stays, with
- * the controller's message; `refused` (lost race, issue changed, GitHub did not answer) goes back to the origin.
+ * What the card does when the controller answered: `confirmed` stays in the destination; `partial` (the controller confirmed the Status and a later step failed: the Fila Ready,
+ * the removal of the assignment, the position) also stays, with the controller's message; `refused` (lost race, issue changed, GitHub did not answer) goes back to the origin.
  */
-export function moveOutcomeOf(target: Pick<MoveTarget, 'to'>, answer: IssueStatusAccepted | IssueReorderAccepted): 'confirmed' | 'partial' | 'refused' {
+export function moveOutcomeOf(answer: IssueStatusAccepted | IssueReorderAccepted): 'confirmed' | 'partial' | 'refused' {
   if (answer.result === 'moved') return 'confirmed';
-  return answer.result === 'failed' && answer.message?.startsWith(stoppedIn(target.to)) ? 'partial' : 'refused';
+  return 'partial' in answer && answer.partial ? 'partial' : 'refused';
 }
 
 /** The toast of a reorder: `moved` only after GitHub answered with the new order. */
@@ -70,16 +67,12 @@ export function useMove(onDone: () => void, view: BoardView | null) {
     setMoves(current => [...current, { projectId, issueId, from, to, ...(position === undefined ? {} : { position }), phase: 'checking' }]);
     let stays = false;
     try {
-      if (target.to !== 'Done' && from === to) {
-        // Dropped inside its own column: only the position changes.
-        const answer = await reorderIssue(projectId, issueId, target.to, (position ?? 0) + 1, target.issueVersion, crypto.randomUUID());
-        toast.show(reorderToast(target, answer));
-        stays = moveOutcomeOf(target, answer) !== 'refused';
-      } else {
-        const answer = await moveIssue(projectId, issueId, target.to, target.issueVersion, crypto.randomUUID(), position === undefined ? undefined : position + 1);
-        toast.show(moveToast(target, answer));
-        stays = moveOutcomeOf(target, answer) !== 'refused';
-      }
+      // Dropped inside its own column, only the position changes.
+      const answered = target.to !== 'Done' && from === to
+        ? await reorderIssue(projectId, issueId, target.to, (position ?? 0) + 1, target.issueVersion, crypto.randomUUID()).then(answer => ({ answer, shown: reorderToast(target, answer) }))
+        : await moveIssue(projectId, issueId, target.to, target.issueVersion, crypto.randomUUID(), position === undefined ? undefined : position + 1).then(answer => ({ answer, shown: moveToast(target, answer) }));
+      toast.show(answered.shown);
+      stays = moveOutcomeOf(answered.answer) !== 'refused';
     } catch (error: unknown) {
       toast.show(unconfirmed(target, error));
     } finally {

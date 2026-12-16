@@ -1,6 +1,6 @@
 import type { BoardItem } from '#contracts';
 import { OperationError, type IssueCommand, type IssueCommandKind } from '../storage/index.js';
-import type { IssueObservation, OperatorCommandResult } from '../github/index.js';
+import type { IssueObservation, ObservedIssue, OperatorCommandResult } from '../github/index.js';
 import { isEligible, isQueueable, factsOfObservation, observationAfterWrite, readCriteria } from './issue-facts.js';
 import { versionOfItem, versionOfObservation } from './issue-version.js';
 import type { BoardContext, BoardGitHub, Mapping } from './context.js';
@@ -12,7 +12,7 @@ import { refuse, wording } from './command-wording.js';
 export interface CommandScope { projectId: string; issueId: string; operationId: string; kind: IssueCommandKind; mapping: Mapping; accountId: string; repositoryId: string }
 /** The GitHub operations of a command, bound. Present only when the composition wired both. */
 export interface GitHubPorts { readObservation: NonNullable<BoardGitHub['getIssueObservation']>; mutate: NonNullable<BoardGitHub['mutateOperatorCommand']> }
-type BeforeSend = (context: { assertActive(): void }) => Promise<void>;
+type BeforeSend = (context: { assertActive(): void }) => Promise<ObservedIssue>;
 type Write = Parameters<GitHubPorts['mutate']>[0]['command'];
 /** What the write must still find on GitHub. `version: null` skips the comparison with what the operator saw. */
 export interface WriteCheck { version: string | null; noActiveAttempt?: boolean; queueable?: boolean; /** The issue must be closed on GitHub (the drag to Done), instead of open. */ closed?: boolean }
@@ -85,7 +85,8 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
     if (!item) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'A issue não está nas colunas abertas do Quadro.', 'Sincronize o Quadro e confira a issue.');
     if (storage.getIssueHistory(projectId, issueId)?.active === true) throw refuse(409, 'ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.');
     const column = command.to === 'Ready' ? 'ready' : 'backlog';
-    if (item.kind !== 'issue' || columnOf(item, mapping) !== column || !columnItemIds(column).includes(item.id)) {
+    // The Quadro offers no reordering of a closed issue (closed outside Done): the controller refuses it too.
+    if (item.kind !== 'issue' || item.issue?.state === 'CLOSED' || columnOf(item, mapping) !== column || !columnItemIds(column).includes(item.id)) {
       throw refuse(409, 'ISSUE_NOT_REORDERABLE', 'Só os cards de issue de Backlog e de Ready podem ser reordenados.', 'Sincronize o Quadro e confira o card.');
     }
     if (versionOfItem(item, mapping) !== command.issueVersion) throw refuse(409, 'ISSUE_CHANGED', wording.reorder.stale, wording.reorder.retry);
@@ -128,6 +129,8 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
         if (issue.id !== issueId || issue.repository.id !== repositoryId || issue.state !== (check.closed ? 'CLOSED' : 'OPEN')) throw refuse(409, 'ISSUE_CHANGED', words.stale);
         if (check.version !== null && versionOfObservation(fresh, mapping) !== check.version) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
         if (check.queueable && !queueable(fresh, mapping, accountId, kind === 'status')) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
+        // What this check saw of the issue: the writer holds Done against it.
+        return { issueState: issue.state };
       } catch (error) { if (error instanceof OperationError) refusal = error; throw error; }
     };
     /** Sends one write under this guard; its answer becomes the state of the command. */

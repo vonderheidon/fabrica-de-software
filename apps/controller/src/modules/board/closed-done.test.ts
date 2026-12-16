@@ -34,7 +34,6 @@ function fakeGitHub(initial: { state: 'OPEN' | 'CLOSED'; status: 'BACKLOG' | 'RE
       return { exitCode: 0, stdout: respond({ viewer: me, node: { __typename: 'Issue', ...issueFields(knobs.observedState ?? issue.state), comments: { nodes: [], pageInfo: { hasPreviousPage: false } }, subIssuesSummary: null, parent: null,
         projectItems: { nodes: [{ id: 'ITEM_1', isArchived: false, project: { id: 'PVT_1' }, fieldValues: { nodes: [statusValue()], pageInfo: page } }], pageInfo: page } } }) };
     }
-    if (name === 'FactoryOperatorItemState') return { exitCode: 0, stdout: respond({ node: { __typename: 'ProjectV2Item', content: { __typename: 'Issue', id: 'I_1', state: issue.state } } }) };
     if (name === 'FactoryOperatorStatus') {
       if (!knobs.statusIgnored) issue.status = (variables.input!.value as { singleSelectOptionId: string }).singleSelectOptionId;
       return { exitCode: 0, stdout: respond({ updateProjectV2ItemFieldValue: { clientMutationId: variables.input!.clientMutationId, projectV2Item: { id: 'ITEM_1', isArchived: false, project: { id: 'PVT_1' },
@@ -78,8 +77,8 @@ describe('levar para Done uma issue fechada', () => {
     expect(await f.commands.move(target, 'Done')).toEqual({ result: 'moved', operationId: target.operationId });
     expect(f.registered).toMatchObject([{ kind: 'status', to: 'Done', issueId: 'I_1', issueNumber: 12 }]);
     expect(f.storage.assertIssueCommandRegistered).toHaveBeenCalledWith(target.operationId, 'P', 'status');
-    // One read for the writer's own read of the item, one for the beforeSend, and the one Status write that confirms by what it returns: no read afterwards.
-    expect(f.log).toEqual(['FactoryOperatorItemState', 'FactoryIssueObservation', 'FactoryOperatorStatus']);
+    // One read, the beforeSend's, and the one Status write that confirms by what it returns: nothing before or after.
+    expect(f.log).toEqual(['FactoryIssueObservation', 'FactoryOperatorStatus']);
     expect(f.issue.status).toBe('DONE');
     expect(f.snapshot.items[0]).toMatchObject({ status: { optionId: 'DONE' }, issue: { state: 'CLOSED' } });
     expect(f.sync.syncQuietly).not.toHaveBeenCalled();
@@ -100,9 +99,9 @@ describe('levar para Done uma issue fechada', () => {
     expect(f.issue.status).toBe('BACKLOG');
   });
 
-  it('AC-3: o escritor recusa Done para uma issue reaberta que o Quadro ainda mostra fechada, sem escrever o Status', async () => {
+  it('AC-3: uma issue reaberta que o Quadro ainda mostra fechada é recusada no beforeSend, sem escrever o Status', async () => {
     const f = fixture({ state: 'OPEN', status: 'BACKLOG' }, 'CLOSED');
-    expect(await f.commands.move(f.target(), 'Done')).toMatchObject({ result: 'failed', code: 'ISSUE_NOT_CLOSED' });
+    expect(await f.commands.move(f.target(), 'Done')).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED' });
     expect(f.mutations()).toEqual([]);
     expect(f.issue.status).toBe('BACKLOG');
   });

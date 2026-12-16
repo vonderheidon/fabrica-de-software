@@ -29,7 +29,7 @@ function fixture(cards: Card[], checkStart: () => Promise<{ code: string; messag
   const order = [...cards.map(card => `ITEM_${card.n}`), 'ITEM_done'];
   const log: string[] = [];
   const positionInputs: Record<string, unknown>[] = [];
-  const knobs = { positionPayload: 'order' as 'order' | 'malformed' };
+  const knobs = { positionPayload: 'order' as 'order' | 'malformed', keepAssignee: false };
   const page = { hasNextPage: false, endCursor: null };
   const fields = (n: number) => {
     const card = state.get(n)!;
@@ -60,7 +60,7 @@ function fixture(cards: Card[], checkStart: () => Promise<{ code: string; messag
     }
     if (name === 'FactoryOperatorUnassign') {
       const n = numberOf(variables.input!.assignableId);
-      state.get(n)!.assignees = state.get(n)!.assignees.filter(assignee => assignee.id !== me.id);
+      if (!knobs.keepAssignee) state.get(n)!.assignees = state.get(n)!.assignees.filter(assignee => assignee.id !== me.id);
       return { exitCode: 0, stdout: respond({ removeAssigneesFromAssignable: { clientMutationId: mutationId, assignable: { __typename: 'Issue', ...fields(n), projectItems: items(n) } } }) };
     }
     if (name === 'FactoryOperatorStatus') {
@@ -236,9 +236,34 @@ describe('reordenar cards em Backlog e Ready', () => {
     const f = fixture(standard());
     f.knobs.positionPayload = 'malformed';
     const outcome = await f.commands.move(f.target(4), 'Ready', 1);
-    expect(outcome).toMatchObject({ result: 'failed', code: 'POSITION_NOT_CONFIRMED' });
+    expect(outcome).toMatchObject({ result: 'failed', code: 'POSITION_NOT_CONFIRMED', partial: true });
     expect(outcome.message).toMatch(/^A issue está em Ready, mas a posição/);
     expect(f.state.get(4)).toMatchObject({ status: 'READY', assignees: [me] });
+  });
+
+  it('AC-5: se a remoção da atribuição não se confirma depois do Status Backlog, a resposta é parcial: o card já está em Backlog', async () => {
+    const f = fixture(standard());
+    f.knobs.keepAssignee = true;
+    const outcome = await f.commands.move(f.target(6), 'Backlog');
+    expect(outcome).toMatchObject({ result: 'failed', code: 'UNASSIGN_NOT_CONFIRMED', partial: true });
+    expect(f.state.get(6)!.status).toBe('BACKLOG');
+  });
+
+  it('AC-5: uma recusa antes de o Status mudar não é parcial', async () => {
+    const f = fixture(standard());
+    const target = f.target(4);
+    f.state.get(4)!.assignees.push(colleague);
+    const outcome = await f.commands.move(target, 'Ready');
+    expect(outcome.result).not.toBe('moved');
+    expect(outcome.partial).toBeUndefined();
+  });
+
+  it('AC-4: uma issue fechada, mesmo fora de Done, não se reordena: o Quadro não a oferece e o controlador também recusa, sem escrita nem operação', async () => {
+    const f = fixture(standard());
+    f.snapshot.items.find(item => item.contentId === 'I_4')!.issue!.state = 'CLOSED';
+    await expect(f.commands.reorder(f.target(4), 'Backlog', 1)).rejects.toMatchObject({ code: 'ISSUE_NOT_REORDERABLE', statusCode: 409 });
+    expect(f.log).toEqual([]);
+    expect(f.storage.registerIssueCommand).not.toHaveBeenCalled();
   });
 
   it('AC-6: uma resposta sem a nova ordem não vira confirmação, e o snapshot não muda', async () => {

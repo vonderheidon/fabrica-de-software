@@ -1,6 +1,7 @@
 import type { BoardItem, IssueExecuteResult } from '#contracts';
 import { OperationError, type IssueCommand, type IssueCommandTarget } from '../storage/index.js';
 import type { Preparations } from '../projects/index.js';
+import type { IssueObservation } from '../github/index.js';
 import { membershipOf, statusOf } from './issue-facts.js';
 import { hasActiveAttempt, type BoardContext } from './context.js';
 import type { Cards } from './cards.js';
@@ -12,8 +13,8 @@ import { moveNotSent, moveToDoneNotSent, refuse, wording } from './command-wordi
 
 /** Starts the attempt of an issue the operator executed (the pipeline's `startIssue`). The Board is created before the pipeline, so the composition binds it late. */
 export type IssueStarter = (request: { projectId: string; issueId: string; operationId: string; previousAttemptId: string | null }) => Promise<{ resource: { id: string } }>;
-/** What a move concluded (Backlog ↔ Ready, or a closed issue to Done): `moved` only when the Status GitHub returned from the write is the destination. */
-export interface MoveOutcome { result: 'moved' | 'lost_race' | 'failed'; operationId: string; pipelinePaused?: boolean; teammate?: string; code?: string; message?: string }
+/** What a move concluded (Backlog ↔ Ready, or a closed issue to Done): `moved` only when the Status GitHub returned from the write is the destination. `partial` (with `failed`): the Status write was confirmed and a later step failed, so the card is in the destination. */
+export interface MoveOutcome { result: 'moved' | 'lost_race' | 'failed'; operationId: string; partial?: boolean; pipelinePaused?: boolean; teammate?: string; code?: string; message?: string }
 /** What a reorder concluded: `moved` only when GitHub answered with the new order of the Project. */
 export interface ReorderOutcome { result: 'moved' | 'failed'; operationId: string; code?: string; message?: string }
 /** What an Executar concluded: the result of the command and what the operator needs to know about it. */
@@ -52,7 +53,7 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
   async function positionedAfterMove(scope: CommandScope, ports: GitHubPorts, itemId: string, to: 'Backlog' | 'Ready', position: number | undefined): Promise<MoveOutcome | null> {
     if (position === undefined) return null;
     const failure = await positionerOf(scope, ports)(itemId, to === 'Ready' ? 'ready' : 'backlog', position);
-    return failure && { result: 'failed', operationId: scope.operationId, code: failure.code, message: `A issue está em ${to}, mas a posição escolhida não foi gravada. ${failure.message}` };
+    return failure && { result: 'failed', operationId: scope.operationId, partial: true, code: failure.code, message: `A issue está em ${to}, mas a posição escolhida não foi gravada. ${failure.message}` };
   }
 
   // ---- Executar ----
@@ -243,71 +244,74 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       const message = error instanceof OperationError ? error.message : moveNotSent;
       if (!(error instanceof OperationError)) logFailure('BOARD_MOVE_FAILED');
       // The Status is already Ready: the card is where the operator wanted it, only the Fila Ready did not open.
-      if (phases.progress.statusReady) return failed(code, 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready. Arraste de novo ou use Iniciar agora.');
+      if (phases.progress.statusReady) return { ...failed(code, 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready. Arraste de novo ou use Iniciar agora.'), partial: true };
       if (assignedByThisCommand) return undoneOrKept(code, message);
       return failed(code, message);
     }
   }
 
-  /** A closed issue outside Done → Done: only the Status is written (the issue is not touched, nobody is assigned), after the `beforeSend` found it closed on GitHub; `moved` only when the Status the write returned is Done. */
-  async function concludeMoveToDone(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts): Promise<MoveOutcome> {
+  /**
+   * The shape of a move that only writes the Status (to Done, to Backlog): send it, confirm by the Status the write returned, then `afterConfirmed` does what is left. Whatever stops after the
+   * Status was confirmed is `partial`: the card is already in the destination on GitHub.
+   */
+  async function concludeStatusMove(scope: CommandScope, item: BoardItem, ports: GitHubPorts, step: {
+    to: 'backlog' | 'done'; check: WriteCheck; notSent: string; notConfirmed: string;
+    afterConfirmed?: (confirmed: IssueObservation, writeGuard: ReturnType<typeof guard.writeGuard>, partial: (code: string, message: string) => MoveOutcome) => Promise<MoveOutcome>;
+  }): Promise<MoveOutcome> {
     const { projectId, operationId, mapping } = scope;
     const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
+    const partial = (code: string, message: string): MoveOutcome => ({ ...failed(code, message), partial: true });
     const writeGuard = guard.writeGuard(scope, ports, learn(projectId));
+    let statusConfirmed = false;
     try {
-      const sent = await writeGuard.send({ kind: 'set_status', projectId: mapping.id, itemId: item.id, to: 'done' }, { version: issueVersion, noActiveAttempt: true, closed: true });
+      const sent = await writeGuard.send({ kind: 'set_status', projectId: mapping.id, itemId: item.id, to: step.to }, step.check);
       if (!sent.sent) {
         const stopped = writeGuard.refusal();
-        return failed(stopped?.code ?? sent.reason ?? 'STATUS_NOT_SENT', stopped?.message ?? moveToDoneNotSent);
+        return failed(stopped?.code ?? sent.reason ?? 'STATUS_NOT_SENT', stopped?.message ?? step.notSent);
       }
       const confirmed = await writeGuard.confirm();
-      if (!confirmed || statusOf(membershipOf(confirmed, mapping), mapping) !== mapping.status_option_ids.delivered) {
-        return failed('STATUS_NOT_CONFIRMED', 'O GitHub não confirmou o Status Done. Sincronize o Quadro e confira a issue.');
-      }
-      return { result: 'moved', operationId };
+      if (!confirmed || statusOf(membershipOf(confirmed, mapping), mapping) !== mapping.status_option_ids[step.to === 'done' ? 'delivered' : 'backlog']) return failed('STATUS_NOT_CONFIRMED', step.notConfirmed);
+      statusConfirmed = true;
+      return await step.afterConfirmed?.(confirmed, writeGuard, partial) ?? { result: 'moved', operationId };
     } catch (error) {
-      if (error instanceof OperationError) return failed(error.code, error.message);
-      logFailure('BOARD_MOVE_FAILED');
-      return failed('MOVE_FAILED', moveToDoneNotSent);
+      if (!(error instanceof OperationError)) logFailure('BOARD_MOVE_FAILED');
+      const code = error instanceof OperationError ? error.code : 'MOVE_FAILED';
+      const message = error instanceof OperationError ? error.message : step.notSent;
+      return statusConfirmed ? partial(code, message) : failed(code, message);
     }
   }
 
+  /** A closed issue outside Done → Done: only the Status is written (the issue is not touched, nobody is assigned), after the `beforeSend` found it closed on GitHub; `moved` only when the Status the write returned is Done. */
+  const concludeMoveToDone = (scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts): Promise<MoveOutcome> => concludeStatusMove(scope, item, ports, {
+    to: 'done', check: { version: issueVersion, noActiveAttempt: true, closed: true }, notSent: moveToDoneNotSent,
+    notConfirmed: 'O GitHub não confirmou o Status Done. Sincronize o Quadro e confira a issue.',
+  });
+
   /** Ready → Backlog: set Backlog, close the Fila Ready cycle and remove only the account's own assignment, so the card is free again. Both writes confirm by the state they return. */
-  async function concludeMoveToBacklog(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts, position: number | undefined): Promise<MoveOutcome> {
-    const { projectId, issueId, operationId, mapping, accountId } = scope;
-    const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
+  const concludeMoveToBacklog = (scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts, position: number | undefined): Promise<MoveOutcome> => {
+    const { projectId, issueId, operationId, accountId } = scope;
     /** Everything else is done: the card is in Backlog and free; it only has to take the place it was dropped at. */
     const moved = async (): Promise<MoveOutcome> => await positionedAfterMove(scope, ports, item.id, 'Backlog', position) ?? { result: 'moved', operationId };
-    const writeGuard = guard.writeGuard(scope, ports, learn(projectId));
-    try {
-      const sent = await writeGuard.send({ kind: 'set_status', projectId: mapping.id, itemId: item.id, to: 'backlog' }, { version: issueVersion, noActiveAttempt: true });
-      if (!sent.sent) {
-        const stopped = writeGuard.refusal();
-        return failed(stopped?.code ?? sent.reason ?? 'STATUS_NOT_SENT', stopped?.message ?? moveNotSent);
-      }
-      const confirmed = await writeGuard.confirm();
-      if (!confirmed || statusOf(membershipOf(confirmed, mapping), mapping) !== mapping.status_option_ids.backlog) {
-        return failed('STATUS_NOT_CONFIRMED', 'O GitHub não confirmou o Status Backlog. Sincronize o Quadro e confira a issue.');
-      }
-      // A card taken out of Ready leaves the Fila Ready at once, whether or not the next read of the Board arrives.
-      storage.closeQueueCycle(accountId, projectId, issueId);
-      if (!confirmed.issue.assignees.some(assignee => assignee.id === accountId)) return await moved();
-      // Only the account's own assignment goes; the writer refuses to remove anyone else.
-      const removed = await writeGuard.send({ kind: 'remove_assignee', issueId, assigneeId: accountId }, { version: null, noActiveAttempt: true });
-      if (!removed.sent) {
-        const stopped = writeGuard.refusal();
-        return failed(stopped?.code ?? removed.reason ?? 'UNASSIGN_NOT_SENT', stopped?.message ?? 'A issue voltou para Backlog, mas não foi possível remover a sua atribuição no GitHub. Remova-a manualmente.');
-      }
-      const after = await writeGuard.confirm();
-      if (!after) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi removida, mas não foi possível confirmá-la no GitHub. Sincronize o Quadro e confira a issue.');
-      if (after.issue.assignees.some(assignee => assignee.id === accountId)) return failed('UNASSIGN_NOT_CONFIRMED', 'O GitHub não confirmou a remoção da sua atribuição. Remova-a manualmente.');
-      return await moved();
-    } catch (error) {
-      if (error instanceof OperationError) return failed(error.code, error.message);
-      logFailure('BOARD_MOVE_FAILED');
-      return failed('MOVE_FAILED', moveNotSent);
-    }
-  }
+    return concludeStatusMove(scope, item, ports, {
+      to: 'backlog', check: { version: issueVersion, noActiveAttempt: true }, notSent: moveNotSent,
+      notConfirmed: 'O GitHub não confirmou o Status Backlog. Sincronize o Quadro e confira a issue.',
+      async afterConfirmed(confirmed, writeGuard, partial) {
+        // A card taken out of Ready leaves the Fila Ready at once, whether or not the next read of the Board arrives.
+        storage.closeQueueCycle(accountId, projectId, issueId);
+        if (!confirmed.issue.assignees.some(assignee => assignee.id === accountId)) return moved();
+        // Only the account's own assignment goes; the writer refuses to remove anyone else.
+        const removed = await writeGuard.send({ kind: 'remove_assignee', issueId, assigneeId: accountId }, { version: null, noActiveAttempt: true });
+        if (!removed.sent) {
+          const stopped = writeGuard.refusal();
+          return partial(stopped?.code ?? removed.reason ?? 'UNASSIGN_NOT_SENT', stopped?.message ?? 'A issue voltou para Backlog, mas não foi possível remover a sua atribuição no GitHub. Remova-a manualmente.');
+        }
+        const after = await writeGuard.confirm();
+        if (!after) return partial('GITHUB_READBACK_FAILED', 'A atribuição foi removida, mas não foi possível confirmá-la no GitHub. Sincronize o Quadro e confira a issue.');
+        if (after.issue.assignees.some(assignee => assignee.id === accountId)) return partial('UNASSIGN_NOT_CONFIRMED', 'O GitHub não confirmou a remoção da sua atribuição. Remova-a manualmente.');
+        return moved();
+      },
+    });
+  };
 
   // ---- Reordenar dentro de Backlog ou Ready ----
   /**

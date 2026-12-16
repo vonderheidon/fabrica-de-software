@@ -103,6 +103,15 @@ describe('issue fechada fora de Done', () => {
     expect(w.getProjectWorkflows).toHaveBeenCalledTimes(2);
   });
 
+  it('AC-6: o fim de uma Sessão do Guia atualiza o Quadro sem ler o workflow', async () => {
+    const w = await setup([closedInBacklog]);
+    expect(w.getProjectWorkflows).toHaveBeenCalledTimes(1);
+    const boardReads = w.github.listBoardItems.mock.calls.length;
+    await w.board.refresh(w.f.projectId);
+    expect(w.github.listBoardItems.mock.calls.length).toBeGreaterThan(boardReads);
+    expect(w.getProjectWorkflows).toHaveBeenCalledTimes(1);
+  });
+
   it('AC-6: uma leitura do workflow que não volta inteira mantém o que o Quadro já sabia', async () => {
     const w = await setup([closedInBacklog]);
     expect(w.board.view(w.f.projectId).item_closed_workflow).toBe('off');

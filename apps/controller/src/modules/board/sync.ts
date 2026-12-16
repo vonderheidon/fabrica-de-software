@@ -372,8 +372,11 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     storage.recordBoardUpdate(projectId);
   }
 
-  /** `Sincronizar`: drops the cached project, reads again and answers from the fresh snapshot. Refused while GitHub is rate limiting. */
-  async function synchronize(projectId: string): Promise<void> {
+  /**
+   * Drops the cached project and reads it again. Refused while GitHub is rate limiting. `workflow`: also reads the "Item closed" automation, only for what the operator asked
+   * (`Sincronizar`, `Atualizar painel`, Configurar fluxo); the refresh after a Sessão do Guia reads the Board alone.
+   */
+  async function synchronize(projectId: string, workflow: boolean): Promise<void> {
     const configuration = storage.getConfiguration(projectId).view.configuration;
     if (now() < run.blockedUntilMs) {
       throw new OperationError(503, 'GITHUB_RATE_LIMITED', 'O GitHub limitou as consultas. Tente sincronizar depois do horário informado.', {
@@ -382,7 +385,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (configuration.github_project) github.invalidateProject(configuration.github_project.id);
     resetCadence(projectId);
     await sync(projectId, { ...scopeOf(projectId), full: true });
-    await readItemClosedWorkflow(projectId);
+    if (workflow) await readItemClosedWorkflow(projectId);
     resetCadence(projectId);
     dueAtMs.set(projectId, now() + pollingIntervalMs(ctx));
   }
@@ -391,7 +394,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     let synced = 0;
     for (const project of projectList(storage)) {
       if (!storage.getConfiguration(project.id).view.configuration.automation_enabled) continue;
-      await synchronize(project.id);
+      await synchronize(project.id, true);
       synced += 1;
     }
     return synced;
