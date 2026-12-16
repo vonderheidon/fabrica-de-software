@@ -265,12 +265,14 @@ it('while dragging, the other of Backlog/Ready is outlined and highlighted on ho
   expect(container.querySelector('.board-drop-ok, .board-drop-no')).toBeNull();
 });
 
-it('dropping shows "Conferindo no GitHub…" in place and the card changes column only when the controller confirmed', async () => {
-  let answer: (value: unknown) => void = () => undefined;
-  requestJsonWithMetadata.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
-  let moved = false;
-  requestJson.mockImplementation(async () => moved
-    ? view({ columns: { triage: [], maps: [], backlog: [], ready: [card(5, 'ready', 'Livre no backlog')], in_progress: [], in_review: [] } }) : view());
+const columnsOf = (backlog: BoardCard[], ready: BoardCard[]): BoardView['columns'] => ({ triage: [], maps: [], backlog, ready, in_progress: [], in_review: [] });
+const deferred = () => { let resolve: (value: unknown) => void = () => undefined; let reject: (error: unknown) => void = () => undefined; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
+const answered = (result: Record<string, unknown>) => ({ data: { operation_id: 'op', ...result }, etag: null });
+
+it('AC-1: dropping puts the card in the destination column at once, with "Conferindo no GitHub…", before the controller answers', async () => {
+  const pending = deferred();
+  requestJsonWithMetadata.mockImplementation(() => pending.promise);
+  requestJson.mockResolvedValue(view());
   await render();
   fire(cardOf('Livre no backlog'), 'dragstart');
   fire(column('Ready'), 'drop');
@@ -279,30 +281,101 @@ it('dropping shows "Conferindo no GitHub…" in place and the card changes colum
   expect(path).toBe('/api/v1/projects/p1/issues/I_5/status');
   expect(JSON.parse(String(init.body))).toEqual({ to: 'Ready', issue_version: 'a'.repeat(64) });
   expect(init.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(column('Ready').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(false);
   expect(cardOf('Livre no backlog').textContent).toContain('Conferindo no GitHub…');
-  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+  await act(async () => pending.resolve(answered({ result: 'moved' })));
+  await settle();
+});
+
+it('AC-2: while the controller checks, the card cannot be dragged; once confirmed it stays in the destination without the checking line', async () => {
+  const pending = deferred();
+  requestJsonWithMetadata.mockImplementation(() => pending.promise);
+  let confirmed = false;
+  requestJson.mockImplementation(async () => confirmed ? view({ columns: columnsOf([], [card(5, 'ready', 'Livre no backlog')]) }) : view());
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
   expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('false');
-  moved = true;
-  await act(async () => answer({ data: { result: 'moved', operation_id: 'op' }, etag: null }));
+  confirmed = true;
+  await act(async () => pending.resolve(answered({ result: 'moved' })));
   await settle();
   expect(column('Ready').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(cardOf('Livre no backlog').textContent).not.toContain('Conferindo no GitHub…');
   expect(container.textContent).toContain('#5 na Fila Ready');
 });
 
-it('a failed move keeps the card and shows why; dropping on a forbidden column sends nothing', async () => {
+it('AC-3: a refused move (lost race) sends the card back to its origin column and the toast says why', async () => {
   requestJson.mockResolvedValue(view());
-  requestJsonWithMetadata.mockResolvedValue({ data: { result: 'failed', code: 'STATUS_NOT_CONFIRMED', message: 'O GitHub não confirmou o Status Ready.', operation_id: 'op' }, etag: null });
+  requestJsonWithMetadata.mockResolvedValue(answered({ result: 'lost_race', teammate: 'ana-dev' }));
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(cardOf('Livre no backlog').textContent).not.toContain('Conferindo no GitHub…');
+  expect(container.textContent).toContain('@ana-dev assumiu #5');
+});
+
+it('AC-3: a failed move and a controller that did not answer also bring the card back with the reason', async () => {
+  requestJson.mockResolvedValue(view());
+  requestJsonWithMetadata.mockResolvedValueOnce(answered({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' }));
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(container.textContent).toContain('A issue mudou, confira antes de mover o card.');
+  requestJsonWithMetadata.mockRejectedValueOnce(new HttpError(504, 'GITHUB_UNAVAILABLE', 'O GitHub não respondeu.', null, [], null, null, null));
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(container.textContent).toContain('O GitHub não respondeu.');
+});
+
+it('AC-4: the partial case (in Ready, outside the Fila Ready) keeps the card in Ready with the controller message', async () => {
+  let reached = false;
+  requestJson.mockImplementation(async () => reached ? view({ columns: columnsOf([], [card(5, 'ready', 'Livre no backlog')]) }) : view());
+  requestJsonWithMetadata.mockImplementation(async () => { reached = true; return answered({ result: 'failed', code: 'QUEUE_FAILED', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready. Arraste de novo ou use Iniciar agora.' }); });
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  expect(column('Ready').contains(cardOf('Livre no backlog'))).toBe(true);
+  expect(container.textContent).toContain('A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.');
+});
+
+it('AC-5: three cards dragged in a row all change column at once and each leaves "Conferindo no GitHub…" with its own confirmation, in order', async () => {
+  const backlog = [card(5, 'backlog', 'Alfa'), card(6, 'backlog', 'Beta'), card(7, 'backlog', 'Gama')];
+  const answers: ReturnType<typeof deferred>[] = [];
+  requestJsonWithMetadata.mockImplementation(() => { const next = deferred(); answers.push(next); return next.promise; });
+  requestJson.mockResolvedValue(view({ columns: columnsOf(backlog, []) }));
+  await render();
+  for (const title of ['Alfa', 'Beta', 'Gama']) { fire(cardOf(title), 'dragstart'); fire(column('Ready'), 'drop'); }
+  await settle();
+  expect(requestJsonWithMetadata).toHaveBeenCalledTimes(3);
+  for (const title of ['Alfa', 'Beta', 'Gama']) {
+    expect(column('Ready').contains(cardOf(title))).toBe(true);
+    expect(cardOf(title).textContent).toContain('Conferindo no GitHub…');
+  }
+  expect(column('Backlog').querySelector('article')).toBeNull();
+  for (const [index, title] of ['Alfa', 'Beta', 'Gama'].entries()) {
+    await act(async () => answers[index]!.resolve(answered({ result: 'moved' })));
+    expect(cardOf(title).textContent).not.toContain('Conferindo no GitHub…');
+    for (const other of ['Alfa', 'Beta', 'Gama'].slice(index + 1)) expect(cardOf(other).textContent).toContain('Conferindo no GitHub…');
+  }
+});
+
+it('dropping on a forbidden column or on the origin sends nothing', async () => {
+  requestJson.mockResolvedValue(view());
   await render();
   fire(cardOf('Livre no backlog'), 'dragstart');
   fire(column('In Progress'), 'drop');
   fire(column('Backlog'), 'drop');
   await settle();
   expect(requestJsonWithMetadata).not.toHaveBeenCalled();
-  fire(cardOf('Livre no backlog'), 'dragstart');
-  fire(column('Ready'), 'drop');
-  await settle();
-  expect(requestJsonWithMetadata).toHaveBeenCalledOnce();
-  expect(container.textContent).toContain('Não foi possível mover #5');
   expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(true);
 });
 

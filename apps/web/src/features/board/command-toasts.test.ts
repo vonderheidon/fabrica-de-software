@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { operatorErrorMessage } from '../../app/operator-language.js';
 import { executeToast } from './useExecute.js';
-import { moveToast } from './useMove.js';
+import { moveOutcomeOf, moveToast } from './useMove.js';
 
 const execute = { reference: '#17', rerun: false };
 const move = { reference: '#17', to: 'Ready' as const };
@@ -38,4 +38,13 @@ it('a drag back to Backlog says the own assignment was removed', () => {
 it('a lost race on a drag names the colleague and says only the own assignment was undone', () => {
   const toast = moveToast(move, { operation_id: 'op', result: 'lost_race', teammate: 'colega' } as never);
   expect(toast).toMatchObject({ tone: 'attention', title: '@colega assumiu #17', detail: expect.stringContaining('Só a sua atribuição foi desfeita') });
+});
+
+it('AC-3/AC-4: a move is refused unless it was confirmed or stopped only short of the Fila Ready', () => {
+  const to = { to: 'Ready' as const };
+  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'moved' } as never)).toBe('confirmed');
+  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'lost_race' } as never)).toBe('refused');
+  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' } as never)).toBe('refused');
+  expect(moveOutcomeOf(to, { operation_id: 'op', result: 'failed', code: 'X', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.' } as never)).toBe('partial');
+  expect(moveOutcomeOf({ to: 'Backlog' }, { operation_id: 'op', result: 'failed', message: 'A issue está em Ready e atribuída a você, mas não entrou na Fila Ready.' } as never)).toBe('refused');
 });

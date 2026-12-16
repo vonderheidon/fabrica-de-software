@@ -4,7 +4,7 @@ import { useAnnounceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
 import { CustomSelect } from '../../app/CustomSelect.js';
 import { useProjects } from '../projects/useProjects.js';
-import { assigneesLabel, badgeOf, canDrag, cardReference, dropTarget, executeLabel, guideActionOf, columnTitles, boardTabs, laneTitles, lanesOfTab, mapFactsLabel, mapTicketTypeLabel, type BoardTab, type GuideCardAction, type LaneKey, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { assigneesLabel, badgeOf, canDrag, cardReference, dropTarget, executeLabel, guideActionOf, columnTitles, boardTabs, laneTitles, lanesOfTab, mapFactsLabel, mapTicketTypeLabel, type BoardTab, type GuideCardAction, type LaneKey, pipelineLabel, rateLimitedUntil, unblockLabel, withPendingMoves, type PendingMove } from './board-model.js';
 import { useBoard } from './useBoard.js';
 import { usePipelineSwitch } from './usePipelineSwitch.js';
 import { useExecute, type ExecuteTarget } from './useExecute.js';
@@ -20,7 +20,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
   const board = useBoard(projectId, doneExpanded && lanes.includes('done'));
   const pipelineSwitch = usePipelineSwitch(board.reload);
   const execution = useExecute(board.reload);
-  const movement = useMove(board.reload);
+  const movement = useMove(board.reload, board.view);
   const guide = useGuide(projectId);
   const [drag, setDrag] = useState<{ card: BoardCard; from: BoardColumnKey } | null>(null);
   const [over, setOver] = useState<LaneKey | null>(null);
@@ -32,13 +32,13 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
   if (!catalog.page) return <section className="card read-state" role="status"><p>Consultando projetos…</p></section>;
   if (!projects.length) return <section className="card empty" role="status"><h2>Nenhum projeto cadastrado</h2><p>Cadastre um projeto para ver o Quadro. <a href="#principal/projetos">Abrir projetos</a></p></section>;
 
-  const view = board.view;
+  const view = board.view && { ...board.view, columns: withPendingMoves(board.view.columns, movement.moves, board.view.project_id) };
   const blockedUntil = view ? rateLimitedUntil(view.sync) ?? (board.blockedUntilMs !== null && board.blockedUntilMs > Date.now() ? board.blockedUntilMs : null) : board.blockedUntilMs;
   const done = view?.done;
   const dnd: Dnd = {
     drag, over, rateLimited: blockedUntil !== null,
-    busy: issueId => execution.pending.has(issueId) || movement.pending.has(issueId),
-    moving: issueId => movement.pending.has(issueId),
+    busy: issueId => execution.pending.has(issueId) || movement.moving(issueId),
+    moving: movement.moving,
     start: (card, from) => { setDrag({ card, from }); },
     end: () => { setDrag(null); setOver(null); },
     enter: column => setOver(column),
@@ -47,7 +47,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
       const moved = drag; setDrag(null); setOver(null);
       if (!moved || !view || !moved.card.issue_id || !moved.card.issue_version || dropTarget(column, moved.from) !== 'allowed') return;
       const to: IssueStatusTarget = column === 'ready' ? 'Ready' : 'Backlog';
-      void movement.run({ projectId: view.project_id, issueId: moved.card.issue_id, issueVersion: moved.card.issue_version, reference: cardReference(moved.card), to });
+      void movement.run({ projectId: view.project_id, issueId: moved.card.issue_id, issueVersion: moved.card.issue_version, reference: cardReference(moved.card), from: moved.from as PendingMove['from'], to });
     },
   };
   return <section className="board" aria-labelledby="board-title" aria-busy={board.loading}>
