@@ -54,9 +54,12 @@ export function createLocalUpdates(ctx: BoardContext) {
         const after = unblocked(id === projectId && mapping && item.contentId === issueId ? own(item, mapping) : item, issueId);
         return fingerprintOf(after) === fingerprintOf(item) ? item : after;
       };
-      const items = snapshot.items.map(rewrite);
-      const done = snapshot.done?.map(rewrite) ?? null;
-      if (items.every((item, index) => item === snapshot.items[index]) && (done?.every((item, index) => item === snapshot.done![index]) ?? true)) continue;
+      let items = snapshot.items.map(rewrite);
+      let done = snapshot.done?.map(rewrite) ?? null;
+      // A Done already read follows the card that just got there (the drag of a closed issue to Done): the open columns no longer hold it.
+      const arrived = done && mapping && id === projectId ? items.find(item => item.contentId === issueId && item.status?.optionId === mapping.status_option_ids.delivered) : undefined;
+      if (arrived && done) { items = items.filter(item => item !== arrived); done = [arrived, ...done]; }
+      if (!arrived && items.every((item, index) => item === snapshot.items[index]) && (done?.every((item, index) => item === snapshot.done![index]) ?? true)) continue;
       snapshot.items = items; snapshot.done = done;
       announce(id, snapshot);
     }

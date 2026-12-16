@@ -15,7 +15,7 @@ export type BoardColumnKey = Static<typeof BoardColumnKey>;
 /** The seal of a card, computed by the controller with the rule of the automatic dispatch (`running`: an attempt of the issue is in progress, whatever the snapshot says). `outcome`, `queue_position` and `attempt_id` only appear with their codes. */
 export const BoardSituation = Type.Object({
   code: Type.Union((['running', 'available', 'mine_available', 'queued', 'last_outcome', 'teammate', 'co_assigned', 'blocked', 'missing_criteria',
-    'draft', 'pull_request', 'unreadable', 'unavailable', 'human', 'triage', 'map', 'spec'] as const).map(code => Type.Literal(code))),
+    'draft', 'pull_request', 'unreadable', 'unavailable', 'closed_outside_done', 'human', 'triage', 'map', 'spec'] as const).map(code => Type.Literal(code))),
   queue_position: Type.Optional(Type.Integer({ minimum: 1 })),
   attempt_id: Type.Optional(text(256)),
   outcome: Type.Optional(Type.Union((['delivered', 'rejected', 'failed', 'cancelled', 'interrupted'] as const).map(code => Type.Literal(code)))),
@@ -97,6 +97,8 @@ export const BoardView = Type.Object({
     triage: Type.Array(BoardCard), maps: Type.Array(BoardCard), backlog: Type.Array(BoardCard), ready: Type.Array(BoardCard), in_progress: Type.Array(BoardCard), in_review: Type.Array(BoardCard),
   }, closed),
   done: Type.Object({ expanded: Type.Boolean(), loaded: Type.Boolean(), cards: Type.Array(BoardCard) }, closed),
+  /** The "Item closed" workflow of the GitHub Project, as the last read the operator asked for (Configurar fluxo, Sincronizar) found it. Absent until one was made: the Board then says nothing. `off`: issues closed outside the Fábrica do not go to Done by themselves. */
+  item_closed_workflow: Type.Optional(Type.Union([Type.Literal('on'), Type.Literal('off')])),
   event_cursor: Type.String({ pattern: '^[0-9]+$', maxLength: 20 }),
 }, closed);
 export type BoardView = Static<typeof BoardView>;

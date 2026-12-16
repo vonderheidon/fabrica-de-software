@@ -4,7 +4,7 @@ import type { Storage } from '../storage/index.js';
 import type { GitHub } from '../github/index.js';
 import type { ProjectRule } from './situation.js';
 
-export type BoardGitHub = Pick<GitHub, 'getProject' | 'listBoardItems' | 'listMapChildren' | 'invalidateProject' | 'isQuotaLow'> & Partial<Pick<GitHub, 'getIssueObservation' | 'mutateOperatorCommand' | 'getBoardIssue' | 'getIssueAgentBrief' | 'countProjectIssues'>>;
+export type BoardGitHub = Pick<GitHub, 'getProject' | 'listBoardItems' | 'listMapChildren' | 'invalidateProject' | 'isQuotaLow'> & Partial<Pick<GitHub, 'getIssueObservation' | 'mutateOperatorCommand' | 'getBoardIssue' | 'getIssueAgentBrief' | 'countProjectIssues' | 'getProjectWorkflows'>>;
 export type Mapping = NonNullable<ProjectConfiguration['github_project']>;
 
 /** What the controller last read of one project: the open columns, Done once expanded, and how trustworthy it is. */
@@ -25,6 +25,8 @@ export interface Snapshot {
   mappingValid: boolean;
   /** A refresh owed after an attempt failed: the automatic dispatch ignores the project's old cards until a read succeeds. */
   stale: boolean;
+  /** The "Item closed" workflow of the GitHub Project as the last read the operator asked for (Configurar fluxo, Sincronizar) found it; absent until one was made. Never read by the automatic reads. */
+  itemClosedWorkflow?: 'on' | 'off';
 }
 
 /** What the parts of the Board (sync, rotation, cards, view, commands) share. */

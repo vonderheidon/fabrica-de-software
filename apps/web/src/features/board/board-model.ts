@@ -51,8 +51,12 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'map': return card.map ? { text: mapProgressLabel(card.map), tone: 'queue' } : null;
     case 'spec': return { text: 'Spec', tone: 'muted' };
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
+    case 'closed_outside_done': return { text: 'Fechada · fora de Done', tone: 'lock' };
   }
 }
+
+/** What the Quadro says while the "Item closed" workflow of the GitHub Project is off: a notice only, with no link (the Fábrica cannot turn the workflow on). */
+export const itemClosedOffNotice = "Issues fechadas fora da Fábrica não vão para Done sozinhas. Ligue a automação 'Item closed' do Project no GitHub.";
 
 /** The blockers a card in the Fila Ready waits for: the first two, then how many more. */
 const blockersLabel = (blockers: readonly number[]): string => `${blockers.slice(0, 2).map(number => `#${number}`).join(', ')}${blockers.length > 2 ? ` +${blockers.length - 2}` : ''}`;
@@ -147,17 +151,22 @@ export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situati
   return null;
 }
 
+/** A closed issue that stayed outside Done: the one card that is dragged to Done. */
+export const closedOutsideDone = (card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>): boolean =>
+  card.kind === 'issue' && card.issue_version !== null && card.situation.code === 'closed_outside_done' && card.column !== null && card.column !== 'done';
+
 /** A card held back only by blockers (Disponível except blockers): it goes to the Fila Ready and back, though Executar does not run it. */
 const queueable = (card: Runnable): boolean => card.kind === 'issue' && card.issue_version !== null && (card.column === 'backlog' || card.column === 'ready') && card.situation.code === 'blocked' && card.situation.queueable === true;
 
-/** Only the cards Executar can run (free or the account's, no active attempt) and those held back only by blockers are dragged, queued ones included, and never while GitHub rate limits. */
+/** Only the cards Executar can run (free or the account's, no active attempt), those held back only by blockers (queued ones included) and the closed issue left outside Done (to Done) are dragged, and never while GitHub rate limits. */
 export function canDrag(card: Runnable, rateLimited: boolean): boolean {
-  return !rateLimited && (runnable(card) || queueable(card));
+  return !rateLimited && (runnable(card) || queueable(card) || closedOutsideDone(card));
 }
 
-/** What a column is while a card is dragged: the other of Backlog and Ready accepts it; every other column is dimmed. */
-export function dropTarget(column: LaneKey, from: BoardColumnKey | null): 'allowed' | 'forbidden' | 'origin' {
+/** What a column is while a card is dragged: the other of Backlog and Ready accepts it; the closed issue left outside Done accepts only Done; every other column is dimmed. */
+export function dropTarget(column: LaneKey, from: BoardColumnKey | null, toDone = false): 'allowed' | 'forbidden' | 'origin' {
   if (column === from) return 'origin';
+  if (toDone) return column === 'done' ? 'allowed' : 'forbidden';
   return column === 'backlog' || column === 'ready' ? 'allowed' : 'forbidden';
 }
 
@@ -167,7 +176,7 @@ export function dropTarget(column: LaneKey, from: BoardColumnKey | null): 'allow
  * which is where a reorder will say it; `to` is a column of the Status (Done joins when dragging to Done exists).
  */
 export interface PendingMove {
-  projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: Exclude<BoardColumnKey, 'done'>; position?: number;
+  projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: BoardColumnKey; position?: number;
   phase: 'checking' | 'settled'; settledOn?: BoardView | null;
 }
 
@@ -179,9 +188,21 @@ export function withPendingMoves(columns: BoardView['columns'], moves: readonly 
     const card = result[move.from].find(candidate => candidate.issue_id === move.issueId);
     if (!card) continue;
     result[move.from] = result[move.from].filter(candidate => candidate !== card);
+    // Done is not one of these columns: the card only leaves its origin here (the Done lane shows it with `withPendingDone`).
+    if (move.to === 'done') continue;
     const destination = [...result[move.to]];
     destination.splice(move.position ?? destination.length, 0, { ...card, column: move.to });
     result[move.to] = destination;
   }
   return result;
+}
+
+/** The Done lane with the cards moved to it (`columns` are the ones of the Board before the moves are applied), newest first: only when the lane is loaded (a collapsed or unread Done shows what GitHub tells it later). */
+export function withPendingDone(columns: BoardView['columns'], done: BoardView['done'], moves: readonly PendingMove[], projectId: string): BoardView['done'] {
+  if (!done.loaded) return done;
+  const arrived = moves.filter(move => move.projectId === projectId && move.to === 'done').flatMap(move => {
+    const card = columns[move.from].find(candidate => candidate.issue_id === move.issueId);
+    return card && !done.cards.some(candidate => candidate.issue_id === move.issueId) ? [{ ...card, column: 'done' as const }] : [];
+  });
+  return arrived.length ? { ...done, cards: [...arrived, ...done.cards] } : done;
 }

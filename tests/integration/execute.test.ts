@@ -14,7 +14,7 @@ const resources: { close(): unknown }[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const resource of resources.splice(0).reverse()) await resource.close(); });
 
 const ME = 'ACCOUNT_test';
-const STATUS = { ready: 'READY', backlog: 'BACKLOG' } as const;
+const STATUS = { ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' } as const;
 interface Seed { id: string; number: number; item: string; status: string; assignees: string[]; blockedBy?: number[] }
 type Mutation = Parameters<NonNullable<BoardGitHub['mutateOperatorCommand']>>[0];
 
@@ -307,7 +307,7 @@ describe('the trusted registry of the GitHub writer', () => {
     const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
     const registry = createOperatorCommandRegistry(w.f.storage);
     expect(registry.accountId()).toBe(ME);
-    expect(registry.statusTarget('PVT_test')).toEqual({ fieldId: 'FIELD_test', backlog: STATUS.backlog, ready: STATUS.ready });
+    expect(registry.statusTarget('PVT_test')).toEqual({ fieldId: 'FIELD_test', backlog: STATUS.backlog, ready: STATUS.ready, done: STATUS.done });
     expect(registry.statusTarget('PVT_unknown')).toBeNull();
     const operationId = randomUUID();
     expect(registry.isRegistered(operationId, ['execute', 'status'])).toBe(false);
@@ -762,7 +762,9 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     const w = await http();
     const url = `/api/v1/projects/${w.f.projectId}/issues/${w.f.issue.id}/status`;
     const send = (payload: Record<string, unknown>, key: string | null = randomUUID()) => w.app.inject({ method: 'POST', url, payload, headers: { ...w.headers, ...(key ? { 'idempotency-key': key } : {}) } });
-    expect((await send({ to: 'Done', issue_version: w.version })).statusCode).toBe(400);
+    expect((await send({ to: 'In Progress', issue_version: w.version })).statusCode).toBe(400);
+    // Done is a valid destination for a closed issue only: the open card of this Quadro is refused before anything is written.
+    expect(await send({ to: 'Done', issue_version: w.version }).then(response => [response.statusCode, response.json<{ code: string }>().code])).toEqual([409, 'ISSUE_NOT_CLOSED']);
     expect((await send({ to: 'Ready', issue_version: w.version }, null)).statusCode).toBe(400);
     expect((await send({ to: 'Ready', issue_version: w.version, extra: 1 })).statusCode).toBe(400);
     expect(w.mutate).not.toHaveBeenCalled();

@@ -125,14 +125,15 @@ export const IssueExecuteAccepted = Type.Object({
 }, closed);
 export type IssueExecuteAccepted = Static<typeof IssueExecuteAccepted>;
 
-/** `POST …/status`: the operator dragged the card between Backlog and Ready, as it was when they saw it. */
-export const IssueStatusTarget = Type.Union([Type.Literal('Backlog'), Type.Literal('Ready')]);
+/** `POST …/status`: the operator dragged the card between Backlog and Ready, or a closed issue left outside Done into Done, as it was when they saw it. */
+export const IssueStatusTarget = Type.Union([Type.Literal('Backlog'), Type.Literal('Ready'), Type.Literal('Done')]);
 export type IssueStatusTarget = Static<typeof IssueStatusTarget>;
 export const IssueStatus = Type.Object({ to: IssueStatusTarget, issue_version: IssueVersion }, closed);
 export type IssueStatus = Static<typeof IssueStatus>;
 /**
  * `moved`: GitHub confirmed the new Status by readback; dragged to Ready it also assigned the account and queued the card in the Fila Ready (`pipeline_paused` when the esteira is off, so the queue waits),
- * dragged back to Backlog it removed the account's own assignment. `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone and the Status was left alone (`teammate`).
+ * dragged back to Backlog it removed the account's own assignment, dragged to Done (only a closed issue) it set the Status Done.
+ * `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone and the Status was left alone (`teammate`).
  * `failed`: nothing was confirmed; `code` and `message` say why.
  */
 export const IssueStatusAccepted = Type.Object({

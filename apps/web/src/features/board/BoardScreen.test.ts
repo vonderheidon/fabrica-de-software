@@ -599,3 +599,72 @@ it('AC-4: "em nova sessão" on a card action sends new_session: true with the ta
     { new_session: true, target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 } },
   ]);
 });
+
+const closedCard = (number: number, column: BoardCard['column'], title: string): BoardCard => card(number, column, title, { code: 'closed_outside_done' });
+
+it('AC-1: a closed issue outside Done shows "Fechada · fora de Done" instead of "Indisponível"', async () => {
+  requestJson.mockResolvedValue(view({ columns: columnsOf([closedCard(12, 'backlog', 'Fechada no backlog')], []) }));
+  await render();
+  expect(cardOf('Fechada no backlog').textContent).toContain('Fechada · fora de Done');
+  expect(container.textContent).not.toContain('Indisponível');
+});
+
+it('AC-2: only the closed card is dragged to Done: Done accepts the drop for it, every other column is dimmed, and the card leaves its column at once', async () => {
+  const pending = deferred();
+  requestJsonWithMetadata.mockImplementation(() => pending.promise);
+  requestJson.mockResolvedValue(view({ columns: columnsOf([closedCard(12, 'backlog', 'Fechada no backlog'), card(5, 'backlog', 'Livre no backlog')], []) }));
+  await render();
+  fire(cardOf('Fechada no backlog'), 'dragstart');
+  expect(column('Done recolhida').className).toContain('board-drop-ok');
+  for (const title of ['Ready', 'In Progress', 'In Review']) expect(column(title).className).toContain('board-drop-no');
+  fire(column('Done recolhida'), 'dragover');
+  expect(column('Done recolhida').className).toContain('board-drop-over');
+  fire(column('Done recolhida'), 'drop');
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_12/status');
+  expect(JSON.parse(String(init.body))).toEqual({ to: 'Done', issue_version: 'a'.repeat(64) });
+  expect(container.textContent).not.toContain('Fechada no backlog');
+  await act(async () => pending.resolve(answered({ result: 'moved' })));
+  await settle();
+  expect(container.textContent).toContain('#12 movida para Done');
+});
+
+it('AC-2: a refused drag to Done brings the closed card back to where it was', async () => {
+  requestJsonWithMetadata.mockResolvedValue(answered({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' }));
+  requestJson.mockResolvedValue(view({ columns: columnsOf([closedCard(12, 'backlog', 'Fechada no backlog')], []) }));
+  await render();
+  fire(cardOf('Fechada no backlog'), 'dragstart');
+  fire(column('Done recolhida'), 'drop');
+  await settle();
+  expect(column('Backlog').contains(cardOf('Fechada no backlog'))).toBe(true);
+  expect(container.textContent).toContain('A issue mudou, confira antes de mover o card.');
+});
+
+it('AC-3: an open card is not accepted by Done', async () => {
+  requestJson.mockResolvedValue(view());
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  expect(column('Done recolhida').className).toContain('board-drop-no');
+  fire(column('Done recolhida'), 'drop');
+  await settle();
+  expect(requestJsonWithMetadata).not.toHaveBeenCalled();
+});
+
+it('AC-5: with "Item closed" off the Quadro warns, with no link; on, or not read yet, it says nothing', async () => {
+  const notice = "Issues fechadas fora da Fábrica não vão para Done sozinhas. Ligue a automação 'Item closed' do Project no GitHub.";
+  requestJson.mockResolvedValue(view({ item_closed_workflow: 'off' }));
+  await render();
+  const warning = [...container.querySelectorAll('.board-sync-note')].find(item => item.textContent === notice);
+  expect(warning).toBeDefined();
+  expect(warning!.querySelector('a')).toBeNull();
+  await act(async () => root.unmount());
+  for (const change of [{ item_closed_workflow: 'on' as const }, {}]) {
+    root = createRoot(container);
+    requestJson.mockResolvedValue(view(change));
+    await render();
+    expect(container.textContent).not.toContain('Issues fechadas fora da Fábrica');
+    await act(async () => root.unmount());
+  }
+  root = createRoot(container);
+});
