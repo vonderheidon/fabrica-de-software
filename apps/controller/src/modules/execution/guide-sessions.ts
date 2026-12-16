@@ -104,11 +104,15 @@ export function createGuideSessions({ dataDirectory, resolve, run = runCli, poll
     const id = randomUUID(); const terminalName = `factory-${id}`; const directory = directoryOf(id);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await writeFile(join(directory, 'project'), request.projectId);
-    const arguments_ = ['--provider', request.profile.provider, '--model', request.profile.model,
-      ...(request.profile.effort === null ? [] : ['--thinking', request.profile.effort]), '--session-dir', join(directory, 'omp'),
-      [request.briefing, request.instruction].filter(Boolean).join('\n\n')];
-    const script = [`printf %s "$MAESTRI_TERMINAL_ID" > ${quote(join(directory, 'terminal-id.tmp'))} && mv ${quote(join(directory, 'terminal-id.tmp'))} ${quote(join(directory, 'terminal-id'))}`,
-      `${[host.ompExecutable, ...arguments_].map(quote).join(' ')}`, `: > ${quote(join(directory, 'ended'))}`].join('; ');
+    const base = ['--provider', request.profile.provider, '--model', request.profile.model,
+      ...(request.profile.effort === null ? [] : ['--thinking', request.profile.effort]), '--session-dir', join(directory, 'omp')];
+    const omp = (...extra: string[]) => [host.ompExecutable, ...base, ...extra].map(quote).join(' ');
+    const marker = (name: string) => quote(join(directory, name));
+    // The Maestri reruns this command when it restores the canvas, so it is safe to repeat: the first run leaves `started` and opens OMP with the briefing and instruction;
+    // every later run writes its terminal id again, clears the end marker and resumes the last conversation of this session, without a prompt.
+    const script = [`printf %s "$MAESTRI_TERMINAL_ID" > ${marker('terminal-id.tmp')} && mv ${marker('terminal-id.tmp')} ${marker('terminal-id')}`,
+      `if [ -e ${marker('started')} ]; then rm -f ${marker('ended')}; ${omp('--continue')}; else : > ${marker('started')}; ${omp([request.briefing, request.instruction].filter(Boolean).join('\n\n'))}; fi`,
+      `: > ${marker('ended')}`].join('; ');
     const command = `/bin/sh -c ${quote(script)}`;
     let identity: Awaited<ReturnType<NonNullable<ExecutionHost['commitIdentity']>>> = null;
     try { identity = await host.commitIdentity?.() ?? null; } catch { throw new ExecutionError('CONTEXT_MISSING'); }
