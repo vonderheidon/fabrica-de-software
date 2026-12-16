@@ -252,6 +252,30 @@ it('drags only free or own cards: the teammate card and cards of other columns a
   expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('false');
 });
 
+it('AC-1/AC-2/AC-3/AC-4: a blocked card that can queue is dragged to Ready without Executar, and waits there saying what it awaits; one that cannot queue is not dragged', async () => {
+  requestJsonWithMetadata.mockResolvedValue(answered({ result: 'moved' }));
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns,
+    backlog: [card(5, 'backlog', 'Livre no backlog'), card(6, 'backlog', 'Bloqueada que enfileira', { code: 'blocked', blocked_by: [3], queueable: true }), card(7, 'backlog', 'Bloqueada sem critérios', { code: 'blocked', blocked_by: [3] })],
+    ready: [card(8, 'ready', 'Esperando na fila', { code: 'blocked', blocked_by: [3, 4, 5], queueable: true, in_queue: true }, [{ id: 'a', login: 'eu' }])] } }));
+  await render();
+  expect(cardOf('Bloqueada que enfileira').getAttribute('draggable')).toBe('true');
+  expect(cardOf('Bloqueada sem critérios').getAttribute('draggable')).toBe('false');
+  expect(cardOf('Esperando na fila').getAttribute('draggable')).toBe('true');
+  expect(cardOf('Bloqueada que enfileira').textContent).toContain('Bloqueada por #3');
+  expect(cardOf('Esperando na fila').textContent).toContain('Na Fila Ready · aguarda #3, #4 +1');
+  for (const title of ['Bloqueada que enfileira', 'Esperando na fila']) {
+    expect(cardOf(title).textContent).not.toContain('Executar');
+    expect(cardOf(title).textContent).not.toContain('Iniciar agora');
+  }
+  fire(cardOf('Bloqueada que enfileira'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_6/status');
+  expect(JSON.parse(String(init.body))).toMatchObject({ to: 'Ready' });
+  expect(column('Ready').contains(cardOf('Bloqueada que enfileira'))).toBe(true);
+});
+
 it('while dragging, the other of Backlog/Ready is outlined and highlighted on hover and every other column is dimmed', async () => {
   requestJson.mockResolvedValue(view());
   await render();

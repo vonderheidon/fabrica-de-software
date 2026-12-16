@@ -220,3 +220,28 @@ describe('issue fechada fora de Done', () => {
     expect(withPendingDone(board, { expanded: false, loaded: false, cards: [] }, moves, 'p1').cards).toEqual([]);
   });
 });
+
+describe('card bloqueado na Fila Ready', () => {
+  const blocked = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready') => ({ kind: 'issue' as const, column, situation, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
+
+  it('AC-4: in the Fila Ready the seal is "Na Fila Ready · aguarda #N", the first two blockers and "+k"; outside it stays "Bloqueada"', () => {
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true }))).toEqual({ text: 'Na Fila Ready · aguarda #7', tone: 'queue' });
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7, 8], queueable: true, in_queue: true }))?.text).toBe('Na Fila Ready · aguarda #7, #8');
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7, 8, 9, 10, 11], queueable: true, in_queue: true }))?.text).toBe('Na Fila Ready · aguarda #7, #8 +3');
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7, 8], queueable: true }, 'backlog'))?.text).toBe('Bloqueada por #7, #8');
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7] }))?.text).toBe('Bloqueada por #7');
+  });
+
+  it('AC-1/AC-2/AC-3: only a blocked card that meets the other conditions of Disponível is dragged, and it never offers Executar nor Iniciar agora', () => {
+    const queueable = blocked({ code: 'blocked', blocked_by: [7], queueable: true }, 'backlog');
+    expect(canDrag(queueable, false)).toBe(true);
+    expect(canDrag(blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true }), false)).toBe(true);
+    expect(canDrag(queueable, true)).toBe(false);
+    expect(canDrag(blocked({ code: 'blocked', blocked_by: [7] }, 'backlog'), false)).toBe(false);
+    expect(canDrag(blocked({ code: 'blocked', blocked_by: [7], queueable: true }, 'in_progress'), false)).toBe(false);
+    for (const input of [queueable, blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true })]) {
+      expect(executeLabel(input, false)).toBeNull();
+      expect(executeLabel(input, true)).toBeNull();
+    }
+  });
+});
