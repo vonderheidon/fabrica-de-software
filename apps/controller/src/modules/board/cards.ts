@@ -37,7 +37,10 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
       const latest = card.kind === 'issue' && card.issueId && repositoryId ? storage.getLatestProjectIssueAttempt(projectId, repositoryId, card.issueId) : null;
       if (latest?.active) activeAttemptId = latest.id;
       else if (latest && wantsLastOutcome && position === null) lastOutcome = storage.getAttempt(latest.id).result as typeof lastOutcome;
-      const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome, activeAttemptId });
+      // A card held back by blockers has no position: it is in the Fila Ready when its cycle is open in Ready.
+      const cycle = card.ready && card.openBlockers.length > 0 && rule.accountId && card.issueId ? storage.getQueueCycle(rule.accountId, projectId, card.issueId) : null;
+      const queueOpen = cycle?.ready === true && cycle.consumedAttemptId === null;
+      const situation = situationOf(card, { accountId: rule.accountId, queuePosition: position, lastOutcome, activeAttemptId, queueOpen });
       // The issue the operator closed as `wontfix` leaves the Board, unless an attempt of it is still running.
       if ((card.place.lane === 'hidden' || card.place.lane === 'inmap') && situation.code !== 'running') return [];
       // The sub-issues of a map come with the sync; until they are read, the card of the map has no progress to show.
@@ -60,9 +63,12 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
     const configuration = storage.getConfiguration(projectId).view.configuration;
     return cards([item], configuration, { projectId, queue: rotation.positionsOf(rotation.order()), adjusted: storage.listAdjustedIssues(projectId) })[0] ?? null;
   }
-  /** Why the card of the issue cannot be executed or have its settings changed now, or null. `card` is the one already built, when the caller has it. */
-  function lockFor(projectId: string, issueId: string, card: BoardCard | null = cardFor(projectId, itemOf(projectId, issueId))): IssueSettingsSection['locked_reason'] {
-    return lockOf(card, storage.getIssueHistory(projectId, issueId)?.active === true);
+  /**
+   * Why the card of the issue cannot be executed or have its settings changed now, or null. `queueing`: the command is a move or a change of settings,
+   * which a card held back only by blockers also takes (Executar does not). `card` is the one already built, when the caller has it.
+   */
+  function lockFor(projectId: string, issueId: string, queueing: boolean, card: BoardCard | null = cardFor(projectId, itemOf(projectId, issueId))): IssueSettingsSection['locked_reason'] {
+    return lockOf(card, storage.getIssueHistory(projectId, issueId)?.active === true, queueing);
   }
 
   /** The item ids shown in a column of the Quadro (Backlog or Ready), in the order of the snapshot: the order the reorder is counted over. */

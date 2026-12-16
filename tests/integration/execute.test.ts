@@ -14,8 +14,8 @@ const resources: { close(): unknown }[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const resource of resources.splice(0).reverse()) await resource.close(); });
 
 const ME = 'ACCOUNT_test';
-const STATUS = { ready: 'READY', backlog: 'BACKLOG' } as const;
-interface Seed { id: string; number: number; item: string; status: string; assignees: string[] }
+const STATUS = { ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' } as const;
+interface Seed { id: string; number: number; item: string; status: string; assignees: string[]; blockedBy?: number[] }
 type Mutation = Parameters<NonNullable<BoardGitHub['mutateOperatorCommand']>>[0];
 
 /** The Quadro of the fixture's project over a GitHub double that executes the operator commands on the issues it serves. */
@@ -28,6 +28,7 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
   for (const seed of seeds) {
     issues.set(seed.id, { ...structuredClone(f.issue), id: seed.id, number: seed.number, url: `${f.issue.repository.url}/issues/${seed.number}`, title: `Issue ${seed.number}`,
       assignees: seed.assignees.map(id => ({ id, login: id === ME ? 'test-user' : id.toLowerCase() })),
+      blockers: (seed.blockedBy ?? []).map(number => ({ id: `I_blocker_${number}`, number, url: `https://github.com/o/r/issues/${number}`, title: `Issue ${number}`, state: 'OPEN' as const })),
       memberships: [{ itemId: seed.item, projectId: 'PVT_test', archived: false, statusValues: [{ fieldId: 'FIELD_test', optionId: seed.status, name: 'x' }] }] });
     items.push({ id: seed.item, archived: false, kind: 'issue', contentId: seed.id, title: `Issue ${seed.number}`, url: `${f.issue.repository.url}/issues/${seed.number}`, executable: true });
   }
@@ -314,7 +315,7 @@ describe('the trusted registry of the GitHub writer', () => {
     const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
     const registry = createOperatorCommandRegistry(w.f.storage);
     expect(registry.accountId()).toBe(ME);
-    expect(registry.statusTarget('PVT_test')).toEqual({ fieldId: 'FIELD_test', backlog: STATUS.backlog, ready: STATUS.ready });
+    expect(registry.statusTarget('PVT_test')).toEqual({ fieldId: 'FIELD_test', backlog: STATUS.backlog, ready: STATUS.ready, done: STATUS.done });
     expect(registry.statusTarget('PVT_unknown')).toBeNull();
     const operationId = randomUUID();
     expect(registry.isRegistered(operationId, ['execute', 'status'])).toBe(false);
@@ -409,14 +410,17 @@ describe('Mover entre Backlog e Ready', () => {
     expect(attemptsOf(w.f)).toHaveLength(0);
   });
 
-  it('refuses an unfixed local prerequisite of a drag to Ready before any write, but not a drag to Backlog', async () => {
+  it('refuses an unfixed local prerequisite of a drag to Ready before any write, without asking GitHub for the origin, but not a drag to Backlog', async () => {
     const w = await setup([
       { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] },
       { id: 'I_back', number: 18, item: 'ITEM_back', status: STATUS.ready, assignees: [ME] },
     ]);
+    // The origin repository is not asked of GitHub by a drag (the attempt checks it at its start); the local checks (Pasta do projeto) still refuse.
     vi.mocked(w.f.workspaces.inspectOrigin).mockResolvedValue({ ...structuredClone(w.f.observation), remote: null });
+    vi.mocked(w.f.workspaces.inspectProjectFolder).mockImplementation(async location => ({ location, clone: 'not_clone', repository: null, checkout: null, diagnostic: null, observed_at_ms: 1 }));
     const operationId = randomUUID();
-    await expect(w.move('I_test', 'Ready', operationId)).rejects.toMatchObject({ code: 'REMOTE_UNCONFIRMED', statusCode: 409 });
+    await expect(w.move('I_test', 'Ready', operationId)).rejects.toMatchObject({ code: 'PROJECT_FOLDER_INVALID', statusCode: 409 });
+    expect(w.f.workspaces.inspectOrigin).not.toHaveBeenCalled();
     expect(w.mutate).not.toHaveBeenCalled();
     expect(w.f.storage.getOperation(operationId)).toBeNull();
     expect((await w.move('I_back', 'Backlog')).result).toBe('moved');
@@ -553,7 +557,7 @@ describe('Mover entre Backlog e Ready', () => {
     expect(late).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' });
   });
 
-  it('a queued card dragged back to Backlog leaves the Fila Ready at once, even when the Board cannot read GitHub afterwards, and returns when dragged to Ready', async () => {
+  it('a queued card dragged back to Backlog leaves the Fila Ready at once, without the Board being read afterwards, and returns when dragged to Ready', async () => {
     const w = await setup([
       { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
       { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
@@ -561,9 +565,10 @@ describe('Mover entre Backlog e Ready', () => {
     expect((await w.run('I_test')).result).toBe('started'); await w.pipeline.drain();
     expect(await w.run('I_p2')).toMatchObject({ result: 'queued' });
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: true, consumedAttemptId: null });
-    // The read after the move fails: only the move itself can take the card out of the queue.
-    w.github.listBoardItems.mockRejectedValueOnce(new Error('GitHub unreachable'));
+    // No read of the Board follows a command: only the move itself takes the card out of the queue.
+    w.github.listBoardItems.mockClear();
     expect((await w.move('I_p2', 'Backlog')).result).toBe('moved');
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: false, consumedAttemptId: null });
     expect(w.board.candidateSummary().nextCandidates.map(entry => entry.issueId)).not.toContain('I_p2');
     w.finish(attemptsOf(w.f)[0]!.id); await w.board.sync(w.f.projectId);
@@ -593,6 +598,111 @@ describe('Mover entre Backlog e Ready', () => {
     expect((await w.move('I_test', 'Ready', operationId, version)).result).toBe('moved');
     expect(w.mutate).toHaveBeenCalledTimes(2);
     await expect(w.move('I_test', 'Backlog', operationId, version)).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  });
+});
+
+describe('card bloqueado na Fila Ready', () => {
+  const statusOf = (w: Awaited<ReturnType<typeof setup>>, id: string) => w.issues.get(id)!.memberships[0]!.statusValues[0]!.optionId;
+  const blockedSeed = (id: string, number: number, status: string = STATUS.backlog, blockedBy = [9]): Seed => ({ id, number, item: `ITEM_${id}`, status, assignees: [], blockedBy });
+
+  it('AC-1: a blocked card that meets the other conditions of Disponível is dragged to Ready, assigned to the account, with the cycle open', async () => {
+    const w = await setup([blockedSeed('I_b', 20)]);
+    expect(w.card('I_b').situation).toEqual({ code: 'blocked', blocked_by: [9], queueable: true });
+    const outcome = await w.move('I_b', 'Ready');
+    expect(outcome).toMatchObject({ result: 'moved' });
+    expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status']);
+    expect(w.issues.get('I_b')!.assignees.map(person => person.id)).toEqual([ME]);
+    expect(statusOf(w, 'I_b')).toBe(STATUS.ready);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_b')).toMatchObject({ ready: true, consumedAttemptId: null });
+  });
+
+  it('AC-2: a blocked card without valid criteria, without ready-for-agent, with sub-issues or with another assignee is refused with zero writes', async () => {
+    const w = await setup([blockedSeed('I_nocrit', 21), blockedSeed('I_nolabel', 22), blockedSeed('I_spec', 23), { ...blockedSeed('I_mate', 24), assignees: ['OTHER'] }]);
+    w.issues.get('I_nocrit')!.body = 'Sem critérios';
+    w.issues.get('I_nolabel')!.labels = ['needs-triage'];
+    Object.assign(w.issues.get('I_spec')!, { subIssues: { total: 2, completed: 0 } });
+    await w.board.sync(w.f.projectId);
+    for (const id of ['I_nocrit', 'I_spec', 'I_mate']) {
+      expect(w.card(id).situation).not.toHaveProperty('queueable');
+      await expect(w.move(id, 'Ready')).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    }
+    // Out of the Board's columns (Triagem): the card of the lane does not take the drag either.
+    await expect(w.move('I_nolabel', 'Ready', randomUUID(), 'a'.repeat(64))).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    expect(w.mutate).not.toHaveBeenCalled();
+  });
+
+  it('AC-3: Executar on a blocked card is refused with zero writes, queued or not', async () => {
+    const w = await setup([blockedSeed('I_b', 20)]);
+    await expect(w.run('I_b')).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    expect((await w.move('I_b', 'Ready')).result).toBe('moved');
+    w.mutate.mockClear();
+    await expect(w.run('I_b')).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    expect(w.mutate).not.toHaveBeenCalled();
+    expect(attemptsOf(w.f)).toHaveLength(0);
+  });
+
+  it('AC-4: in Ready with the cycle open the seal says it is in the queue and awaits the blockers; out of the queue it stays blocked', async () => {
+    const w = await setup([blockedSeed('I_b', 20, STATUS.backlog, [9, 8, 7])]);
+    expect(w.card('I_b').situation).toEqual({ code: 'blocked', blocked_by: [9, 8, 7], queueable: true });
+    await w.move('I_b', 'Ready');
+    expect(w.card('I_b')).toMatchObject({ column: 'ready', situation: { code: 'blocked', blocked_by: [9, 8, 7], queueable: true, in_queue: true } });
+  });
+
+  it('AC-5: while blocked the card has no queue position and is not among the next candidates, whose count ignores it', async () => {
+    const w = await setup([blockedSeed('I_b', 20), { id: 'I_free', number: 30, item: 'ITEM_free', status: STATUS.backlog, assignees: [] }], { automation: true });
+    await w.move('I_b', 'Ready'); await w.move('I_free', 'Ready');
+    expect(w.card('I_b').situation).not.toHaveProperty('queue_position');
+    expect(w.card('I_free').situation).toEqual({ code: 'queued', queue_position: 1 });
+    const summary = w.board.candidateSummary();
+    expect(summary.nextCandidates.map(candidate => candidate.issueId)).toEqual(['I_free']);
+    expect(w.board.nextCandidate()?.issueId).toBe('I_free');
+    expect(w.board.view(w.f.projectId).pipeline.queue_size).toBe(1);
+  });
+
+  it('AC-6: when the delivery closes the blocker the card takes its place in the Board order with no read of the Board, and the next automatic tick starts it', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 9, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      blockedSeed('I_b', 20, STATUS.backlog, [9]),
+    ], { automation: true });
+    w.issues.get('I_b')!.blockers = [{ id: 'I_test', number: 9, url: 'https://github.com/o/r/issues/9', title: 'Issue 9', state: 'OPEN' }];
+    await w.board.sync(w.f.projectId);
+    await w.move('I_b', 'Ready');
+    const first = await w.run('I_test'); await w.pipeline.drain();
+    expect(w.card('I_b').situation).toMatchObject({ code: 'blocked', in_queue: true });
+    w.finish(first.attemptId!);
+    w.github.listBoardItems.mockClear();
+    // What the delivery did on GitHub (the issue closed) and what the publication reports to the Quadro.
+    w.issues.get('I_b')!.blockers[0]!.state = 'CLOSED';
+    w.board.statusProjected(w.f.projectId, 'I_test', 'DELIVERED');
+    expect(w.card('I_b').situation).toEqual({ code: 'queued', queue_position: 1 });
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
+    expect(w.board.nextCandidate()?.issueId).toBe('I_b');
+    await w.pipeline.tick(); await w.pipeline.drain();
+    expect(attemptsOf(w.f)).toHaveLength(2);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_b')?.consumedAttemptId).toBe(attemptsOf(w.f)[0]!.id);
+  });
+
+  it('AC-7: the blocked card in the Fila Ready goes back to Backlog: the cycle closes and only the account assignment goes', async () => {
+    const w = await setup([blockedSeed('I_c', 21)]);
+    expect((await w.move('I_c', 'Ready')).result).toBe('moved');
+    w.mutate.mockClear(); w.writes.length = 0;
+    expect((await w.move('I_c', 'Backlog')).result).toBe('moved');
+    expect(w.writes.map(write => write.kind)).toEqual(['set_status', 'remove_assignee']);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_c')).toMatchObject({ ready: false });
+    expect(w.issues.get('I_c')!.assignees).toEqual([]);
+    expect(w.card('I_c')).toMatchObject({ column: 'backlog', situation: { code: 'blocked', blocked_by: [9], queueable: true } });
+    expect(w.card('I_c').situation).not.toHaveProperty('in_queue');
+  });
+
+  it('AC-8: the Ajustes da issue of a blocked card that meets the other conditions are editable, those of one that does not are not', async () => {
+    const w = await setup([blockedSeed('I_b', 20), blockedSeed('I_nocrit', 21)]);
+    w.issues.get('I_nocrit')!.body = 'Sem critérios';
+    await w.board.sync(w.f.projectId);
+    expect(w.board.issue(w.f.projectId, 'I_b').view.settings).toMatchObject({ editable: true, locked_reason: null });
+    expect(w.board.issue(w.f.projectId, 'I_nocrit').view.settings).toMatchObject({ editable: false, locked_reason: 'not_executable' });
+    const saved = w.board.changeIssueSettings(w.f.projectId, 'I_b', { delivery_mode: null, implementer_profile_id: w.f.profile.id, reviewer_profile_id: null, delivery_branch: null, guidance: 'Quando liberar' },
+      randomUUID(), w.f.storage.getIssueSettings(w.f.projectId, 'I_b').etag);
+    expect(saved.settings.saved).toMatchObject({ guidance: 'Quando liberar' });
   });
 });
 
@@ -679,7 +789,9 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     const w = await http();
     const url = `/api/v1/projects/${w.f.projectId}/issues/${w.f.issue.id}/status`;
     const send = (payload: Record<string, unknown>, key: string | null = randomUUID()) => w.app.inject({ method: 'POST', url, payload, headers: { ...w.headers, ...(key ? { 'idempotency-key': key } : {}) } });
-    expect((await send({ to: 'Done', issue_version: w.version })).statusCode).toBe(400);
+    expect((await send({ to: 'In Progress', issue_version: w.version })).statusCode).toBe(400);
+    // Done is a valid destination for a closed issue only: the open card of this Quadro is refused before anything is written.
+    expect(await send({ to: 'Done', issue_version: w.version }).then(response => [response.statusCode, response.json<{ code: string }>().code])).toEqual([409, 'ISSUE_NOT_CLOSED']);
     expect((await send({ to: 'Ready', issue_version: w.version }, null)).statusCode).toBe(400);
     expect((await send({ to: 'Ready', issue_version: w.version, extra: 1 })).statusCode).toBe(400);
     expect(w.mutate).not.toHaveBeenCalled();
@@ -786,7 +898,7 @@ describe('o Quadro acompanha a tentativa em andamento', () => {
     ]);
     w.issues.get('I_p2')!.blockers = [{ id: 'I_test', number: 9, url: 'https://github.com/o/r/issues/9', title: 'Issue 9', state: 'OPEN' }];
     await w.board.sync(w.f.projectId);
-    expect(w.card('I_p2').situation).toEqual({ code: 'blocked', blocked_by: [9] });
+    expect(w.card('I_p2').situation).toEqual({ code: 'blocked', blocked_by: [9], queueable: true });
     const updates = vi.spyOn(w.f.storage, 'recordBoardUpdate');
     w.github.listBoardItems.mockClear();
     // What the attempt's publication reports when it moves the issue to Done.

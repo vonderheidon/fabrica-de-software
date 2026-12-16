@@ -1,7 +1,7 @@
 import type { BoardItem } from '#contracts';
 import { OperationError, type IssueCommand, type IssueCommandKind } from '../storage/index.js';
 import type { IssueObservation, OperatorCommandResult } from '../github/index.js';
-import { isEligible, factsOfObservation, observationAfterWrite, readCriteria } from './issue-facts.js';
+import { isEligible, isQueueable, factsOfObservation, observationAfterWrite, readCriteria } from './issue-facts.js';
 import { versionOfItem, versionOfObservation } from './issue-version.js';
 import type { BoardContext, BoardGitHub, Mapping } from './context.js';
 import type { Cards } from './cards.js';
@@ -15,35 +15,41 @@ export interface GitHubPorts { readObservation: NonNullable<BoardGitHub['getIssu
 type BeforeSend = (context: { assertActive(): void }) => Promise<void>;
 type Write = Parameters<GitHubPorts['mutate']>[0]['command'];
 /** What the write must still find on GitHub. `version: null` skips the comparison with what the operator saw. */
-export interface WriteCheck { version: string | null; noActiveAttempt?: boolean; queueable?: boolean }
+export interface WriteCheck { version: string | null; noActiveAttempt?: boolean; queueable?: boolean; /** The issue must be closed on GitHub (the drag to Done), instead of open. */ closed?: boolean }
 
 export function githubPortsOf(github: BoardGitHub): GitHubPorts | null {
   const { getIssueObservation, mutateOperatorCommand } = github;
   return getIssueObservation && mutateOperatorCommand ? { readObservation: getIssueObservation.bind(github), mutate: mutateOperatorCommand.bind(github) } : null;
 }
 
-/** What the card must still be when the Status is written: in Backlog or Ready, eligible for the account (the issue as GitHub says it now). */
-function queueable(observation: IssueObservation, mapping: Mapping, accountId: string): boolean {
+/**
+ * What the card must still be when the Status is written: in Backlog or Ready, Disponível for the account (the issue as GitHub says it now). `blockers`:
+ * a move also takes a card held back only by open blockers, which waits in the Fila Ready; Executar does not.
+ */
+function queueable(observation: IssueObservation, mapping: Mapping, accountId: string, blockers: boolean): boolean {
   const facts = factsOfObservation(observation, mapping);
   const { backlog, ready } = mapping.status_option_ids;
   return (facts.statusOptionId === null || facts.statusOptionId === backlog || facts.statusOptionId === ready)
-    && isEligible(facts, { repositoryId: observation.issue.repository.id, accountId }, readCriteria(facts).executable);
+    && (blockers ? isQueueable : isEligible)(facts, { repositoryId: observation.issue.repository.id, accountId }, readCriteria(facts).executable);
 }
 
 /** The checks of a command before it writes: those before registering (`admit`) and those at the moment of each write (`writeGuard`). */
-export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFor'>) {
+export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFor' | 'cardFor'>) {
   const { storage, now, snapshots, run } = ctx;
 
   /** Why the card of the Quadro cannot take the command, before anything is registered or written. */
-  function assertExecutable(kind: IssueCommandKind, projectId: string, issueId: string, mapping: Mapping, version: string): BoardItem {
+  function assertExecutable(kind: IssueCommandKind, projectId: string, issueId: string, mapping: Mapping, version: string, toDone: boolean): BoardItem {
     const words = wording[kind];
     const snapshot = snapshots.get(projectId);
     if (!snapshot?.mappingValid) throw refuse(409, 'BOARD_NOT_SYNCED', 'O Quadro deste projeto ainda não foi sincronizado.', 'Sincronize o Quadro e tente de novo.');
     const item = snapshot.items.find(candidate => candidate.contentId === issueId);
     if (!item) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', 'A issue não está nas colunas abertas do Quadro.', 'Sincronize o Quadro e confira a issue.');
-    const lock = cards.lockFor(projectId, issueId);
+    const lock = cards.lockFor(projectId, issueId, kind === 'status');
     if (lock === 'attempt_active') throw refuse(409, 'ATTEMPT_ACTIVE', 'Esta issue já tem uma tentativa em andamento.');
-    if (lock !== null) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', `Este card não pode ser ${words.notAllowed}: confira o selo de situação.`, 'Sincronize o Quadro e confira a issue.');
+    if (toDone) {
+      // Only the closed issue that stayed outside Done goes to Done; an open card never does.
+      if (cards.cardFor(projectId, item)?.situation.code !== 'closed_outside_done') throw refuse(409, 'ISSUE_NOT_CLOSED', 'Só uma issue fechada fora de Done pode ser levada para Done.', 'Sincronize o Quadro e confira a issue.');
+    } else if (lock !== null) throw refuse(409, 'ISSUE_NOT_EXECUTABLE', `Este card não pode ser ${words.notAllowed}: confira o selo de situação.`, 'Sincronize o Quadro e confira a issue.');
     if (versionOfItem(item, mapping) !== version) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
     return item;
   }
@@ -60,10 +66,10 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
     return { projectId, issueId, operationId, kind, mapping, accountId, repositoryId };
   }
 
-  /** Executar and the move: the scope plus a card the operator can act on (free or the account's, no active attempt, as seen). */
+  /** Executar and the move: the scope plus a card the operator can act on (free or the account's, no active attempt, as seen; a closed one for Done). */
   function admit(command: IssueCommand): { scope: CommandScope; item: BoardItem } {
     const scope = scopeOf(command);
-    return { scope, item: assertExecutable(command.kind, command.projectId, command.issueId, scope.mapping, command.issueVersion) };
+    return { scope, item: assertExecutable(command.kind, command.projectId, command.issueId, scope.mapping, command.issueVersion, command.kind === 'status' && command.to === 'Done') };
   }
 
   /**
@@ -118,9 +124,10 @@ export function createCommandGuard(ctx: BoardContext, cards: Pick<Cards, 'lockFo
         if (!fresh) throw refuse(503, 'GITHUB_READ_INCOMPLETE', 'Não foi possível confirmar o estado da issue no GitHub.', 'Tente de novo em instantes.');
         if (fresh.identity.id !== accountId) throw refuse(409, 'ACCOUNT_CHANGED', words.account);
         const { issue } = fresh;
-        if (issue.id !== issueId || issue.repository.id !== repositoryId || issue.state !== 'OPEN') throw refuse(409, 'ISSUE_CHANGED', words.stale);
+        // The drag to Done is the one command on an issue that must already be closed; every other one needs it open.
+        if (issue.id !== issueId || issue.repository.id !== repositoryId || issue.state !== (check.closed ? 'CLOSED' : 'OPEN')) throw refuse(409, 'ISSUE_CHANGED', words.stale);
         if (check.version !== null && versionOfObservation(fresh, mapping) !== check.version) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
-        if (check.queueable && !queueable(fresh, mapping, accountId)) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
+        if (check.queueable && !queueable(fresh, mapping, accountId, kind === 'status')) throw refuse(409, 'ISSUE_CHANGED', words.stale, words.retry);
       } catch (error) { if (error instanceof OperationError) refusal = error; throw error; }
     };
     /** Sends one write under this guard; its answer becomes the state of the command. */

@@ -1,7 +1,7 @@
 import type { BoardColumnKey, BoardItem, BoardSituation } from '#contracts';
 import { compareText, type Mapping } from './context.js';
 import { placeOf, type FlowPlace } from './flow.js';
-import { factsOfItem, isEligible, isSpecWithoutTickets, readCriteria } from './issue-facts.js';
+import { factsOfItem, isEligible, isQueueable, isSpecWithoutTickets, readCriteria } from './issue-facts.js';
 
 const columnByKey = { backlog: 'backlog', ready: 'ready', in_progress: 'in_progress', in_review: 'in_review', delivered: 'done' } as const satisfies Record<keyof Mapping['status_option_ids'], BoardColumnKey>;
 
@@ -18,6 +18,8 @@ export interface Assessment {
   ready: boolean;
   /** Ready-independent: open issue of the project repository, solely assigned to the account, no open blocker, valid criteria, complete read. */
   eligible: boolean;
+  /** Disponível except blockers: what a card needs to wait for them in the Fila Ready. */
+  queueable: boolean;
   closed: boolean;
   openBlockers: number[];
   criteriaInvalid: boolean;
@@ -49,7 +51,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const base = { itemId: item.id, kind: item.kind, issueId: item.contentId, title: item.title, url: item.url, column, ready: column === 'ready', position: item.position ?? null };
   const facts = factsOfItem(item, rule.mapping);
   if (!facts) {
-    return { ...base, number: null, assignees: [], eligible: false, closed: false, openBlockers: [], criteriaInvalid: false, place: pipeline, spec: null, specWithoutTickets: false, parentNumber: null, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
+    return { ...base, number: null, assignees: [], eligible: false, queueable: false, closed: false, openBlockers: [], criteriaInvalid: false, place: pipeline, spec: null, specWithoutTickets: false, parentNumber: null, incomplete: item.kind === 'inaccessible' || item.kind === 'issue' };
   }
   const closed = facts.state !== 'OPEN';
   // Done and closed issues keep their column: only open issues still on the way are sorted by label.
@@ -57,7 +59,7 @@ export function assess(item: BoardItem, rule: ProjectRule): Assessment {
   const place = (labeled.lane === 'triage' || labeled.lane === 'maps') && (closed || column === 'done') ? pipeline : labeled;
   const criteriaInvalid = !readCriteria(facts).executable;
   const assignees = facts.assignees.map(({ id, login }) => ({ id, login }));
-  return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), closed,
+  return { ...base, number: item.issue?.number ?? null, assignees, eligible: isEligible(facts, rule, !criteriaInvalid), queueable: isQueueable(facts, rule, !criteriaInvalid), closed,
     openBlockers: [...facts.openBlockers], criteriaInvalid, place, spec: facts.subIssues, specWithoutTickets: isSpecWithoutTickets(facts), parentNumber: facts.parentNumber, incomplete: !facts.complete };
 }
 
@@ -77,6 +79,8 @@ export interface SituationFacts {
   lastOutcome: NonNullable<BoardSituation['outcome']> | null;
   /** The attempt in progress on the issue, from the Fábrica's records: it holds whatever the snapshot says. */
   activeAttemptId: string | null;
+  /** A card held back by blockers is in Ready with its Fila Ready cycle open (unconsumed). */
+  queueOpen: boolean;
 }
 
 export function situationOf(a: Assessment, facts: SituationFacts): BoardSituation {
@@ -84,7 +88,8 @@ export function situationOf(a: Assessment, facts: SituationFacts): BoardSituatio
   if (a.kind === 'pull_request') return { code: 'pull_request' };
   if (a.kind === 'issue' && facts.activeAttemptId !== null) return { code: 'running', attempt_id: facts.activeAttemptId };
   if (a.kind !== 'issue' || a.incomplete) return { code: 'unreadable' };
-  if (a.closed) return { code: 'unavailable' };
+  // A closed issue that stayed outside Done (the Project's "Item closed" automation is off, or it was closed before joining): the operator can take it to Done.
+  if (a.closed) return { code: a.column !== null && a.column !== 'done' && a.place.lane === 'pipeline' ? 'closed_outside_done' : 'unavailable' };
   if (a.place.lane === 'hidden' || a.place.lane === 'inmap') return { code: 'unavailable' };
   if (a.place.lane === 'maps') return { code: 'map' };
   if (a.place.lane === 'triage') return { code: 'triage' };
@@ -93,7 +98,7 @@ export function situationOf(a: Assessment, facts: SituationFacts): BoardSituatio
   if (a.assignees.length > 1) return { code: 'co_assigned' };
   const other = a.assignees.length === 1 && a.assignees[0]!.id !== facts.accountId ? a.assignees[0]! : null;
   if (other) return { code: 'teammate', login: other.login };
-  if (a.openBlockers.length > 0) return { code: 'blocked', blocked_by: a.openBlockers.slice(0, 20) };
+  if (a.openBlockers.length > 0) return { code: 'blocked', blocked_by: a.openBlockers.slice(0, 20), ...(a.queueable ? { queueable: true as const } : {}), ...(facts.queueOpen ? { in_queue: true as const } : {}) };
   if (a.criteriaInvalid) return { code: 'missing_criteria' };
   if (facts.queuePosition !== null) return { code: 'queued', queue_position: facts.queuePosition };
   if (facts.lastOutcome) return { code: 'last_outcome', outcome: facts.lastOutcome };

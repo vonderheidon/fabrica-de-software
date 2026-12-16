@@ -254,6 +254,35 @@ it('drags the cards of Backlog and Ready, a colleague\'s too (to reorder), but n
   expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('false');
 });
 
+it('AC-1/AC-2/AC-3/AC-4: a blocked card that can queue is dragged to Ready without Executar, and waits there saying what it awaits; one that cannot queue is not dragged', async () => {
+  requestJsonWithMetadata.mockResolvedValue(answered({ result: 'moved' }));
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns,
+    backlog: [card(5, 'backlog', 'Livre no backlog'), card(6, 'backlog', 'Bloqueada que enfileira', { code: 'blocked', blocked_by: [3], queueable: true }), card(7, 'backlog', 'Bloqueada sem critérios', { code: 'blocked', blocked_by: [3] })],
+    ready: [card(8, 'ready', 'Esperando na fila', { code: 'blocked', blocked_by: [3, 4, 5], queueable: true, in_queue: true }, [{ id: 'a', login: 'eu' }])] } }));
+  await render();
+  expect(cardOf('Bloqueada que enfileira').getAttribute('draggable')).toBe('true');
+  // One that cannot queue is still dragged, but only to reorder: Ready stays out of reach.
+  expect(cardOf('Bloqueada sem critérios').getAttribute('draggable')).toBe('true');
+  fire(cardOf('Bloqueada sem critérios'), 'dragstart');
+  expect(column('Ready').className).toContain('board-drop-no');
+  expect(column('Backlog').className).toContain('board-drop-ok');
+  fire(cardOf('Bloqueada sem critérios'), 'dragend');
+  expect(cardOf('Esperando na fila').getAttribute('draggable')).toBe('true');
+  expect(cardOf('Bloqueada que enfileira').textContent).toContain('Bloqueada por #3');
+  expect(cardOf('Esperando na fila').textContent).toContain('Na Fila Ready · aguarda #3, #4 +1');
+  for (const title of ['Bloqueada que enfileira', 'Esperando na fila']) {
+    expect(cardOf(title).textContent).not.toContain('Executar');
+    expect(cardOf(title).textContent).not.toContain('Iniciar agora');
+  }
+  fire(cardOf('Bloqueada que enfileira'), 'dragstart');
+  fire(column('Ready'), 'drop');
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_6/status');
+  expect(JSON.parse(String(init.body))).toMatchObject({ to: 'Ready' });
+  expect(column('Ready').contains(cardOf('Bloqueada que enfileira'))).toBe(true);
+});
+
 it('while dragging, Backlog and Ready are outlined (the card\'s own to reorder) and highlighted on hover, and every other column is dimmed', async () => {
   requestJson.mockResolvedValue(view());
   await render();
@@ -653,4 +682,73 @@ it('AC-4: "em nova sessão" on a card action sends new_session: true with the ta
     { new_session: true, target: { kind: 'triage', issue_number: 40 } },
     { new_session: true, target: { kind: 'next_ticket', map_number: 1, ticket_number: 12 } },
   ]);
+});
+
+const closedCard = (number: number, column: BoardCard['column'], title: string): BoardCard => card(number, column, title, { code: 'closed_outside_done' });
+
+it('AC-1: a closed issue outside Done shows "Fechada · fora de Done" instead of "Indisponível"', async () => {
+  requestJson.mockResolvedValue(view({ columns: columnsOf([closedCard(12, 'backlog', 'Fechada no backlog')], []) }));
+  await render();
+  expect(cardOf('Fechada no backlog').textContent).toContain('Fechada · fora de Done');
+  expect(container.textContent).not.toContain('Indisponível');
+});
+
+it('AC-2: only the closed card is dragged to Done: Done accepts the drop for it, every other column is dimmed, and the card leaves its column at once', async () => {
+  const pending = deferred();
+  requestJsonWithMetadata.mockImplementation(() => pending.promise);
+  requestJson.mockResolvedValue(view({ columns: columnsOf([closedCard(12, 'backlog', 'Fechada no backlog'), card(5, 'backlog', 'Livre no backlog')], []) }));
+  await render();
+  fire(cardOf('Fechada no backlog'), 'dragstart');
+  expect(column('Done recolhida').className).toContain('board-drop-ok');
+  for (const title of ['Ready', 'In Progress', 'In Review']) expect(column(title).className).toContain('board-drop-no');
+  fire(column('Done recolhida'), 'dragover');
+  expect(column('Done recolhida').className).toContain('board-drop-over');
+  fire(column('Done recolhida'), 'drop');
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_12/status');
+  expect(JSON.parse(String(init.body))).toEqual({ to: 'Done', issue_version: 'a'.repeat(64) });
+  expect(container.textContent).not.toContain('Fechada no backlog');
+  await act(async () => pending.resolve(answered({ result: 'moved' })));
+  await settle();
+  expect(container.textContent).toContain('#12 movida para Done');
+});
+
+it('AC-2: a refused drag to Done brings the closed card back to where it was', async () => {
+  requestJsonWithMetadata.mockResolvedValue(answered({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' }));
+  requestJson.mockResolvedValue(view({ columns: columnsOf([closedCard(12, 'backlog', 'Fechada no backlog')], []) }));
+  await render();
+  fire(cardOf('Fechada no backlog'), 'dragstart');
+  fire(column('Done recolhida'), 'drop');
+  await settle();
+  expect(column('Backlog').contains(cardOf('Fechada no backlog'))).toBe(true);
+  expect(container.textContent).toContain('A issue mudou, confira antes de mover o card.');
+});
+
+it('AC-3: an open card is not accepted by Done', async () => {
+  requestJson.mockResolvedValue(view());
+  await render();
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  expect(column('Done recolhida').className).toContain('board-drop-no');
+  fire(column('Done recolhida'), 'drop');
+  await settle();
+  expect(requestJsonWithMetadata).not.toHaveBeenCalled();
+});
+
+it('AC-5: with "Item closed" off the Quadro warns, with no link; on, or not read yet, it says nothing', async () => {
+  const notice = "Issues fechadas fora da Fábrica não vão para Done sozinhas. Ligue a automação 'Item closed' do Project no GitHub.";
+  requestJson.mockResolvedValue(view({ item_closed_workflow: 'off' }));
+  await render();
+  const warning = [...container.querySelectorAll('.board-sync-note')].find(item => item.textContent === notice);
+  expect(warning).toBeDefined();
+  expect(warning!.querySelector('a')).toBeNull();
+  await act(async () => root.unmount());
+  for (const change of [{ item_closed_workflow: 'on' as const }, {}]) {
+    root = createRoot(container);
+    requestJson.mockResolvedValue(view(change));
+    await render();
+    expect(container.textContent).not.toContain('Issues fechadas fora da Fábrica');
+    await act(async () => root.unmount());
+  }
+  root = createRoot(container);
 });

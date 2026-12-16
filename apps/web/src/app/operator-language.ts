@@ -586,7 +586,8 @@ const commandErrorCopy: Record<'execute' | 'move', Record<string, string>> = {
   execute: { ATTEMPT_ACTIVE: 'Esta issue já tem uma tentativa em andamento. Consulte-a antes de executar de novo.', ISSUE_CHANGED: 'A issue mudou, confira antes de executar.',
     ISSUE_NOT_EXECUTABLE: 'Este card não pode ser executado agora. Confira o selo de situação e sincronize o Quadro.' },
   move: { ATTEMPT_ACTIVE: 'Esta issue tem uma tentativa em andamento. Aguarde o resultado antes de mover o card.', ISSUE_CHANGED: 'A issue mudou, confira antes de mover o card.',
-    ISSUE_NOT_EXECUTABLE: 'Este card não pode ser movido agora. Confira o selo de situação e sincronize o Quadro.' },
+    ISSUE_NOT_EXECUTABLE: 'Este card não pode ser movido agora. Confira o selo de situação e sincronize o Quadro.',
+    ISSUE_NOT_CLOSED: 'Só uma issue fechada pode ser levada para Done. Sincronize o Quadro e confira a issue.' },
 };
 export function commandErrorMessage(command: 'execute' | 'move', code: string): string {
   return commandErrorCopy[command][code] ?? operatorErrorMessage(code, '');

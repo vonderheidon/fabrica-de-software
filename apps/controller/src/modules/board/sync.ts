@@ -353,6 +353,25 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   /** A read in the background that only logs its failure. */
   const syncQuietly = (projectId: string, scope: SyncScope): Promise<void> => sync(projectId, scope).catch(() => logFailure('BOARD_SYNC_FAILED'));
 
+  /**
+   * Whether the Project's "Item closed" automation is on. Read only here, after a `Sincronizar` the operator asked for (Configurar fluxo synchronizes the same way), never by
+   * the automatic reads, and kept in memory with the snapshot. A read that did not come back whole leaves what was known; a change is announced like any other news of the Board.
+   */
+  async function readItemClosedWorkflow(projectId: string): Promise<void> {
+    const mapping = storage.getConfiguration(projectId).view.configuration.github_project;
+    const snapshot = snapshots.get(projectId);
+    if (!mapping || !snapshot || !github.getProjectWorkflows || now() < run.blockedUntilMs) return;
+    const read = await github.getProjectWorkflows(mapping.id).catch(() => null);
+    if (!read) { logFailure('BOARD_WORKFLOWS_FAILED'); return; }
+    if (read.state === 'rate_limited') run.blockedUntilMs = Math.max(run.blockedUntilMs, read.retryAtMs ?? now() + pollingIntervalMs(ctx));
+    if (run.closed || snapshots.get(projectId) !== snapshot || read.state !== 'complete' || !read.data) return;
+    const state = read.data.some(workflow => workflow.name === 'Item closed' && workflow.enabled) ? 'on' : 'off';
+    if (snapshot.itemClosedWorkflow === state) return;
+    snapshot.itemClosedWorkflow = state;
+    snapshot.revision += 1;
+    storage.recordBoardUpdate(projectId);
+  }
+
   /** `Sincronizar`: drops the cached project, reads again and answers from the fresh snapshot. Refused while GitHub is rate limiting. */
   async function synchronize(projectId: string): Promise<void> {
     const configuration = storage.getConfiguration(projectId).view.configuration;
@@ -363,6 +382,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (configuration.github_project) github.invalidateProject(configuration.github_project.id);
     resetCadence(projectId);
     await sync(projectId, { ...scopeOf(projectId), full: true });
+    await readItemClosedWorkflow(projectId);
     resetCadence(projectId);
     dueAtMs.set(projectId, now() + pollingIntervalMs(ctx));
   }

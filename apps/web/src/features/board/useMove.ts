@@ -10,8 +10,8 @@ import { unconfirmedToast } from './useIssueCommand.js';
 /** `position`: the index (from 0) the card is dropped at in the destination, counted over the cards it shows without the dragged one. `from` equal to the destination column is a reorder. */
 export interface MoveTarget { projectId: string; issueId: string; issueVersion: string; reference: string; from: PendingMove['from']; to: IssueStatusTarget; position?: number }
 
-/** The column a command target names; Done joins when the drag to Done exists. */
-const columnOf = (to: IssueStatusTarget): PendingMove['to'] => to === 'Ready' ? 'ready' : 'backlog';
+/** The column a command target names. */
+const columnOf = (to: IssueStatusTarget): PendingMove['to'] => to === 'Ready' ? 'ready' : to === 'Done' ? 'done' : 'backlog';
 
 /** The controller's words when the Status reached the destination but the rest of the command did not (the Fila Ready, the position): the card is there, the move is not refused. */
 const stoppedIn = (to: IssueStatusTarget): string => `A issue está em ${to}`;
@@ -36,6 +36,7 @@ export function moveToast(target: Pick<MoveTarget, 'reference' | 'to'>, answer: 
   switch (answer.result) {
     case 'moved':
       if (target.to === 'Backlog') return { tone: 'success', title: `${target.reference} movida para Backlog`, detail: 'A sua atribuição foi removida: a issue voltou a ficar livre.' };
+      if (target.to === 'Done') return { tone: 'success', title: `${target.reference} movida para Done`, detail: 'O GitHub confirmou o Status Done da issue fechada.' };
       return { tone: answer.pipeline_paused ? 'attention' : 'success', title: `${target.reference} na Fila Ready`,
         detail: answer.pipeline_paused ? 'Atribuída a você. A esteira está pausada: ligue-a para a fila andar.' : 'Atribuída a você; começa quando a esteira ficar livre.' };
     case 'lost_race': return { tone: 'attention', title: `@${answer.teammate ?? 'um colega'} assumiu ${target.reference}`,
@@ -49,7 +50,7 @@ const unconfirmed = (target: MoveTarget, error: unknown): ToastInput =>
   unconfirmedToast(`Não foi possível mover ${target.reference}`, error, 'O controlador não confirmou o movimento. Confira o Quadro antes de tentar de novo.');
 
 /**
- * Dragging a card between Backlog and Ready. The card goes to the destination at once (`moves`, applied over the Board by `withPendingMoves`) and shows
+ * Dragging a card between Backlog and Ready, or a closed issue left outside Done to Done. The card goes to the destination at once (`moves`, applied over the Board by `withPendingMoves`) and shows
  * "Conferindo no GitHub…" until the controller answers; a refusal sends it back with a toast. Moves of different issues run side by side; one per issue.
  * An answered move that stays (confirmed or partial) is kept over the Board until the next snapshot arrives, so the card does not jump back meanwhile.
  */
@@ -69,7 +70,7 @@ export function useMove(onDone: () => void, view: BoardView | null) {
     setMoves(current => [...current, { projectId, issueId, from, to, ...(position === undefined ? {} : { position }), phase: 'checking' }]);
     let stays = false;
     try {
-      if (from === to) {
+      if (target.to !== 'Done' && from === to) {
         // Dropped inside its own column: only the position changes.
         const answer = await reorderIssue(projectId, issueId, target.to, (position ?? 0) + 1, target.issueVersion, crypto.randomUUID());
         toast.show(reorderToast(target, answer));

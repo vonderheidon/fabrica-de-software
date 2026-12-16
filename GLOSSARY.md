@@ -73,7 +73,7 @@ Escrita no GitHub fora de uma tentativa, feita só por ação explícita do oper
 _Avoid_: Sincronização, automação
 
 **Fila Ready**:
-Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila. Arrastar um card do Backlog para Ready o atribui à conta e o coloca na fila, sem iniciá-lo na hora (a esteira ligada o pega no rodízio; pausada, ele espera); arrastá-lo de volta para Backlog fecha o ciclo e remove só a atribuição da própria conta.
+Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila. Arrastar um card do Backlog para Ready o atribui à conta e o coloca na fila, sem iniciá-lo na hora (a esteira ligada o pega no rodízio; pausada, ele espera); arrastá-lo de volta para Backlog fecha o ciclo e remove só a atribuição da própria conta. Também entra o card bloqueado enfileirado: o que cumpre tudo de Disponível, menos "sem bloqueadores abertos", é arrastado para Ready e espera lá ("Na Fila Ready · aguarda #N"), sem posição e fora de "Próximos candidatos", até o bloqueador fechar; então segue como qualquer card da fila. Executar e Iniciar agora continuam exigindo Disponível.
 _Avoid_: Evento de transição Ready, qualquer card em Ready
 
 **Ordem da fila**:

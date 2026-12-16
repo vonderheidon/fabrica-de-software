@@ -19,6 +19,7 @@ export { assessIssueReadiness } from './client.js';
 ;
 export type { GitHubRateLimitSnapshot } from './transport.js';
 export { agentBriefOf } from './agent-brief.js';
+export type { ProjectWorkflow } from './client.js';
 export type { IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext, RepositoryOpenIssue } from './client.js';
 export type { GitHubContext, GitHubHostAccess } from './transport.js';
 export type { GitHubBeforeSendContext } from './transport.js';

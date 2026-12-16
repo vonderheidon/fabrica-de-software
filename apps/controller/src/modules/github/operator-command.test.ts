@@ -15,7 +15,7 @@ function fixture() {
 /** The trusted state: the configured account, the registered operations and the one configured project. */
 const registry = (overrides: Partial<OperatorCommandAuthorization['registry']> = {}): OperatorCommandAuthorization['registry'] => ({
   accountId: () => 'ACCOUNT_me', isRegistered: () => true,
-  statusTarget: projectId => projectId === 'PVT' ? { fieldId: 'FIELD', backlog: 'BACKLOG', ready: 'READY' } : null, ...overrides });
+  statusTarget: projectId => projectId === 'PVT' ? { fieldId: 'FIELD', backlog: 'BACKLOG', ready: 'READY', done: 'DONE' } : null, ...overrides });
 const grant = (overrides: Partial<OperatorCommandAuthorization['registry']> = {}): OperatorCommandAuthorization => ({ kind: 'operator_command', registry: registry(overrides) });
 const assign: OperatorCommand = { kind: 'add_assignee', issueId: 'I_issue', assigneeId: 'ACCOUNT_me' };
 const allow = async (): Promise<void> => undefined;
@@ -52,20 +52,20 @@ it('only ever assigns or unassigns the own account', async () => {
   expect(sent.variables.input).toEqual({ assignableId: 'I_issue', assigneeIds: ['ACCOUNT_me'], clientMutationId: f.operationId });
 });
 
-it('moves a card between Backlog and Ready only, with the field and option of the configured project', async () => {
+it('moves a card between Backlog and Ready, with the field and option of the configured project', async () => {
   const f = fixture();
   const granted = createOperatorCommandWriter(f.reader, grant());
   const move = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', to: 'ready' } as const;
   const send = (command: OperatorCommand) => granted({ command, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow });
-  expect(await send({ ...move, to: 'done' as never })).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
-  // A caller cannot pick the option or the field: extra properties are ignored and the mapping decides (Done, In Progress... are unreachable).
+  expect(await send({ ...move, to: 'in_progress' as never })).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
+  // A caller cannot pick the option or the field: extra properties are ignored and the mapping decides (In Progress... is unreachable; Done only for a closed issue).
   expect(await send({ ...move, optionId: 'DONE', fieldId: 'OTHER_FIELD' } as never)).toMatchObject({ sent: true });
   expect(JSON.parse(f.run.mock.calls[0]![0])).toMatchObject({ variables: { input: { projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', value: { singleSelectOptionId: 'READY' } } } });
   expect(await send({ ...move, to: 'backlog' })).toMatchObject({ sent: true });
   expect(JSON.parse(f.run.mock.calls[1]![0])).toMatchObject({ variables: { input: { value: { singleSelectOptionId: 'BACKLOG' } } } });
   // A project the Fábrica does not manage, or a mapping whose two columns coincide, is refused.
   expect(await send({ ...move, projectId: 'PVT_other' })).toMatchObject({ sent: false, reason: 'TARGET_NOT_AUTHORIZED' });
-  const same = createOperatorCommandWriter(f.reader, grant({ statusTarget: () => ({ fieldId: 'FIELD', backlog: 'READY', ready: 'READY' }) }));
+  const same = createOperatorCommandWriter(f.reader, grant({ statusTarget: () => ({ fieldId: 'FIELD', backlog: 'READY', ready: 'READY', done: 'DONE' }) }));
   expect(await same({ command: move, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason: 'TARGET_NOT_AUTHORIZED' });
   expect(f.run).toHaveBeenCalledTimes(2);
 });
@@ -162,4 +162,48 @@ it('AC-1: a position write is only for a registered operation of a project the F
   expect(f.run).not.toHaveBeenCalled();
   const foreign = answering(() => ({ updateProjectV2ItemPosition: { clientMutationId: 'another-operation', items: { nodes: [{ id: 'ITEM_a' }], pageInfo: done } } }));
   expect(await foreign.write({ command: { kind: 'set_position', projectId: 'PVT', itemId: 'ITEM_a', afterId: null }, operationId: foreign.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, order: null });
+});
+
+/** The writer with a GitHub that answers the read of the item's issue (`state`) and then the Status mutation. */
+function closingFixture(state: 'OPEN' | 'CLOSED', read: 'ok' | 'null' | 'fail' = 'ok') {
+  const calls: string[] = [];
+  const run = vi.fn<GhRunner>(async (input, onSend) => {
+    const request = JSON.parse(input) as { query: string; variables: { input?: { clientMutationId: string } } };
+    onSend?.();
+    const name = /(?:query|mutation) (\w+)/.exec(request.query)![1]!;
+    calls.push(name);
+    const body = (data: unknown) => `HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n${JSON.stringify({ data })}`;
+    if (name === 'FactoryOperatorItemState') {
+      if (read === 'fail') return { exitCode: 1, stdout: '' };
+      return { exitCode: 0, stdout: body({ node: read === 'null' ? null : { __typename: 'ProjectV2Item', content: { __typename: 'Issue', id: 'I_issue', state } } }) };
+    }
+    return { exitCode: 0, stdout: body({ updateProjectV2ItemFieldValue: { clientMutationId: request.variables.input!.clientMutationId } }) };
+  });
+  const reader = new GraphQLReader(run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now());
+  const target = (projectId: string) => projectId === 'PVT' ? { fieldId: 'FIELD', backlog: 'BACKLOG', ready: 'READY', done: 'DONE' } : null;
+  const kinds: (readonly string[])[] = [];
+  const write = createOperatorCommandWriter(reader, grant({ statusTarget: target, isRegistered: (_id, wanted) => { kinds.push(wanted); return true; } }));
+  return { run, calls, kinds, write, operationId: randomUUID() };
+}
+const toDone = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', to: 'done' } as const;
+
+it('AC-3: the writer takes Done only from a registered status command and only for a closed issue, with the Done option of the configured project', async () => {
+  const closed = closingFixture('CLOSED');
+  expect(await closed.write({ command: toDone, operationId: closed.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true });
+  expect(closed.calls).toEqual(['FactoryOperatorItemState', 'FactoryOperatorStatus']);
+  expect(JSON.parse(closed.run.mock.calls[1]![0])).toMatchObject({ variables: { input: { projectId: 'PVT', itemId: 'ITEM', fieldId: 'FIELD', value: { singleSelectOptionId: 'DONE' }, clientMutationId: closed.operationId } } });
+  // Done belongs to the drag command ("status"), never to Executar or to another command.
+  expect(closed.kinds).toEqual([['status']]);
+});
+
+it('AC-3: the writer refuses Done for an open issue, or when the state of the issue cannot be read, sending no Status', async () => {
+  for (const [state, read, reason] of [['OPEN', 'ok', 'ISSUE_NOT_CLOSED'], ['CLOSED', 'null', 'ISSUE_NOT_CLOSED'], ['CLOSED', 'fail', 'ISSUE_STATE_UNCONFIRMED']] as const) {
+    const f = closingFixture(state, read);
+    expect(await f.write({ command: toDone, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason });
+    expect(f.calls).not.toContain('FactoryOperatorStatus');
+  }
+  const unregistered = closingFixture('CLOSED');
+  const refused = createOperatorCommandWriter(new GraphQLReader(unregistered.run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now()), grant({ isRegistered: () => false, statusTarget: () => ({ fieldId: 'FIELD', backlog: 'BACKLOG', ready: 'READY', done: 'DONE' }) }));
+  expect(await refused({ command: toDone, operationId: unregistered.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: false, reason: 'OPERATION_NOT_REGISTERED' });
+  expect(unregistered.run).not.toHaveBeenCalled();
 });

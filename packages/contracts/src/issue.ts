@@ -125,15 +125,16 @@ export const IssueExecuteAccepted = Type.Object({
 }, closed);
 export type IssueExecuteAccepted = Static<typeof IssueExecuteAccepted>;
 
-/** `POST …/status`: the operator dragged the card between Backlog and Ready, as it was when they saw it. */
-export const IssueStatusTarget = Type.Union([Type.Literal('Backlog'), Type.Literal('Ready')]);
+/** `POST …/status`: the operator dragged the card between Backlog and Ready, or a closed issue left outside Done into Done, as it was when they saw it. */
+export const IssueStatusTarget = Type.Union([Type.Literal('Backlog'), Type.Literal('Ready'), Type.Literal('Done')]);
 export type IssueStatusTarget = Static<typeof IssueStatusTarget>;
 /** `position`: where the card was dropped in the destination, counted from 1 over the cards the column shows without the dragged card; absent, the end of the column. */
 export const IssueStatus = Type.Object({ to: IssueStatusTarget, issue_version: IssueVersion, position: Type.Optional(Type.Integer({ minimum: 1, maximum: 100_000 })) }, closed);
 export type IssueStatus = Static<typeof IssueStatus>;
 /**
  * `moved`: GitHub confirmed the new Status by readback; dragged to Ready it also assigned the account and queued the card in the Fila Ready (`pipeline_paused` when the esteira is off, so the queue waits),
- * dragged back to Backlog it removed the account's own assignment. `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone and the Status was left alone (`teammate`).
+ * dragged back to Backlog it removed the account's own assignment, dragged to Done (only a closed issue) it set the Status Done.
+ * `lost_race`: a teammate took the card at the same moment; only the account's own assignment was undone and the Status was left alone (`teammate`).
  * `failed`: nothing was confirmed; `code` and `message` say why.
  */
 export const IssueStatusAccepted = Type.Object({
@@ -147,7 +148,7 @@ export const IssueStatusAccepted = Type.Object({
 export type IssueStatusAccepted = Static<typeof IssueStatusAccepted>;
 
 /** `POST …/reorder`: the operator dropped the card at `position` of its own column (Backlog or Ready), counted from 1 as the column shows it after the card is placed. */
-export const IssueReorder = Type.Object({ column: IssueStatusTarget, position: Type.Integer({ minimum: 1, maximum: 100_000 }), issue_version: IssueVersion }, closed);
+export const IssueReorder = Type.Object({ column: Type.Union([Type.Literal('Backlog'), Type.Literal('Ready')]), position: Type.Integer({ minimum: 1, maximum: 100_000 }), issue_version: IssueVersion }, closed);
 export type IssueReorder = Static<typeof IssueReorder>;
 /** `moved`: GitHub accepted the position and answered with the new order of the Project, which the Quadro already shows. `failed`: nothing changed; `code` and `message` say why. */
 export const IssueReorderAccepted = Type.Object({

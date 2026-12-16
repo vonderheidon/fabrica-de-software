@@ -14,6 +14,7 @@ export const wording = {
 } as const satisfies Record<IssueCommandKind, Record<string, string>>;
 
 export const moveNotSent = 'Não foi possível mover a issue no GitHub.';
+export const moveToDoneNotSent = 'Não foi possível levar a issue para Done no GitHub.';
 
 /** A refusal before anything is written to GitHub. */
 export function refuse(status: 409 | 503, code: string, message: string, recovery?: string): OperationError {

@@ -41,7 +41,7 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'last_outcome': return { text: `Último: ${outcomeLabels[situation.outcome ?? 'failed']}`, tone: 'rerun' };
     case 'teammate': return { text: `@${situation.login ?? 'colega'}`, tone: 'lock' };
     case 'co_assigned': return { text: `Co-atribuída: ${card.assignees.map(person => `@${person.login}`).join(', ')}`, tone: 'lock' };
-    case 'blocked': return { text: `Bloqueada por ${(situation.blocked_by ?? []).map(number => `#${number}`).join(', ')}`, tone: 'lock' };
+    case 'blocked': return situation.in_queue ? { text: `Na Fila Ready · aguarda ${blockersLabel(situation.blocked_by ?? [])}`, tone: 'queue' } : { text: `Bloqueada por ${(situation.blocked_by ?? []).map(number => `#${number}`).join(', ')}`, tone: 'lock' };
     case 'missing_criteria': return { text: 'Faltam critérios de aceite', tone: 'lock' };
     case 'draft': return { text: 'Rascunho', tone: 'muted' };
     case 'pull_request': return { text: 'Pull request', tone: 'muted' };
@@ -51,8 +51,15 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'map': return card.map ? { text: mapProgressLabel(card.map), tone: 'queue' } : null;
     case 'spec': return { text: 'Spec', tone: 'muted' };
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
+    case 'closed_outside_done': return { text: 'Fechada · fora de Done', tone: 'lock' };
   }
 }
+
+/** What the Quadro says while the "Item closed" workflow of the GitHub Project is off: a notice only, with no link (the Fábrica cannot turn the workflow on). */
+export const itemClosedOffNotice = "Issues fechadas fora da Fábrica não vão para Done sozinhas. Ligue a automação 'Item closed' do Project no GitHub.";
+
+/** The blockers a card in the Fila Ready waits for: the first two, then how many more. */
+const blockersLabel = (blockers: readonly number[]): string => `${blockers.slice(0, 2).map(number => `#${number}`).join(', ')}${blockers.length > 2 ? ` +${blockers.length - 2}` : ''}`;
 
 /** The progress seal of a map: the tickets decided (closed) of its total. */
 export const mapProgressLabel = (map: Pick<BoardMap, 'decided' | 'total'>): string => `${map.decided} de ${map.total}`;
@@ -144,27 +151,42 @@ export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situati
   return null;
 }
 
-/** Only the cards Executar can run (free or the account's, no active attempt) are dragged, queued ones included, and never while GitHub rate limits. */
+/** A closed issue that stayed outside Done: the one card that is dragged to Done. */
+export const closedOutsideDone = (card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>): boolean =>
+  card.kind === 'issue' && card.issue_version !== null && card.situation.code === 'closed_outside_done' && card.column !== null && card.column !== 'done';
+
+/** A card held back only by blockers (Disponível except blockers): it goes to the Fila Ready and back, though Executar does not run it. */
+const queueable = (card: Runnable): boolean => card.kind === 'issue' && card.issue_version !== null && (card.column === 'backlog' || card.column === 'ready') && card.situation.code === 'blocked' && card.situation.queueable === true;
+
+/** Only the cards Executar can run (free or the account's, no active attempt), those held back only by blockers (queued ones included) and the closed issue left outside Done (to Done) are dragged, and never while GitHub rate limits. */
 export function canDrag(card: Runnable, rateLimited: boolean): boolean {
-  return !rateLimited && runnable(card);
+  return !rateLimited && (runnable(card) || queueable(card) || closedOutsideDone(card));
 }
 
 /**
  * Any issue card shown in Backlog or Ready is reordered inside its column, blocked or a colleague's too (the position is priority, not ownership), except
- * the one whose attempt is running. Never while GitHub rate limits.
+ * the one whose attempt is running and the closed one. Never while GitHub rate limits.
  */
 export function canReorder(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>, rateLimited: boolean): boolean {
-  return !rateLimited && card.kind === 'issue' && card.issue_version !== null && (card.column === 'backlog' || card.column === 'ready') && card.situation.code !== 'running';
+  return !rateLimited && card.kind === 'issue' && card.issue_version !== null && (card.column === 'backlog' || card.column === 'ready')
+    && card.situation.code !== 'running' && card.situation.code !== 'closed_outside_done';
+}
+
+/** What a dragged card does: the closed issue only goes to Done; a card that can move goes between Backlog and Ready (or inside its column); any other issue card of Backlog or Ready only reorders. */
+export type DragKind = 'done' | 'move' | 'reorder';
+export function dragKind(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'> & Runnable): DragKind {
+  return closedOutsideDone(card) ? 'done' : canDrag(card, false) ? 'move' : 'reorder';
 }
 
 /**
- * What a column is while a card is dragged: Backlog and Ready accept it (the card's own column only to reorder it, the other one only for a card that can move
- * between them: `movable`); every other column is dimmed.
+ * What a column is while a card is dragged: a card that moves is accepted by Backlog and Ready (its own column to reorder it); the closed issue left outside Done
+ * accepts only Done; a card that only reorders accepts only its own column; every other column is dimmed.
  */
-export function dropTarget(column: LaneKey, from: BoardColumnKey | null, movable = true): 'allowed' | 'forbidden' | 'origin' {
+export function dropTarget(column: LaneKey, from: BoardColumnKey | null, kind: DragKind = 'move'): 'allowed' | 'forbidden' | 'origin' {
   const open = column === 'backlog' || column === 'ready';
-  if (column === from) return open ? 'allowed' : 'origin';
-  return open && movable ? 'allowed' : 'forbidden';
+  if (column === from) return kind !== 'done' && open ? 'allowed' : 'origin';
+  if (kind === 'done') return column === 'done' ? 'allowed' : 'forbidden';
+  return kind === 'move' && open ? 'allowed' : 'forbidden';
 }
 
 /** Where a card dropped at height `y` goes among the cards of a column: the number of cards whose middle is above `y` (`midpoints` of the cards without the dragged one). Without a height it goes last. */
@@ -178,7 +200,7 @@ export function dropIndex(midpoints: readonly number[], y: number | undefined): 
  * a reorder is a move whose `from` and `to` are the same column; `to` is a column of the Status (Done joins when dragging to Done exists).
  */
 export interface PendingMove {
-  projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: Exclude<BoardColumnKey, 'done'>; position?: number;
+  projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: BoardColumnKey; position?: number;
   phase: 'checking' | 'settled'; settledOn?: BoardView | null;
 }
 
@@ -190,9 +212,21 @@ export function withPendingMoves(columns: BoardView['columns'], moves: readonly 
     const card = result[move.from].find(candidate => candidate.issue_id === move.issueId);
     if (!card) continue;
     result[move.from] = result[move.from].filter(candidate => candidate !== card);
+    // Done is not one of these columns: the card only leaves its origin here (the Done lane shows it with `withPendingDone`).
+    if (move.to === 'done') continue;
     const destination = [...result[move.to]];
     destination.splice(move.position ?? destination.length, 0, { ...card, column: move.to });
     result[move.to] = destination;
   }
   return result;
+}
+
+/** The Done lane with the cards moved to it (`columns` are the ones of the Board before the moves are applied), newest first: only when the lane is loaded (a collapsed or unread Done shows what GitHub tells it later). */
+export function withPendingDone(columns: BoardView['columns'], done: BoardView['done'], moves: readonly PendingMove[], projectId: string): BoardView['done'] {
+  if (!done.loaded) return done;
+  const arrived = moves.filter(move => move.projectId === projectId && move.to === 'done').flatMap(move => {
+    const card = columns[move.from].find(candidate => candidate.issue_id === move.issueId);
+    return card && !done.cards.some(candidate => candidate.issue_id === move.issueId) ? [{ ...card, column: 'done' as const }] : [];
+  });
+  return arrived.length ? { ...done, cards: [...arrived, ...done.cards] } : done;
 }

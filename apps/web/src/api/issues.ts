@@ -1,4 +1,4 @@
-import type { IssueExecuteAccepted, IssueReorderAccepted, IssueSettingsInput, IssueSettingsSaved, IssueStatusAccepted, IssueStatusTarget, IssueView } from '#contracts';
+import type { IssueExecuteAccepted, IssueReorder, IssueReorderAccepted, IssueSettingsInput, IssueSettingsSaved, IssueStatusAccepted, IssueStatusTarget, IssueView } from '#contracts';
 import { requestJsonWithMetadata } from './http.js';
 
 const base = (projectId: string, issueId: string): `/api/v1/${string}` => `/api/v1/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`;
@@ -36,7 +36,7 @@ export async function moveIssue(projectId: string, issueId: string, to: IssueSta
 }
 
 /** `POST …/reorder`: the card dropped at `position` (from 1) of its own column, Backlog or Ready. Answers `moved` only after GitHub answered with the new order. */
-export async function reorderIssue(projectId: string, issueId: string, column: IssueStatusTarget, position: number, issueVersion: string, operationId: string): Promise<IssueReorderAccepted> {
+export async function reorderIssue(projectId: string, issueId: string, column: IssueReorder['column'], position: number, issueVersion: string, operationId: string): Promise<IssueReorderAccepted> {
   return (await requestJsonWithMetadata<IssueReorderAccepted>(`${base(projectId, issueId)}/reorder`,
     { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ column, position, issue_version: issueVersion }) })).data;
 }
