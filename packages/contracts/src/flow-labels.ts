@@ -16,3 +16,6 @@ export type WayfinderLabel = typeof WAYFINDER_MAP_LABEL | `${typeof WAYFINDER_LA
 export const WAYFINDER_LABELS: readonly WayfinderLabel[] = [WAYFINDER_MAP_LABEL, ...WAYFINDER_TICKET_TYPES.map((type): WayfinderLabel => `${WAYFINDER_LABEL_PREFIX}${type}`)];
 
 export const isTriageStateLabel = (label: string): label is TriageStateLabel => (TRIAGE_STATE_LABELS as readonly string[]).includes(label);
+
+/** The Spec the `/to-spec` publishes carries `Spec:` in its title: the Board and the ticket-format Action recognize it by this alone, before it has tickets. */
+export const isSpecTitle = (title: string): boolean => /^\s*spec\s*:/i.test(title);

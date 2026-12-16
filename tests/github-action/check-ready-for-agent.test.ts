@@ -4,7 +4,7 @@ import { interpretIssue } from '../../apps/controller/src/modules/pipeline/crite
 
 const issueBody = (criteria: string, objective = 'Entregar o recurso observável.') => `## O que construir\n${objective}\n\n## Critérios de aceite\n${criteria}\n`;
 const issue = (partial: Partial<CheckedIssue> = {}): CheckedIssue => ({
-  number: 7, title: 'Ticket', body: issueBody('- [ ] Primeiro\n- [x] Segundo'), labels: ['ready-for-agent'], subIssues: 0, ...partial,
+  number: 7, title: 'Ticket', body: issueBody('- [ ] Primeiro\n- [x] Segundo'), labels: ['ready-for-agent'], subIssues: 0, hasParent: false, ...partial,
 });
 function client() {
   const comments: string[] = []; const removed: string[] = [];
@@ -62,6 +62,21 @@ describe('conferência de issues ready-for-agent', () => {
     expect(r.outcome).toBe('skipped');
     expect(c.comments).toEqual([]);
     expect(c.removed).toEqual([]);
+  });
+
+  it('Spec recém-publicada (título "Spec:", sem sub-issues nem pai) não é verificada e mantém o rótulo', async () => {
+    const c = client();
+    const r = await check(issue({ title: 'Spec: correções da homologação', body: '## Problem Statement\nTexto.' }), c.api);
+    expect(r.outcome).toBe('skipped');
+    expect(c.comments).toEqual([]);
+    expect(c.removed).toEqual([]);
+  });
+
+  it('ticket com título "Spec:" mas com issue pai é verificado como ticket', async () => {
+    const c = client();
+    const r = await check(issue({ title: 'Spec: detalhe', body: 'sem formato algum', hasParent: true }), c.api);
+    expect(r.outcome).toBe('failed');
+    expect(c.removed).toEqual(['ready-for-agent']);
   });
 
   it('AC-6: usa o leitor de critérios da Fábrica: o que ele recusa a Action recusa, com a mesma mensagem', async () => {

@@ -62,11 +62,17 @@ describe('Action check-ready-for-agent: leitura da issue pela API REST', () => {
 
   it('pull request é ignorada e spec ou issue sem o rótulo não leem comentários', async () => {
     expect(await run(env, github({ issue: { pull_request: {} } }).fetchImpl)).toEqual({ outcome: 'ignored' });
-    for (const issue of [{ sub_issues_summary: { total: 2 } }, { labels: [{ name: 'bug' }] }]) {
+    for (const issue of [{ sub_issues_summary: { total: 2 } }, { title: 'Spec: recém-publicada', parent_issue_url: null }, { labels: [{ name: 'bug' }] }]) {
       const g = github({ issue });
       expect((await run(env, g.fetchImpl)).outcome).toBe('skipped');
       expect(g.calls.some(call => call.includes('/comments'))).toBe(false);
     }
+  });
+
+  it('título "Spec:" com issue pai é ticket: é verificado e perde o rótulo', async () => {
+    const g = github({ issue: { title: 'Spec: detalhe', parent_issue_url: 'https://api.test/repos/acme/widgets/issues/1' } });
+    expect((await run(env, g.fetchImpl)).outcome).toBe('failed');
+    expect(g.calls).toContain('DELETE /repos/acme/widgets/issues/7/labels/ready-for-agent');
   });
 });
 

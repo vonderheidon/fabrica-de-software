@@ -1,10 +1,10 @@
 import { agentBriefOf } from '../../../apps/controller/src/modules/github/agent-brief.ts';
 import { READY_FOR_AGENT_LABEL } from '../../../packages/contracts/src/flow-labels.ts';
-import { check, type CheckedIssue, type GitHubClient, type Outcome } from './check.ts';
+import { check, isSpec, type CheckedIssue, type GitHubClient, type Outcome } from './check.ts';
 
 export interface RunEnvironment { token: string; repository: string; apiUrl: string; issueNumber: string }
 type IssueLabel = string | { name?: string };
-interface IssueResponse { number: number; title: string; body: string | null; labels: IssueLabel[]; pull_request?: unknown; sub_issues_summary?: { total: number } }
+interface IssueResponse { number: number; title: string; body: string | null; labels: IssueLabel[]; pull_request?: unknown; sub_issues_summary?: { total: number }; parent_issue_url?: string | null }
 interface CommentResponse { body?: string | null; author_association?: string | null }
 
 const PAGE_SIZE = 100;
@@ -35,10 +35,11 @@ export async function run(env: RunEnvironment, fetchImpl: typeof fetch = fetch):
   if (current.pull_request) return { outcome: 'ignored' };
   const labels = current.labels.map(label => typeof label === 'string' ? label : label.name ?? '');
   const subIssues = current.sub_issues_summary?.total ?? 0;
+  const hasParent = Boolean(current.parent_issue_url);
 
   // Comments are only read when they can matter: a spec is skipped and an issue without the label is not checked. They come oldest first, which is the order `agentBriefOf` wants.
   let agentBrief: string | null = null;
-  if (labels.includes(READY_FOR_AGENT_LABEL) && subIssues === 0) {
+  if (labels.includes(READY_FOR_AGENT_LABEL) && !isSpec({ title: current.title, subIssues, hasParent })) {
     const comments: { body: string; authorAssociation: string | null }[] = [];
     for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
       const batch = await api('GET', `/issues/${current.number}/comments?per_page=${PAGE_SIZE}&page=${page}`) as CommentResponse[];
@@ -48,7 +49,7 @@ export async function run(env: RunEnvironment, fetchImpl: typeof fetch = fetch):
     agentBrief = agentBriefOf(comments);
   }
 
-  const issue: CheckedIssue = { number: current.number, title: current.title, body: current.body ?? '', labels, subIssues, agentBrief };
+  const issue: CheckedIssue = { number: current.number, title: current.title, body: current.body ?? '', labels, subIssues, hasParent, agentBrief };
   const result = await check(issue, client);
   return { outcome: result.outcome, issue: issue.number, problems: result.outcome === 'failed' ? result.problems : [] };
 }

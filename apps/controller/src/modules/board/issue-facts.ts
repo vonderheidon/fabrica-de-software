@@ -1,4 +1,4 @@
-import type { BoardItem } from '#contracts';
+import { isSpecTitle, type BoardItem } from '#contracts';
 import { interpretIssue } from '../pipeline/index.js';
 import type { IssueObservation } from '../github/index.js';
 import type { Mapping } from './context.js';
@@ -51,14 +51,12 @@ export function factsOfObservation(observation: IssueObservation, mapping: Mappi
     statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
 }
 
-/** The Spec the `/to-spec` publishes carries `Spec:` in its title. */
-const specTitle = /^\s*spec\s*:/i;
 /**
  * A Spec that has no tickets yet: an issue titled `Spec:`, with no sub-issues and no parent (with a parent it is a ticket). Whatever its labels: the Action may take `ready-for-agent` off it and it is still a Spec.
  * It is never executable: the Guia turns it into tickets ("Gerar tickets").
  */
 export const isSpecWithoutTickets = (facts: Pick<IssueFacts, 'title' | 'subIssues' | 'parentNumber'>): boolean =>
-  facts.subIssues === null && facts.parentNumber === null && specTitle.test(facts.title ?? '');
+  facts.subIssues === null && facts.parentNumber === null && isSpecTitle(facts.title ?? '');
 
 /** Objetivo and Critérios de aceite as the attempt will read them from the issue: from the Agent Brief when it has one, else from the body. The one reading of the criteria rule. */
 export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBrief'>): ReturnType<typeof interpretIssue> => interpretIssue({ title: facts.title ?? '', body: facts.body, agentBrief: facts.agentBrief });
