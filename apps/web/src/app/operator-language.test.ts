@@ -140,6 +140,7 @@ describe('operator language', () => {
     it('AC-3: a command that recorded its issue says which one, with the destination of a move', () => {
       expect(operatorEventLabel('issue.status.moved', { issueNumber: 12, destination: 'Ready' })).toBe('#12 movida para Ready');
       expect(operatorEventLabel('issue.status.moved', { issueNumber: 12, destination: 'Backlog' })).toBe('#12 movida para Backlog');
+      expect(operatorEventLabel('issue.status.moved', { issueNumber: 12, destination: 'Done' })).toBe('#12 movida para Done');
       expect(operatorEventLabel('issue.execute.queued', { issueNumber: 12 })).toBe('#12 · Executar: entrou na Fila Ready');
       expect(operatorEventLabel('issue.execute.started', { issueNumber: 12 })).toBe('#12 · Executar: tentativa iniciada');
       expect(operatorEventLabel('issue.execute.lost_race', { issueNumber: 12 })).toBe('#12 · Executar: outra pessoa assumiu antes');

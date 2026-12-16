@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { EffectView, GitHubId, OperationId, type GitHubMutationResult } from '#contracts';
 import { GraphQLReader, object, type GitHubBeforeSendContext, type GitHubQueryOptions } from './transport.js';
 import { inspectPullRequest, pullRequestMutation } from './pull-requests.js';
-import { operatorAssignMutation, operatorStatusMutation, operatorUnassignMutation } from './queries.js';
+import { operatorAssignMutation, operatorItemStateQuery, operatorStatusMutation, operatorUnassignMutation } from './queries.js';
 import { commandStateOf, type CommandIssueState, type CommandStateSource } from './command-state.js';
 
 /** Granted only by trusted host composition for known real targets. Never sourced from HTTP or environment. */
@@ -18,8 +18,8 @@ export interface OperatorCommandRegistry {
   accountId(): string | null;
   /** The operation is registered in `operation_requests` for this installation and account, as one of these command kinds. */
   isRegistered(operationId: string, kinds: readonly OperatorCommandKind[]): boolean;
-  /** The Status field and the Backlog/Ready options of a configured GitHub Project; null for a project the Fábrica does not manage. */
-  statusTarget(githubProjectId: string): { fieldId: string; backlog: string; ready: string } | null;
+  /** The Status field and the Backlog/Ready/Done options of a configured GitHub Project; null for a project the Fábrica does not manage. */
+  statusTarget(githubProjectId: string): { fieldId: string; backlog: string; ready: string; done: string } | null;
 }
 /**
  * Granted only by trusted host composition (never from HTTP or the environment): the operator's own command, registered in
@@ -31,12 +31,13 @@ export interface OperatorCommandAuthorization extends OperatorCommandGrant { reg
 /**
  * What an operator command may write. Add a new kind here (and its mutation below) to extend the authorization, never a free-form mutation:
  * Executar and the drag to Ready assign the account to the issue (undone in a lost race); the drag back to Backlog removes the account's own assignment;
- * both queue or unqueue a card by moving it between Backlog and Ready.
+ * both queue or unqueue a card by moving it between Backlog and Ready. Done is only for an issue GitHub says is already closed (the writer reads it itself): the
+ * Fábrica never closes an issue, it only puts the Status of a closed one where it belongs.
  * The Fábrica never assigns anyone else and never removes another assignee. The Status field and option written come from the registry.
  */
 export type OperatorCommand =
   | { kind: 'add_assignee' | 'remove_assignee'; issueId: string; assigneeId: string }
-  | { kind: 'set_status'; projectId: string; itemId: string; to: 'backlog' | 'ready' }
+  | { kind: 'set_status'; projectId: string; itemId: string; to: 'backlog' | 'ready' | 'done' }
   | { kind: 'add_label'; issueId: string; labelId: string };
 export interface OperatorCommandRequest {
   command: OperatorCommand;
@@ -75,11 +76,18 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
       if (!registry.isRegistered(operationId, ['execute', 'status'])) return refused('OPERATION_NOT_REGISTERED');
       ({ mutation: query, ...returned } = returnedState[command.kind]);
       input = { assignableId: command.issueId, assigneeIds: [accountId], clientMutationId: operationId };
-    } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready') && command.projectId && command.itemId) {
-      if (!registry.isRegistered(operationId, ['execute', 'status'])) return refused('OPERATION_NOT_REGISTERED');
-      // The field and the option come from the configured mapping: no other Status (Done, In Progress...) can be written, whatever the request says.
+    } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready' || command.to === 'done') && command.projectId && command.itemId) {
+      // Done is the drag of a closed issue (kind `status`); Executar never writes it.
+      if (!registry.isRegistered(operationId, command.to === 'done' ? ['status'] : ['execute', 'status'])) return refused('OPERATION_NOT_REGISTERED');
+      // The field and the option come from the configured mapping: no other Status (In Progress...) can be written, whatever the request says.
       const target = registry.statusTarget(command.projectId);
-      if (!target || target.backlog === target.ready) return refused('TARGET_NOT_AUTHORIZED');
+      if (!target || target.backlog === target.ready || target.done === target.backlog || target.done === target.ready) return refused('TARGET_NOT_AUTHORIZED');
+      if (command.to === 'done') {
+        const closed = await reader.scope().query(operatorItemStateQuery, { id: command.itemId });
+        if (closed.state !== 'complete' || !closed.data) return refused('ISSUE_STATE_UNCONFIRMED');
+        const content = (closed.data.node as { content?: { state?: unknown } } | null)?.content;
+        if (content?.state !== 'CLOSED') return refused('ISSUE_NOT_CLOSED');
+      }
       ({ mutation: query, ...returned } = returnedState.set_status);
       input = { projectId: command.projectId, itemId: command.itemId, fieldId: target.fieldId, value: { singleSelectOptionId: target[command.to] }, clientMutationId: operationId };
     } else if (command.kind === 'add_label' && Value.Check(GitHubId, command.issueId) && Value.Check(GitHubId, command.labelId)) {

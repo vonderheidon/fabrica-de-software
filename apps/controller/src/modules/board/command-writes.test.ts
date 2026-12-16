@@ -62,7 +62,7 @@ function fakeGitHub(initial: { status: 'BACKLOG' | 'READY'; assignees: { id: str
   });
   const reader = new GraphQLReader(run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now());
   const grant = { kind: 'operator_command' as const, registry: { accountId: () => me.id, isRegistered: () => true,
-    statusTarget: (projectId: string) => projectId === 'PVT_1' ? { fieldId: 'STATUS', backlog: 'BACKLOG', ready: 'READY' } : null } };
+    statusTarget: (projectId: string) => projectId === 'PVT_1' ? { fieldId: 'STATUS', backlog: 'BACKLOG', ready: 'READY', done: 'DONE' } : null } };
   const github = { getIssueObservation: createClient(reader).getIssueObservation, mutateOperatorCommand: createOperatorCommandWriter(reader, grant) } as unknown as BoardGitHub;
   return { github, issue, knobs, log, maxInFlight: () => maxInFlight,
     reads: () => log.filter(name => !name.startsWith('FactoryOperator')).length, mutations: () => log.filter(name => name.startsWith('FactoryOperator')) };

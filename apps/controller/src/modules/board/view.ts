@@ -44,6 +44,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
       columns,
       done: { expanded, loaded: snapshot?.done != null,
         cards: snapshot?.done ? cards.cards(snapshot.done, configuration, { projectId, queue: positions, adjusted }).slice(0, Number(query.done ?? '20')) : [] },
+      ...(snapshot?.itemClosedWorkflow ? { item_closed_workflow: snapshot.itemClosedWorkflow } : {}),
       event_cursor: storage.getGlobalConfiguration().view.event_cursor,
     };
   }

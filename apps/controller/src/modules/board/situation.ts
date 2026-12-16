@@ -84,7 +84,8 @@ export function situationOf(a: Assessment, facts: SituationFacts): BoardSituatio
   if (a.kind === 'pull_request') return { code: 'pull_request' };
   if (a.kind === 'issue' && facts.activeAttemptId !== null) return { code: 'running', attempt_id: facts.activeAttemptId };
   if (a.kind !== 'issue' || a.incomplete) return { code: 'unreadable' };
-  if (a.closed) return { code: 'unavailable' };
+  // A closed issue that stayed outside Done (the Project's "Item closed" automation is off, or it was closed before joining): the operator can take it to Done.
+  if (a.closed) return { code: a.column !== null && a.column !== 'done' && a.place.lane === 'pipeline' ? 'closed_outside_done' : 'unavailable' };
   if (a.place.lane === 'hidden' || a.place.lane === 'inmap') return { code: 'unavailable' };
   if (a.place.lane === 'maps') return { code: 'map' };
   if (a.place.lane === 'triage') return { code: 'triage' };

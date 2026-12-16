@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel, withPendingMoves } from './board-model.js';
+import { badgeOf, boardTabs, canDrag, dropTarget, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel, withPendingDone, withPendingMoves } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
 const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = [], triage: BoardCard['triage'] = null) => ({ column, situation, assignees, triage });
@@ -189,5 +189,34 @@ describe('pending moves over the Board', () => {
     const board = columns([full(5, 'backlog')], []);
     expect(withPendingMoves(board, [{ projectId: 'p2', issueId: 'I_5', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1')).toEqual(board);
     expect(withPendingMoves(board, [{ projectId: 'p1', issueId: 'I_9', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1')).toEqual(board);
+  });
+});
+
+describe('issue fechada fora de Done', () => {
+  const closed = (column: BoardCard['column'] = 'backlog') => ({ kind: 'issue' as const, column, situation: { code: 'closed_outside_done' } as const, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
+
+  it('AC-1: the seal says "Fechada · fora de Done" in every column but Done', () => {
+    for (const column of ['backlog', 'ready', 'in_progress', 'in_review'] as const) expect(badgeOf(closed(column))?.text).toBe('Fechada · fora de Done');
+    expect(badgeOf(card({ code: 'unavailable' }, 'backlog'))?.text).toBe('Indisponível');
+  });
+
+  it('AC-2/AC-3: only the closed card is dragged to Done, and an open card never gets Done as a destination', () => {
+    expect(canDrag(closed(), false)).toBe(true);
+    expect(canDrag(closed(), true)).toBe(false);
+    expect(canDrag({ ...closed(), column: 'done' }, false)).toBe(false);
+    expect(canDrag({ ...closed(), issue_version: null }, false)).toBe(false);
+    expect(dropTarget('done', 'backlog', true)).toBe('allowed');
+    for (const column of ['backlog', 'ready', 'in_progress', 'in_review'] as const) expect(dropTarget(column, 'in_progress', true)).toBe(column === 'in_progress' ? 'origin' : 'forbidden');
+    expect(dropTarget('done', 'backlog')).toBe('forbidden');
+  });
+
+  it('a pending move to Done takes the card out of its column and puts it first in a loaded Done', () => {
+    const open = { item_id: 'ITEM_12', issue_id: 'I_12', number: 12, column: 'backlog' } as BoardCard;
+    const older = { item_id: 'ITEM_3', issue_id: 'I_3', number: 3, column: 'done' } as BoardCard;
+    const board = { triage: [], maps: [], backlog: [open], ready: [], in_progress: [], in_review: [] };
+    const moves = [{ projectId: 'p1', issueId: 'I_12', from: 'backlog' as const, to: 'done' as const, phase: 'checking' as const }];
+    expect(withPendingMoves(board, moves, 'p1').backlog).toEqual([]);
+    expect(withPendingDone(board, { expanded: true, loaded: true, cards: [older] }, moves, 'p1').cards.map(item => item.number)).toEqual([12, 3]);
+    expect(withPendingDone(board, { expanded: false, loaded: false, cards: [] }, moves, 'p1').cards).toEqual([]);
   });
 });

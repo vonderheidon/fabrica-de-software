@@ -13,7 +13,7 @@ export function createOperatorCommandRegistry(storage: Storage): OperatorCommand
     statusTarget(githubProjectId) {
       for (const project of projectList(storage)) {
         const mapping = storage.getConfiguration(project.id).view.configuration.github_project;
-        if (mapping?.id === githubProjectId) return { fieldId: mapping.status_field_id, backlog: mapping.status_option_ids.backlog, ready: mapping.status_option_ids.ready };
+        if (mapping?.id === githubProjectId) return { fieldId: mapping.status_field_id, backlog: mapping.status_option_ids.backlog, ready: mapping.status_option_ids.ready, done: mapping.status_option_ids.delivered };
       }
       return null;
     },
