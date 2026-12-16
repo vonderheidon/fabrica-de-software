@@ -8,4 +8,4 @@ O Quadro da Fábrica espelha o GitHub Project V3 de cada projeto em vez de mante
 
 - **Quadro próprio na Fábrica**: rejeitado; quebraria o trabalho em equipe, que já vive no GitHub Project.
 - **Polling direto do navegador**: rejeitado; multiplica chamadas por aba e foi a causa do rate limit.
-- **Cache do Quadro no SQLite**: rejeitado; copia conteúdo do GitHub para o banco, contra a regra de persistir só o estado operacional, e cria uma segunda verdade para reconciliar. A segurança contra colegas vem da conferência ao vivo (`beforeSend` + leitura de confirmação) em cada escrita, não da frescura do snapshot.
+- **Cache do Quadro no SQLite**: rejeitado; copia conteúdo do GitHub para o banco, contra a regra de persistir só o estado operacional, e cria uma segunda verdade para reconciliar. A segurança contra colegas vem da conferência ao vivo (`beforeSend` + confirmação pelo estado que o GitHub devolve na escrita, ou por leitura) em cada escrita, não da frescura do snapshot.
