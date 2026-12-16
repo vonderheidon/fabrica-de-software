@@ -238,12 +238,14 @@ const fire = (target: Element, type: string, extra: Record<string, unknown> = {}
 const cardOf = (title: string) => [...container.querySelectorAll('article')].find(item => item.textContent?.includes(title)) as HTMLElement;
 const column = (title: string) => container.querySelector(`section[aria-label="${title}"]`) as HTMLElement;
 
-it('drags only free or own cards: the teammate card and cards of other columns are not draggable, and nothing is while GitHub rate limits', async () => {
-  requestJson.mockResolvedValue(view());
+it('drags the cards of Backlog and Ready, a colleague\'s too (to reorder), but not cards of other columns, and nothing while GitHub rate limits', async () => {
+  const running = card(40, 'in_progress', 'Em andamento', { code: 'running', attempt_id: 'a1' } as BoardCard['situation']);
+  requestJson.mockResolvedValue(view({ columns: { ...view().columns, in_progress: [running] } }));
   await render();
   expect(cardOf('Livre no backlog').getAttribute('draggable')).toBe('true');
   expect(cardOf('Primeira da fila').getAttribute('draggable')).toBe('true');
-  expect(cardOf('Do colega').getAttribute('draggable')).toBe('false');
+  expect(cardOf('Do colega').getAttribute('draggable')).toBe('true');
+  expect(cardOf('Em andamento').getAttribute('draggable')).toBe('false');
   expect(container.querySelector('.board-card-move')).toBeNull();
   await act(async () => root.unmount());
   root = createRoot(container);
@@ -259,7 +261,12 @@ it('AC-1/AC-2/AC-3/AC-4: a blocked card that can queue is dragged to Ready witho
     ready: [card(8, 'ready', 'Esperando na fila', { code: 'blocked', blocked_by: [3, 4, 5], queueable: true, in_queue: true }, [{ id: 'a', login: 'eu' }])] } }));
   await render();
   expect(cardOf('Bloqueada que enfileira').getAttribute('draggable')).toBe('true');
-  expect(cardOf('Bloqueada sem critérios').getAttribute('draggable')).toBe('false');
+  // One that cannot queue is still dragged, but only to reorder: Ready stays out of reach.
+  expect(cardOf('Bloqueada sem critérios').getAttribute('draggable')).toBe('true');
+  fire(cardOf('Bloqueada sem critérios'), 'dragstart');
+  expect(column('Ready').className).toContain('board-drop-no');
+  expect(column('Backlog').className).toContain('board-drop-ok');
+  fire(cardOf('Bloqueada sem critérios'), 'dragend');
   expect(cardOf('Esperando na fila').getAttribute('draggable')).toBe('true');
   expect(cardOf('Bloqueada que enfileira').textContent).toContain('Bloqueada por #3');
   expect(cardOf('Esperando na fila').textContent).toContain('Na Fila Ready · aguarda #3, #4 +1');
@@ -276,12 +283,13 @@ it('AC-1/AC-2/AC-3/AC-4: a blocked card that can queue is dragged to Ready witho
   expect(column('Ready').contains(cardOf('Bloqueada que enfileira'))).toBe(true);
 });
 
-it('while dragging, the other of Backlog/Ready is outlined and highlighted on hover and every other column is dimmed', async () => {
+it('while dragging, Backlog and Ready are outlined (the card\'s own to reorder) and highlighted on hover, and every other column is dimmed', async () => {
   requestJson.mockResolvedValue(view());
   await render();
   fire(cardOf('Livre no backlog'), 'dragstart');
   expect(column('Ready').className).toContain('board-drop-ok');
-  expect(column('Backlog').className).not.toContain('board-drop');
+  expect(column('Backlog').className).toContain('board-drop-ok');
+  expect(column('Backlog').className).not.toContain('board-drop-over');
   for (const title of ['In Progress', 'In Review', 'Done recolhida']) expect(column(title).className).toContain('board-drop-no');
   fire(column('Ready'), 'dragover');
   expect(column('Ready').className).toContain('board-drop-over');
@@ -303,7 +311,8 @@ it('AC-1: dropping puts the card in the destination column at once, with "Confer
   await settle();
   const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
   expect(path).toBe('/api/v1/projects/p1/issues/I_5/status');
-  expect(JSON.parse(String(init.body))).toEqual({ to: 'Ready', issue_version: 'a'.repeat(64) });
+  // Dropped below the cards of Ready: at the end of the column.
+  expect(JSON.parse(String(init.body))).toEqual({ to: 'Ready', issue_version: 'a'.repeat(64), position: 3 });
   expect(init.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
   expect(column('Ready').contains(cardOf('Livre no backlog'))).toBe(true);
   expect(column('Backlog').contains(cardOf('Livre no backlog'))).toBe(false);
@@ -390,6 +399,81 @@ it('AC-5: three cards dragged in a row all change column at once and each leaves
     expect(cardOf(title).textContent).not.toContain('Conferindo no GitHub…');
     for (const other of ['Alfa', 'Beta', 'Gama'].slice(index + 1)) expect(cardOf(other).textContent).toContain('Conferindo no GitHub…');
   }
+});
+
+/** Gives the cards of a column a layout (happy-dom has none): each one `height` tall, from `top` down, in DOM order. */
+const layout = (title: string, top: number, height = 40) => [...column(title).querySelectorAll('article')].forEach((element, index) => {
+  element.getBoundingClientRect = () => ({ top: top + index * (height + 10), height, bottom: top + index * (height + 10) + height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => undefined });
+});
+const readyAndBacklog = () => view({ columns: columnsOf([card(5, 'backlog', 'Livre no backlog')], [card(30, 'ready', 'Primeira da fila', { code: 'queued', queue_position: 1 }, [{ id: 'a', login: 'eu' }]), card(10, 'ready', 'Do colega', { code: 'teammate', login: 'ana-dev' }, [{ id: 'b', login: 'ana-dev' }])]) });
+const order = (title: string) => [...column(title).querySelectorAll('article')].map(item => item.querySelector('.board-card-title')?.textContent);
+
+it('AC-6: dropping a card higher in its own column puts it there at once and sends the reorder with the position, then keeps it', async () => {
+  const pending = deferred();
+  requestJsonWithMetadata.mockImplementation(() => pending.promise);
+  requestJson.mockResolvedValue(readyAndBacklog());
+  await render();
+  layout('Ready', 100);
+  fire(cardOf('Do colega'), 'dragstart');
+  fire(column('Ready'), 'drop', { clientY: 50 });
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_10/reorder');
+  expect(JSON.parse(String(init.body))).toEqual({ column: 'Ready', position: 1, issue_version: 'a'.repeat(64) });
+  expect(init.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(order('Ready')).toEqual(['Do colega', 'Primeira da fila']);
+  expect(cardOf('Do colega').textContent).toContain('Conferindo no GitHub…');
+  expect(cardOf('Do colega').getAttribute('draggable')).toBe('false');
+  await act(async () => pending.resolve(answered({ result: 'moved' })));
+  await settle();
+  expect(order('Ready')).toEqual(['Do colega', 'Primeira da fila']);
+  expect(cardOf('Do colega').textContent).not.toContain('Conferindo no GitHub…');
+  expect(container.textContent).toContain('#10 reordenada em Ready');
+});
+
+it('AC-6: a refused reorder brings the card back to where it was, and the toast says why', async () => {
+  requestJson.mockResolvedValue(readyAndBacklog());
+  requestJsonWithMetadata.mockResolvedValue(answered({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de reordenar o card.' }));
+  await render();
+  layout('Backlog', 100);
+  layout('Ready', 100);
+  fire(cardOf('Primeira da fila'), 'dragstart');
+  fire(column('Ready'), 'drop', { clientY: 500 });
+  await settle();
+  expect(requestJsonWithMetadata.mock.calls[0]![0]).toBe('/api/v1/projects/p1/issues/I_30/reorder');
+  expect(JSON.parse(String((requestJsonWithMetadata.mock.calls[0]![1] as RequestInit).body))).toMatchObject({ position: 2 });
+  expect(order('Ready')).toEqual(['Primeira da fila', 'Do colega']);
+  expect(container.textContent).toContain('A issue mudou, confira antes de reordenar o card.');
+});
+
+it('AC-6: dropping a card where it already is, or a colleague\'s card on the other column, sends nothing', async () => {
+  requestJson.mockResolvedValue(readyAndBacklog());
+  await render();
+  layout('Ready', 100);
+  fire(cardOf('Do colega'), 'dragstart');
+  expect(column('Backlog').className).toContain('board-drop-no');
+  expect(column('Ready').className).toContain('board-drop-ok');
+  fire(column('Backlog'), 'drop', { clientY: 10 });
+  fire(column('Ready'), 'drop', { clientY: 500 });
+  await settle();
+  expect(requestJsonWithMetadata).not.toHaveBeenCalled();
+});
+
+it('AC-6: the drop between Backlog and Ready carries the position where the card was dropped', async () => {
+  const pending = deferred();
+  requestJsonWithMetadata.mockImplementation(() => pending.promise);
+  requestJson.mockResolvedValue(readyAndBacklog());
+  await render();
+  layout('Ready', 100);
+  fire(cardOf('Livre no backlog'), 'dragstart');
+  fire(column('Ready'), 'drop', { clientY: 140 });
+  await settle();
+  const [path, init] = requestJsonWithMetadata.mock.calls[0] as [string, RequestInit];
+  expect(path).toBe('/api/v1/projects/p1/issues/I_5/status');
+  expect(JSON.parse(String(init.body))).toEqual({ to: 'Ready', issue_version: 'a'.repeat(64), position: 2 });
+  expect(order('Ready')).toEqual(['Primeira da fila', 'Livre no backlog', 'Do colega']);
+  await act(async () => pending.resolve(answered({ result: 'moved' })));
+  await settle();
 });
 
 it('dropping on a forbidden column or on the origin sends nothing', async () => {

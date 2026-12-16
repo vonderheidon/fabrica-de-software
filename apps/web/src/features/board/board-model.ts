@@ -163,17 +163,41 @@ export function canDrag(card: Runnable, rateLimited: boolean): boolean {
   return !rateLimited && (runnable(card) || queueable(card) || closedOutsideDone(card));
 }
 
-/** What a column is while a card is dragged: the other of Backlog and Ready accepts it; the closed issue left outside Done accepts only Done; every other column is dimmed. */
-export function dropTarget(column: LaneKey, from: BoardColumnKey | null, toDone = false): 'allowed' | 'forbidden' | 'origin' {
-  if (column === from) return 'origin';
-  if (toDone) return column === 'done' ? 'allowed' : 'forbidden';
-  return column === 'backlog' || column === 'ready' ? 'allowed' : 'forbidden';
+/**
+ * Any issue card shown in Backlog or Ready is reordered inside its column, blocked or a colleague's too (the position is priority, not ownership), except
+ * the one whose attempt is running and the closed one. Never while GitHub rate limits.
+ */
+export function canReorder(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'>, rateLimited: boolean): boolean {
+  return !rateLimited && card.kind === 'issue' && card.issue_version !== null && (card.column === 'backlog' || card.column === 'ready')
+    && card.situation.code !== 'running' && card.situation.code !== 'closed_outside_done';
+}
+
+/** What a dragged card does: the closed issue only goes to Done; a card that can move goes between Backlog and Ready (or inside its column); any other issue card of Backlog or Ready only reorders. */
+export type DragKind = 'done' | 'move' | 'reorder';
+export function dragKind(card: Pick<BoardCard, 'kind' | 'column' | 'situation' | 'issue_version'> & Runnable): DragKind {
+  return closedOutsideDone(card) ? 'done' : canDrag(card, false) ? 'move' : 'reorder';
+}
+
+/**
+ * What a column is while a card is dragged: a card that moves is accepted by Backlog and Ready (its own column to reorder it); the closed issue left outside Done
+ * accepts only Done; a card that only reorders accepts only its own column; every other column is dimmed.
+ */
+export function dropTarget(column: LaneKey, from: BoardColumnKey | null, kind: DragKind = 'move'): 'allowed' | 'forbidden' | 'origin' {
+  const open = column === 'backlog' || column === 'ready';
+  if (column === from) return kind !== 'done' && open ? 'allowed' : 'origin';
+  if (kind === 'done') return column === 'done' ? 'allowed' : 'forbidden';
+  return kind === 'move' && open ? 'allowed' : 'forbidden';
+}
+
+/** Where a card dropped at height `y` goes among the cards of a column: the number of cards whose middle is above `y` (`midpoints` of the cards without the dragged one). Without a height it goes last. */
+export function dropIndex(midpoints: readonly number[], y: number | undefined): number {
+  return y === undefined || !Number.isFinite(y) ? midpoints.length : midpoints.filter(middle => middle < y).length;
 }
 
 /**
  * A move the operator made that the Board has not caught up with. `checking`: the controller has not answered ("Conferindo no GitHub…", not draggable);
- * `settled`: answered and kept, shown until the Board snapshot `settledOn` is replaced. `position` is the index in the destination (absent: the end),
- * which is where a reorder will say it; `to` is a column of the Status (Done joins when dragging to Done exists).
+ * `settled`: answered and kept, shown until the Board snapshot `settledOn` is replaced. `position` is the index in the destination (absent: the end);
+ * a reorder is a move whose `from` and `to` are the same column; `to` is a column of the Status (Done joins when dragging to Done exists).
  */
 export interface PendingMove {
   projectId: string; issueId: string; from: Exclude<BoardColumnKey, 'done'>; to: BoardColumnKey; position?: number;

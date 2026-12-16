@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
-import { BoardQuery, BoardRefreshed, BoardView, EmptyBody, EmptyQuery, ErrorResponse, PipelineCommand, PipelineSaved, IssueExecute, IssueExecuteAccepted, IssueParams, IssueSettingsInput, IssueSettingsSaved, IssueStatus, IssueStatusAccepted, IssueView, ProjectParams } from '#contracts';
+import { BoardQuery, BoardRefreshed, BoardView, EmptyBody, EmptyQuery, ErrorResponse, PipelineCommand, PipelineSaved, IssueExecute, IssueExecuteAccepted, IssueParams, IssueSettingsInput, IssueSettingsSaved, IssueReorder, IssueReorderAccepted, IssueStatus, IssueStatusAccepted, IssueView, ProjectParams } from '#contracts';
 import type { Board } from '../../modules/board/index.js';
 import { commandHeaders } from '../security/index.js';
 import { HttpError } from '../errors.js';
@@ -49,9 +49,15 @@ export function installBoardRoutes(instance: FastifyInstance, board: Board, stor
   // Backlog ↔ Ready by dragging: the same operator command pipeline as Executar (to Ready it also assigns the account and queues the card; back to Backlog it removes the own assignment). `moved` only after GitHub confirmed.
   app.post('/api/v1/projects/:projectId/issues/:issueId/status', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueStatus, response: { 202: IssueStatusAccepted, ...errors } } }, async (request, reply) => {
     const { operationId } = commandHeaders(request);
-    const outcome = await board.move({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId }, request.body.to);
+    const outcome = await board.move({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId }, request.body.to, request.body.position);
     return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.pipelinePaused ? { pipeline_paused: true } : {}), ...(outcome.teammate ? { teammate: outcome.teammate } : {}),
       ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
+  });
+  // Reordenar dentro de Backlog ou Ready: the same pipeline, one write of the position (no assignment). `moved` only after GitHub answered with the new order.
+  app.post('/api/v1/projects/:projectId/issues/:issueId/reorder', { schema: { params: IssueParams, querystring: EmptyQuery, body: IssueReorder, response: { 202: IssueReorderAccepted, ...errors } } }, async (request, reply) => {
+    const { operationId } = commandHeaders(request);
+    const outcome = await board.reorder({ projectId: request.params.projectId, issueId: request.params.issueId, issueVersion: request.body.issue_version, operationId }, request.body.column, request.body.position);
+    return accepted(request, reply, operationId, { result: outcome.result, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.message ? { message: outcome.message } : {}) });
   });
   // Back to the project default. Idempotent: removing settings that do not exist succeeds.
   app.delete('/api/v1/projects/:projectId/issues/:issueId/settings', { schema: { params: IssueParams, querystring: EmptyQuery, body: EmptyBody, response: { 200: IssueSettingsSaved, ...errors } } }, async (request, reply) => {

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { operatorErrorMessage } from '../../app/operator-language.js';
 import { executeToast } from './useExecute.js';
-import { moveOutcomeOf, moveToast } from './useMove.js';
+import { moveOutcomeOf, moveToast, reorderToast } from './useMove.js';
 
 const execute = { reference: '#17', rerun: false };
 const move = { reference: '#17', to: 'Ready' as const };
@@ -38,6 +38,20 @@ it('a drag back to Backlog says the own assignment was removed', () => {
 it('a lost race on a drag names the colleague and says only the own assignment was undone', () => {
   const toast = moveToast(move, { operation_id: 'op', result: 'lost_race', teammate: 'colega' } as never);
   expect(toast).toMatchObject({ tone: 'attention', title: '@colega assumiu #17', detail: expect.stringContaining('Só a sua atribuição foi desfeita') });
+});
+
+it('AC-6: a reorder says where the card went, or why it did not and what the controller said', () => {
+  expect(reorderToast({ reference: '#12', to: 'Ready' }, { operation_id: 'op', result: 'moved' } as never)).toMatchObject({ tone: 'success', title: '#12 reordenada em Ready' });
+  expect(reorderToast({ reference: '#12', to: 'Ready' }, { operation_id: 'op', result: 'failed', code: 'POSITION_NOT_CONFIRMED', message: 'O GitHub não confirmou a nova ordem.' } as never))
+    .toMatchObject({ tone: 'attention', title: 'Não foi possível reordenar #12', detail: 'O GitHub não confirmou a nova ordem.' });
+  expect(reorderToast({ reference: '#12', to: 'Ready' }, { operation_id: 'op', result: 'failed', code: 'ISSUE_NOT_REORDERABLE' } as never).detail).toContain('Backlog e de Ready');
+  expect(moveOutcomeOf({ to: 'Ready' }, { operation_id: 'op', result: 'moved' } as never)).toBe('confirmed');
+  expect(moveOutcomeOf({ to: 'Ready' }, { operation_id: 'op', result: 'failed', message: 'A issue mudou, confira antes de reordenar o card.' } as never)).toBe('refused');
+});
+
+it('AC-5: a drag whose Status arrived but whose position did not keeps the card in the destination', () => {
+  expect(moveOutcomeOf({ to: 'Backlog' }, { operation_id: 'op', result: 'failed', message: 'A issue está em Backlog, mas a posição escolhida não foi gravada.' } as never)).toBe('partial');
+  expect(moveOutcomeOf({ to: 'Ready' }, { operation_id: 'op', result: 'failed', message: 'A issue está em Ready, mas a posição escolhida não foi gravada.' } as never)).toBe('partial');
 });
 
 it('AC-3/AC-4: a move is refused unless it was confirmed or stopped only short of the Fila Ready', () => {

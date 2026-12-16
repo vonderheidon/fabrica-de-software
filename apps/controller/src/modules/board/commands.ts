@@ -14,6 +14,8 @@ import { moveNotSent, moveToDoneNotSent, refuse, wording } from './command-wordi
 export type IssueStarter = (request: { projectId: string; issueId: string; operationId: string; previousAttemptId: string | null }) => Promise<{ resource: { id: string } }>;
 /** What a move concluded (Backlog ↔ Ready, or a closed issue to Done): `moved` only when the Status GitHub returned from the write is the destination. */
 export interface MoveOutcome { result: 'moved' | 'lost_race' | 'failed'; operationId: string; pipelinePaused?: boolean; teammate?: string; code?: string; message?: string }
+/** What a reorder concluded: `moved` only when GitHub answered with the new order of the Project. */
+export interface ReorderOutcome { result: 'moved' | 'failed'; operationId: string; code?: string; message?: string }
 /** What an Executar concluded: the result of the command and what the operator needs to know about it. */
 export interface ExecuteOutcome { result: IssueExecuteResult; operationId: string; attemptId?: string; alreadyQueued?: boolean; pipelinePaused?: boolean; teammate?: string; code?: string; message?: string }
 
@@ -32,7 +34,7 @@ function numberOf(item: BoardItem): number {
 }
 
 /** The operator commands on an issue: Executar, the move between Backlog and Ready and the move of a closed issue to Done. One at a time, each registered before any GitHub write and confirmed by the state each write returns (a read only when the answer was unusable). */
-export function createCommands(ctx: BoardContext, { cards, sync, updates, preparations, start }: { cards: Cards; sync: Sync; updates: Pick<LocalUpdates, 'issueObserved'> } & CommandDependencies) {
+export function createCommands(ctx: BoardContext, { cards, sync, updates, preparations, start }: { cards: Cards; sync: Sync; updates: Pick<LocalUpdates, 'issueObserved' | 'placed'> } & CommandDependencies) {
   const { storage, github, logFailure, run } = ctx;
   const guard = createCommandGuard(ctx, cards);
   const runner = createCommandRunner(ctx, sync);
@@ -40,6 +42,18 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
   const learn = (projectId: string) => (observation: Parameters<typeof updates.issueObserved>[1]): void => updates.issueObserved(projectId, observation);
   const executions = newOutcomes<ExecuteOutcome>();
   const moves = newOutcomes<MoveOutcome>();
+  const reorders = newOutcomes<ReorderOutcome>();
+  /** The write of a position of this command; the order GitHub answers with brings the snapshot along. */
+  const positionerOf = (scope: CommandScope, ports: GitHubPorts) => guard.positionWriter(scope, ports, {
+    columnItemIds: column => cards.columnItemIds(scope.projectId, column),
+    placed: (itemId, afterItemId, order) => updates.placed(scope.projectId, itemId, afterItemId, order),
+  });
+  /** The card is already in `to`: puts it where it was dropped. Null when it is there, else the move's own failure (the card stays in `to`, which the message says). */
+  async function positionedAfterMove(scope: CommandScope, ports: GitHubPorts, itemId: string, to: 'Backlog' | 'Ready', position: number | undefined): Promise<MoveOutcome | null> {
+    if (position === undefined) return null;
+    const failure = await positionerOf(scope, ports)(itemId, to === 'Ready' ? 'ready' : 'backlog', position);
+    return failure && { result: 'failed', operationId: scope.operationId, code: failure.code, message: `A issue está em ${to}, mas a posição escolhida não foi gravada. ${failure.message}` };
+  }
 
   // ---- Executar ----
   /** `POST …/execute`: Executar / Reexecutar. */
@@ -167,13 +181,13 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
 
   // ---- Mover entre Backlog e Ready ----
   /** `POST …/status`: Backlog ↔ Ready by dragging, or a closed issue left outside Done to Done. Same guarantees as Executar (free or the account's card, no active attempt, issue as seen, outside the rate limit, local prerequisites to Ready): to Ready it assigns the account and queues the card, back to Backlog it unassigns it, to Done (a closed issue only: an open card is refused) it only writes the Status; `moved` only with the Status the write returned. */
-  function move(target: IssueCommandTarget, to: 'Backlog' | 'Ready' | 'Done'): Promise<MoveOutcome> {
+  function move(target: IssueCommandTarget, to: 'Backlog' | 'Ready' | 'Done', position?: number): Promise<MoveOutcome> {
     const { operationId, projectId, issueId } = target;
     return runner.oneAtATime(moves, operationId, async () => {
       if (run.closed) throw refuse(503, 'BOARD_CLOSED', 'O controlador está encerrando.');
       const ports = githubPortsOf(github);
       if (!ports || (to === 'Ready' && !preparations)) throw refuse(503, 'MOVE_UNAVAILABLE', 'Mover cards não está disponível neste ambiente.');
-      const command: IssueCommand = { ...target, kind: 'status', to };
+      const command: IssueCommand = { ...target, kind: 'status', to, ...(position === undefined ? {} : { position }) };
       return runner.runCommand(moves, command, {
         replayFrom: state => state.finished ? { result: state.result === 'moved' || state.result === 'lost_race' ? state.result : 'failed', operationId }
           : { result: 'failed', operationId, code: 'MOVE_INTERRUPTED', message: wording.status.interrupted },
@@ -181,14 +195,14 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
           const { scope, item } = guard.admit(command);
           if (item.status?.optionId === scope.mapping.status_option_ids[to === 'Ready' ? 'ready' : to === 'Done' ? 'delivered' : 'backlog']) throw refuse(409, 'STATUS_UNCHANGED', `A issue já está em ${to}.`, 'Sincronize o Quadro.');
           if (to === 'Done') return { issueNumber: numberOf(item), conclude: () => concludeMoveToDone(scope, item, target.issueVersion, ports) };
-          if (to === 'Backlog') return { issueNumber: numberOf(item), conclude: () => concludeMoveToBacklog(scope, item, target.issueVersion, ports) };
+          if (to === 'Backlog') return { issueNumber: numberOf(item), conclude: () => concludeMoveToBacklog(scope, item, target.issueVersion, ports, position) };
           // A card in Ready is startable by the automatic rotation: the local prerequisites hold before anything is written, as in Executar. The origin repository is not asked of GitHub here: it is checked when the attempt starts.
           const prerequisites = await preparations!.checkStart(projectId, issueId, { origin: false });
           if (prerequisites.length > 0) {
             const first = prerequisites[0]!;
             throw new OperationError(409, first.code, first.message, { facts: { prerequisite_codes: prerequisites.map(entry => entry.code).join(',') }, recovery: first.recovery });
           }
-          return { issueNumber: numberOf(item), conclude: () => concludeMoveToReady(scope, item, target.issueVersion, ports) };
+          return { issueNumber: numberOf(item), conclude: () => concludeMoveToReady(scope, item, target.issueVersion, ports, position) };
         },
       });
     });
@@ -198,7 +212,7 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
    * Backlog → Ready: assign the account (the race), set Ready and open the Fila Ready cycle. It never starts the attempt: the automatic rotation does, when the esteira is on.
    * An assignment THIS command made is undone when the Status does not reach Ready, so a failed drag leaves the card as it was; an issue already the account's is never unassigned.
    */
-  async function concludeMoveToReady(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts): Promise<MoveOutcome> {
+  async function concludeMoveToReady(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts, position: number | undefined): Promise<MoveOutcome> {
     const { operationId } = scope;
     const phases = executePhases(scope, item, issueVersion, ports, true);
     const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
@@ -221,7 +235,9 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       if (confirmation) return conclusion(confirmation);
       const outcome = await phases.queueInReady();
       if (outcome.result === 'failed' && assignedByThisCommand) return await undoneOrKept(outcome.code ?? 'MOVE_FAILED', outcome.message ?? moveNotSent);
-      return conclusion(outcome);
+      const result = conclusion(outcome);
+      // The position is written only once the Status is confirmed and the card is in the Fila Ready.
+      return result.result === 'moved' ? await positionedAfterMove(scope, ports, item.id, 'Ready', position) ?? result : result;
     } catch (error) {
       const code = error instanceof OperationError ? error.code : 'MOVE_FAILED';
       const message = error instanceof OperationError ? error.message : moveNotSent;
@@ -257,9 +273,11 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
   }
 
   /** Ready → Backlog: set Backlog, close the Fila Ready cycle and remove only the account's own assignment, so the card is free again. Both writes confirm by the state they return. */
-  async function concludeMoveToBacklog(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts): Promise<MoveOutcome> {
+  async function concludeMoveToBacklog(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts, position: number | undefined): Promise<MoveOutcome> {
     const { projectId, issueId, operationId, mapping, accountId } = scope;
     const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
+    /** Everything else is done: the card is in Backlog and free; it only has to take the place it was dropped at. */
+    const moved = async (): Promise<MoveOutcome> => await positionedAfterMove(scope, ports, item.id, 'Backlog', position) ?? { result: 'moved', operationId };
     const writeGuard = guard.writeGuard(scope, ports, learn(projectId));
     try {
       const sent = await writeGuard.send({ kind: 'set_status', projectId: mapping.id, itemId: item.id, to: 'backlog' }, { version: issueVersion, noActiveAttempt: true });
@@ -273,7 +291,7 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       }
       // A card taken out of Ready leaves the Fila Ready at once, whether or not the next read of the Board arrives.
       storage.closeQueueCycle(accountId, projectId, issueId);
-      if (!confirmed.issue.assignees.some(assignee => assignee.id === accountId)) return { result: 'moved', operationId };
+      if (!confirmed.issue.assignees.some(assignee => assignee.id === accountId)) return await moved();
       // Only the account's own assignment goes; the writer refuses to remove anyone else.
       const removed = await writeGuard.send({ kind: 'remove_assignee', issueId, assigneeId: accountId }, { version: null, noActiveAttempt: true });
       if (!removed.sent) {
@@ -283,7 +301,7 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       const after = await writeGuard.confirm();
       if (!after) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi removida, mas não foi possível confirmá-la no GitHub. Sincronize o Quadro e confira a issue.');
       if (after.issue.assignees.some(assignee => assignee.id === accountId)) return failed('UNASSIGN_NOT_CONFIRMED', 'O GitHub não confirmou a remoção da sua atribuição. Remova-a manualmente.');
-      return { result: 'moved', operationId };
+      return await moved();
     } catch (error) {
       if (error instanceof OperationError) return failed(error.code, error.message);
       logFailure('BOARD_MOVE_FAILED');
@@ -291,5 +309,37 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
     }
   }
 
-  return { execute, move };
+  // ---- Reordenar dentro de Backlog ou Ready ----
+  /**
+   * `POST …/reorder`: puts a card of Backlog or Ready at `position` of its column. Any issue card of the column (blocked or a colleague's too): the position is priority, not ownership,
+   * so nothing is assigned. One write to GitHub and no read; the order it answers with is the confirmation and updates the snapshot, so the Fila Ready follows at once.
+   */
+  function reorder(target: IssueCommandTarget, column: 'Backlog' | 'Ready', position: number): Promise<ReorderOutcome> {
+    const { operationId, projectId } = target;
+    return runner.oneAtATime(reorders, operationId, async () => {
+      if (run.closed) throw refuse(503, 'BOARD_CLOSED', 'O controlador está encerrando.');
+      const ports = githubPortsOf(github);
+      if (!ports) throw refuse(503, 'REORDER_UNAVAILABLE', 'Reordenar cards não está disponível neste ambiente.');
+      const command = { ...target, kind: 'reorder', to: column, position } as const;
+      return runner.runCommand(reorders, command, {
+        replayFrom: state => state.finished ? { result: state.result === 'moved' ? 'moved' : 'failed', operationId }
+          : { result: 'failed', operationId, code: 'REORDER_INTERRUPTED', message: wording.reorder.interrupted },
+        async beforeRegistering() {
+          const { scope, item } = guard.admitReorder(command, key => cards.columnItemIds(projectId, key));
+          return { issueNumber: numberOf(item), conclude: async (): Promise<ReorderOutcome> => {
+            try {
+              const failure = await positionerOf(scope, ports)(item.id, column === 'Ready' ? 'ready' : 'backlog', position);
+              return failure ? { result: 'failed', operationId, ...failure } : { result: 'moved', operationId };
+            } catch (error) {
+              if (error instanceof OperationError) return { result: 'failed', operationId, code: error.code, message: error.message };
+              logFailure('BOARD_REORDER_FAILED');
+              return { result: 'failed', operationId, code: 'REORDER_FAILED', message: 'Não foi possível reordenar o card no GitHub.' };
+            }
+          } };
+        },
+      });
+    });
+  }
+
+  return { execute, move, reorder };
 }

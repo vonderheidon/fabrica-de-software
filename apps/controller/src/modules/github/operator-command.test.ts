@@ -139,6 +139,31 @@ it('AC-1: a Status write returns the Status of its own item and the issue; an un
   expect(await bare.write({ command: move, operationId: bare.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, state: null });
 });
 
+it('AC-1: a position write is one call: itemId and afterId (none for the top), asks back the order of the Project and returns it', async () => {
+  const order = (id: string) => ({ updateProjectV2ItemPosition: { clientMutationId: id, items: { nodes: [{ id: 'ITEM_b' }, { id: 'ITEM_a' }], pageInfo: done } } });
+  const f = answering(order);
+  const request = (afterId: string | null) => ({ command: { kind: 'set_position', projectId: 'PVT', itemId: 'ITEM_a', afterId } as const, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow });
+  expect(await f.write(request('ITEM_b'))).toMatchObject({ sent: true, reason: null, state: null, order: ['ITEM_b', 'ITEM_a'] });
+  expect(await f.write(request(null))).toMatchObject({ sent: true, order: ['ITEM_b', 'ITEM_a'] });
+  expect(f.run).toHaveBeenCalledTimes(2);
+  const [withAfter, atTop] = f.run.mock.calls.map(([input]) => JSON.parse(input) as { query: string; variables: { input: Record<string, unknown> } });
+  expect(withAfter!.query).toContain('updateProjectV2ItemPosition');
+  expect(withAfter!.variables.input).toEqual({ projectId: 'PVT', itemId: 'ITEM_a', afterId: 'ITEM_b', clientMutationId: f.operationId });
+  expect(atTop!.variables.input).toEqual({ projectId: 'PVT', itemId: 'ITEM_a', clientMutationId: f.operationId });
+});
+
+it('AC-1: a position write is only for a registered operation of a project the Fábrica manages, and an answer that is not its own confirms nothing', async () => {
+  const f = answering(id => ({ updateProjectV2ItemPosition: { clientMutationId: id, items: { nodes: [], pageInfo: done } } }));
+  const request = (projectId: string, overrides: Partial<OperatorCommandAuthorization['registry']> = {}) =>
+    createOperatorCommandWriter(new GraphQLReader(f.run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now()), grant(overrides))({
+      command: { kind: 'set_position', projectId, itemId: 'ITEM_a', afterId: null }, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow });
+  expect(await request('PVT_other')).toMatchObject({ sent: false, reason: 'TARGET_NOT_AUTHORIZED' });
+  expect(await request('PVT', { isRegistered: () => false })).toMatchObject({ sent: false, reason: 'OPERATION_NOT_REGISTERED' });
+  expect(f.run).not.toHaveBeenCalled();
+  const foreign = answering(() => ({ updateProjectV2ItemPosition: { clientMutationId: 'another-operation', items: { nodes: [{ id: 'ITEM_a' }], pageInfo: done } } }));
+  expect(await foreign.write({ command: { kind: 'set_position', projectId: 'PVT', itemId: 'ITEM_a', afterId: null }, operationId: foreign.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, order: null });
+});
+
 /** The writer with a GitHub that answers the read of the item's issue (`state`) and then the Status mutation. */
 function closingFixture(state: 'OPEN' | 'CLOSED', read: 'ok' | 'null' | 'fail' = 'ok') {
   const calls: string[] = [];

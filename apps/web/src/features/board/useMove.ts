@@ -1,27 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { BoardView, IssueStatusAccepted, IssueStatusTarget } from '#contracts';
-import { moveIssue } from '../../api/issues.js';
+import type { BoardView, IssueReorderAccepted, IssueStatusAccepted, IssueStatusTarget } from '#contracts';
+import { moveIssue, reorderIssue } from '../../api/issues.js';
 import { commandErrorMessage } from '../../app/operator-language.js';
 import { useToast } from '../../app/Toast.js';
 import type { ToastInput } from '../../app/toast-state.js';
 import type { PendingMove } from './board-model.js';
 import { unconfirmedToast } from './useIssueCommand.js';
 
-export interface MoveTarget { projectId: string; issueId: string; issueVersion: string; reference: string; from: PendingMove['from']; to: IssueStatusTarget }
+/** `position`: the index (from 0) the card is dropped at in the destination, counted over the cards it shows without the dragged one. `from` equal to the destination column is a reorder. */
+export interface MoveTarget { projectId: string; issueId: string; issueVersion: string; reference: string; from: PendingMove['from']; to: IssueStatusTarget; position?: number }
 
 /** The column a command target names. */
 const columnOf = (to: IssueStatusTarget): PendingMove['to'] => to === 'Ready' ? 'ready' : to === 'Done' ? 'done' : 'backlog';
 
-/** The controller's words when the Status reached Ready but the card did not enter the Fila Ready: the card is in Ready, the move is not refused. */
-const READY_WITHOUT_QUEUE = 'A issue está em Ready';
+/** The controller's words when the Status reached the destination but the rest of the command did not (the Fila Ready, the position): the card is there, the move is not refused. */
+const stoppedIn = (to: IssueStatusTarget): string => `A issue está em ${to}`;
 
 /**
  * What the card does when the controller answered: `confirmed` stays in the destination; `partial` (in Ready, outside the Fila Ready) also stays, with
  * the controller's message; `refused` (lost race, issue changed, GitHub did not answer) goes back to the origin.
  */
-export function moveOutcomeOf(target: Pick<MoveTarget, 'to'>, answer: IssueStatusAccepted): 'confirmed' | 'partial' | 'refused' {
+export function moveOutcomeOf(target: Pick<MoveTarget, 'to'>, answer: IssueStatusAccepted | IssueReorderAccepted): 'confirmed' | 'partial' | 'refused' {
   if (answer.result === 'moved') return 'confirmed';
-  return answer.result === 'failed' && target.to === 'Ready' && answer.message?.startsWith(READY_WITHOUT_QUEUE) ? 'partial' : 'refused';
+  return answer.result === 'failed' && answer.message?.startsWith(stoppedIn(target.to)) ? 'partial' : 'refused';
+}
+
+/** The toast of a reorder: `moved` only after GitHub answered with the new order. */
+export function reorderToast(target: Pick<MoveTarget, 'reference' | 'to'>, answer: IssueReorderAccepted): ToastInput {
+  if (answer.result === 'moved') return { tone: 'success', title: `${target.reference} reordenada em ${target.to}` };
+  return { tone: 'attention', title: `Não foi possível reordenar ${target.reference}`, detail: answer.message ?? (answer.code ? commandErrorMessage('move', answer.code) : 'O GitHub não confirmou a nova ordem.') };
 }
 
 /** The toast of a move: `moved` only exists after the controller read the new Status back from GitHub. Dragging to Ready also assigned the account and queued the card; back to Backlog it removed the assignment. */
@@ -58,12 +65,21 @@ export function useMove(onDone: () => void, view: BoardView | null) {
     if (active.current.has(target.issueId)) return;
     active.current.add(target.issueId);
     const { projectId, issueId, from } = target;
-    setMoves(current => [...current, { projectId, issueId, from, to: columnOf(target.to), phase: 'checking' }]);
+    const { position } = target;
+    const to = columnOf(target.to);
+    setMoves(current => [...current, { projectId, issueId, from, to, ...(position === undefined ? {} : { position }), phase: 'checking' }]);
     let stays = false;
     try {
-      const answer = await moveIssue(projectId, issueId, target.to, target.issueVersion, crypto.randomUUID());
-      toast.show(moveToast(target, answer));
-      stays = moveOutcomeOf(target, answer) !== 'refused';
+      if (target.to !== 'Done' && from === to) {
+        // Dropped inside its own column: only the position changes.
+        const answer = await reorderIssue(projectId, issueId, target.to, (position ?? 0) + 1, target.issueVersion, crypto.randomUUID());
+        toast.show(reorderToast(target, answer));
+        stays = moveOutcomeOf(target, answer) !== 'refused';
+      } else {
+        const answer = await moveIssue(projectId, issueId, target.to, target.issueVersion, crypto.randomUUID(), position === undefined ? undefined : position + 1);
+        toast.show(moveToast(target, answer));
+        stays = moveOutcomeOf(target, answer) !== 'refused';
+      }
     } catch (error: unknown) {
       toast.show(unconfirmed(target, error));
     } finally {

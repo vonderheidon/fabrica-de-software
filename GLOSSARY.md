@@ -69,7 +69,7 @@ Executar sobre uma issue cuja última tentativa terminou sem fechá-la; com a es
 _Avoid_: Nova tentativa automática, retry
 
 **Comando do operador**:
-Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição (numa corrida ou ao arrastar de volta para Backlog) ou mover a issue entre Backlog e Ready.
+Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição (numa corrida ou ao arrastar de volta para Backlog), mover a issue entre Backlog e Ready (com a posição onde o card foi solto) ou reordenar um card dentro de Backlog ou Ready, o dele ou de um colega, sem mudar a atribuição.
 _Avoid_: Sincronização, automação
 
 **Fila Ready**:
@@ -77,7 +77,7 @@ Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e 
 _Avoid_: Evento de transição Ready, qualquer card em Ready
 
 **Ordem da fila**:
-Rodízio entre os projetos com automação ligada, por nome (A–Z, ID como desempate), que avança só nos inícios automáticos. Dentro do projeto, usa a posição no quadro quando `use_board_position` está ativa; senão, o número da issue.
+Rodízio entre os projetos com automação ligada, por nome (A–Z, ID como desempate), que avança só nos inícios automáticos. Dentro do projeto, segue sempre a posição no Quadro (a que o operador muda ao reordenar os cards de Ready), com o número da issue só como desempate quando falta posição.
 
 **Tentativa**:
 Execução identificada de uma issue, com configuração de partida, resultados, sessões e evidências próprios. Ela mantém vínculo explícito ao ambiente da issue e não substitui o histórico de tentativas anteriores.

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
-import { BoardView, IssueExecuteAccepted, IssueStatusAccepted, type IssueContext, type ProjectItem, type SessionResponse } from '#contracts';
+import { BoardView, IssueExecuteAccepted, IssueReorderAccepted, IssueStatusAccepted, type IssueContext, type ProjectItem, type SessionResponse } from '#contracts';
 import { createGitHub } from '../../apps/controller/src/modules/github/index.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { createBoard, createOperatorCommandRegistry, type Board, type BoardGitHub } from '../../apps/controller/src/modules/board/index.js';
@@ -38,11 +38,17 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
   const writes: { kind: string; registered: boolean }[] = [];
   const mutate = vi.fn(async ({ command, authorize, accountId, operationId }: Mutation) => {
     // The operation exists before the write: what the `beforeSend` of the real writer asserts.
-    writes.push({ kind: command.kind, registered: ['issue.execute', 'issue.status'].includes(f.storage.getOperation(operationId)?.kind ?? '') });
+    writes.push({ kind: command.kind, registered: ['issue.execute', 'issue.status', 'issue.reorder'].includes(f.storage.getOperation(operationId)?.kind ?? '') });
     try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); }
     catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
     if (command.kind === 'remove_assignee' && hooks.failUndo) return { sent: false, reason: 'COMMAND_NOT_SENT', retryAtMs: null };
     if (command.kind === 'set_status' && hooks.failStatus) return { sent: false, reason: 'COMMAND_NOT_SENT', retryAtMs: null };
+    if (command.kind === 'set_position') {
+      // GitHub puts the item after `afterId` (first when null) and answers with the order of the Project.
+      const [moved] = items.splice(items.findIndex(entry => entry.id === command.itemId), 1);
+      items.splice(command.afterId === null ? 0 : items.findIndex(entry => entry.id === command.afterId) + 1, 0, moved!);
+      return { sent: true, reason: null, retryAtMs: null, state: null, order: items.map(entry => entry.id) };
+    }
     if (command.kind === 'set_status') issues.forEach(issue => { const membership = issue.memberships.find(entry => entry.itemId === command.itemId); if (membership) membership.statusValues[0]!.optionId = STATUS[command.to]; });
     else {
       const issue = issues.get(command.issueId)!;
@@ -75,8 +81,10 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
   const run = (id: string, operationId = randomUUID(), version = card(id).issue_version!) => board.execute({ projectId: f.projectId, issueId: id, issueVersion: version, operationId });
   /** Arrastar: the version the Quadro shows, a fresh Idempotency-Key. */
   const move = (id: string, to: 'Backlog' | 'Ready', operationId = randomUUID(), version = card(id).issue_version!) => board.move({ projectId: f.projectId, issueId: id, issueVersion: version, operationId }, to);
+  /** Reordenar: the version the Quadro shows, a fresh Idempotency-Key; `position` counts from 1 in the column. */
+  const reorder = (id: string, column: 'Backlog' | 'Ready', position: number, operationId = randomUUID(), version = card(id).issue_version!) => board.reorder({ projectId: f.projectId, issueId: id, issueVersion: version, operationId }, column, position);
   const finish = (attemptId: string) => { f.storage.interruptAttempts(); confirmTerminalStops(f, attemptId); };
-  return { f, board, pipeline, issues, mutate, writes, hooks, github, card, run, move, finish, clock };
+  return { f, board, pipeline, issues, mutate, writes, hooks, github, card, run, move, reorder, finish, clock };
 }
 
 const attemptsOf = (f: AttemptFixture) => f.storage.listAttempts({ limit: '20' }).items;
@@ -708,7 +716,7 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
       try { await authorize({ signal: new AbortController().signal, deadlineMonotonicMs: 0, assertActive: () => undefined }); } catch { return { sent: false, reason: 'COMMAND_REFUSED', retryAtMs: null }; }
       if (command.kind === 'add_assignee') base.issue.assignees.push({ id: accountId, login: 'test-user' });
       if (command.kind === 'set_status') base.issue.memberships[0]!.statusValues[0]!.optionId = STATUS[command.to];
-      return { sent: true, reason: null, retryAtMs: null };
+      return { sent: true, reason: null, retryAtMs: null, state: null, order: ['ITEM_test'] };
     });
     const reader = boardGitHub(base.github);
     const github = layered(createGitHub(), { listBoardItems: reader.listBoardItems, getBoardIssue: reader.getBoardIssue, getIssueAgentBrief: reader.getIssueAgentBrief, invalidateProject: vi.fn(), isQuotaLow: () => false, mutateOperatorCommand: mutate },
@@ -758,6 +766,25 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     expect(w.f.storage.listAttempts({}).items).toHaveLength(0);
   });
 
+  it('POST …/reorder answers 202 with the result, validates the body and registers an issue.reorder operation', async () => {
+    const w = await http();
+    const url = `/api/v1/projects/${w.f.projectId}/issues/${w.f.issue.id}/reorder`;
+    const send = (payload: Record<string, unknown>, key: string | null = randomUUID()) => w.app.inject({ method: 'POST', url, payload, headers: { ...w.headers, ...(key ? { 'idempotency-key': key } : {}) } });
+    expect((await send({ column: 'Done', position: 1, issue_version: w.version })).statusCode).toBe(400);
+    expect((await send({ column: 'Backlog', position: 0, issue_version: w.version })).statusCode).toBe(400);
+    expect((await send({ column: 'Backlog', position: 1, issue_version: w.version }, null)).statusCode).toBe(400);
+    expect(w.mutate).not.toHaveBeenCalled();
+    const key = randomUUID();
+    const response = await send({ column: 'Backlog', position: 1, issue_version: w.version }, key);
+    expect(response.statusCode, response.body).toBe(202);
+    const body = response.json<IssueReorderAccepted>();
+    expect(Value.Check(IssueReorderAccepted, body)).toBe(true);
+    expect(body).toMatchObject({ operation_id: key, resource: { type: 'project', id: w.f.projectId }, result: 'moved' });
+    expect(w.mutate.mock.calls.map(([request]) => request.command.kind)).toEqual(['set_position']);
+    const operation = await w.app.inject({ url: String(response.headers.location), headers: w.headers });
+    expect(operation.json()).toMatchObject({ kind: 'issue.reorder', state: 'succeeded' });
+  });
+
   it('POST …/status answers 202 with the move, validates the body and registers an issue.status operation', async () => {
     const w = await http();
     const url = `/api/v1/projects/${w.f.projectId}/issues/${w.f.issue.id}/status`;
@@ -777,6 +804,67 @@ describe('POST /api/v1/projects/:p/issues/:i/execute', () => {
     expect(w.mutate.mock.calls.map(([request]) => request.command.kind)).toEqual(['add_assignee', 'set_status']);
     const operation = await w.app.inject({ url: String(response.headers.location), headers: w.headers });
     expect(operation.json()).toMatchObject({ kind: 'issue.status', state: 'succeeded' });
+  });
+});
+
+describe('Reordenar cards', () => {
+  const seeds: Seed[] = [
+    { id: 'I_a', number: 21, item: 'ITEM_a', status: STATUS.ready, assignees: [ME] },
+    { id: 'I_b', number: 22, item: 'ITEM_b', status: STATUS.ready, assignees: [ME] },
+    { id: 'I_c', number: 23, item: 'ITEM_c', status: STATUS.backlog, assignees: ['ACCOUNT_other'] },
+    { id: 'I_d', number: 24, item: 'ITEM_d', status: STATUS.backlog, assignees: [] },
+  ];
+  const numbers = (w: Awaited<ReturnType<typeof setup>>, column: 'backlog' | 'ready') => w.board.view(w.f.projectId).columns[column].map(entry => entry.number);
+
+  it('AC-1/2: one write moves a card of Ready, and the Fila Ready numbers and the next automatic start follow it without reading the Board', async () => {
+    const w = await setup(seeds, { automation: true });
+    const reads = vi.mocked(w.f.github.listProjectItems).mock.calls.length;
+    expect(numbers(w, 'ready')).toEqual([21, 22]);
+    expect(w.card('I_b')).toMatchObject({ situation: { code: 'queued', queue_position: 2 } });
+    const operationId = randomUUID();
+    expect(await w.reorder('I_b', 'Ready', 1, operationId)).toEqual({ result: 'moved', operationId });
+    expect(w.mutate.mock.calls.map(([request]) => request.command)).toEqual([{ kind: 'set_position', projectId: 'PVT_test', itemId: 'ITEM_b', afterId: null }]);
+    expect(numbers(w, 'ready')).toEqual([22, 21]);
+    expect(w.card('I_b')).toMatchObject({ situation: { code: 'queued', queue_position: 1 } });
+    expect(w.card('I_a')).toMatchObject({ situation: { code: 'queued', queue_position: 2 } });
+    expect(w.board.nextCandidate()?.issueId).toBe('I_b');
+    expect(vi.mocked(w.f.github.listProjectItems).mock.calls.length).toBe(reads);
+  });
+
+  it('AC-3: a colleague\'s card and a blocked one are reordered without touching the assignment', async () => {
+    const w = await setup(seeds);
+    expect((await w.reorder('I_c', 'Backlog', 2)).result).toBe('moved');
+    expect(numbers(w, 'backlog')).toEqual([24, 23]);
+    expect(w.issues.get('I_c')!.assignees.map(person => person.id)).toEqual(['ACCOUNT_other']);
+    expect(w.writes).toEqual([{ kind: 'set_position', registered: true }]);
+  });
+
+  it('AC-5: a drag from Backlog to Ready at a position writes the Status and then the position', async () => {
+    const w = await setup(seeds);
+    const outcome = await w.board.move({ projectId: w.f.projectId, issueId: 'I_d', issueVersion: w.card('I_d').issue_version!, operationId: randomUUID() }, 'Ready', 2);
+    expect(outcome.result).toBe('moved');
+    expect(w.writes.map(write => write.kind)).toEqual(['add_assignee', 'set_status', 'set_position']);
+    expect(w.mutate.mock.calls.at(-1)![0].command).toEqual({ kind: 'set_position', projectId: 'PVT_test', itemId: 'ITEM_d', afterId: 'ITEM_a' });
+    expect(numbers(w, 'ready')).toEqual([21, 24, 22]);
+  });
+
+  it('AC-7: the Histórico records the issue and the column of the reorder, and a replay of the key writes nothing', async () => {
+    const w = await setup(seeds);
+    const operationId = randomUUID();
+    await w.reorder('I_b', 'Ready', 1, operationId);
+    const events = w.f.storage.getEvents({ operationId, limit: '10' }).items.map(({ eventType, context }) => ({ eventType, context }));
+    expect(events).toEqual([{ eventType: 'issue.reorder.moved', context: expect.objectContaining({ issueNumber: 22, destination: 'Ready', position: 1 }) }]);
+    expect(w.f.storage.getOperation(operationId)).toMatchObject({ kind: 'issue.reorder', state: 'succeeded' });
+    expect((await w.reorder('I_b', 'Ready', 1, operationId, w.card('I_b').issue_version!)).result).toBe('moved');
+    expect(w.mutate).toHaveBeenCalledOnce();
+  });
+
+  it('AC-4: a card in a column that does not reorder is refused with no operation and no write', async () => {
+    const w = await setup([...seeds, { id: 'I_e', number: 25, item: 'ITEM_e', status: 'PROGRESS', assignees: [ME] }]);
+    const operationId = randomUUID();
+    await expect(w.board.reorder({ projectId: w.f.projectId, issueId: 'I_e', issueVersion: w.card('I_e').issue_version!, operationId }, 'Ready', 1)).rejects.toMatchObject({ code: 'ISSUE_NOT_REORDERABLE' });
+    expect(w.f.storage.getOperation(operationId)).toBeNull();
+    expect(w.mutate).not.toHaveBeenCalled();
   });
 });
 

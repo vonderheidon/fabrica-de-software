@@ -12,7 +12,7 @@ import { createCommands, type IssueStarter } from './commands.js';
 export type { BoardGitHub } from './context.js';
 export type { DispatchCandidate } from './rotation.js';
 export type { CandidateSummary } from './view.js';
-export type { ExecuteOutcome, IssueStarter, MoveOutcome } from './commands.js';
+export type { ExecuteOutcome, IssueStarter, MoveOutcome, ReorderOutcome } from './commands.js';
 
 export interface BoardDependencies {
   storage: Storage;
@@ -52,6 +52,7 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     },
     execute: commands.execute,
     move: commands.move,
+    reorder: commands.reorder,
     /** An attempt started: the Quadro shows it from the Fábrica's records at once, with no GitHub read. */
     attemptStarted: updates.attemptStarted,
     /** The attempt's publication wrote a Status on the issue: the card moves, with no GitHub read. */

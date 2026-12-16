@@ -1,4 +1,4 @@
-import type { BoardCard, BoardItem, IssueSettingsSection, MapChildren, ProjectConfiguration } from '#contracts';
+import type { BoardCard, BoardColumnKey, BoardItem, IssueSettingsSection, MapChildren, ProjectConfiguration } from '#contracts';
 import { assess, situationOf } from './situation.js';
 import { mapOf } from './maps.js';
 import { versionOfItem } from './issue-version.js';
@@ -8,6 +8,11 @@ import type { Rotation } from './rotation.js';
 
 /** What the cards of a project need besides the items: where each queued card stands, which issues have Ajustes, and whether the last attempt's outcome is wanted. */
 interface CardOptions { projectId: string; queue: ReadonlyMap<string, number>; adjusted?: ReadonlySet<string>; lastOutcome?: boolean }
+
+/** The lane of the Quadro a card is shown in: Triagem and Mapas by what the card is, else the column of its Status; Done is not one of the open lanes (null). */
+export function laneOf(card: Pick<BoardCard, 'triage' | 'situation' | 'column'>): Exclude<BoardColumnKey, 'done'> | 'triage' | 'maps' | null {
+  return card.triage ? 'triage' : card.situation.code === 'map' ? 'maps' : card.column === 'done' ? null : card.column;
+}
 
 /** The tickets of a Spec as the sync read its sub-issues, closed and outside the Project included, in issue order; none until they are read. */
 function ticketsOf(children: MapChildren | undefined): NonNullable<BoardCard['spec']>['tickets'] {
@@ -66,6 +71,14 @@ export function createCards(ctx: BoardContext, rotation: Rotation) {
     return lockOf(card, storage.getIssueHistory(projectId, issueId)?.active === true, queueing);
   }
 
-  return { cards, itemOf, cardFor, lockFor };
+  /** The item ids shown in a column of the Quadro (Backlog or Ready), in the order of the snapshot: the order the reorder is counted over. */
+  function columnItemIds(projectId: string, column: 'backlog' | 'ready'): string[] {
+    const snapshot = ctx.snapshots.get(projectId);
+    const configuration = storage.getConfiguration(projectId).view.configuration;
+    if (!snapshot) return [];
+    return cards(snapshot.items, configuration, { projectId, queue: new Map(), lastOutcome: false }).filter(card => laneOf(card) === column).map(card => card.item_id);
+  }
+
+  return { cards, itemOf, cardFor, lockFor, columnItemIds };
 }
 export type Cards = ReturnType<typeof createCards>;
