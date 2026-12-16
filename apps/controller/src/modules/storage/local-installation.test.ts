@@ -121,7 +121,7 @@ describe('fixed local installation', () => {
       resources.push(db);
       expect(db.prepare('SELECT count(*) AS n FROM factory_settings').get()).toEqual({ n: 1 });
       expect(db.prepare('SELECT count(*) AS n FROM schema_migrations').get()).toEqual({ n: 0 });
-      expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 68 });
+      expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 69 });
     } finally {
       exec.mockRestore();
     }
@@ -179,6 +179,7 @@ describe('fixed local installation', () => {
       new URL('../../../../../resources/storage/initial-schema.v66.sql', import.meta.url),
       new URL('../../../../../resources/storage/initial-schema.v67.sql', import.meta.url),
       new URL('../../../../../resources/storage/initial-schema.v68.sql', import.meta.url),
+      new URL('../../../../../resources/storage/initial-schema.v69.sql', import.meta.url),
       new URL('../../../../../resources/storage/055_issue_history_repository_reference.sql', import.meta.url),
       new URL('../../../../../resources/storage/056_immediate_controller_shutdown.sql', import.meta.url),
       new URL('../../../../../resources/storage/057_issue_body_effect.sql', import.meta.url),
@@ -192,6 +193,7 @@ describe('fixed local installation', () => {
       new URL('../../../../../resources/storage/065_project_import_setup.sql', import.meta.url),
       new URL('../../../../../resources/storage/066_passage_skill_resource.sql', import.meta.url),
       new URL('../../../../../resources/storage/067_flow_board_operations.sql', import.meta.url),
+      new URL('../../../../../resources/storage/068_command_target.sql', import.meta.url),
       new URL('../../../../../resources/storage/schema-recognition.v1.json', import.meta.url),
     ];
     const resourceHashes = resourcePaths.map(url => sha256(readFileSync(url)));
@@ -207,7 +209,7 @@ describe('fixed local installation', () => {
   });
 
   it.each([
-    ['future version', 'PRAGMA user_version = 69', 'DATABASE_NEWER_THAN_APPLICATION'],
+    ['future version', 'PRAGMA user_version = 70', 'DATABASE_NEWER_THAN_APPLICATION'],
     ['unknown identity', 'PRAGMA application_id = 1', 'DATABASE_UNKNOWN'],
     ['partial schema', 'DROP TABLE project_storage_locations', 'DATABASE_SCHEMA_INCOMPATIBLE'],
   ] as const)('refuses %s without changing the current database files', (_name, sql, code) => {

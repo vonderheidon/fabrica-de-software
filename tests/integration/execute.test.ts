@@ -875,3 +875,44 @@ describe('o Quadro acompanha a tentativa em andamento', () => {
     expect(view.columns.in_progress[0]!.situation).toMatchObject({ code: 'running', attempt_id: outcome.attemptId });
   });
 });
+
+describe('Histórico dos comandos', () => {
+  const eventOf = (w: Awaited<ReturnType<typeof setup>>, operationId: string) => w.f.storage.getEvents({ operationId, limit: '10' }).items.map(({ eventType, context }) => ({ eventType, context }));
+
+  it('AC-3: Executar and moving record the issue and the destination, and the events expose them', async () => {
+    const w = await setup([
+      { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
+      { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
+    ]);
+    const started = randomUUID(); const toReady = randomUUID(); const toBacklog = randomUUID();
+    expect((await w.run('I_test', started)).result).toBe('started');
+    await w.pipeline.drain();
+    expect((await w.move('I_p2', 'Ready', toReady)).result).toBe('moved');
+    expect((await w.move('I_p2', 'Backlog', toBacklog)).result).toBe('moved');
+    expect(eventOf(w, started)).toEqual([{ eventType: 'issue.execute.started', context: expect.objectContaining({ issueNumber: 17 }) }]);
+    expect(eventOf(w, started)[0]!.context).not.toHaveProperty('destination');
+    expect(eventOf(w, toReady)).toEqual([{ eventType: 'issue.status.moved', context: expect.objectContaining({ issueNumber: 18, destination: 'Ready' }) }]);
+    expect(eventOf(w, toBacklog)).toEqual([{ eventType: 'issue.status.moved', context: expect.objectContaining({ issueNumber: 18, destination: 'Backlog' }) }]);
+    // The target belongs to the operation of the command, recorded once and read back by a replay of the same key.
+    expect(w.f.db.prepare('SELECT command_target_json FROM operation_requests WHERE operation_id=?').get(toReady)).toEqual({ command_target_json: JSON.stringify({ issue_id: 'I_p2', issue_number: 18, destination: 'Ready' }) });
+    expect((await w.move('I_p2', 'Ready', toReady, w.card('I_p2').issue_version!)).result).toBe('moved');
+    expect(eventOf(w, toReady)).toHaveLength(1);
+  });
+
+  it('AC-3: a command refused before it was registered leaves no target and no event', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: ['ACCOUNT_other'] }]);
+    const operationId = randomUUID();
+    await expect(w.move('I_test', 'Backlog', operationId)).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
+    expect(eventOf(w, operationId)).toEqual([]);
+    expect(w.f.storage.getOperation(operationId)).toBeNull();
+  });
+
+  it('AC-1: board.updated is a technical event: the Histórico leaves it out unless the technical ones are asked for', async () => {
+    const w = await setup([{ id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] }]);
+    await w.move('I_test', 'Ready');
+    const types = (includeTechnical: boolean) => w.f.storage.getEvents({ limit: '100' }, undefined, 'asc', includeTechnical).items.map(event => event.eventType);
+    expect(types(true)).toContain('board.updated');
+    expect(types(false)).not.toContain('board.updated');
+    expect(types(false)).toContain('issue.status.moved');
+  });
+});

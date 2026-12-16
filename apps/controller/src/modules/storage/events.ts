@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { ControllerEvent, EventQuery, type EventPage } from '#contracts';
+import { ControllerEvent, EventQuery, TECHNICAL_EVENT_TYPES, type CommandDestination, type EventPage } from '#contracts';
 import { readSettings } from './settings.js';
 import { OperationError } from './operations.js';
 import { StorageError } from './errors.js';
@@ -13,7 +13,9 @@ interface EventRow {
   project_id: string | null; attempt_id: string | null;
   project_name: string | null; issue_number: number | null; issue_title: string | null; attempt_created_at_ms: number | null;
   event_round: number | null; event_role: 'implementer' | 'reviewer' | null;
+  target_number: number | null; target_destination: CommandDestination | null; target_position: number | null;
 }
+const technicalTypes = TECHNICAL_EVENT_TYPES.map(type => `'${type}'`).join(',');
 export function readEvents(db: Database.Database, query: EventQuery, through?: string, order: 'asc' | 'desc' = 'asc', includeTechnical = true): EventPage {
   if (!Value.Check(EventQuery, query)) throw new OperationError(400, 'CURSOR_INVALID', 'Event query is invalid.');
   const cursor = Number(query.cursor ?? '0');
@@ -45,20 +47,24 @@ export function readEvents(db: Database.Database, query: EventQuery, through?: s
       const rows = db.prepare(`SELECT e.seq,e.entity_type,e.entity_id,e.operation_id,e.event_type,e.entity_revision,e.occurred_at_ms,
         coalesce(e.project_id,a.project_id,c.project_id) AS project_id,e.attempt_id,coalesce(p.name,json_extract(c.plan_json,'$.input.name')) AS project_name,
         json_extract(a.capture_json,'$.issue.number') AS issue_number,json_extract(a.capture_json,'$.issue.title') AS issue_title,
-        a.created_at_ms AS attempt_created_at_ms,e.context_round AS event_round,e.context_role AS event_role${scope}
-        ${includeTechnical ? '' : "AND e.event_type NOT IN ('cleanup-updated','attempt.authority-observed','effect.intended','effect.sent','effect.stage-superseded')"}
+        a.created_at_ms AS attempt_created_at_ms,e.context_round AS event_round,e.context_role AS event_role,
+        json_extract(o.command_target_json,'$.issue_number') AS target_number,json_extract(o.command_target_json,'$.destination') AS target_destination,
+        json_extract(o.command_target_json,'$.position') AS target_position${scope}
+        ${includeTechnical ? '' : `AND e.event_type NOT IN (${technicalTypes})`}
         AND ${order === 'desc' ? '(? = 0 OR e.seq < ?)' : 'e.seq > ?'} AND e.seq <= ? AND (? IS NULL OR e.operation_id = ?)
         AND (? IS NULL OR coalesce(e.project_id,a.project_id,c.project_id) = ?) AND (? IS NULL OR e.attempt_id = ?) ORDER BY e.seq ${order === 'desc' ? 'DESC' : 'ASC'} LIMIT ?`)
         .all(settings.installation_id, settings.account_id, ...(order === 'desc' ? [cursor, cursor] : [cursor]), ceiling, query.operationId ?? null, query.operationId ?? null,
           query.projectId ?? null, query.projectId ?? null, query.attemptId ?? null, query.attemptId ?? null, limit + 1) as EventRow[];
       const items = rows.slice(0, limit).map((row) => {
+        const issueNumber = row.target_number ?? row.issue_number;
         const event = {
           seq: String(row.seq), entityType: row.entity_type, entityId: row.entity_id, operationId: row.operation_id,
           eventType: row.event_type, entityRevision: row.entity_revision, occurredAtMs: row.occurred_at_ms, facts: {},
           ...(row.project_id ? { projectId: row.project_id } : {}), ...(row.attempt_id ? { attemptId: row.attempt_id } : {}),
           context: {
             ...(row.project_name ? { projectName: row.project_name } : {}),
-            ...(row.issue_number ? { issueNumber: row.issue_number } : {}), ...(row.issue_title ? { issueTitle: row.issue_title } : {}),
+            ...(issueNumber ? { issueNumber } : {}), ...(row.issue_title ? { issueTitle: row.issue_title } : {}),
+            ...(row.target_destination ? { destination: row.target_destination } : {}), ...(row.target_position ? { position: row.target_position } : {}),
             ...(row.attempt_created_at_ms !== null ? { attemptCreatedAtMs: row.attempt_created_at_ms } : {}),
             ...(row.event_round !== null ? { round: row.event_round } : {}), ...(row.event_role ? { role: row.event_role } : {}),
           },

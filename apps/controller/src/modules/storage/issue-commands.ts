@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
-import { FlowSetupRequest, GitHubId, IssueVersion, OperationId, type IssueExecuteResult, type OperationReceipt } from '#contracts';
+import { CommandDestination, CommandTarget, FlowSetupRequest, GitHubId, IssueVersion, OperationId, type IssueExecuteResult, type OperationReceipt } from '#contracts';
 import { serializeOperationReceipt } from './common-json.js';
 import { digest, guarded } from './configuration-reads.js';
 import { OperationError } from './operations.js';
@@ -13,10 +13,13 @@ import { nextEventSeq } from './event-sequence.js';
 export type IssueCommandKind = 'execute' | 'status';
 export type OperatorCommandKind = IssueCommandKind | 'flow_setup';
 export type FlowSetupOutcome = 'completed' | 'awaiting_choice' | 'failed';
-/** The issue and the version of it the operator saw: what every command on an issue names. */
-export interface IssueCommandTarget { operationId: string; projectId: string; issueId: string; issueVersion: string }
-/** An operator command on one issue: Executar, or the move between Backlog and Ready by dragging. */
-export type IssueCommand = (IssueCommandTarget & { kind: 'execute' }) | (IssueCommandTarget & { kind: 'status'; to: 'Backlog' | 'Ready' });
+/**
+ * The issue and the version of it the operator saw: what every command on an issue names. `issueNumber` is what the Histórico shows ("#12"): the
+ * card's own number, known once the command is admitted, and required to register a command for the first time (a replay only reads).
+ */
+export interface IssueCommandTarget { operationId: string; projectId: string; issueId: string; issueVersion: string; issueNumber?: number }
+/** An operator command on one issue: Executar, or the move of the card to a column (`position` is where in it, for the reorder the card is dropped at). */
+export type IssueCommand = (IssueCommandTarget & { kind: 'execute' }) | (IssueCommandTarget & { kind: 'status'; to: CommandDestination; position?: number });
 /** `moved` and `failed` are the results of a move. */
 export type IssueCommandResult = IssueExecuteResult | 'moved';
 export type IssueCommandState = { finished: false } | { finished: true; result: IssueCommandResult; attemptId: string | null };
@@ -34,9 +37,16 @@ function commandHash(command: IssueCommand): string {
   if (!Value.Check(OperationId, command.operationId) || !Value.Check(OperationId, command.projectId) || !Value.Check(GitHubId, command.issueId) || !Value.Check(IssueVersion, command.issueVersion)) {
     throw new OperationError(400, 'COMMAND_INVALID', 'O comando da issue é inválido.');
   }
-  if (command.kind === 'status' && command.to !== 'Backlog' && command.to !== 'Ready') throw new OperationError(400, 'COMMAND_INVALID', 'O destino do movimento é inválido.');
+  if (command.kind === 'status' && !Value.Check(CommandDestination, command.to)) throw new OperationError(400, 'COMMAND_INVALID', 'O destino do movimento é inválido.');
   const route = `/api/v1/projects/${command.projectId}/issues/${command.issueId}/${command.kind}`;
-  return digest({ method: 'POST', route, issue_version: command.issueVersion, ...(command.kind === 'status' ? { to: command.to } : {}) });
+  return digest({ method: 'POST', route, issue_version: command.issueVersion, ...(command.kind === 'status' ? { to: command.to, ...(command.position === undefined ? {} : { position: command.position }) } : {}) });
+}
+
+/** What the Histórico shows of the command: the issue and where it went. */
+function targetOf(command: IssueCommand): CommandTarget {
+  const target = { issue_id: command.issueId, issue_number: command.issueNumber, ...(command.kind === 'status' ? { destination: command.to, ...(command.position === undefined ? {} : { position: command.position }) } : {}) };
+  if (!Value.Check(CommandTarget, target)) throw new OperationError(400, 'COMMAND_INVALID', 'A issue do comando é inválida.');
+  return target;
 }
 
 function stateOf(db: Database.Database, operationId: string): IssueCommandState {
@@ -68,8 +78,9 @@ export function registerIssueCommand(db: Database.Database, command: IssueComman
       return { replayed: true, state: stateOf(db, command.operationId) };
     }
     assertProjectAvailable(db, command.projectId);
-    db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
-      VALUES (?,?,?,?,'project',?,?,NULL,NULL)`).run(command.operationId, settings.installation_id, settings.account_id, kinds[command.kind], command.projectId, hash);
+    const target = targetOf(command);
+    db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json,command_target_json)
+      VALUES (?,?,?,?,'project',?,?,NULL,NULL,?)`).run(command.operationId, settings.installation_id, settings.account_id, kinds[command.kind], command.projectId, hash, JSON.stringify(target));
     return { replayed: false, state: { finished: false } as IssueCommandState };
   }).immediate());
 }
