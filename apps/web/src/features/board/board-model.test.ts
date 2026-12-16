@@ -193,7 +193,7 @@ describe('pending moves over the Board', () => {
 });
 
 describe('card bloqueado na Fila Ready', () => {
-  const blocked = (situation: Extract<BoardCard['situation'], { code: 'blocked' }>, column: BoardCard['column'] = 'ready') => ({ kind: 'issue' as const, column, situation, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
+  const blocked = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready') => ({ kind: 'issue' as const, column, situation, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
 
   it('AC-4: in the Fila Ready the seal is "Na Fila Ready · aguarda #N", the first two blockers and "+k"; outside it stays "Bloqueada"', () => {
     expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true }))).toEqual({ text: 'Na Fila Ready · aguarda #7', tone: 'queue' });
