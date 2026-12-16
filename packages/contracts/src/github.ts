@@ -106,6 +106,8 @@ export const BoardIssue = Type.Object({
   subIssues: Type.Optional(SubIssuesProgress),
   /** The number of the parent issue, when the issue is a sub-issue. */
   parentNumber: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** The title of the parent issue, when it is a sub-issue: a `Spec:` parent makes a `Spec:` issue a ticket. */
+  parentTitle: Type.Optional(text(1024)),
 }, closed);
 export type BoardIssue = Static<typeof BoardIssue>;
 /** A sub-issue of a map as the extra read of the sync sees it: enough to place it in the frontier, the blocked or the decisions. */

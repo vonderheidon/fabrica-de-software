@@ -4,7 +4,7 @@ import { interpretIssue } from '../../apps/controller/src/modules/pipeline/crite
 
 const issueBody = (criteria: string, objective = 'Entregar o recurso observável.') => `## O que construir\n${objective}\n\n## Critérios de aceite\n${criteria}\n`;
 const issue = (partial: Partial<CheckedIssue> = {}): CheckedIssue => ({
-  number: 7, title: 'Ticket', body: issueBody('- [ ] Primeiro\n- [x] Segundo'), labels: ['ready-for-agent'], subIssues: 0, hasParent: false, ...partial,
+  number: 7, title: 'Ticket', body: issueBody('- [ ] Primeiro\n- [x] Segundo'), labels: ['ready-for-agent'], subIssues: 0, parentTitle: null, ...partial,
 });
 function client() {
   const comments: string[] = []; const removed: string[] = [];
@@ -72,9 +72,16 @@ describe('conferência de issues ready-for-agent', () => {
     expect(c.removed).toEqual([]);
   });
 
-  it('ticket com título "Spec:" mas com issue pai é verificado como ticket', async () => {
+  it('Spec sub-issue de um mapa do wayfinder não é verificada e mantém o rótulo', async () => {
     const c = client();
-    const r = await check(issue({ title: 'Spec: detalhe', body: 'sem formato algum', hasParent: true }), c.api);
+    const r = await check(issue({ title: 'Spec: correções', body: '## Problem Statement\nTexto.', parentTitle: 'Mapa: correções' }), c.api);
+    expect(r.outcome).toBe('skipped');
+    expect(c.removed).toEqual([]);
+  });
+
+  it('ticket com título "Spec:" filho de uma Spec é verificado como ticket', async () => {
+    const c = client();
+    const r = await check(issue({ title: 'Spec: detalhe', body: 'sem formato algum', parentTitle: 'Spec: a principal' }), c.api);
     expect(r.outcome).toBe('failed');
     expect(c.removed).toEqual(['ready-for-agent']);
   });

@@ -12,15 +12,16 @@ const observation = (subIssues?: { total: number; completed: number }): IssueObs
 const rule = { repositoryId: 'R_1', accountId: 'U_1' };
 
 describe('Spec sem tickets', () => {
-  it('AC-1: recognized by the Spec: title, with no sub-issues and no parent, whatever its labels', () => {
-    const facts = { subIssues: null, parentNumber: null };
+  it('AC-1: recognized by the Spec: title, with no sub-issues and not a ticket of a Spec, whatever its labels', () => {
+    const facts = { subIssues: null, parentTitle: null };
     expect(isSpecWithoutTickets({ ...facts, title: 'Spec: Guia e Quadro' })).toBe(true);
     expect(isSpecWithoutTickets({ ...facts, title: '  SPEC : maiúsculas' })).toBe(true);
     expect(isSpecWithoutTickets({ ...facts, title: 'Especificação: outra coisa' })).toBe(false);
     expect(isSpecWithoutTickets({ ...facts, title: 'Corrigir a Spec: tela' })).toBe(false);
     expect(isSpecWithoutTickets({ ...facts, title: null })).toBe(false);
-    expect(isSpecWithoutTickets({ title: 'Spec: filha', subIssues: null, parentNumber: 9 })).toBe(false);
-    expect(isSpecWithoutTickets({ title: 'Spec: com tickets', subIssues: { total: 2, completed: 0 }, parentNumber: null })).toBe(false);
+    expect(isSpecWithoutTickets({ title: 'Spec: filha de Spec', subIssues: null, parentTitle: 'Spec: principal' })).toBe(false);
+    expect(isSpecWithoutTickets({ title: 'Spec: de um mapa', subIssues: null, parentTitle: 'Mapa: correções' })).toBe(true);
+    expect(isSpecWithoutTickets({ title: 'Spec: com tickets', subIssues: { total: 2, completed: 0 }, parentTitle: null })).toBe(false);
   });
 
   it('AC-1: the fresh read of a Spec: issue without tickets refuses it, with ready-for-agent and valid criteria', () => {
@@ -30,10 +31,11 @@ describe('Spec sem tickets', () => {
     expect(isEligible(facts, rule, true)).toBe(false);
   });
 
-  it('AC-1: the fresh read of a Spec: issue that is a sub-issue of another is a ticket and stays eligible', () => {
+  it('AC-1: the fresh read of a Spec: issue that is a sub-issue of a Spec is a ticket and stays eligible', () => {
     const child = observation();
     child.issue.title = 'Spec: filha de outra issue';
     child.issue.parentNumber = 9;
+    child.issue.parentTitle = 'Spec: principal';
     expect(isEligible(factsOfObservation(child, mapping), rule, true)).toBe(true);
   });
 });

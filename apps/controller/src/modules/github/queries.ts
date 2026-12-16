@@ -49,12 +49,12 @@ export const issueObservationQuery = `query FactoryIssueObservation($id:ID!,$pro
     labels(first:50) { nodes { name } ${page} }
     blockedBy(first:100) { nodes { id number title url state } ${page} }
     comments(last:${briefWindow}) { ${briefComments} }
-    subIssuesSummary { total completed } parent { number }
+    subIssuesSummary { total completed } parent { number title }
     projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }
   project: node(id:$projectId) @include(if:$withProject) { __typename ... on ProjectV2 { ${projectFields} fields(first:100) { ${fieldNodes} ${page} } } }
 }`;
 const boardItemStatus = 'id isArchived updatedAt status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } }';
-const boardIssueFields = `id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } subIssuesSummary { total completed } parent { number }`;
+const boardIssueFields = `id number title body state url updatedAt repository { ${repositoryFields} } assignees(first:10) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:20) { nodes { id number title url state } ${page} } subIssuesSummary { total completed } parent { number title }`;
 const boardSummaryFields = `${boardItemStatus} content { __typename ... on Issue { ${boardIssueFields} } ... on PullRequest { id title url updatedAt } ... on DraftIssue { id title updatedAt } }`;
 const boardItemFields = `${boardItemStatus} content { __typename ... on Issue { ${boardIssueFields} comments(last:${briefWindow}) { ${briefComments} } } ... on PullRequest { id title url } ... on DraftIssue { id title } }`;
 /** Minimal probe of the board without `Done`: item id, status, archive state and alteration timestamps, 1 point per page. */

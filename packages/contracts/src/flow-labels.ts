@@ -19,3 +19,8 @@ export const isTriageStateLabel = (label: string): label is TriageStateLabel => 
 
 /** The Spec the `/to-spec` publishes carries `Spec:` in its title: the Board and the ticket-format Action recognize it by this alone, before it has tickets. */
 export const isSpecTitle = (title: string): boolean => /^\s*spec\s*:/i.test(title);
+/**
+ * A `Spec:` issue is a Spec unless it is a ticket of a Spec (its parent is itself titled `Spec:`). Any other parent, such as the wayfinder map the Spec
+ * came from, does not make it a ticket. `parentTitle` is null when the issue has no parent.
+ */
+export const isSpecByTitle = (title: string, parentTitle: string | null): boolean => isSpecTitle(title) && !(parentTitle !== null && isSpecTitle(parentTitle));

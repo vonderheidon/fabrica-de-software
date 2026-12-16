@@ -1,4 +1,4 @@
-import { isSpecTitle, type BoardItem } from '#contracts';
+import { isSpecByTitle, type BoardItem } from '#contracts';
 import { interpretIssue } from '../pipeline/index.js';
 import type { IssueObservation } from '../github/index.js';
 import type { Mapping } from './context.js';
@@ -29,6 +29,8 @@ export interface IssueFacts {
   subIssues: { total: number; completed: number } | null;
   /** The number of its parent issue, when it is a sub-issue. */
   parentNumber: number | null;
+  /** The title of its parent issue, when it is a sub-issue. */
+  parentTitle: string | null;
   statusOptionId: string | null;
   /** False when the read capped a connection: the facts cannot be trusted. */
   complete: boolean;
@@ -40,23 +42,24 @@ const openBlockersOf = (blockers: readonly { number: number; state: string }[]):
 export function factsOfItem(item: BoardItem, mapping: Mapping): IssueFacts | null {
   const issue = item.issue;
   if (item.kind !== 'issue' || !issue) return null;
-  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null, parentNumber: issue.parentNumber ?? null,
+  return { title: item.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null, parentNumber: issue.parentNumber ?? null, parentTitle: issue.parentTitle ?? null,
     statusOptionId: item.status?.fieldId === mapping.status_field_id ? item.status.optionId : null, complete: issue.assigneesComplete && issue.blockersComplete && issue.labelsComplete && issue.agentBriefComplete !== false };
 }
 
 /** The facts of the issue as GitHub says it now (the `beforeSend` of the writes and the readback). Whole by construction. */
 export function factsOfObservation(observation: IssueObservation, mapping: Mapping): IssueFacts {
   const { issue } = observation;
-  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null, parentNumber: issue.parentNumber ?? null,
+  return { title: issue.title, body: issue.body, agentBrief: issue.agentBrief ?? null, state: issue.state, repositoryId: issue.repository.id, assignees: issue.assignees, openBlockers: openBlockersOf(issue.blockers), labels: issue.labels, subIssues: issue.subIssues ?? null, parentNumber: issue.parentNumber ?? null, parentTitle: issue.parentTitle ?? null,
     statusOptionId: statusOf(membershipOf(observation, mapping), mapping), complete: true };
 }
 
 /**
- * A Spec that has no tickets yet: an issue titled `Spec:`, with no sub-issues and no parent (with a parent it is a ticket). Whatever its labels: the Action may take `ready-for-agent` off it and it is still a Spec.
+ * A Spec that has no tickets yet: an issue titled `Spec:`, with no sub-issues, that is not a ticket of a Spec (a `Spec:` parent makes it a ticket; a
+ * wayfinder map as parent does not). Whatever its labels: the Action may take `ready-for-agent` off it and it is still a Spec.
  * It is never executable: the Guia turns it into tickets ("Gerar tickets").
  */
-export const isSpecWithoutTickets = (facts: Pick<IssueFacts, 'title' | 'subIssues' | 'parentNumber'>): boolean =>
-  facts.subIssues === null && facts.parentNumber === null && isSpecTitle(facts.title ?? '');
+export const isSpecWithoutTickets = (facts: Pick<IssueFacts, 'title' | 'subIssues' | 'parentTitle'>): boolean =>
+  facts.subIssues === null && isSpecByTitle(facts.title ?? '', facts.parentTitle);
 
 /** Objetivo and Critérios de aceite as the attempt will read them from the issue: from the Agent Brief when it has one, else from the body. The one reading of the criteria rule. */
 export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBrief'>): ReturnType<typeof interpretIssue> => interpretIssue({ title: facts.title ?? '', body: facts.body, agentBrief: facts.agentBrief });

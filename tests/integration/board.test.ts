@@ -47,7 +47,7 @@ async function world(options: { automation?: boolean; seeds?: Seed[]; alphaName?
   function seed(entry: Seed): void {
     issues.set(entry.id, { ...structuredClone(f.issue), id: entry.id, number: entry.number, url: `${f.issue.repository.url}/issues/${entry.number}`, title: entry.title ?? `Issue ${entry.number}`,
       ...(entry.body ? { body: entry.body } : {}), ...(entry.labels ? { labels: entry.labels } : {}), ...(entry.comments ? { comments: entry.comments } : {}),
-      ...(entry.subIssues ? { subIssues: entry.subIssues } : {}), ...(entry.parentNumber ? { parentNumber: entry.parentNumber } : {}), ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+      ...(entry.subIssues ? { subIssues: entry.subIssues } : {}), ...(entry.parentNumber ? { parentNumber: entry.parentNumber } : {}), ...(entry.parentTitle ? { parentTitle: entry.parentTitle } : {}), ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
       assignees: (entry.assignees ?? ['ACCOUNT_test']).map(id => ({ id, login: id === 'ACCOUNT_test' ? 'test-user' : id.toLowerCase() })), blockers: entry.blockers ?? [],
       memberships: [{ itemId: entry.item, projectId: entry.project, archived: false, statusValues: [{ fieldId: STATUS.fieldId, optionId: entry.status ?? STATUS.ready, name: 'x' }] }] });
     const list = items.get(entry.project) ?? [];
@@ -433,7 +433,8 @@ describe('Spec sem tickets', () => {
   const SEEDS = [
     { id: 'I_new', number: 70, item: 'ITEM_new', project: 'PVT_test', status: STATUS.ready, labels: ['ready-for-agent'], title: 'Spec: Gerar tickets', body: '## Problema\nX' },
     { id: 'I_stripped', number: 71, item: 'ITEM_stripped', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-human'], title: 'spec : sem ready-for-agent' },
-    { id: 'I_child', number: 72, item: 'ITEM_child', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], title: 'Spec: com pai', parentNumber: 60 },
+    { id: 'I_child', number: 72, item: 'ITEM_child', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], title: 'Spec: com pai', parentNumber: 60, parentTitle: 'Spec: principal' },
+    { id: 'I_inmap', number: 74, item: 'ITEM_inmap', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], title: 'Spec: saída de um mapa', parentNumber: 59, parentTitle: 'Mapa: correções' },
     { id: 'I_plain', number: 73, item: 'ITEM_plain', project: 'PVT_test', status: STATUS.backlog, labels: ['ready-for-agent'], title: 'Corrigir a Spec: tela' },
   ];
   async function specsView() {
@@ -446,7 +447,7 @@ describe('Spec sem tickets', () => {
   it('AC-1: the open issue titled Spec: with no sub-issues nor parent is a spec card without progress, out of the Fila Ready and not executable', async () => {
     const { f, board, view } = await specsView();
     const cards = view.columns.ready.concat(view.columns.backlog);
-    for (const number of [70, 71]) {
+    for (const number of [70, 71, 74]) {
       const card = cards.find(item => item.number === number)!;
       expect(card.situation).toEqual({ code: 'spec' });
       expect(card.spec).toBeUndefined();
@@ -458,7 +459,7 @@ describe('Spec sem tickets', () => {
     expect(board.issue(f.projectId, 'I_new').view.settings.locked_reason).toBe('not_executable');
   });
 
-  it('AC-6: a Spec: issue that is a sub-issue, and an ordinary ready-for-agent ticket, stay executable tickets', async () => {
+  it('AC-6: a Spec: issue that is a sub-issue of a Spec, and an ordinary ready-for-agent ticket, stay executable tickets', async () => {
     const { view } = await specsView();
     const cards = view.columns.ready.concat(view.columns.backlog);
     expect(cards.find(item => item.number === 72)!.situation.code).not.toBe('spec');

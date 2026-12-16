@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { run } from '../../.github/actions/check-ready-for-agent/run.ts';
 
 interface Comment { body: string; author_association: string }
-interface Scenario { issue?: Record<string, unknown>; comments?: Comment[] }
+interface Scenario { issue?: Record<string, unknown>; comments?: Comment[]; parent?: Record<string, unknown> }
 
 /** A fetch that answers the three REST calls of the Action and records every call. */
-function github({ issue = {}, comments = [] }: Scenario) {
+function github({ issue = {}, comments = [], parent = {} }: Scenario) {
   const calls: string[] = [];
   const posted: string[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -15,6 +15,7 @@ function github({ issue = {}, comments = [] }: Scenario) {
     if (method === 'GET' && url.pathname === '/repos/acme/widgets/issues/7') {
       return json({ number: 7, title: 'Ticket', body: 'Descrição solta, sem seções.', labels: [{ name: 'ready-for-agent' }], ...issue });
     }
+    if (method === 'GET' && url.pathname === '/repos/acme/widgets/issues/1') return json({ number: 1, title: 'Pai', ...parent });
     if (method === 'GET' && url.pathname === '/repos/acme/widgets/issues/7/comments') {
       const page = Number(url.searchParams.get('page') ?? '1'); const size = Number(url.searchParams.get('per_page') ?? '30');
       return json(comments.slice((page - 1) * size, page * size));
@@ -69,10 +70,21 @@ describe('Action check-ready-for-agent: leitura da issue pela API REST', () => {
     }
   });
 
-  it('título "Spec:" com issue pai é ticket: é verificado e perde o rótulo', async () => {
-    const g = github({ issue: { title: 'Spec: detalhe', parent_issue_url: 'https://api.test/repos/acme/widgets/issues/1' } });
-    expect((await run(env, g.fetchImpl)).outcome).toBe('failed');
-    expect(g.calls).toContain('DELETE /repos/acme/widgets/issues/7/labels/ready-for-agent');
+  it('título "Spec:" lê o pai: filho de um mapa é Spec e mantém o rótulo; filho de uma Spec é ticket e perde o rótulo', async () => {
+    const parent_issue_url = 'https://api.test/repos/acme/widgets/issues/1';
+    const map = github({ issue: { title: 'Spec: correções', parent_issue_url }, parent: { title: 'Mapa: correções' } });
+    expect((await run(env, map.fetchImpl)).outcome).toBe('skipped');
+    expect(map.calls).toContain('GET /repos/acme/widgets/issues/1');
+    expect(map.calls.some(call => call.startsWith('DELETE'))).toBe(false);
+    const spec = github({ issue: { title: 'Spec: detalhe', parent_issue_url }, parent: { title: 'Spec: a principal' } });
+    expect((await run(env, spec.fetchImpl)).outcome).toBe('failed');
+    expect(spec.calls).toContain('DELETE /repos/acme/widgets/issues/7/labels/ready-for-agent');
+  });
+
+  it('issue comum com pai não lê o pai', async () => {
+    const g = github({ issue: { parent_issue_url: 'https://api.test/repos/acme/widgets/issues/1' } });
+    await run(env, g.fetchImpl);
+    expect(g.calls).not.toContain('GET /repos/acme/widgets/issues/1');
   });
 });
 

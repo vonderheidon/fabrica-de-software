@@ -12,10 +12,10 @@ type ItemSource = {
 const never = 2_147_483_647;
 
 /** What a seeded issue says about its place in a Spec: its own sub-issues, or the number of its parent. Not part of `IssueContext`, which the fixtures share. */
-export interface IssueRelations { subIssues?: { total: number; completed: number }; parentNumber?: number; updatedAt?: string }
-const relationsOf = (issue: IssueContext): Pick<IssueRelations, 'subIssues' | 'parentNumber'> => {
-  const { subIssues, parentNumber } = issue as IssueContext & IssueRelations;
-  return { ...(subIssues ? { subIssues } : {}), ...(parentNumber ? { parentNumber } : {}) };
+export interface IssueRelations { subIssues?: { total: number; completed: number }; parentNumber?: number; parentTitle?: string; updatedAt?: string }
+const relationsOf = (issue: IssueContext): Pick<IssueRelations, 'subIssues' | 'parentNumber' | 'parentTitle'> => {
+  const { subIssues, parentNumber, parentTitle } = issue as IssueContext & IssueRelations;
+  return { ...(subIssues ? { subIssues } : {}), ...(parentNumber ? { parentNumber } : {}), ...(parentTitle ? { parentTitle } : {}) };
 };
 const updatedAtOf = (value: unknown): string | undefined => typeof (value as { updatedAt?: unknown } | null)?.updatedAt === 'string' ? (value as { updatedAt: string }).updatedAt : undefined;
 const itemUpdatedAtOf = (value: unknown): string | undefined => typeof (value as { itemUpdatedAt?: unknown } | null)?.itemUpdatedAt === 'string' ? (value as { itemUpdatedAt: string }).itemUpdatedAt : undefined;

@@ -1,8 +1,8 @@
-import { READY_FOR_AGENT_LABEL, isSpecTitle } from '../../../packages/contracts/src/flow-labels.ts';
+import { READY_FOR_AGENT_LABEL, isSpecByTitle } from '../../../packages/contracts/src/flow-labels.ts';
 import { criteriaWithoutCheckbox, interpretIssue, issueContentPrerequisite } from '../../../apps/controller/src/modules/pipeline/criteria.ts';
 
 /** `agentBrief`: the whole text of the issue's Agent Brief comment (from `agentBriefOf`), when it has one; it prevails over the body, as in the Fábrica. */
-export interface CheckedIssue { number: number; title: string; body: string; labels: readonly string[]; subIssues: number; hasParent: boolean; agentBrief?: string | null }
+export interface CheckedIssue { number: number; title: string; body: string; labels: readonly string[]; subIssues: number; parentTitle: string | null; agentBrief?: string | null }
 export interface GitHubClient {
   comment(issue: number, text: string): Promise<void>;
   removeLabel(issue: number, label: string): Promise<void>;
@@ -36,10 +36,10 @@ export function issueProblems(issue: Pick<CheckedIssue, 'title' | 'body' | 'agen
 }
 
 /**
- * A Spec is not a ticket: it has sub-issues, or it is titled `Spec:` and has no parent (with a parent it is a ticket), as the Board reads it.
- * A Spec just published by `/to-spec` has no tickets yet and is recognized by the title.
+ * A Spec is not a ticket: it has sub-issues, or it is titled `Spec:` and is not a ticket of a Spec (its parent is not titled `Spec:`), as the Board reads it.
+ * A Spec just published by `/to-spec` has no tickets yet and is recognized by the title, even as a sub-issue of the wayfinder map it came from.
  */
-export const isSpec = (issue: Pick<CheckedIssue, 'title' | 'subIssues' | 'hasParent'>): boolean => issue.subIssues > 0 || (!issue.hasParent && isSpecTitle(issue.title));
+export const isSpec = (issue: Pick<CheckedIssue, 'title' | 'subIssues' | 'parentTitle'>): boolean => issue.subIssues > 0 || isSpecByTitle(issue.title, issue.parentTitle);
 
 /** Checks one issue and, when it fails, comments what is wrong and removes the label. Specs are skipped. */
 export async function check(issue: CheckedIssue, client: GitHubClient): Promise<Outcome> {

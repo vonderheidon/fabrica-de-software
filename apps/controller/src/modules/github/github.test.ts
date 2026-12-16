@@ -83,8 +83,8 @@ describe('issue context projections by purpose', () => {
   });
 
   it('the observation of an issue reports its parent from what GitHub returns for the observation query', async () => {
-    const { client } = fixture([http({ data: asGitHubReturns(issueObservationQuery, observationData({ parent: { number: 3 } })) }), http({ data: asGitHubReturns(issueObservationQuery, observationData({ parent: null })) })]);
-    expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).toMatchObject({ parentNumber: 3 });
+    const { client } = fixture([http({ data: asGitHubReturns(issueObservationQuery, observationData({ parent: { number: 3, title: 'Spec: principal' } })) }), http({ data: asGitHubReturns(issueObservationQuery, observationData({ parent: null })) })]);
+    expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).toMatchObject({ parentNumber: 3, parentTitle: 'Spec: principal' });
     expect((await client.getIssueObservation('I_observed', 'PVT_1')).data?.issue).not.toHaveProperty('parentNumber');
   });
 
