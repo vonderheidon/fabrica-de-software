@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +19,7 @@ const until = async (condition: () => boolean, ms = 5000) => {
  * A Maestri double. The terminal runs a shell wrapper that records its own terminal id and, when OMP exits, an end marker;
  * subprocesses are forbidden here, so the double plays that wrapper: it writes the first file at once and `stop` writes the second.
  */
-function fixture(hostOptions: { focus?: boolean } = {}) {
+function fixture(hostOptions: { focus?: boolean; shell?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-guide-session-'));
   const project = join(directory, 'project');
   mkdirSync(project);
@@ -30,14 +30,50 @@ function fixture(hostOptions: { focus?: boolean } = {}) {
   const asks: string[][] = [];
   const recruited: string[] = [];
   const closedOnCanvas = new Set<string>();
+  const ompStarts: string[][] = []; const afterOmp = new Map<string, () => void>();
+  /**
+   * The shell wrapper the Maestri runs in the terminal, played statement by statement (subprocesses are forbidden here): it understands exactly what the wrapper uses —
+   * printf/mv of the terminal id, if [ -e ] / else / fi, rm -f, `: >`, and the OMP call, which records its arguments and holds the rest of the script until the OMP ends.
+   */
+  const spawnCommand = (command: string, terminalId: string) => {
+    const script = /^\/bin\/sh -c '(.*)'$/su.exec(command)![1]!.replaceAll("'\\''", "'");
+    const statements: string[][] = [[]]; let word = ''; let inWord = false; let quoted = false;
+    const endWord = () => { if (inWord) { statements.at(-1)!.push(word); word = ''; inWord = false; } };
+    for (let at = 0; at < script.length; at++) {
+      const char = script[at]!;
+      if (quoted) { if (char === "'") quoted = false; else word += char; continue; }
+      if (char === "'") { quoted = true; inWord = true; } else if (char === '\\') { word += script[++at]!; inWord = true; }
+      else if (char === ';') { endWord(); statements.push([]); } else if (/\s/u.test(char)) endWord(); else { word += char; inWord = true; }
+    }
+    endWord();
+    const execute = (remaining: string[][]) => {
+      let condition = true; let branch: 'then' | 'else' = 'then';
+      for (const [index, statement] of remaining.entries()) {
+        let words = statement;
+        if (words[0] === 'if') { condition = existsSync(words[3]!); branch = 'then'; continue; }
+        if (words[0] === 'then') words = words.slice(1);
+        else if (words[0] === 'else') { branch = 'else'; words = words.slice(1); }
+        if (words[0] === 'fi' || words.length === 0) continue;
+        if ((branch === 'then') !== condition) continue;
+        if (words[0] === 'printf') { const tmp = words[4]!; writeFileSync(tmp, terminalId); renameSync(tmp, words[8]!); }
+        else if (words[0] === 'rm') rmSync(words[2]!, { force: true });
+        else if (words[0] === ':') writeFileSync(words[2]!, '');
+        else { ompStarts.push(words.slice(1)); afterOmp.set(terminalId, () => execute(remaining.slice(index + 1))); return; }
+      }
+    };
+    execute(statements);
+  };
   const run = vi.fn<CliRunner>(async (_executable, args) => {
     if (args[0] === 'recruit') {
       const terminalId = randomUUID(); terminals.push(terminalId); recruited.push(args[1]!);
       const command = args[args.indexOf('--command') + 1]!;
       commands.push(command); directories.push(args[args.indexOf('--dir') + 1]!);
-      const marker = (name: string) => new RegExp(`'([^']*/${name})'`, 'u').exec(command)![1]!;
-      writeFileSync(marker('terminal-id'), terminalId);
-      endings.set(terminalId, marker('ended'));
+      if (hostOptions.shell) spawnCommand(command, terminalId);
+      else {
+        const marker = (name: string) => new RegExp(`'([^']*/${name})'`, 'u').exec(command)![1]!;
+        writeFileSync(marker('terminal-id'), terminalId);
+        endings.set(terminalId, marker('ended'));
+      }
     }
     if (args[0] === 'list') return { exitCode: 0, stdout: `You:\n  - name: "anchor"\nPeers:\n${recruited.filter(name => !closedOnCanvas.has(name)).map(name => `  - name: "${name}"`).join("\n")}\n` };
     if (args[0] === 'ask') { asks.push([...args]); if (closedOnCanvas.has(args[1]!)) return { exitCode: 1, stdout: '', stderr: "Terminal not found" }; }
@@ -58,7 +94,11 @@ function fixture(hostOptions: { focus?: boolean } = {}) {
   const request = (extra: Partial<GuideSessionRequest> = {}): GuideSessionRequest =>
     ({ projectId: 'p1', cwd: project, profile, briefing: 'Você é o Guia.', onEnded: () => undefined, ...extra });
   const stop = (terminalId: string) => writeFileSync(endings.get(terminalId)!, '');
-  return { directory, project, workspaceId, terminals, commands, directories, asks, recruited, opened, run, execution, restart, closedOnCanvas, request, stop };
+  /** The OMP of a terminal exits: the wrapper goes on and writes the end marker. */
+  const endOmp = (index: number) => afterOmp.get(terminals[index]!)!();
+  /** The Maestri restoring the canvas: the same command runs again in the terminal, which has a new id. */
+  const rerun = (index: number) => { const terminalId = randomUUID(); terminals[index] = terminalId; spawnCommand(commands[index]!, terminalId); return terminalId; };
+  return { directory, project, workspaceId, terminals, commands, directories, asks, recruited, opened, run, execution, restart, closedOnCanvas, request, stop, ompStarts, endOmp, rerun };
 }
 
 describe('Sessão do Guia fora de tentativa', () => {
@@ -181,5 +221,69 @@ describe('Sessão do Guia fora de tentativa', () => {
     expect(next.sessionId).not.toBe(first.sessionId);
     expect(f.commands.at(-1)).toContain("Use /triage na issue #9.");
     expect(onEnded).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Sessão do Guia: comando repetido pelo Maestri', () => {
+  const files = (f: ReturnType<typeof fixture>, sessionId: string) => {
+    const directory = join(f.directory, 'data', 'runtime', 'guide', sessionId);
+    return { directory, ended: join(directory, 'ended'), terminalId: join(directory, 'terminal-id') };
+  };
+
+  it('AC-1: the first run opens OMP with the briefing and the instruction of the session', async () => {
+    const f = fixture({ shell: true });
+    await f.execution.openGuideSession(f.request({ instruction: 'Use /triage na issue #7.' }));
+    const [args] = f.ompStarts;
+    expect(args!.at(-1)).toBe('Você é o Guia.\n\nUse /triage na issue #7.');
+    expect(args).not.toContain('--continue');
+  });
+
+  it('AC-2: running the same command again opens OMP with --continue in the session directory of that session, with no briefing or instruction', async () => {
+    const f = fixture({ shell: true });
+    const first = await f.execution.openGuideSession(f.request({ instruction: 'Use /triage na issue #7.' }));
+    f.rerun(0);
+    const [initial, resumed] = f.ompStarts;
+    expect(resumed).toContain('--continue');
+    expect(resumed).not.toContain('Você é o Guia.\n\nUse /triage na issue #7.');
+    expect(resumed!.join(' ')).not.toContain('Guia');
+    expect(resumed![resumed!.indexOf('--session-dir') + 1]).toBe(join(files(f, first.sessionId).directory, 'omp'));
+    expect(resumed![resumed!.indexOf('--session-dir') + 1]).toBe(initial![initial!.indexOf('--session-dir') + 1]);
+    expect(resumed).toEqual(expect.arrayContaining(['--provider', 'anthropic', '--model', 'model-g', '--thinking', 'high']));
+  });
+
+  it('AC-3: the rerun deletes the end marker and writes the terminal id again', async () => {
+    const f = fixture({ shell: true });
+    const first = await f.execution.openGuideSession(f.request());
+    const paths = files(f, first.sessionId);
+    f.endOmp(0);
+    expect(existsSync(paths.ended)).toBe(true);
+    const terminalId = f.rerun(0);
+    expect(existsSync(paths.ended)).toBe(false);
+    expect(readFileSync(paths.terminalId, 'utf8')).toBe(terminalId);
+  });
+
+  it('AC-4: after the rerun and a controller restart, Conversar com o Guia adopts and focuses the resumed terminal instead of opening another', async () => {
+    const f = fixture({ shell: true });
+    const onEnded = vi.fn();
+    const first = await f.execution.openGuideSession(f.request({ onEnded }));
+    f.endOmp(0);
+    await until(() => onEnded.mock.calls.length > 0);
+    const terminalId = f.rerun(0);
+    await f.execution.close();
+    const again = await f.restart().openGuideSession(f.request());
+    expect(again).toMatchObject({ action: 'focused', focused: true, sessionId: first.sessionId, terminalName: first.terminalName });
+    expect(f.opened).toEqual([{ workspaceId: f.workspaceId, terminalId }]);
+    expect(f.recruited).toHaveLength(1);
+  });
+
+  it('AC-5: Nova sessão still opens another conversation, with the briefing, even with a resumed session', async () => {
+    const f = fixture({ shell: true });
+    const first = await f.execution.openGuideSession(f.request());
+    f.rerun(0);
+    const fresh = await f.execution.openGuideSession(f.request({ newSession: true }));
+    expect(fresh).toMatchObject({ action: 'opened' });
+    expect(fresh.sessionId).not.toBe(first.sessionId);
+    expect(f.ompStarts[2]).not.toContain('--continue');
+    expect(f.ompStarts[2]!.at(-1)).toBe('Você é o Guia.');
   });
 });
