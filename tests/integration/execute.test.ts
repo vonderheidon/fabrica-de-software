@@ -401,14 +401,17 @@ describe('Mover entre Backlog e Ready', () => {
     expect(attemptsOf(w.f)).toHaveLength(0);
   });
 
-  it('refuses an unfixed local prerequisite of a drag to Ready before any write, but not a drag to Backlog', async () => {
+  it('refuses an unfixed local prerequisite of a drag to Ready before any write, without asking GitHub for the origin, but not a drag to Backlog', async () => {
     const w = await setup([
       { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.backlog, assignees: [] },
       { id: 'I_back', number: 18, item: 'ITEM_back', status: STATUS.ready, assignees: [ME] },
     ]);
+    // The origin repository is not asked of GitHub by a drag (the attempt checks it at its start); the local checks (Pasta do projeto) still refuse.
     vi.mocked(w.f.workspaces.inspectOrigin).mockResolvedValue({ ...structuredClone(w.f.observation), remote: null });
+    vi.mocked(w.f.workspaces.inspectProjectFolder).mockImplementation(async location => ({ location, clone: 'not_clone', repository: null, checkout: null, diagnostic: null, observed_at_ms: 1 }));
     const operationId = randomUUID();
-    await expect(w.move('I_test', 'Ready', operationId)).rejects.toMatchObject({ code: 'REMOTE_UNCONFIRMED', statusCode: 409 });
+    await expect(w.move('I_test', 'Ready', operationId)).rejects.toMatchObject({ code: 'PROJECT_FOLDER_INVALID', statusCode: 409 });
+    expect(w.f.workspaces.inspectOrigin).not.toHaveBeenCalled();
     expect(w.mutate).not.toHaveBeenCalled();
     expect(w.f.storage.getOperation(operationId)).toBeNull();
     expect((await w.move('I_back', 'Backlog')).result).toBe('moved');
@@ -545,7 +548,7 @@ describe('Mover entre Backlog e Ready', () => {
     expect(late).toMatchObject({ result: 'failed', code: 'ISSUE_CHANGED', message: 'A issue mudou, confira antes de mover o card.' });
   });
 
-  it('a queued card dragged back to Backlog leaves the Fila Ready at once, even when the Board cannot read GitHub afterwards, and returns when dragged to Ready', async () => {
+  it('a queued card dragged back to Backlog leaves the Fila Ready at once, without the Board being read afterwards, and returns when dragged to Ready', async () => {
     const w = await setup([
       { id: 'I_test', number: 17, item: 'ITEM_test', status: STATUS.ready, assignees: [ME] },
       { id: 'I_p2', number: 18, item: 'ITEM_p2', status: STATUS.backlog, assignees: [] },
@@ -553,9 +556,10 @@ describe('Mover entre Backlog e Ready', () => {
     expect((await w.run('I_test')).result).toBe('started'); await w.pipeline.drain();
     expect(await w.run('I_p2')).toMatchObject({ result: 'queued' });
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: true, consumedAttemptId: null });
-    // The read after the move fails: only the move itself can take the card out of the queue.
-    w.github.listBoardItems.mockRejectedValueOnce(new Error('GitHub unreachable'));
+    // No read of the Board follows a command: only the move itself takes the card out of the queue.
+    w.github.listBoardItems.mockClear();
     expect((await w.move('I_p2', 'Backlog')).result).toBe('moved');
+    expect(w.github.listBoardItems).not.toHaveBeenCalled();
     expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_p2')).toMatchObject({ ready: false, consumedAttemptId: null });
     expect(w.board.candidateSummary().nextCandidates.map(entry => entry.issueId)).not.toContain('I_p2');
     w.finish(attemptsOf(w.f)[0]!.id); await w.board.sync(w.f.projectId);
