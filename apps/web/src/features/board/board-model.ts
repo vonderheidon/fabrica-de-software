@@ -41,7 +41,7 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'last_outcome': return { text: `Último: ${outcomeLabels[situation.outcome ?? 'failed']}`, tone: 'rerun' };
     case 'teammate': return { text: `@${situation.login ?? 'colega'}`, tone: 'lock' };
     case 'co_assigned': return { text: `Co-atribuída: ${card.assignees.map(person => `@${person.login}`).join(', ')}`, tone: 'lock' };
-    case 'blocked': return { text: `Bloqueada por ${(situation.blocked_by ?? []).map(number => `#${number}`).join(', ')}`, tone: 'lock' };
+    case 'blocked': return situation.in_queue ? { text: `Na Fila Ready · aguarda ${blockersLabel(situation.blocked_by ?? [])}`, tone: 'queue' } : { text: `Bloqueada por ${(situation.blocked_by ?? []).map(number => `#${number}`).join(', ')}`, tone: 'lock' };
     case 'missing_criteria': return { text: 'Faltam critérios de aceite', tone: 'lock' };
     case 'draft': return { text: 'Rascunho', tone: 'muted' };
     case 'pull_request': return { text: 'Pull request', tone: 'muted' };
@@ -53,6 +53,9 @@ export function badgeOf(card: Pick<BoardCard, 'column' | 'situation' | 'assignee
     case 'unavailable': return open ? { text: 'Indisponível', tone: 'muted' } : null;
   }
 }
+
+/** The blockers a card in the Fila Ready waits for: the first two, then how many more. */
+const blockersLabel = (blockers: readonly number[]): string => `${blockers.slice(0, 2).map(number => `#${number}`).join(', ')}${blockers.length > 2 ? ` +${blockers.length - 2}` : ''}`;
 
 /** The progress seal of a map: the tickets decided (closed) of its total. */
 export const mapProgressLabel = (map: Pick<BoardMap, 'decided' | 'total'>): string => `${map.decided} de ${map.total}`;
@@ -144,9 +147,12 @@ export function guideActionOf(card: Pick<BoardCard, 'kind' | 'number' | 'situati
   return null;
 }
 
-/** Only the cards Executar can run (free or the account's, no active attempt) are dragged, queued ones included, and never while GitHub rate limits. */
+/** A card held back only by blockers (Disponível except blockers): it goes to the Fila Ready and back, though Executar does not run it. */
+const queueable = (card: Runnable): boolean => card.kind === 'issue' && card.issue_version !== null && (card.column === 'backlog' || card.column === 'ready') && card.situation.code === 'blocked' && card.situation.queueable === true;
+
+/** Only the cards Executar can run (free or the account's, no active attempt) and those held back only by blockers are dragged, queued ones included, and never while GitHub rate limits. */
 export function canDrag(card: Runnable, rateLimited: boolean): boolean {
-  return !rateLimited && runnable(card);
+  return !rateLimited && (runnable(card) || queueable(card));
 }
 
 /** What a column is while a card is dragged: the other of Backlog and Ready accepts it; every other column is dimmed. */

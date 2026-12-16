@@ -203,7 +203,7 @@ describe('sync policy', () => {
     const board = dispatchBoard(f, { now });
     await board.tick();
     const dependent = () => Object.values(board.view(alphaId).columns).flat().find(card => card.number === 10)!;
-    expect(dependent().situation).toEqual({ code: 'blocked', blocked_by: [9] });
+    expect(dependent().situation).toEqual({ code: 'blocked', blocked_by: [9], queueable: true });
     const revision = board.view(alphaId).revision;
     board.github.listBoardItems.mockClear();
     board.statusProjected(f.projectId, 'I_test', STATUS.done);
