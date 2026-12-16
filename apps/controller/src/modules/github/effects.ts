@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { EffectView, GitHubId, OperationId, type GitHubMutationResult } from '#contracts';
 import { GraphQLReader, object, type GitHubBeforeSendContext, type GitHubQueryOptions } from './transport.js';
 import { inspectPullRequest, pullRequestMutation } from './pull-requests.js';
+import { operatorAssignMutation, operatorStatusMutation, operatorUnassignMutation } from './queries.js';
+import { commandStateOf, type CommandIssueState, type CommandStateSource } from './command-state.js';
 
 /** Granted only by trusted host composition for known real targets. Never sourced from HTTP or environment. */
 export interface GitHubMutationAuthorization { accountId: string; repositoryIds: readonly string[]; projectIds: readonly string[] }
@@ -44,36 +46,41 @@ export interface OperatorCommandRequest {
   /** Runs in `beforeSend`: asserts the issue is still the one the operator saw. Throwing stops the write. */
   authorize: (context: GitHubBeforeSendContext) => Promise<void>;
 }
-export interface OperatorCommandResult { sent: boolean; reason: string | null; retryAtMs: number | null }
-const assignMutation = `mutation FactoryOperatorAssign($input:AddAssigneesToAssignableInput!) {
-  addAssigneesToAssignable(input:$input) { clientMutationId }
-}`;
-const unassignMutation = `mutation FactoryOperatorUnassign($input:RemoveAssigneesFromAssignableInput!) {
-  removeAssigneesFromAssignable(input:$input) { clientMutationId }
-}`;
+/**
+ * `state`: the issue as the mutation itself returned it (assignees, state, labels, blockers, body, Status in the Project), the confirmation of the write
+ * and the base of the `beforeSend` of the next one. Null when nothing was sent or the answer was incomplete or not the one asked for: the caller then reads.
+ */
+export interface OperatorCommandResult { sent: boolean; reason: string | null; retryAtMs: number | null; state: CommandIssueState | null }
+export type { CommandIssueState } from './command-state.js';
+/** The mutation of each command that returns the issue state, where that state sits in its payload. A new kind that must confirm by its answer adds its entry here (and its payload fields in `queries.ts`). */
+const returnedState = {
+  add_assignee: { mutation: operatorAssignMutation, root: 'addAssigneesToAssignable', source: 'assignable' },
+  remove_assignee: { mutation: operatorUnassignMutation, root: 'removeAssigneesFromAssignable', source: 'assignable' },
+  set_status: { mutation: operatorStatusMutation, root: 'updateProjectV2ItemFieldValue', source: 'item' },
+} as const satisfies Record<'add_assignee' | 'remove_assignee' | 'set_status', { mutation: string; root: string; source: CommandStateSource }>;
 const addLabelMutation = `mutation FactoryOperatorAddLabel($input:AddLabelsToLabelableInput!) {
   addLabelsToLabelable(input:$input) { clientMutationId }
 }`;
 export function createOperatorCommandWriter(reader: GraphQLReader, authorization?: OperatorCommandAuthorization) {
   return async ({ command, operationId, accountId, authorize }: OperatorCommandRequest): Promise<OperatorCommandResult> => {
-    const refused = (reason: string): OperatorCommandResult => ({ sent: false, reason, retryAtMs: null });
+    const refused = (reason: string): OperatorCommandResult => ({ sent: false, reason, retryAtMs: null, state: null });
     if (authorization?.kind !== 'operator_command') return refused('MUTATION_NOT_AUTHORIZED');
     const { registry } = authorization;
     if (!Value.Check(OperationId, operationId) || !Value.Check(GitHubId, accountId) || typeof authorize !== 'function') return refused('COMMAND_INPUT_INVALID');
     if (accountId !== registry.accountId()) return refused('ACCOUNT_NOT_AUTHORIZED');
-    let query: string; let input: Record<string, unknown>;
+    let query: string; let input: Record<string, unknown>; let returned: { root: string; source: CommandStateSource } | null = null;
     if (command.kind === 'add_assignee' || command.kind === 'remove_assignee') {
       // Only the account itself, in both directions: Executar assigns it (and undoes a lost race); a drag to Ready assigns it and a drag back to Backlog removes it.
       if (command.assigneeId !== accountId || !Value.Check(GitHubId, command.issueId)) return refused('COMMAND_INPUT_INVALID');
       if (!registry.isRegistered(operationId, ['execute', 'status'])) return refused('OPERATION_NOT_REGISTERED');
-      query = command.kind === 'add_assignee' ? assignMutation : unassignMutation;
+      ({ mutation: query, ...returned } = returnedState[command.kind]);
       input = { assignableId: command.issueId, assigneeIds: [accountId], clientMutationId: operationId };
     } else if (command.kind === 'set_status' && (command.to === 'backlog' || command.to === 'ready') && command.projectId && command.itemId) {
       if (!registry.isRegistered(operationId, ['execute', 'status'])) return refused('OPERATION_NOT_REGISTERED');
       // The field and the option come from the configured mapping: no other Status (Done, In Progress...) can be written, whatever the request says.
       const target = registry.statusTarget(command.projectId);
       if (!target || target.backlog === target.ready) return refused('TARGET_NOT_AUTHORIZED');
-      query = statusMutation;
+      ({ mutation: query, ...returned } = returnedState.set_status);
       input = { projectId: command.projectId, itemId: command.itemId, fieldId: target.fieldId, value: { singleSelectOptionId: target[command.to] }, clientMutationId: operationId };
     } else if (command.kind === 'add_label' && Value.Check(GitHubId, command.issueId) && Value.Check(GitHubId, command.labelId)) {
       if (!registry.isRegistered(operationId, ['flow_setup'])) return refused('OPERATION_NOT_REGISTERED');
@@ -86,8 +93,9 @@ export function createOperatorCommandWriter(reader: GraphQLReader, authorization
         try { await authorize(context); }
         catch (error) { if (!context.signal.aborted) denied = true; throw error; }
       } });
-    if (!sent) return { sent: false, reason: denied ? 'COMMAND_REFUSED' : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_NOT_SENT', retryAtMs: response.retryAtMs };
-    return { sent: true, reason: response.state === 'complete' ? null : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_UNCONFIRMED', retryAtMs: response.retryAtMs };
+    if (!sent) return { sent: false, reason: denied ? 'COMMAND_REFUSED' : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_NOT_SENT', retryAtMs: response.retryAtMs, state: null };
+    const state = returned && response.state === 'complete' && response.data ? commandStateOf(response.data, returned.root, returned.source, operationId) : null;
+    return { sent: true, reason: response.state === 'complete' ? null : response.provider?.reason ?? response.diagnostics[0]?.code ?? 'COMMAND_UNCONFIRMED', retryAtMs: response.retryAtMs, state };
   };
 }
 export interface GitHubEffectRequest { effect: EffectView; accountId: string; body?: string; authorize?: (context: GitHubBeforeSendContext) => Promise<void> }

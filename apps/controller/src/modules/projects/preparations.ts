@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import {
   PreparationChoices, nextFreeBranch, suggestDeliveryBranch,
   type ConfigurationView, type DeliveryBranchChoice, type EffectiveConfiguration, type Preparation, type StartAttempt, type StoredExecutionProfile,
-  type PreparationRecord, type Prerequisite, type IssueContext,
+  type PreparationRecord, type Prerequisite, type IssueContext, type OriginInspection,
 } from '#contracts';
 import { agentBriefOf, assessIssueReadiness, type GitHub } from '../github/index.js';
 import { OperationError, type PreparationCommand, type Storage } from '../storage/index.js';
@@ -155,12 +155,17 @@ function effects(mode: PreparationChoices['delivery_mode']): Preparation['effect
   ];
 }
 
+/** What the local checks of a start found. `origin` is the inspection of the origin repository when it was asked for (it reads GitHub). */
+interface LocalInspection<Origin> { kind: DeliveryBranchChoice['kind'] | null; checkout: string | null; branches: string[] | null; origin: Origin; reasons: string[] }
+
 export function createPreparations({ storage, github, workspaces }: PreparationDependencies) {
   /**
    * What the Pasta do projeto, the remote and the base branch say about starting an issue: no read of the issue, so it also serves the check
-   * that precedes every GitHub write of Executar.
+   * that precedes every GitHub write of Executar. `withOrigin: false` skips the origin repository (a read of GitHub): the drag to Ready leaves it to the start of the attempt.
    */
-  async function inspectLocal(view: ConfigurationView, record: PreparationChoices, resolved: { configuration: EffectiveConfiguration; reasons: string[] }) {
+  function inspectLocal(view: ConfigurationView, record: PreparationChoices, resolved: { configuration: EffectiveConfiguration; reasons: string[] }, withOrigin: true): Promise<LocalInspection<OriginInspection>>;
+  function inspectLocal(view: ConfigurationView, record: PreparationChoices, resolved: { configuration: EffectiveConfiguration; reasons: string[] }, withOrigin: false): Promise<LocalInspection<null>>;
+  async function inspectLocal(view: ConfigurationView, record: PreparationChoices, resolved: { configuration: EffectiveConfiguration; reasons: string[] }, withOrigin: boolean): Promise<LocalInspection<OriginInspection | null>> {
     const config = resolved.configuration.configuration;
     const kind = deliveryKind(record, config);
     const lands = kind !== null && config.source.kind === 'local';
@@ -170,7 +175,7 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
     const checkout = folder?.checkout?.kind === 'branch' ? folder.checkout.name : null;
     const originBranch = kind === 'existing' && checkout ? checkout : config.base_branch;
     const [origin, branches] = await Promise.all([
-      workspaces.inspectOrigin({ source: { kind: config.source.kind, location: config.source.location }, baseBranch: originBranch }),
+      withOrigin ? workspaces.inspectOrigin({ source: { kind: config.source.kind, location: config.source.location }, baseBranch: originBranch }) : Promise.resolve(null),
       lands ? workspaces.projectFolderBranches?.(config.source.location) ?? Promise.resolve(null) : Promise.resolve(null),
     ]);
     const reasons = [...resolved.reasons];
@@ -180,6 +185,12 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
     if (view.prerequisites.some(item => item.code === 'PROJECT_DELETION_PENDING')) reasons.push('PROJECT_DELETION_PENDING');
     if (!view.settings.account_id) reasons.push('ACCOUNT_UNOBSERVED');
     if (!view.settings.projects_root) reasons.push('PROJECTS_ROOT_REQUIRED');
+    if (origin) reasons.push(...originReasons(origin, config, originBranch));
+    return { kind, checkout, branches, origin, reasons };
+  }
+  /** What the origin repository says against the project: the remote confirmed, the base branch published, and the diagnostics that stop a start. */
+  function originReasons(origin: OriginInspection, config: EffectiveConfiguration['configuration'], originBranch: string): string[] {
+    const reasons: string[] = [];
     const remoteConfirmed = origin.state === 'identified' && Boolean(origin.remote?.confirmed && origin.remote.repository && config.source.repository_id &&
       origin.remote.repository.id === config.source.repository_id && !origin.remote.repository.isArchived);
     if (!remoteConfirmed) reasons.push('REMOTE_UNCONFIRMED');
@@ -192,12 +203,12 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
       if (diagnostic.code === 'BRANCH_INVALID') { reasons.push('BASE_BRANCH_INVALID'); continue; }
       reasons.push(diagnostic.code);
     }
-    return { kind, checkout, branches, origin, reasons };
+    return reasons;
   }
   async function observe(record: PreparationRecord, view: ConfigurationView, options: StartOptions = {}): Promise<PreparationObservation> {
     const resolved = effective(view, record); const config = resolved.configuration.configuration;
     const [identity, issueResult, local, project] = await Promise.all([
-      github.getIdentity(), github.getIssueContextById(record.issue_id), inspectLocal(view, record, resolved),
+      github.getIdentity(), github.getIssueContextById(record.issue_id), inspectLocal(view, record, resolved, true),
       config.github_project ? github.getProject(config.github_project.id) : Promise.resolve(null),
     ]);
     const { kind, checkout, branches, origin } = local;
@@ -320,9 +331,9 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
     choicesFor,
     /**
      * The local prerequisites of a start (active profiles, the profile of the Ajustes, Pasta do projeto, published base branch, delivery mode compatible with
-     * the origin): checked before Executar writes anything to GitHub. Empty when the start may go on.
+     * the origin): checked before Executar writes anything to GitHub. Empty when the start may go on. `origin: false` leaves out the origin repository, which reads GitHub (the drag to Ready; the attempt checks it when it starts).
      */
-    async checkStart(projectId: string, issueId: string): Promise<Prerequisite[]> {
+    async checkStart(projectId: string, issueId: string, { origin = true }: { origin?: boolean } = {}): Promise<Prerequisite[]> {
       const view = storage.getConfiguration(projectId).view;
       const counts = storage.getGlobalConfiguration().view.profile_counts;
       const reasons: string[] = [];
@@ -331,7 +342,7 @@ export function createPreparations({ storage, github, workspaces }: PreparationD
       try { choices = choicesFor(projectId, issueId); }
       catch (error) { if (error instanceof OperationError) return [{ code: error.code, message: error.message, recovery: error.details?.recovery ?? '' }]; throw error; }
       const resolved = effective(view, choices);
-      const local = await inspectLocal(view, choices, resolved);
+      const local = origin ? await inspectLocal(view, choices, resolved, true) : await inspectLocal(view, choices, resolved, false);
       reasons.push(...local.reasons);
       // A typed branch name the Pasta do projeto already has, or an invalid one, also stops the start.
       if (local.kind !== null) deliveryBranch(choices, local.kind, local.checkout, resolved.configuration.configuration, { number: 1, title: '' }, local.branches, reasons);

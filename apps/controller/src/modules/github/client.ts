@@ -23,7 +23,7 @@ function validBranch(branch: unknown): branch is string {
     !branch.endsWith('/') && !branch.endsWith('.') && !branch.includes('..') && !branch.includes('@{') &&
     branch !== '@' && branch.split('/').every((part) => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'));
 }
-function repository(node: unknown): GitHubRepository {
+export function repository(node: unknown): GitHubRepository {
   const raw = object(node);
   return checked(GitHubRepository, {
     id: raw.id, owner: raw.owner, name: raw.name, url: raw.url, isArchived: raw.isArchived, isPrivate: raw.isPrivate,
@@ -267,7 +267,7 @@ function decodeProjectItem(node: Record<string, unknown>) {
   return { item, content, kind, itemUpdatedAt };
 }
 /** A capped connection of an issue read inline: its nodes and whether GitHub has more. */
-function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T): { nodes: T[]; complete: boolean } {
+export function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T): { nodes: T[]; complete: boolean } {
   const raw = object(connection);
   if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
   return { nodes: raw.nodes.map(decode), complete: object(raw.pageInfo).hasNextPage === false };
