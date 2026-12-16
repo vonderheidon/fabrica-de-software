@@ -797,6 +797,14 @@ describe('Ajustes da issue', () => {
     expect((await s.write('PUT', String(saved.headers.etag), { ...input, delivery_mode: 'pr' })).json<IssueSettingsSaved>().settings.saved?.revision).toBe(2);
   });
 
+  it('records the issue number in the History context of the saved settings, so the Histórico can say "#31 · Ajustes da issue salvos"', async () => {
+    const s = await opened();
+    const input: IssueSettingsInput = { ...none, guidance: 'Siga o estilo' };
+    expect((await s.write('PUT', await s.etag(), input)).statusCode).toBe(200);
+    const event = s.f.storage.getEvents({}).items.find(item => item.eventType === 'issue.settings-updated');
+    expect(event?.context?.issueNumber).toBe(31);
+  });
+
   it('answers a repeated command with the original receipt, and refuses the same key with another body', async () => {
     const s = await opened();
     const etag = await s.etag(); const key = randomUUID();
