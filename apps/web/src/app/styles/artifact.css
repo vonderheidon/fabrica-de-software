@@ -65,7 +65,9 @@ small { font-size: 12px; }
 .crumb-separator { margin: 0 10px; color: #b6b9bf; }
 .content { padding: 36px 38px; max-width: 1550px; margin: auto; min-width: 0; }
 /* The Quadro uses the whole width so that every lane fits side by side. */
-.content:has(.board) { max-width: none; }
+.content:has(.board) { max-width: none; flex: 1; width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+/* ...and its columns reach the bottom of the page, so a card can be dropped anywhere below the last one. */
+.main:has(.board) { display: flex; flex-direction: column; min-height: 100vh; }
 .heading { margin-bottom: 30px; }
 .heading h1 { margin: 7px 0 8px; }
 .summary { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); background: white; border-radius: 8px; margin-bottom: 26px; }

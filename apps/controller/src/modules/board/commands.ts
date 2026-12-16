@@ -1,7 +1,6 @@
 import type { BoardItem, IssueExecuteResult } from '#contracts';
 import { OperationError, type IssueCommand, type IssueCommandTarget } from '../storage/index.js';
 import type { Preparations } from '../projects/index.js';
-import type { IssueObservation } from '../github/index.js';
 import { membershipOf, statusOf } from './issue-facts.js';
 import { hasActiveAttempt, type BoardContext } from './context.js';
 import type { Cards } from './cards.js';
@@ -13,7 +12,7 @@ import { moveNotSent, refuse, wording } from './command-wording.js';
 
 /** Starts the attempt of an issue the operator executed (the pipeline's `startIssue`). The Board is created before the pipeline, so the composition binds it late. */
 export type IssueStarter = (request: { projectId: string; issueId: string; operationId: string; previousAttemptId: string | null }) => Promise<{ resource: { id: string } }>;
-/** What a move between Backlog and Ready concluded: `moved` only after the Status was read back from GitHub. */
+/** What a move between Backlog and Ready concluded: `moved` only when the Status GitHub returned from the write is the destination. */
 export interface MoveOutcome { result: 'moved' | 'lost_race' | 'failed'; operationId: string; pipelinePaused?: boolean; teammate?: string; code?: string; message?: string }
 /** What an Executar concluded: the result of the command and what the operator needs to know about it. */
 export interface ExecuteOutcome { result: IssueExecuteResult; operationId: string; attemptId?: string; alreadyQueued?: boolean; pipelinePaused?: boolean; teammate?: string; code?: string; message?: string }
@@ -32,11 +31,13 @@ function numberOf(item: BoardItem): number {
   return item.issue.number;
 }
 
-/** The operator commands on an issue: Executar and the move between Backlog and Ready. One at a time, each registered before any GitHub write and concluded by a readback. */
+/** The operator commands on an issue: Executar and the move between Backlog and Ready. One at a time, each registered before any GitHub write and confirmed by the state each write returns (a read only when the answer was unusable). */
 export function createCommands(ctx: BoardContext, { cards, sync, updates, preparations, start }: { cards: Cards; sync: Sync; updates: Pick<LocalUpdates, 'issueObserved'> } & CommandDependencies) {
   const { storage, github, logFailure, run } = ctx;
   const guard = createCommandGuard(ctx, cards);
   const runner = createCommandRunner(ctx, sync);
+  /** What a command learned of the issue (its read, each write's answer) is the news of the card: the Board is not read again after a command. */
+  const learn = (projectId: string) => (observation: Parameters<typeof updates.issueObserved>[1]): void => updates.issueObserved(projectId, observation);
   const executions = newOutcomes<ExecuteOutcome>();
   const moves = newOutcomes<MoveOutcome>();
 
@@ -73,15 +74,14 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
   function executePhases(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts, strict: boolean) {
     const { projectId, issueId, operationId, mapping, accountId, repositoryId } = scope;
     const failed = (code: string, message: string): ExecuteOutcome => ({ result: 'failed', operationId, code, message });
-    const writeGuard = guard.writeGuard(scope, ports);
-    const write = (command: Write, check: WriteCheck) => ports.mutate({ command, operationId, accountId, authorize: writeGuard.beforeSend({ noActiveAttempt: strict, ...check }) });
+    const writeGuard = guard.writeGuard(scope, ports, learn(projectId));
+    const write = (command: Write, check: WriteCheck) => writeGuard.send(command, { noActiveAttempt: strict, ...check });
     const alreadyAssigned = (item.issue?.assignees.length ?? 0) > 0;
     /** The write was stopped by the guard (its own message) or not sent (the reason of the writer). */
     const notSent = (sent: { reason: string | null }, code: string, message: string): ExecuteOutcome => {
       const stopped = writeGuard.refusal();
       return failed(stopped?.code ?? sent.reason ?? code, stopped?.message ?? message);
     };
-    let observed: IssueObservation | null = null;
     /** What the queueing confirmed on GitHub: the Status is Ready (from here a failure no longer leaves the card where it was). */
     const progress = { statusReady: false };
 
@@ -92,14 +92,11 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       return assigned.sent ? null : notSent(assigned, 'ASSIGN_NOT_SENT', 'Não foi possível atribuir a issue a você no GitHub.');
     }
 
-    /** Readback: the observed assignees decide the race. */
+    /** The assignees the assignment returned decide the race (a read only when the answer was unusable). */
     async function confirmAssignment(): Promise<ExecuteOutcome | null> {
-      const after = await ports.readObservation(issueId, mapping.id);
-      if (after.state !== 'complete' || !after.data) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi enviada, mas não foi possível confirmá-la no GitHub. A issue pode ter ficado atribuída a você e parada.');
-      observed = after.data;
-      // What the readback saw is the news of the card; the Board is not read again after a start (see `runCommand`).
-      updates.issueObserved(projectId, after.data);
-      const { assignees } = after.data.issue;
+      const after = await writeGuard.confirm();
+      if (!after) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi enviada, mas não foi possível confirmá-la no GitHub. A issue pode ter ficado atribuída a você e parada.');
+      const { assignees } = after.issue;
       if (!assignees.some(assignee => assignee.id === accountId)) return failed('ASSIGNMENT_NOT_CONFIRMED', 'O GitHub não confirmou a atribuição da issue a você.');
       const others = assignees.filter(assignee => assignee.id !== accountId);
       if (others.length === 0) return null;
@@ -124,7 +121,7 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
 
     /** The esteira is busy: the issue waits in Ready, moving it there first when it is not. */
     async function queueInReady(): Promise<ExecuteOutcome> {
-      const membership = membershipOf(observed, mapping);
+      const membership = membershipOf(writeGuard.current(), mapping);
       const wasReady = statusOf(membership, mapping) === mapping.status_option_ids.ready;
       // A drag to Ready undoes its own assignment when the Status does not move: its messages do not claim the card stayed assigned.
       const stayed = strict ? '' : 'A issue ficou atribuída a você, mas ';
@@ -133,8 +130,8 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
         // The Status is written only while the card is still what Executar queues: a human may have moved or changed it since the readback.
         const moved = await write({ kind: 'set_status', projectId: mapping.id, itemId: membership.itemId, to: 'ready' }, { version: null, queueable: true });
         if (!moved.sent) return notSent(moved, 'STATUS_NOT_SENT', strict ? 'Não foi possível mover a issue para Ready no GitHub.' : `${stayed}não foi possível movê-la para Ready.`);
-        const confirmed = await ports.readObservation(issueId, mapping.id);
-        if (confirmed.state !== 'complete' || statusOf(membershipOf(confirmed.data, mapping), mapping) !== mapping.status_option_ids.ready) {
+        const confirmed = await writeGuard.confirm();
+        if (!confirmed || statusOf(membershipOf(confirmed, mapping), mapping) !== mapping.status_option_ids.ready) {
           return failed('STATUS_NOT_CONFIRMED', strict ? 'O GitHub não confirmou o Status Ready.' : `${stayed}o GitHub não confirmou o Status Ready.`);
         }
       }
@@ -144,15 +141,13 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
       return { result: 'queued', operationId, ...(wasReady && !cycle.opened && alreadyAssigned ? { alreadyQueued: true } : {}), ...(paused ? { pipelinePaused: true } : {}) };
     }
 
-    /** Removes only the account's own assignment and reads it back: true when GitHub no longer lists the account. Never throws. */
+    /** Removes only the account's own assignment: true when the state GitHub returned no longer lists the account. Never throws. */
     async function undoAssignment(): Promise<boolean> {
       try {
         const undone = await write({ kind: 'remove_assignee', issueId, assigneeId: accountId }, { version: null, noActiveAttempt: false });
         if (!undone.sent) return false;
-        const after = await ports.readObservation(issueId, mapping.id);
-        if (after.state !== 'complete' || !after.data) return false;
-        updates.issueObserved(projectId, after.data);
-        return !after.data.issue.assignees.some(assignee => assignee.id === accountId);
+        const after = await writeGuard.confirm();
+        return !!after && !after.issue.assignees.some(assignee => assignee.id === accountId);
       } catch { return false; }
     }
 
@@ -186,8 +181,8 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
           const { scope, item } = guard.admit(command);
           if (item.status?.optionId === scope.mapping.status_option_ids[to === 'Ready' ? 'ready' : 'backlog']) throw refuse(409, 'STATUS_UNCHANGED', `A issue já está em ${to}.`, 'Sincronize o Quadro.');
           if (to === 'Backlog') return { issueNumber: numberOf(item), conclude: () => concludeMoveToBacklog(scope, item, target.issueVersion, ports) };
-          // A card in Ready is startable by the automatic rotation: the local prerequisites hold before anything is written, as in Executar.
-          const prerequisites = await preparations!.checkStart(projectId, issueId);
+          // A card in Ready is startable by the automatic rotation: the local prerequisites hold before anything is written, as in Executar. The origin repository is not asked of GitHub here: it is checked when the attempt starts.
+          const prerequisites = await preparations!.checkStart(projectId, issueId, { origin: false });
           if (prerequisites.length > 0) {
             const first = prerequisites[0]!;
             throw new OperationError(409, first.code, first.message, { facts: { prerequisite_codes: prerequisites.map(entry => entry.code).join(',') }, recovery: first.recovery });
@@ -237,35 +232,33 @@ export function createCommands(ctx: BoardContext, { cards, sync, updates, prepar
     }
   }
 
-  /** Ready → Backlog: set Backlog, close the Fila Ready cycle and remove only the account's own assignment, so the card is free again. */
+  /** Ready → Backlog: set Backlog, close the Fila Ready cycle and remove only the account's own assignment, so the card is free again. Both writes confirm by the state they return. */
   async function concludeMoveToBacklog(scope: CommandScope, item: BoardItem, issueVersion: string, ports: GitHubPorts): Promise<MoveOutcome> {
     const { projectId, issueId, operationId, mapping, accountId } = scope;
     const failed = (code: string, message: string): MoveOutcome => ({ result: 'failed', operationId, code, message });
-    const writeGuard = guard.writeGuard(scope, ports);
+    const writeGuard = guard.writeGuard(scope, ports, learn(projectId));
     try {
-      const sent = await ports.mutate({ command: { kind: 'set_status', projectId: mapping.id, itemId: item.id, to: 'backlog' }, operationId, accountId,
-        authorize: writeGuard.beforeSend({ version: issueVersion, noActiveAttempt: true }) });
+      const sent = await writeGuard.send({ kind: 'set_status', projectId: mapping.id, itemId: item.id, to: 'backlog' }, { version: issueVersion, noActiveAttempt: true });
       if (!sent.sent) {
         const stopped = writeGuard.refusal();
         return failed(stopped?.code ?? sent.reason ?? 'STATUS_NOT_SENT', stopped?.message ?? moveNotSent);
       }
-      const confirmed = await ports.readObservation(issueId, mapping.id);
-      if (confirmed.state !== 'complete' || !confirmed.data || statusOf(membershipOf(confirmed.data, mapping), mapping) !== mapping.status_option_ids.backlog) {
+      const confirmed = await writeGuard.confirm();
+      if (!confirmed || statusOf(membershipOf(confirmed, mapping), mapping) !== mapping.status_option_ids.backlog) {
         return failed('STATUS_NOT_CONFIRMED', 'O GitHub não confirmou o Status Backlog. Sincronize o Quadro e confira a issue.');
       }
       // A card taken out of Ready leaves the Fila Ready at once, whether or not the next read of the Board arrives.
       storage.closeQueueCycle(accountId, projectId, issueId);
-      if (!confirmed.data.issue.assignees.some(assignee => assignee.id === accountId)) return { result: 'moved', operationId };
+      if (!confirmed.issue.assignees.some(assignee => assignee.id === accountId)) return { result: 'moved', operationId };
       // Only the account's own assignment goes; the writer refuses to remove anyone else.
-      const removed = await ports.mutate({ command: { kind: 'remove_assignee', issueId, assigneeId: accountId }, operationId, accountId,
-        authorize: writeGuard.beforeSend({ version: null, noActiveAttempt: true }) });
+      const removed = await writeGuard.send({ kind: 'remove_assignee', issueId, assigneeId: accountId }, { version: null, noActiveAttempt: true });
       if (!removed.sent) {
         const stopped = writeGuard.refusal();
         return failed(stopped?.code ?? removed.reason ?? 'UNASSIGN_NOT_SENT', stopped?.message ?? 'A issue voltou para Backlog, mas não foi possível remover a sua atribuição no GitHub. Remova-a manualmente.');
       }
-      const after = await ports.readObservation(issueId, mapping.id);
-      if (after.state !== 'complete' || !after.data) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi removida, mas não foi possível confirmá-la no GitHub. Sincronize o Quadro e confira a issue.');
-      if (after.data.issue.assignees.some(assignee => assignee.id === accountId)) return failed('UNASSIGN_NOT_CONFIRMED', 'O GitHub não confirmou a remoção da sua atribuição. Remova-a manualmente.');
+      const after = await writeGuard.confirm();
+      if (!after) return failed('GITHUB_READBACK_FAILED', 'A atribuição foi removida, mas não foi possível confirmá-la no GitHub. Sincronize o Quadro e confira a issue.');
+      if (after.issue.assignees.some(assignee => assignee.id === accountId)) return failed('UNASSIGN_NOT_CONFIRMED', 'O GitHub não confirmou a remoção da sua atribuição. Remova-a manualmente.');
       return { result: 'moved', operationId };
     } catch (error) {
       if (error instanceof OperationError) return failed(error.code, error.message);

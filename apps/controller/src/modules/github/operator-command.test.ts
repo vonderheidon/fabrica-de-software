@@ -96,3 +96,45 @@ it('refuses to remove a colleague even for a registered drag, sending nothing', 
   expect(result).toMatchObject({ sent: false, reason: 'COMMAND_INPUT_INVALID' });
   expect(f.run).not.toHaveBeenCalled();
 });
+
+const repository = { id: 'R_1', name: 'repo', url: 'https://github.com/o/repo', isArchived: false, isPrivate: true, owner: { id: 'O_1', login: 'o' }, defaultBranchRef: { name: 'main' } };
+const done = { hasNextPage: false, endCursor: null };
+/** The writer with a GitHub that answers every mutation with `payload(clientMutationId)`. */
+function answering(payload: (operationId: string) => Record<string, unknown>) {
+  const run = vi.fn<GhRunner>(async (input, onSend) => {
+    const request = JSON.parse(input) as { variables: { input: { clientMutationId: string } } };
+    onSend?.();
+    return { exitCode: 0, stdout: `HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n${JSON.stringify({ data: payload(request.variables.input.clientMutationId) })}` };
+  });
+  const reader = new GraphQLReader(run, Date.now, { retryAtMs: 0 }, undefined, new Set(), () => performance.now());
+  return { run, write: createOperatorCommandWriter(reader, grant()), operationId: randomUUID() };
+}
+const issueNode = (assignees: unknown[], extra: Record<string, unknown> = {}) => ({ __typename: 'Issue', id: 'I_issue', number: 7, title: 'T', url: 'https://github.com/o/repo/issues/7', body: 'B', state: 'OPEN', repository,
+  assignees: { nodes: assignees, pageInfo: done }, labels: { nodes: [{ name: 'ready-for-agent' }], pageInfo: done }, blockedBy: { nodes: [], pageInfo: done }, ...extra });
+
+it('AC-1: a mutation asks back the state the command checks and returns it, so no confirmation read is needed', async () => {
+  const f = answering(operationId => ({ addAssigneesToAssignable: { clientMutationId: operationId, assignable: issueNode([{ id: 'ACCOUNT_me', login: 'me' }], {
+    projectItems: { nodes: [{ id: 'ITEM', isArchived: false, project: { id: 'PVT' }, fieldValues: { nodes: [{ __typename: 'ProjectV2ItemFieldSingleSelectValue', id: 'V', name: 'Ready', optionId: 'READY', field: { id: 'FIELD' } }], pageInfo: done } }], pageInfo: done } }) } }));
+  const result = await f.write({ command: assign, operationId: f.operationId, accountId: 'ACCOUNT_me', authorize: allow });
+  expect(result).toMatchObject({ sent: true, reason: null, state: { id: 'I_issue', state: 'OPEN', body: 'B', labels: ['ready-for-agent'], blockers: [], assignees: [{ id: 'ACCOUNT_me' }],
+    memberships: [{ itemId: 'ITEM', projectId: 'PVT', archived: false, statusValues: [{ fieldId: 'FIELD', optionId: 'READY' }] }] } });
+  const sent = JSON.parse(f.run.mock.calls[0]![0]) as { query: string };
+  for (const field of ['assignees', 'labels', 'blockedBy', 'body', 'projectItems']) expect(sent.query).toContain(field);
+  expect(f.run).toHaveBeenCalledOnce();
+});
+
+it('AC-1: a Status write returns the Status of its own item and the issue; an unusable answer returns no state, so the caller reads', async () => {
+  const item = (clientMutationId: string, content: unknown) => ({ updateProjectV2ItemFieldValue: { clientMutationId, projectV2Item: { id: 'ITEM', isArchived: false, project: { id: 'PVT' },
+    status: { name: 'Ready', optionId: 'READY', field: { id: 'FIELD' } }, content } } });
+  const move = { kind: 'set_status', projectId: 'PVT', itemId: 'ITEM', to: 'ready' } as const;
+  const good = answering(id => item(id, issueNode([])));
+  expect(await good.write({ command: move, operationId: good.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true,
+    state: { id: 'I_issue', memberships: [{ itemId: 'ITEM', projectId: 'PVT', statusValues: [{ fieldId: 'FIELD', optionId: 'READY' }] }] } });
+  // A connection the first page did not exhaust, another operation's answer and a payload without the issue are not a confirmation.
+  const capped = answering(id => item(id, { ...issueNode([]), assignees: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'X' } } }));
+  expect(await capped.write({ command: move, operationId: capped.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, state: null });
+  const foreign = answering(() => item('another-operation', issueNode([])));
+  expect(await foreign.write({ command: move, operationId: foreign.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, state: null });
+  const bare = answering(id => ({ updateProjectV2ItemFieldValue: { clientMutationId: id } }));
+  expect(await bare.write({ command: move, operationId: bare.operationId, accountId: 'ACCOUNT_me', authorize: allow })).toMatchObject({ sent: true, state: null });
+});

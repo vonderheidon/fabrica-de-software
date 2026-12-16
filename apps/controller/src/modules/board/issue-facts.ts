@@ -1,6 +1,6 @@
 import { isSpecByTitle, type BoardItem } from '#contracts';
 import { interpretIssue } from '../pipeline/index.js';
-import type { IssueObservation } from '../github/index.js';
+import type { CommandIssueState, IssueObservation } from '../github/index.js';
 import type { Mapping } from './context.js';
 import { isReadyForAgent } from './flow.js';
 
@@ -72,4 +72,11 @@ export function isEligible(facts: IssueFacts, rule: { repositoryId: string | nul
   return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId
     && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid
     && facts.subIssues === null && !isSpecWithoutTickets(facts) && isReadyForAgent(facts.labels);
+}
+
+/** The observation after a write: what the write returned replaces what the issue showed; what only a read has (Agent Brief, sub-issues, parent) stays. Memberships are replaced project by project. */
+export function observationAfterWrite(before: IssueObservation, state: CommandIssueState): IssueObservation {
+  const { memberships, ...issue } = state;
+  return { ...before, issue: { ...before.issue, ...issue,
+    memberships: [...before.issue.memberships.filter(kept => !memberships.some(returned => returned.projectId === kept.projectId)), ...memberships] } };
 }
