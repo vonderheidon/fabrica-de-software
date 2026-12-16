@@ -36,7 +36,7 @@ describe('operations and local ownership', () => {
     createProjectDeletionPersistence(db);
     try {
       const row = db.prepare('SELECT * FROM operation_requests WHERE operation_id = ?').get(accepted.operation_id);
-      expect(Object.keys(row as object).sort()).toEqual(['operation_id', 'installation_id', 'account_id', 'operation_kind', 'resource_type', 'resource_id', 'request_hash', 'expected_revision_json', 'receipt_json', 'result_account_id'].sort());
+      expect(Object.keys(row as object).sort()).toEqual(['operation_id', 'installation_id', 'account_id', 'operation_kind', 'resource_type', 'resource_id', 'request_hash', 'expected_revision_json', 'receipt_json', 'result_account_id', 'command_target_json'].sort());
       expect(JSON.stringify(row)).not.toMatch(/pollingIntervalMs|passageActiveTimeMs|csrf|cookie|authorization/i);
       expect(() => db.exec("UPDATE operation_requests SET request_hash = 'changed'")).toThrow('IMMUTABLE_RECORD');
       expect(() => db.exec('DELETE FROM operation_requests')).toThrow('IMMUTABLE_RECORD');

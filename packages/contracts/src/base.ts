@@ -1,4 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
+import { CommandDestination } from './controller-events.js';
 
 const text = (maxLength = 2048) => Type.String({ minLength: 1, maxLength });
 const timestamp = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
@@ -123,6 +124,7 @@ export const ControllerEvent = Type.Object({
     projectName: Type.Optional(text(1024)), issueNumber: Type.Optional(Type.Integer({ minimum: 1 })),
     issueTitle: Type.Optional(text(16384)), attemptCreatedAtMs: Type.Optional(timestamp),
     round: Type.Optional(Type.Integer({ minimum: 1 })), role: Type.Optional(Type.Union([Type.Literal('implementer'), Type.Literal('reviewer')])),
+    destination: Type.Optional(CommandDestination), position: Type.Optional(Type.Integer({ minimum: 1 })),
   }, { additionalProperties: false })),
   seq: Type.String({ pattern: '^[1-9][0-9]*$', maxLength: 20 }),
   entityType: text(128), entityId: text(256), operationId: OperationId,
