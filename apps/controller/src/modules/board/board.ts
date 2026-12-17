@@ -12,7 +12,7 @@ import { createCommands, type IssueStarter } from './commands.js';
 export type { BoardGitHub } from './context.js';
 export type { DispatchCandidate } from './rotation.js';
 export type { CandidateSummary } from './view.js';
-export type { ExecuteOutcome, IssueStarter, MoveOutcome } from './commands.js';
+export type { ExecuteOutcome, IssueStarter, MoveOutcome, ReorderOutcome } from './commands.js';
 
 export interface BoardDependencies {
   storage: Storage;
@@ -52,18 +52,21 @@ export function createBoard({ storage, github, now = () => Date.now(), tickMs = 
     },
     execute: commands.execute,
     move: commands.move,
+    reorder: commands.reorder,
     /** An attempt started: the Quadro shows it from the Fábrica's records at once, with no GitHub read. */
     attemptStarted: updates.attemptStarted,
     /** The attempt's publication wrote a Status on the issue: the card moves, with no GitHub read. */
     statusProjected: updates.statusProjected,
     /** The attempt's watch read the issue (Status, assignees): the card follows, with no GitHub read. */
     issueObserved: updates.issueObserved,
-    /** `Sincronizar`: reads again (Done too, when the screen shows it) and answers from the fresh snapshot. */
+    /** `Sincronizar` (and Configurar fluxo): reads again (Done too, when the screen shows it), reads whether "Item closed" is on, and answers from the fresh snapshot. */
     async sync(projectId: string, query: BoardQuery = {}): Promise<BoardView> {
       if (query.done !== undefined) sync.wantDone(projectId);
-      await sync.synchronize(projectId);
+      await sync.synchronize(projectId, true);
       return view.view(projectId, query);
     },
+    /** Reads the Board again without the operator asking for a `Sincronizar` (the end of a Sessão do Guia): no read of the Project's workflows. */
+    refresh: (projectId: string): Promise<void> => sync.synchronize(projectId, false),
     syncAutomated: sync.synchronizeAutomated,
     /** Whether the project has any issue, open or closed, for the "Iniciar projeto" card action: only from the snapshot, never from GitHub; null while no sync has told. */
     hasIssues(projectId: string): boolean | null {

@@ -21,7 +21,7 @@ interface Row {
   updated_at_ms: number;
 }
 export interface StoredIssueSettings { saved: IssueSettingsRecord | null; etag: string }
-export type IssueSettingsCommand = { operationId: string; expectedRevision: string | undefined; projectId: string; issueId: string } & (
+export type IssueSettingsCommand = { operationId: string; expectedRevision: string | undefined; projectId: string; issueId: string; issueNumber?: number } & (
   { kind: 'issue_settings.save'; body: IssueSettingsInput } | { kind: 'issue_settings.delete' });
 
 const columns = 'delivery_mode,implementer_profile_id,reviewer_profile_id,delivery_branch_json,guidance,revision,created_at_ms,updated_at_ms';
@@ -124,9 +124,10 @@ export function changeIssueSettings(db: Database.Database, command: IssueSetting
     }
     const seq = nextEventSeq(db);
     const receipt = { revision, event_cursor: String(seq) };
-    db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json)
-      VALUES (?,?,?,?,'project',?,?,?,?)`).run(command.operationId, settings.installation_id, settings.account_id, command.kind, command.projectId, hash,
-      JSON.stringify({ etag: command.expectedRevision }), serializeOperationReceipt(receipt));
+    db.prepare(`INSERT INTO operation_requests(operation_id,installation_id,account_id,operation_kind,resource_type,resource_id,request_hash,expected_revision_json,receipt_json,command_target_json)
+      VALUES (?,?,?,?,'project',?,?,?,?,?)`).run(command.operationId, settings.installation_id, settings.account_id, command.kind, command.projectId, hash,
+      JSON.stringify({ etag: command.expectedRevision }), serializeOperationReceipt(receipt),
+      command.issueNumber === undefined ? null : JSON.stringify({ issue_id: command.issueId, issue_number: command.issueNumber }));
     db.prepare(`INSERT INTO events(seq,entity_type,entity_id,project_id,operation_id,event_type,entity_revision,facts_json,occurred_at_ms)
       VALUES (?,'project',?,?,?,'issue.settings-updated',?,'{}',?)`).run(seq, command.projectId, command.projectId, command.operationId, revision, now);
     const operation = readOperation(db, command.operationId);

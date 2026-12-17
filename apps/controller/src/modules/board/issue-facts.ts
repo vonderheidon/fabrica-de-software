@@ -1,6 +1,6 @@
 import { isSpecByTitle, type BoardItem } from '#contracts';
 import { interpretIssue } from '../pipeline/index.js';
-import type { IssueObservation } from '../github/index.js';
+import type { CommandIssueState, IssueObservation } from '../github/index.js';
 import type { Mapping } from './context.js';
 import { isReadyForAgent } from './flow.js';
 
@@ -65,11 +65,24 @@ export const isSpecWithoutTickets = (facts: Pick<IssueFacts, 'title' | 'subIssue
 export const readCriteria = (facts: Pick<IssueFacts, 'title' | 'body' | 'agentBrief'>): ReturnType<typeof interpretIssue> => interpretIssue({ title: facts.title ?? '', body: facts.body, agentBrief: facts.agentBrief });
 
 /**
- * The rule of the automatic dispatch, independent of the Status: an open issue of the project repository, solely assigned to the account, labeled
- * `ready-for-agent` (the flow's only state the pipeline runs), without sub-issues (a Spec runs through its tickets), with no open blocker, valid criteria and a complete read. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
+ * Disponível except the open blockers, as the account may take it (free, or already solely its own): an open issue of the project repository, labeled
+ * `ready-for-agent` (the flow's only state the pipeline runs), without sub-issues (a Spec runs through its tickets), with valid criteria and a complete read.
+ * The condition to go to the Fila Ready: a card held back only by blockers waits there. `criteriaValid` is the reading of `readCriteria`, which the caller usually needs for itself.
  */
-export function isEligible(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
-  return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId
-    && rule.accountId !== null && facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId && facts.openBlockers.length === 0 && criteriaValid
+export function isQueueable(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
+  return facts.complete && facts.state === 'OPEN' && rule.repositoryId !== null && facts.repositoryId === rule.repositoryId && rule.accountId !== null
+    && (facts.assignees.length === 0 || (facts.assignees.length === 1 && facts.assignees[0]!.id === rule.accountId)) && criteriaValid
     && facts.subIssues === null && !isSpecWithoutTickets(facts) && isReadyForAgent(facts.labels);
+}
+
+/** The rule of the automatic dispatch, independent of the Status: `isQueueable`, solely assigned to the account and with no open blocker. */
+export function isEligible(facts: IssueFacts, rule: { repositoryId: string | null; accountId: string | null }, criteriaValid: boolean): boolean {
+  return isQueueable(facts, rule, criteriaValid) && facts.assignees.length === 1 && facts.openBlockers.length === 0;
+}
+
+/** The observation after a write: what the write returned replaces what the issue showed; what only a read has (Agent Brief, sub-issues, parent) stays. Memberships are replaced project by project. */
+export function observationAfterWrite(before: IssueObservation, state: CommandIssueState): IssueObservation {
+  const { memberships, ...issue } = state;
+  return { ...before, issue: { ...before.issue, ...issue,
+    memberships: [...before.issue.memberships.filter(kept => !memberships.some(returned => returned.projectId === kept.projectId)), ...memberships] } };
 }

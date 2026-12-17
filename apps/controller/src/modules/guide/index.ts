@@ -6,8 +6,8 @@ import { OperationError, type Storage } from '../storage/index.js';
 export interface GuideDependencies {
   storage: Pick<Storage, 'getGlobalConfiguration' | 'getProject'>;
   execution: Pick<Execution, 'openGuideSession'>;
-  /** Only its public `sync`: the Quadro is read again when a session ends. */
-  board: Pick<Board, 'sync'>;
+  /** Only its public `refresh`: the Quadro is read again when a session ends. */
+  board: Pick<Board, 'refresh'>;
   /** The gate of the required skills: rejects with the reason when any is missing. */
   requireSkills: () => Promise<void>;
   logFailure: (code: string) => void;
@@ -60,7 +60,7 @@ export function createGuide({ storage, execution, board, requireSkills, logFailu
       return execution.openGuideSession({ projectId, cwd: project.source.location, profile, newSession,
         briefing: [briefing, profile.guidance].filter(Boolean).join('\n\n'),
         ...(instruction ? { instruction } : {}),
-        onEnded: () => { void board.sync(projectId).catch(() => logFailure('GUIDE_BOARD_SYNC_FAILED')); } });
+        onEnded: () => { void board.refresh(projectId).catch(() => logFailure('GUIDE_BOARD_SYNC_FAILED')); } });
     },
   };
 }

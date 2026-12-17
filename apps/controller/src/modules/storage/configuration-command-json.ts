@@ -5,7 +5,6 @@ import { storeMapping } from './configuration-json.js';
 // Common snake_case fields were already public before this family changed.
 // These projections never accept legacy aliases at the HTTP boundary.
 function projectChanges(value: ProjectChanges) {
-  const order = value.queue_order;
   return {
     ...(value.source === undefined ? {} : { source: value.source }),
     ...(value.base_branch === undefined ? {} : { baseBranch: value.base_branch }),
@@ -16,9 +15,6 @@ function projectChanges(value: ProjectChanges) {
     ...(value.correction_limit === undefined ? {} : { correctionLimit: value.correction_limit }),
     ...(value.default_delivery_mode === undefined ? {} : { defaultDeliveryMode: value.default_delivery_mode }),
     ...(value.automation_enabled === undefined ? {} : { automationEnabled: value.automation_enabled }),
-    ...(order === undefined ? {} : { queueOrder: {
-      ...(order.use_board_position === undefined ? {} : { useBoardPosition: order.use_board_position }),
-    } }),
     ...(value.guidance === undefined ? {} : { guidance: value.guidance }),
     ...(value.cleanup_workspace === undefined ? {} : { cleanupWorkspace: value.cleanup_workspace }),
   };

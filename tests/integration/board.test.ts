@@ -203,7 +203,7 @@ describe('sync policy', () => {
     const board = dispatchBoard(f, { now });
     await board.tick();
     const dependent = () => Object.values(board.view(alphaId).columns).flat().find(card => card.number === 10)!;
-    expect(dependent().situation).toEqual({ code: 'blocked', blocked_by: [9] });
+    expect(dependent().situation).toEqual({ code: 'blocked', blocked_by: [9], queueable: true });
     const revision = board.view(alphaId).revision;
     board.github.listBoardItems.mockClear();
     board.statusProjected(f.projectId, 'I_test', STATUS.done);
@@ -795,6 +795,14 @@ describe('Ajustes da issue', () => {
     expect(stale.json()).toMatchObject({ code: 'REVISION_CONFLICT' });
     expect((await s.get()).json<IssueView>().settings.saved?.guidance).toBe('Siga o estilo');
     expect((await s.write('PUT', String(saved.headers.etag), { ...input, delivery_mode: 'pr' })).json<IssueSettingsSaved>().settings.saved?.revision).toBe(2);
+  });
+
+  it('records the issue number in the History context of the saved settings, so the Histórico can say "#31 · Ajustes da issue salvos"', async () => {
+    const s = await opened();
+    const input: IssueSettingsInput = { ...none, guidance: 'Siga o estilo' };
+    expect((await s.write('PUT', await s.etag(), input)).statusCode).toBe(200);
+    const event = s.f.storage.getEvents({}).items.find(item => item.eventType === 'issue.settings-updated');
+    expect(event?.context?.issueNumber).toBe(31);
   });
 
   it('answers a repeated command with the original receipt, and refuses the same key with another body', async () => {

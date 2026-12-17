@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import { AttemptWorkspaceSnapshot, managedWorkspaceReference, ProjectRevision, ScaffoldPlan } from '#contracts';
-import { readDeliveryBranchDefault, readQueueOrderJson, readStatusOptionIds } from './configuration-json.js';
+import { readDeliveryBranchDefault, readStatusOptionIds } from './configuration-json.js';
 import { digest } from './configuration-reads.js';
 import { StorageError } from './errors.js';
 import { readSettings } from './settings.js';
@@ -172,7 +172,7 @@ export function loadSchemaRecognitionResources(): SchemaRecognitionResources {
     const document = readRecognitionDocument(JSON.parse(
       readFileSync(new URL('schema-recognition.v1.json', resourceDirectory), 'utf8'),
     ) as unknown);
-    const schemaSql = readFileSync(new URL('initial-schema.v68.sql', resourceDirectory), 'utf8');
+    const schemaSql = readFileSync(new URL('initial-schema.v69.sql', resourceDirectory), 'utf8');
     if (sha256(schemaSql) !== document.schema_sql_sha256) throw new StorageError('MIGRATION_RESOURCES_INVALID');
     const upgradeMigration = document.historical_ledger.at(-1);
     if (!upgradeMigration) throw new StorageError('MIGRATION_RESOURCES_INVALID');
@@ -248,7 +248,6 @@ function inspectProjectRevisions(db: Database.Database): void {
       correction_limit: row.correction_limit,
       default_delivery_mode: row.default_delivery_mode,
       automation_enabled: row.automation_enabled === 1,
-      queue_order: readQueueOrderJson(parseJson(row.queue_order_json, 'PROJECT_DATA_INVALID')),
       guidance: row.guidance,
     };
     if (!Value.Check(ProjectRevision, revision)) throw new StorageError('PROJECT_DATA_INVALID');

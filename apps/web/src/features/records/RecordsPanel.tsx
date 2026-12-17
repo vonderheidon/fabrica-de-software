@@ -42,7 +42,7 @@ export function RecordsPanel({ filters, onFilterChange }: Props) {
       <div className="records-event-list">{records.page?.items.map((event) => {
         const context = event.context;
         const role = context?.role === 'implementer' ? 'Implementador' : context?.role === 'reviewer' ? 'Revisor' : null;
-        const title = event.event_type === 'result-accepted' && role ? `Resultado do ${role} recebido` : operatorEventLabel(event.event_type);
+        const title = event.event_type === 'result-accepted' && role ? `Resultado do ${role} recebido` : operatorEventLabel(event.event_type, { issueNumber: context?.issue_number, destination: context?.destination });
         return <article className="event record-event" key={event.seq}>
           <time dateTime={new Date(event.occurred_at_ms).toISOString()}><span>{new Date(event.occurred_at_ms).toLocaleDateString('pt-BR')}</span><small>{new Date(event.occurred_at_ms).toLocaleTimeString('pt-BR')}</small></time>
           <div className="record-event-content"><b>{title}</b>

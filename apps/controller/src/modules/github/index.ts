@@ -1,7 +1,7 @@
 import { createClient } from './client.js';
 import type { IssueObservation, IssueQueueContext } from './client.js';
 import { createEffectWriter, createOperatorCommandWriter, type GitHubMutationAuthorization, type AttemptEffectAuthorization, type OperatorCommandAuthorization, type GitHubEffectRequest } from './effects.js';
-export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandKind, OperatorCommandRequest, OperatorCommandResult, OperatorCommandAuthorization, OperatorCommandGrant, OperatorCommandRegistry } from './effects.js';
+export type { GitHubMutationAuthorization, GitHubEffectRequest, OperatorCommand, OperatorCommandKind, OperatorCommandRequest, OperatorCommandResult, ObservedIssue, CommandIssueState, OperatorCommandAuthorization, OperatorCommandGrant, OperatorCommandRegistry } from './effects.js';
 export type { RepositoryLabel, RepositoryLabelEntry, RepositoryLabelsTarget, ScaffoldAuthorization } from './scaffold.js';
 export type { AttemptEffectAuthorization } from './effects.js';
 import { GraphQLReader, createGhRunner, GitHubRunnerError, queryGhAuthentication, type GhRunner, type GitHubBeforeSendContext, type GitHubRunnerControl, type GitHubContext } from './transport.js';
@@ -19,6 +19,7 @@ export { assessIssueReadiness } from './client.js';
 ;
 export type { GitHubRateLimitSnapshot } from './transport.js';
 export { agentBriefOf } from './agent-brief.js';
+export type { ProjectWorkflow } from './client.js';
 export type { IssueObservation, IssueCommentConfirmationContext, IssueStatusConfirmationContext, IssueQueueContext, RepositoryOpenIssue } from './client.js';
 export type { GitHubContext, GitHubHostAccess } from './transport.js';
 export type { GitHubBeforeSendContext } from './transport.js';
@@ -109,7 +110,7 @@ export function createGitHub(options: GitHubOptions = {}) {
     /** The only write outside an attempt: refused unless the host granted `operator_command` and `authorize` (registered operation, issue version) passes in `beforeSend`. */
     mutateOperatorCommand: async (request: import('./effects.js').OperatorCommandRequest) => {
       try { return await writeOperatorCommand(request); }
-      finally { if (request.command.kind === 'set_status') client.invalidateProject(request.command.projectId); }
+      finally { if (request.command.kind === 'set_status' || request.command.kind === 'set_position') client.invalidateProject(request.command.projectId); }
     },
     reconcilePullRequest: (effect: import('#contracts').EffectView, accountId: string) => inspectPullRequest(reader, effect, accountId),
     observeExecutable: () => observeGitHubCli(options.context),

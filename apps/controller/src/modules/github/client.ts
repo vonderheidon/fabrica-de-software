@@ -23,7 +23,7 @@ function validBranch(branch: unknown): branch is string {
     !branch.endsWith('/') && !branch.endsWith('.') && !branch.includes('..') && !branch.includes('@{') &&
     branch !== '@' && branch.split('/').every((part) => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'));
 }
-function repository(node: unknown): GitHubRepository {
+export function repository(node: unknown): GitHubRepository {
   const raw = object(node);
   return checked(GitHubRepository, {
     id: raw.id, owner: raw.owner, name: raw.name, url: raw.url, isArchived: raw.isArchived, isPrivate: raw.isPrivate,
@@ -49,6 +49,8 @@ function mapResponse<T>(response: GitHubQueryResult<Record<string, unknown>>, se
     return { ...response, data: decode(value) };
   } catch { return result('unavailable', null, ['RESPONSE_INVALID']); }
 }
+/** A built-in automation of a GitHub Project and whether it is on. */
+export interface ProjectWorkflow { name: string; enabled: boolean }
 export type ProjectSelection = GitHubProjectSelection;
 export type IssueReference = GitHubIssueReference;
 export interface RepositoryOpenIssue {
@@ -267,7 +269,7 @@ function decodeProjectItem(node: Record<string, unknown>) {
   return { item, content, kind, itemUpdatedAt };
 }
 /** A capped connection of an issue read inline: its nodes and whether GitHub has more. */
-function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T): { nodes: T[]; complete: boolean } {
+export function cappedConnection<T>(connection: unknown, decode: (node: unknown) => T): { nodes: T[]; complete: boolean } {
   const raw = object(connection);
   if (!Array.isArray(raw.nodes)) throw new Error('RESPONSE_INVALID');
   return { nodes: raw.nodes.map(decode), complete: object(raw.pageInfo).hasNextPage === false };
@@ -549,6 +551,18 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
       return { ...page, data: total };
     } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
   }
+  /** The workflows of the Project `id` (the built-in automations) for 1 point. Never part of the periodic reads: only Configurar fluxo and the Sincronizar the operator asks for. A list GitHub did not return whole is `partial`. */
+  async function getProjectWorkflows(id: string): Promise<GitHubQueryResult<ProjectWorkflow[]>> {
+    if (!Value.Check(GitHubProject.properties.id, id)) return invalid();
+    const page = await rootReader.scope().query(queries.projectWorkflowsQuery, { id });
+    if (!page.data) return { ...page, data: null };
+    try {
+      const connection = child(page.data, 'node', 'workflows');
+      if (connection === null) return page.state === 'complete' ? inaccessible() : { ...page, data: null };
+      const read = cappedConnection(connection, (node) => { const raw = object(node); return { name: string(raw.name), enabled: checked(Type.Boolean(), raw.enabled) }; });
+      return { ...page, state: page.state === 'complete' && !read.complete ? 'partial' : page.state, data: read.nodes };
+    } catch { return result('unavailable', null, ['RESPONSE_INVALID'], page.retryAtMs); }
+  }
   /** One request for the authority and the scope of the issue `id`, with the project `projectId` when given. */
   async function getIssueObservation(id: string, projectId: string | null): Promise<GitHubQueryResult<IssueObservation>> {
     if (!Value.Check(GitHubId, id) || (projectId !== null && !Value.Check(GitHubProject.properties.id, projectId))) return invalid();
@@ -643,7 +657,7 @@ export function createClient(rootReader: GraphQLReader, options: ClientOptions =
     if (context.data && context.data.id !== id) return result('unavailable', null, ['RESPONSE_INVALID']);
     return context;
   }
-  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, listRepositoryOpenIssues, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, countProjectIssues, getIssueObservation, getIssueContext, getIssueContextById };
+  return { getRateLimitSnapshot: () => rootReader.getRateLimitSnapshot(), isQuotaLow, invalidateProject, getIdentity, getCommitIdentity, getProjectOwner, listRepositories, listBranches, getRepository, resolveBranch, listProjects, listRepositoryProjects, listRepositoryOpenIssues, getProject, validateProjectSelection, listProjectItems, listBoardItems, getBoardIssue, getIssueAgentBrief, listMapChildren, countProjectIssues, getProjectWorkflows, getIssueObservation, getIssueContext, getIssueContextById };
 }
 function baseIssue(issue: Record<string, unknown>) {
   return { id: issue.id, number: issue.number, url: issue.url, title: issue.title, body: issue.body, state: issue.state, repository: repository(issue.repository), labels: labelNames(issue.labels).nodes };

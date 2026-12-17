@@ -1,6 +1,6 @@
 import type { BoardItem } from '#contracts';
 import type { IssueObservation } from '../github/index.js';
-import { fingerprintOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
+import { fingerprintOf, stampLocal, type BoardContext, type Mapping, type Snapshot } from './context.js';
 import { membershipOf, statusOf } from './issue-facts.js';
 
 const ASSIGNEES_READ = 10;
@@ -30,6 +30,7 @@ export function createLocalUpdates(ctx: BoardContext) {
     const after = rewrite(before, mapping);
     if (fingerprintOf(after) === fingerprintOf(before)) return;
     snapshot.items[index] = after;
+    stampLocal(snapshot, [after.id]);
     announce(projectId, snapshot);
   }
 
@@ -54,10 +55,16 @@ export function createLocalUpdates(ctx: BoardContext) {
         const after = unblocked(id === projectId && mapping && item.contentId === issueId ? own(item, mapping) : item, issueId);
         return fingerprintOf(after) === fingerprintOf(item) ? item : after;
       };
-      const items = snapshot.items.map(rewrite);
-      const done = snapshot.done?.map(rewrite) ?? null;
-      if (items.every((item, index) => item === snapshot.items[index]) && (done?.every((item, index) => item === snapshot.done![index]) ?? true)) continue;
+      const before = snapshot.items;
+      let items = before.map(rewrite);
+      let done = snapshot.done?.map(rewrite) ?? null;
+      const changed = items.filter((item, index) => item !== before[index]).map(item => item.id);
+      // A Done already read follows the card that just got there (the drag of a closed issue to Done): the open columns no longer hold it.
+      const arrived = done && mapping && id === projectId ? items.find(item => item.contentId === issueId && item.status?.optionId === mapping.status_option_ids.delivered) : undefined;
+      if (arrived && done) { items = items.filter(item => item !== arrived); done = [arrived, ...done]; }
+      if (!arrived && items.every((item, index) => item === snapshot.items[index]) && (done?.every((item, index) => item === snapshot.done![index]) ?? true)) continue;
       snapshot.items = items; snapshot.done = done;
+      stampLocal(snapshot, arrived ? [...changed, arrived.id] : changed);
       announce(id, snapshot);
     }
   }
@@ -72,7 +79,37 @@ export function createLocalUpdates(ctx: BoardContext) {
     return { ...status, issue: { ...kept, ...(issue.agentBrief !== undefined ? { agentBrief: issue.agentBrief } : {}), state: issue.state, assignees: issue.assignees.slice(0, ASSIGNEES_READ), assigneesComplete: issue.assignees.length <= ASSIGNEES_READ } };
   };
 
+  /**
+   * The card of `itemId` was placed right after `afterItemId` (null: first) on GitHub. `order` is the order the write answered with (the ids of the Project's
+   * items); when it covers every open card of the snapshot it is the new order, else the card is moved after `afterItemId` by hand. The positions are renumbered
+   * as a sync numbers them, so the Fila Ready and the next automatic start follow the new order with no read of the Board.
+   */
+  function placed(projectId: string, itemId: string, afterItemId: string | null, order: readonly string[] | null): void {
+    const snapshot = snapshots.get(projectId);
+    if (!snapshot) return;
+    let items: BoardItem[];
+    if (order && snapshot.items.every(item => order.includes(item.id))) {
+      const rank = new Map(order.map((id, index) => [id, index]));
+      items = [...snapshot.items].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    } else {
+      // The write's answer is only the first 100 items of the Project (`items(first:100)` in the position mutation), so it may not cover every card of a larger Quadro.
+      // Then the card is placed locally right after `afterItemId`, which is where GitHub put it; the order of the others stays as the last sync read it until the next sync.
+      const moved = snapshot.items.find(item => item.id === itemId);
+      const rest = snapshot.items.filter(item => item !== moved);
+      const at = afterItemId === null ? 0 : rest.findIndex(item => item.id === afterItemId) + 1;
+      if (!moved || at === 0 && afterItemId !== null) return;
+      items = [...rest.slice(0, at), moved, ...rest.slice(at)];
+    }
+    items = items.map((item, index) => item.position === index + 1 ? item : { ...item, position: index + 1 });
+    if (items.every((item, index) => item === snapshot.items[index])) return;
+    snapshot.items = items;
+    stampLocal(snapshot, [itemId], true);
+    announce(projectId, snapshot);
+  }
+
   return {
+    /** The reorder GitHub accepted: the snapshot follows the new order. */
+    placed,
     /** An attempt started: the cards of the project answer `running` from the Fábrica's records, so every tab only has to ask again. */
     attemptStarted(projectId: string): void {
       const snapshot = snapshots.get(projectId);

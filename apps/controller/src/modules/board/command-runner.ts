@@ -13,13 +13,13 @@ export const newOutcomes = <O extends Outcome>(): Outcomes<O> => ({ running: new
 export interface CommandPlan<O extends Outcome> {
   /** A command registered earlier, answered from what storage recorded of it; a command never concluded (the controller stopped in the middle) assumes nothing about GitHub. */
   replayFrom(state: IssueCommandState): O;
-  /** Refuses before anything is registered or written; answers with the conclusion (writes and confirms) to run once the operation exists. */
-  beforeRegistering(): Promise<() => Promise<O>>;
+  /** Refuses before anything is registered or written; answers with the number of the card (what the Histórico shows) and the conclusion (writes and confirms) to run once the operation exists. */
+  beforeRegistering(): Promise<{ issueNumber: number; conclude: () => Promise<O> }>;
 }
 
-/** Runs the operator commands: one at a time, each registered before any GitHub write, concluded by a readback and replayed by its Idempotency-Key. */
-export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQuietly' | 'scopeOf' | 'resetCadence'>) {
-  const { storage, now, run } = ctx;
+/** Runs the operator commands: one at a time, each registered before any GitHub write, confirmed by what its writes return and replayed by its Idempotency-Key. */
+export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'resetCadence'>) {
+  const { storage } = ctx;
   let chain: Promise<unknown> = Promise.resolve();
 
   /** One operator command at a time; a repeated Idempotency-Key shares the one in flight. */
@@ -35,7 +35,7 @@ export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQui
 
   /**
    * The life of a command: a repeated Idempotency-Key answers with what the first call concluded; otherwise the plan refuses before anything is
-   * registered, the operation is registered, the conclusion writes and confirms, and the Board reads again so every tab learns what happened.
+   * registered, the operation is registered, and the conclusion writes and confirms. The Board is not read again: the card of the snapshot already follows the state the writes returned, and every tab learns it from `board.updated`.
    */
   async function runCommand<O extends Outcome>(outcomes: Outcomes<O>, command: IssueCommand, plan: CommandPlan<O>): Promise<O> {
     const { operationId, projectId } = command;
@@ -47,15 +47,13 @@ export function createCommandRunner(ctx: BoardContext, sync: Pick<Sync, 'syncQui
         return outcome;
       }
     }
-    const conclude = await plan.beforeRegistering();
+    const { issueNumber, conclude } = await plan.beforeRegistering();
     // From here on the operation exists: every GitHub write asserts it in `beforeSend`.
-    storage.registerIssueCommand(command);
+    storage.registerIssueCommand({ ...command, issueNumber });
     const outcome = await conclude();
     storage.finishIssueCommand(operationId, projectId, command.kind, outcome.result);
     outcomes.concluded.set(operationId, outcome);
     if (outcomes.concluded.size > RECENT_OUTCOMES) outcomes.concluded.delete(outcomes.concluded.keys().next().value!);
-    // A started attempt is followed by its own writes and watch (`attemptStarted`): the Board is not scanned while it runs.
-    if (outcome.result !== 'started' && now() >= run.blockedUntilMs) await sync.syncQuietly(projectId, sync.scopeOf(projectId));
     sync.resetCadence(projectId);
     return outcome;
   }

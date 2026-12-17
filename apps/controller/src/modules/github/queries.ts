@@ -78,3 +78,30 @@ export const projectIssueCountQuery = `query FactoryProjectIssueCount($id:ID!) {
 export const boardDoneItemsQuery = `query FactoryBoardDoneItems($id:ID!) { node(id:$id) { ... on ProjectV2 { items(first:20,query:"status:Done",orderBy:{field:POSITION,direction:DESC}) { nodes { ${boardSummaryFields} } ${page} } } } }`;
 /** Open issues of a repository, read by Configurar fluxo to offer batch `ready-for-agent` confirmation. */
 export const repositoryOpenIssuesQuery = `query FactoryRepositoryOpenIssues($id:ID!,$cursor:String) { node(id:$id) { ... on Repository { id issues(first:50,after:$cursor,states:[OPEN],orderBy:{field:CREATED_AT,direction:ASC}) { nodes { id number title body state url labels(first:50) { nodes { name } ${page} } comments(last:${briefWindow}) { ${briefComments} } subIssuesSummary { total completed } } ${page} } } } }`;
+/**
+ * What an operator-command mutation asks back (never a separate read): the state its own `beforeSend` and its caller check, in the shape of the
+ * observation of the issue (assignees, state, labels, blockers, body for the criteria, and the Status in the Project). A connection that does not
+ * fit the first page makes the answer unusable, and the caller reads instead.
+ */
+const commandIssueFields = `id number title url body state repository { ${repositoryFields} } assignees(first:100) { nodes { ${accountFields} } ${page} } labels(first:50) { nodes { name } ${page} } blockedBy(first:100) { nodes { id number title url state } ${page} }`;
+const commandAssignable = `assignable { __typename ... on Issue { ${commandIssueFields} projectItems(first:100,includeArchived:true) { nodes { id isArchived project { id } fieldValues(first:100) { ${statusValueFields} ${page} } } ${page} } } }`;
+/** The workflows of a Project (the built-in automations): whether "Item closed" is on. Read only when the operator asks (Configurar fluxo, Sincronizar). */
+export const projectWorkflowsQuery = `query FactoryProjectWorkflows($id:ID!) { node(id:$id) { __typename ... on ProjectV2 { workflows(first:100) { nodes { name enabled } ${page} } } } }`;
+export const operatorAssignMutation = `mutation FactoryOperatorAssign($input:AddAssigneesToAssignableInput!) {
+  addAssigneesToAssignable(input:$input) { clientMutationId ${commandAssignable} }
+}`;
+export const operatorUnassignMutation = `mutation FactoryOperatorUnassign($input:RemoveAssigneesFromAssignableInput!) {
+  removeAssigneesFromAssignable(input:$input) { clientMutationId ${commandAssignable} }
+}`;
+/**
+ * The reorder asks back the order of the Project (the first page of its items, in position order): the confirmation of the write and the new positions of the Quadro.
+ * Without `pageInfo`: GitHub fails the whole answer of this mutation ("Something went wrong") when it is asked for, after the position was already written.
+ */
+export const operatorPositionMutation = `mutation FactoryOperatorPosition($input:UpdateProjectV2ItemPositionInput!) {
+  updateProjectV2ItemPosition(input:$input) { clientMutationId items(first:100) { nodes { id } } }
+}`;
+export const operatorStatusMutation = `mutation FactoryOperatorStatus($input:UpdateProjectV2ItemFieldValueInput!) {
+  updateProjectV2ItemFieldValue(input:$input) { clientMutationId projectV2Item { id isArchived project { id }
+    status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId field { ... on ProjectV2SingleSelectField { id } } } }
+    content { __typename ... on Issue { ${commandIssueFields} } } } }
+}`;

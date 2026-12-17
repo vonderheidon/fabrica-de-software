@@ -366,3 +366,18 @@ describe('observation cycle', () => {
     expect(read).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('workflows of the Project', () => {
+  it('AC-6: reads the workflows of the Project with one request and says which are on', async () => {
+    const { client, calls } = counted([http({ data: { node: { __typename: 'ProjectV2', workflows: page([{ name: 'Item closed', enabled: false }, { name: 'Item added to project', enabled: true }]) } } })]);
+    const response = await client.getProjectWorkflows('PVT_1');
+    expect(response).toMatchObject({ state: 'complete', data: [{ name: 'Item closed', enabled: false }, { name: 'Item added to project', enabled: true }] });
+    expect(calls).toHaveLength(1);
+    expect(graphqlCost(calls[0]!.query)).toBe(1);
+  });
+
+  it('AC-6: a list GitHub did not return whole is partial, never read as "Item closed" off', async () => {
+    const { client } = counted([http({ data: { node: { __typename: 'ProjectV2', workflows: page([{ name: 'Item added to project', enabled: true }], 'X') } } })]);
+    expect(await client.getProjectWorkflows('PVT_1')).toMatchObject({ state: 'partial' });
+  });
+});

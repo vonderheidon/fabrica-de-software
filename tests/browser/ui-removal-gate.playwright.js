@@ -28,7 +28,6 @@ async (page) => {
   let configWrites = 0;
   let configRevision = 1;
   let savedGuidance = '';
-  let savedBoardPosition = true;
   let boardReads = 0;
   let esteiraOn = false;
   let esteiraWrites = 0;
@@ -68,7 +67,7 @@ async (page) => {
   const projectConfiguration = {
     source: { ...projectSummary.source }, base_branch: 'main', delivery_branch: null, github_project: mapping,
     implementer_profile_id: profiles[0].id, reviewer_profile_id: profiles[1].id, correction_limit: 2,
-    default_delivery_mode: 'icr', automation_enabled: false, queue_order: { use_board_position: true }, guidance: '',
+    default_delivery_mode: 'icr', automation_enabled: false, guidance: '',
   };
   const projectStorage = {
     managed_root: null, original_path: 'C:/controlled/operator-project', locations: [], transition_plan: null,
@@ -82,7 +81,7 @@ async (page) => {
   const board = { id: mapping.id, owner: { id: mapping.owner_id, login: 'example', kind: 'organization' }, number: 1, title: 'Projeto', url: 'https://github.com/orgs/example/projects/1', closed: false };
   const statusFields = [{ id: mapping.status_field_id, name: 'Status', options: statusOptions }];
 
-  const projectRevision = () => ({ ...projectConfiguration, guidance: savedGuidance, queue_order: { use_board_position: savedBoardPosition }, id: id(700 + configRevision), project_id: projectId, revision: configRevision, created_at_ms: now + configRevision });
+  const projectRevision = () => ({ ...projectConfiguration, guidance: savedGuidance, id: id(700 + configRevision), project_id: projectId, revision: configRevision, created_at_ms: now + configRevision });
   const settingsView = () => ({ ...settings, settings: { ...settings.settings, revision: configRevision } });
   const configurationView = () => ({
     deletion: null, configuration_lock: null, configuration: projectRevision(), storage: projectStorage,
@@ -213,7 +212,6 @@ async (page) => {
       if (configWrites === 3) return reply(route, { code: 'CONFIGURATION_SAVE_FAILED', message: 'Falha controlada ao salvar.', request_id: 'controlled-failure' }, 400, null);
       const changes = body?.project_changes ?? {};
       if (typeof changes.guidance === 'string') savedGuidance = changes.guidance;
-      if (typeof changes.queue_order?.use_board_position === 'boolean') savedBoardPosition = changes.queue_order.use_board_position;
       configRevision++;
       const operationId = request.headers()['idempotency-key'] ?? id(950 + configWrites);
       return reply(route, { ...configurationView(), operation_id: operationId, receipt: { revision: configRevision, event_cursor: String(configRevision) } }, 200, `"configuration-${configRevision}"`);
@@ -400,9 +398,7 @@ async (page) => {
     assert(guidanceFocus, 'O campo de orientação não recebeu foco pelo teclado.');
     await page.keyboard.press('Control+A');
     await page.keyboard.type('Rascunho preservado após conflito');
-    const positionFocus = await tabTo(item => item.label.includes('Usar posição do quadro'));
-    assert(positionFocus, 'O controle binário da fila não recebeu foco pelo teclado.');
-    await page.keyboard.press('Space');
+    assert(!(await page.getByText('Usar posição do quadro').count()), 'A opção "Usar posição do quadro" voltou ao formulário.');
     const saveFocus = await tabTo(item => item.tag === 'BUTTON' && item.text === 'Salvar configuração');
     assert(saveFocus, 'Salvar configuração não foi alcançável por teclado.');
     await page.keyboard.press('Enter');

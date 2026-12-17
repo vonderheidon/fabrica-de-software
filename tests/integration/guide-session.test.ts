@@ -30,7 +30,7 @@ function fixture(options: { guideProfile?: boolean; skills?: 'complete' | 'missi
     source: { ...source, repository_id: 'R_1', repository_url: 'https://github.com/o/r' }, originNotes: [] }).resource.id;
   const requests: GuideSessionRequest[] = [];
   const execution = { openGuideSession: vi.fn(async (request: GuideSessionRequest) => { requests.push(request); return { sessionId: 's1', terminalName: 'factory-t1', action: 'opened' as const }; }) } satisfies Pick<Execution, 'openGuideSession'>;
-  const board = { sync: vi.fn(async (_projectId: string) => ({})) };
+  const board = { refresh: vi.fn(async (_projectId: string) => ({})) };
   const requireSkills = vi.fn(async () => {
     if (options.skills === 'missing') throw new OperationError(409, 'REQUIRED_SKILLS_MISSING', 'Faltam skills obrigatórias do plugin mattpocock-skills: tdd.', { recovery: 'Reinicie a Fábrica digitando fabrica no Terminal-âncora.' });
   });
@@ -55,17 +55,17 @@ describe('Conversar com o Guia', () => {
     expect(f.requests[0]!.newSession).toBe(true);
   });
 
-  it('AC-3: the end of the session synchronizes the Quadro of that project through the board', async () => {
+  it('AC-3: the end of the session refreshes the Quadro of that project through the board', async () => {
     const f = fixture();
     await f.guide.open(f.projectId, {});
-    expect(f.board.sync).not.toHaveBeenCalled();
+    expect(f.board.refresh).not.toHaveBeenCalled();
     f.requests[0]!.onEnded();
-    expect(f.board.sync).toHaveBeenCalledWith(f.projectId);
+    expect(f.board.refresh).toHaveBeenCalledWith(f.projectId);
   });
 
   it('AC-3: a sync that fails at the end of the session only reaches the log', async () => {
     const f = fixture();
-    f.board.sync.mockRejectedValueOnce(new Error('rate limited'));
+    f.board.refresh.mockRejectedValueOnce(new Error('rate limited'));
     await f.guide.open(f.projectId, {});
     expect(() => f.requests[0]!.onEnded()).not.toThrow();
     await Promise.resolve(); await Promise.resolve();

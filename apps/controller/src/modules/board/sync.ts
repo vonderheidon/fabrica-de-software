@@ -4,7 +4,7 @@ import { matchesObservedV3StatusMapping } from '../projects/index.js';
 import { isReadyForAgent, placeOf } from './flow.js';
 import { assess, orderWithinProject } from './situation.js';
 import { createPresence, type Presence } from './presence.js';
-import { fingerprintOf, hasActiveAttempt, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
+import { fingerprintOf, hasActiveAttempt, keepLocal, keepLocalDone, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
 
 const MINIMUM_PAUSED_INTERVAL_MS = 60_000;
 const ADAPTIVE_MAX_INTERVAL_MS = 60_000;
@@ -103,7 +103,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     const accountId = rule.accountId; const repositoryId = rule.repositoryId;
     const present = new Set(items.map(item => item.contentId));
     const vanished = previous.filter(item => item.kind === 'issue' && item.contentId && !present.has(item.contentId));
-    const issues = orderWithinProject(items.map(item => assess(item, rule)).filter(card => card.kind === 'issue' && card.issueId !== null && !card.incomplete), configuration.queue_order.use_board_position);
+    const issues = orderWithinProject(items.map(item => assess(item, rule)).filter(card => card.kind === 'issue' && card.issueId !== null && !card.incomplete));
     const observations = [...issues.map(card => {
       const cycle = storage.getQueueCycle(accountId, project.id, card.issueId!);
       const prior = cycle?.consumedAttemptId ? cycle.consumedAttemptId : (!cycle || cycle.cycleNumber === 1) ? storage.getLatestIssueAttempt(repositoryId, card.issueId!)?.id ?? null : null;
@@ -206,6 +206,8 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, maps: new Map<string, MapChildren>(), specs: new Map<string, MapChildren>(), hasIssues: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
     snapshots.set(projectId, snapshot);
     if (!mapping) { snapshot.state = 'unavailable'; snapshot.mappingValid = false; awaiting.delete(projectId); return; }
+    // What the Fábrica confirms from here on is newer than this read's answer: `keepLocal` keeps it when the answer is applied.
+    const since = snapshot.local?.count ?? 0;
     const cache = memoryFor(projectId);
     const hasPrevious = snapshot.syncedAtMs !== null && snapshot.mappingValid;
     let items: GitHubQueryResult<BoardItem[]> | null = null;
@@ -228,7 +230,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       if (probe.state === 'complete' && probe.data && (!done || (done.state === 'complete' && done.data))) {
         if (probeMatches(snapshot.items, probe.data)) {
           const wasSynced = snapshot.state === 'synced';
-          if (done?.data) { snapshot.done = done.data; if (hasAnyIssue(done.data)) snapshot.hasIssues = true; }
+          if (done?.data) { snapshot.done = keepLocalDone(snapshot, done.data, since); if (hasAnyIssue(done.data)) snapshot.hasIssues = true; }
           snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now(); snapshot.stale = false;
           recordCycles(project, configuration, mapping, snapshot.items, snapshot.items);
           awaiting.delete(projectId);
@@ -317,8 +319,8 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       return;
     }
     const previousItems = snapshot.items;
-    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; snapshot.maps = maps; snapshot.specs = specs; }
-    if (done?.data) snapshot.done = done.data;
+    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = keepLocal(snapshot, items.data ?? [], since); snapshot.maps = maps; snapshot.specs = specs; }
+    if (done?.data) snapshot.done = keepLocalDone(snapshot, done.data, since);
     if (hasIssues || (done?.data && hasAnyIssue(done.data))) snapshot.hasIssues = true;
     else if (hasIssues === false && snapshot.hasIssues === null) snapshot.hasIssues = false;
     snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now();
@@ -353,8 +355,30 @@ export function createSync(ctx: BoardContext, tickMs: number) {
   /** A read in the background that only logs its failure. */
   const syncQuietly = (projectId: string, scope: SyncScope): Promise<void> => sync(projectId, scope).catch(() => logFailure('BOARD_SYNC_FAILED'));
 
-  /** `Sincronizar`: drops the cached project, reads again and answers from the fresh snapshot. Refused while GitHub is rate limiting. */
-  async function synchronize(projectId: string): Promise<void> {
+  /**
+   * Whether the Project's "Item closed" automation is on. Read only here, after a `Sincronizar` the operator asked for (Configurar fluxo synchronizes the same way), never by
+   * the automatic reads, and kept in memory with the snapshot. A read that did not come back whole leaves what was known; a change is announced like any other news of the Board.
+   */
+  async function readItemClosedWorkflow(projectId: string): Promise<void> {
+    const mapping = storage.getConfiguration(projectId).view.configuration.github_project;
+    const snapshot = snapshots.get(projectId);
+    if (!mapping || !snapshot || !github.getProjectWorkflows || now() < run.blockedUntilMs) return;
+    const read = await github.getProjectWorkflows(mapping.id).catch(() => null);
+    if (!read) { logFailure('BOARD_WORKFLOWS_FAILED'); return; }
+    if (read.state === 'rate_limited') run.blockedUntilMs = Math.max(run.blockedUntilMs, read.retryAtMs ?? now() + pollingIntervalMs(ctx));
+    if (run.closed || snapshots.get(projectId) !== snapshot || read.state !== 'complete' || !read.data) return;
+    const state = read.data.some(workflow => workflow.name === 'Item closed' && workflow.enabled) ? 'on' : 'off';
+    if (snapshot.itemClosedWorkflow === state) return;
+    snapshot.itemClosedWorkflow = state;
+    snapshot.revision += 1;
+    storage.recordBoardUpdate(projectId);
+  }
+
+  /**
+   * Drops the cached project and reads it again. Refused while GitHub is rate limiting. `workflow`: also reads the "Item closed" automation, only for what the operator asked
+   * (`Sincronizar`, `Atualizar painel`, Configurar fluxo); the refresh after a Sessão do Guia reads the Board alone.
+   */
+  async function synchronize(projectId: string, workflow: boolean): Promise<void> {
     const configuration = storage.getConfiguration(projectId).view.configuration;
     if (now() < run.blockedUntilMs) {
       throw new OperationError(503, 'GITHUB_RATE_LIMITED', 'O GitHub limitou as consultas. Tente sincronizar depois do horário informado.', {
@@ -363,6 +387,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     if (configuration.github_project) github.invalidateProject(configuration.github_project.id);
     resetCadence(projectId);
     await sync(projectId, { ...scopeOf(projectId), full: true });
+    if (workflow) await readItemClosedWorkflow(projectId);
     resetCadence(projectId);
     dueAtMs.set(projectId, now() + pollingIntervalMs(ctx));
   }
@@ -371,7 +396,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     let synced = 0;
     for (const project of projectList(storage)) {
       if (!storage.getConfiguration(project.id).view.configuration.automation_enabled) continue;
-      await synchronize(project.id);
+      await synchronize(project.id, true);
       synced += 1;
     }
     return synced;

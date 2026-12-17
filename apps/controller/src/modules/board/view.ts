@@ -1,9 +1,9 @@
-import type { BoardColumnKey, BoardQuery, BoardView, IssueSettingsInput, IssueSettingsSection, IssueView, OperationReceipt } from '#contracts';
+import type { BoardQuery, BoardView, IssueSettingsInput, IssueSettingsSection, IssueView, OperationReceipt } from '#contracts';
 import { OperationError } from '../storage/index.js';
 import { assess } from './situation.js';
 import { contentOf, settingsSection } from './issue-view.js';
 import { hasActiveAttempt, ruleOf, type BoardContext } from './context.js';
-import type { Cards } from './cards.js';
+import { laneOf, type Cards } from './cards.js';
 import type { Rotation } from './rotation.js';
 import type { Sync } from './sync.js';
 
@@ -32,7 +32,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     const all = snapshot ? cards.cards(snapshot.items, configuration, { projectId, queue: positions, adjusted }) : [];
     const columns: BoardView['columns'] = { triage: [], maps: [], backlog: [], ready: [], in_progress: [], in_review: [] };
     for (const card of all) {
-      const column: Exclude<BoardColumnKey, 'done'> | 'triage' | 'maps' | null = card.triage ? 'triage' : card.situation.code === 'map' ? 'maps' : card.column === 'done' ? null : card.column;
+      const column = laneOf(card);
       if (column) columns[column].push(card);
     }
     return {
@@ -44,6 +44,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
       columns,
       done: { expanded, loaded: snapshot?.done != null,
         cards: snapshot?.done ? cards.cards(snapshot.done, configuration, { projectId, queue: positions, adjusted }).slice(0, Number(query.done ?? '20')) : [] },
+      ...(snapshot?.itemClosedWorkflow ? { item_closed_workflow: snapshot.itemClosedWorkflow } : {}),
       event_cursor: storage.getGlobalConfiguration().view.event_cursor,
     };
   }
@@ -57,7 +58,7 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     if (!card && !history) throw new OperationError(404, 'ISSUE_NOT_FOUND', 'A issue não está no Quadro nem no histórico deste projeto.', { recovery: 'Sincronize o Quadro e abra a issue de novo.' });
     const configuration = card ? storage.getConfiguration(projectId).view.configuration : null;
     const assessed = item && configuration?.github_project ? assess(item, ruleOf(ctx, configuration, configuration.github_project)) : null;
-    const settings = settingsSection(storage, projectId, issueId, cards.lockFor(projectId, issueId, card));
+    const settings = settingsSection(storage, projectId, issueId, cards.lockFor(projectId, issueId, true, card));
     const attempt = history ? { id: history.id, active: history.active, outcome: history.result, updated_at_ms: history.updatedAtMs } : null;
     return {
       etag: settings.etag,
@@ -71,19 +72,20 @@ export function createView(ctx: BoardContext, { rotation, cards, sync }: { rotat
     };
   }
 
-  /** Saves (`input`) or removes (`null`) the Ajustes da issue. Refused while an attempt of the issue runs, and for saving unless the card is one the operator can execute. A replay of an accepted command skips the checks. */
+  /** Saves (`input`) or removes (`null`) the Ajustes da issue. Refused while an attempt of the issue runs, and for saving unless the card is one the operator can execute or queue. A replay of an accepted command skips the checks. */
   function changeIssueSettings(projectId: string, issueId: string, input: IssueSettingsInput | null, operationId: string, expectedRevision: string | undefined): { operationId: string; receipt: OperationReceipt; settings: IssueSettingsSection } {
     if (!storage.getOperation(operationId)) {
-      const lock = cards.lockFor(projectId, issueId);
+      const lock = cards.lockFor(projectId, issueId, true);
       if (lock === 'attempt_active' || (input !== null && lock !== null)) {
         throw new OperationError(409, lock === 'attempt_active' ? 'ISSUE_ATTEMPT_ACTIVE' : 'ISSUE_NOT_EXECUTABLE',
           lock === 'attempt_active' ? 'Esta issue tem uma tentativa em andamento: os ajustes ficam somente leitura até ela terminar.'
-            : 'Os ajustes só podem ser editados em cards que podem ser executados.', { recovery: 'Sincronize o Quadro e abra a issue de novo.' });
+            : 'Os ajustes só podem ser editados em cards que podem ser executados ou enfileirados.', { recovery: 'Sincronize o Quadro e abra a issue de novo.' });
       }
     }
-    const operation = storage.changeIssueSettings({ projectId, issueId, operationId, expectedRevision,
+    const issueNumber = cards.itemOf(projectId, issueId)?.issue?.number ?? storage.getIssueHistory(projectId, issueId)?.number ?? undefined;
+    const operation = storage.changeIssueSettings({ projectId, issueId, operationId, expectedRevision, ...(issueNumber === undefined ? {} : { issueNumber }),
       ...(input === null ? { kind: 'issue_settings.delete' as const } : { kind: 'issue_settings.save' as const, body: input }) });
-    return { operationId: operation.operation_id, receipt: operation.receipt!, settings: settingsSection(storage, projectId, issueId, cards.lockFor(projectId, issueId)) };
+    return { operationId: operation.operation_id, receipt: operation.receipt!, settings: settingsSection(storage, projectId, issueId, cards.lockFor(projectId, issueId, true)) };
   }
 
   /** `next_candidates` of the Principal: the rotation order read from the snapshots, never from GitHub. */

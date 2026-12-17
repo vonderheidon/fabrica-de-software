@@ -15,9 +15,7 @@ export function configurationCommand(projectChanges: ProjectChanges | null, chan
   if (projectChanges.automation_enabled !== undefined) fields.automation_enabled = projectChanges.automation_enabled;
   if (projectChanges.guidance !== undefined) fields.guidance = projectChanges.guidance;
   if (projectChanges.cleanup_workspace !== undefined) fields.cleanup_workspace = projectChanges.cleanup_workspace;
-  const queue_order = projectChanges.queue_order;
-  const cleanQueueOrder = queue_order === undefined ? undefined : queue_order.use_board_position === undefined ? {} : { use_board_position: queue_order.use_board_position };
-  return { project_changes: { ...fields, ...(cleanQueueOrder === undefined ? {} : { queue_order: cleanQueueOrder }) },
+  return { project_changes: fields,
     ...(Object.keys(changes).length ? { global_changes: changes } : {}), ...profileChanges };
 }
 export function configurationOptionsParams(selection: Pick<ConfigurationOptionsQuery, 'owner_id' | 'github_project_id' | 'status_field_id'>, cursor?: string): URLSearchParams {

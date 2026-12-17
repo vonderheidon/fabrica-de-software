@@ -32,6 +32,10 @@ _Avoid_: Kanban monitorado, tela do GitHub Projects
 Situação de uma issue aberta do Quadro, em Backlog ou Ready, com o rótulo `ready-for-agent`, objetivo e critérios de aceite válidos, sem sub-issues, sem bloqueadores abertos e sem responsável ou com a conta como única responsável.
 _Avoid_: Pronta para Play, pronta
 
+**Fechada fora de Done**:
+Situação de uma issue fechada no GitHub cujo card ficou em outra coluna do Quadro, em geral porque a automação "Item closed" do Project está desligada. O card mostra "Fechada · fora de Done" e é o único que o operador pode arrastar para Done; a Fábrica nunca o move sozinha.
+_Avoid_: Indisponível, issue concluída
+
 **Triagem**:
 Raia do Quadro onde ficam as issues abertas que ainda não entraram no fluxo de execução: sem rótulo de estado, `needs-triage`, `needs-info` ou com rótulos de estado em conflito. Cada card diz o motivo, e a ação do card abre o Guia com `/triage` na issue. Só `ready-for-agent` roda na esteira; `ready-for-human` segue como Implementação humana e `wontfix` não aparece.
 _Avoid_: Backlog, fila de entrada
@@ -69,15 +73,15 @@ Executar sobre uma issue cuja última tentativa terminou sem fechá-la; com a es
 _Avoid_: Nova tentativa automática, retry
 
 **Comando do operador**:
-Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição (numa corrida ou ao arrastar de volta para Backlog) ou mover a issue entre Backlog e Ready.
+Escrita no GitHub fora de uma tentativa, feita só por ação explícita do operador: assumir a issue para a conta, desfazer só a própria atribuição (numa corrida ou ao arrastar de volta para Backlog), mover a issue entre Backlog e Ready (com a posição onde o card foi solto), levar para Done uma issue Fechada fora de Done ou reordenar um card dentro de Backlog ou Ready, o dele ou de um colega, sem mudar a atribuição.
 _Avoid_: Sincronização, automação
 
 **Fila Ready**:
-Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila. Arrastar um card do Backlog para Ready o atribui à conta e o coloca na fila, sem iniciá-lo na hora (a esteira ligada o pega no rodízio; pausada, ele espera); arrastá-lo de volta para Backlog fecha o ciclo e remove só a atribuição da própria conta.
+Issues em Ready atribuídas exclusivamente à conta responsável pela esteira e ainda não consumidas por uma tentativa desde que entraram na fila. Arrastar um card do Backlog para Ready o atribui à conta e o coloca na fila, sem iniciá-lo na hora (a esteira ligada o pega no rodízio; pausada, ele espera); arrastá-lo de volta para Backlog fecha o ciclo e remove só a atribuição da própria conta. Também entra o card bloqueado enfileirado: o que cumpre tudo de Disponível, menos "sem bloqueadores abertos", é arrastado para Ready e espera lá ("Na Fila Ready · aguarda #N"), sem posição e fora de "Próximos candidatos", até o bloqueador fechar; então segue como qualquer card da fila. Executar e Iniciar agora continuam exigindo Disponível.
 _Avoid_: Evento de transição Ready, qualquer card em Ready
 
 **Ordem da fila**:
-Rodízio entre os projetos com automação ligada, por nome (A–Z, ID como desempate), que avança só nos inícios automáticos. Dentro do projeto, usa a posição no quadro quando `use_board_position` está ativa; senão, o número da issue.
+Rodízio entre os projetos com automação ligada, por nome (A–Z, ID como desempate), que avança só nos inícios automáticos. Dentro do projeto, segue sempre a posição no Quadro (a que o operador muda ao reordenar os cards de Ready), com o número da issue só como desempate quando falta posição.
 
 **Tentativa**:
 Execução identificada de uma issue, com configuração de partida, resultados, sessões e evidências próprios. Ela mantém vínculo explícito ao ambiente da issue e não substitui o histórico de tentativas anteriores.

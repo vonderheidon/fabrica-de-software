@@ -28,7 +28,7 @@ function snapshotFiles(filename: string): Record<string, string | null> {
   return Object.fromEntries(files.map(path => [path, existsSync(path) ? sha256(readFileSync(path)) : null]));
 }
 
-function insertProjectWithRevisions(db: Database.Database, includeLegacyInactiveRevision: boolean): string {
+function insertProjectWithRevisions(db: Database.Database, includeLegacyInactiveRevision: boolean, useBoardPosition = true): string {
   const projectId = randomUUID();
   const activeRevisionId = randomUUID();
   const inactiveRevisionId = randomUUID();
@@ -48,7 +48,7 @@ function insertProjectWithRevisions(db: Database.Database, includeLegacyInactive
     }
     insertRevision.run(activeRevisionId, projectId, 2, 'local', 'C:/projects/fixture', null, null, 'main',
       null, null, null, '{}', null, null, 2, 'icr', 0,
-      JSON.stringify({ useBoardPosition: true }), 'Current mapping is absent by choice', '[]', 20);
+      JSON.stringify({ useBoardPosition }), 'Current mapping is absent by choice', '[]', 20);
   }).immediate();
   return projectId;
 }
@@ -121,7 +121,7 @@ describe('fixed local installation', () => {
       resources.push(db);
       expect(db.prepare('SELECT count(*) AS n FROM factory_settings').get()).toEqual({ n: 1 });
       expect(db.prepare('SELECT count(*) AS n FROM schema_migrations').get()).toEqual({ n: 0 });
-      expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 68 });
+      expect(inspectHistory(db)).toEqual({ kind: 'direct', schemaVersion: 69 });
     } finally {
       exec.mockRestore();
     }
@@ -179,6 +179,7 @@ describe('fixed local installation', () => {
       new URL('../../../../../resources/storage/initial-schema.v66.sql', import.meta.url),
       new URL('../../../../../resources/storage/initial-schema.v67.sql', import.meta.url),
       new URL('../../../../../resources/storage/initial-schema.v68.sql', import.meta.url),
+      new URL('../../../../../resources/storage/initial-schema.v69.sql', import.meta.url),
       new URL('../../../../../resources/storage/055_issue_history_repository_reference.sql', import.meta.url),
       new URL('../../../../../resources/storage/056_immediate_controller_shutdown.sql', import.meta.url),
       new URL('../../../../../resources/storage/057_issue_body_effect.sql', import.meta.url),
@@ -192,6 +193,7 @@ describe('fixed local installation', () => {
       new URL('../../../../../resources/storage/065_project_import_setup.sql', import.meta.url),
       new URL('../../../../../resources/storage/066_passage_skill_resource.sql', import.meta.url),
       new URL('../../../../../resources/storage/067_flow_board_operations.sql', import.meta.url),
+      new URL('../../../../../resources/storage/068_command_target.sql', import.meta.url),
       new URL('../../../../../resources/storage/schema-recognition.v1.json', import.meta.url),
     ];
     const resourceHashes = resourcePaths.map(url => sha256(readFileSync(url)));
@@ -207,7 +209,7 @@ describe('fixed local installation', () => {
   });
 
   it.each([
-    ['future version', 'PRAGMA user_version = 69', 'DATABASE_NEWER_THAN_APPLICATION'],
+    ['future version', 'PRAGMA user_version = 70', 'DATABASE_NEWER_THAN_APPLICATION'],
     ['unknown identity', 'PRAGMA application_id = 1', 'DATABASE_UNKNOWN'],
     ['partial schema', 'DROP TABLE project_storage_locations', 'DATABASE_SCHEMA_INCOMPATIBLE'],
   ] as const)('refuses %s without changing the current database files', (_name, sql, code) => {
@@ -306,6 +308,21 @@ describe('fixed local installation', () => {
     );
 
     expect(snapshotFiles(filename)).toEqual(before);
+  });
+
+  it.each([true, false])('AC-8: a revision saved with the retired "use board position" option (%s) still opens and the option is ignored', value => {
+    const path = directory();
+    const first = openStorage({ dataDirectory: path });
+    first.close();
+    const db = new Database(join(path, 'factory.sqlite'));
+    resources.push(db);
+    db.pragma('foreign_keys = ON');
+    const projectId = insertProjectWithRevisions(db, false, value);
+    const storage = openStorage({ dataDirectory: path });
+    resources.push(storage);
+    const { configuration } = storage.getConfiguration(projectId).view;
+    expect(configuration).toMatchObject({ guidance: 'Current mapping is absent by choice', automation_enabled: false });
+    expect(configuration).not.toHaveProperty('queue_order');
   });
 
   it('rejects a completed creation with a retired plan contract before any file change', () => {

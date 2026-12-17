@@ -17,7 +17,6 @@ export const statusOptionIdsJson = Type.Object({
   backlog: text(256), ready: text(256), inProgress: text(256), inReview: text(256), delivered: text(256),
 }, closed);
 export const projectMappingJson = Type.Object({ id: text(256), ownerId: text(256), statusFieldId: text(256), statusOptionIds: statusOptionIdsJson }, closed);
-export const queueOrderJson = Type.Object({ useBoardPosition: Type.Boolean() }, closed);
 const projectConfigurationJson = Type.Object({
   source: Type.Object({ ...OriginSource.properties, repositoryId: Type.Optional(text(256)), repositoryUrl: Type.Optional(text(4096)) }, closed),
   baseBranch: text(1024), deliveryBranch: Type.Optional(Type.Union([Type.Null(), Type.Object({ kind: Type.Union([Type.Literal('new'), Type.Literal('existing')]),
@@ -26,7 +25,9 @@ const projectConfigurationJson = Type.Object({
   githubProject: Type.Union([projectMappingJson, Type.Null()]),
   implementerProfileId: Type.Union([OperationId, Type.Null()]), reviewerProfileId: Type.Union([OperationId, Type.Null()]),
   correctionLimit: Type.Integer({ minimum: 0, maximum: 5 }),
-  defaultDeliveryMode: DeliveryMode, automationEnabled: Type.Boolean(), queueOrder: queueOrderJson,
+  defaultDeliveryMode: DeliveryMode, automationEnabled: Type.Boolean(),
+  /** Revisions before the order inside the project was always the Board position stored `queueOrder.useBoardPosition`; it is read and ignored. */
+  queueOrder: Type.Optional(Type.Unknown()),
   guidance: Type.String({ maxLength: 8192 }), cleanupWorkspace: Type.Optional(Type.Boolean()),
 }, closed);
 const profileChoice = Type.Union([
@@ -84,14 +85,6 @@ export function storeStatusOptions(value: NonNullable<ProjectConfiguration['gith
   };
 }
 
-function readQueueOrder(value: Static<typeof queueOrderJson>): ProjectConfiguration['queue_order'] {
-  return { use_board_position: value.useBoardPosition };
-}
-
-export function storeQueueOrder(value: ProjectConfiguration['queue_order']): Static<typeof queueOrderJson> {
-  return { useBoardPosition: value.use_board_position };
-}
-
 function readSource(value: Static<typeof projectConfigurationJson>['source']): ProjectConfiguration['source'] {
   return {
     kind: value.kind,
@@ -139,7 +132,6 @@ function readProjectConfiguration(value: Static<typeof projectConfigurationJson>
     correction_limit: value.correctionLimit,
     default_delivery_mode: value.defaultDeliveryMode,
     automation_enabled: value.automationEnabled,
-    queue_order: readQueueOrder(value.queueOrder),
     guidance: value.guidance,
     ...(value.cleanupWorkspace === undefined ? {} : { cleanup_workspace: value.cleanupWorkspace }),
   };
@@ -156,7 +148,6 @@ function storeProjectConfiguration(value: ProjectConfiguration): Static<typeof p
     correctionLimit: value.correction_limit,
     defaultDeliveryMode: value.default_delivery_mode,
     automationEnabled: value.automation_enabled,
-    queueOrder: storeQueueOrder(value.queue_order),
     guidance: value.guidance,
     ...(value.cleanup_workspace === undefined ? {} : { cleanupWorkspace: value.cleanup_workspace }),
   };
@@ -299,10 +290,6 @@ export function storeChoices(value: PreparationChoices): Static<typeof preparati
 export function readStatusOptionIds(value: unknown): NonNullable<ProjectConfiguration['github_project']>['status_option_ids'] {
   if (!Value.Check(statusOptionIdsJson, value)) throw new StorageError('PROJECT_DATA_INVALID');
   return readStatusOptions(value);
-}
-export function readQueueOrderJson(value: unknown): ProjectConfiguration['queue_order'] {
-  if (!Value.Check(queueOrderJson, value)) throw new StorageError('PROJECT_DATA_INVALID');
-  return readQueueOrder(value);
 }
 
 const scopeChangeJson = Type.Object({ ...ScopeChange.properties,

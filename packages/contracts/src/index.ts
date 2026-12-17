@@ -38,4 +38,5 @@ export * from './delivery-summary.js';
 export * from './project-imports.js';
 export * from './flow-setup.js';
 export * from './flow-labels.js';
+export * from './controller-events.js';
 export * from './update-notice.js';

@@ -88,28 +88,16 @@ function readPath(source: Record<string, unknown>, path: readonly string[]): unk
 const currentProjectDraftFields = new Set([
   'source', 'base_branch', 'delivery_branch', 'github_project', 'implementer_profile_id',
   'reviewer_profile_id', 'correction_limit', 'default_delivery_mode', 'automation_enabled',
-  'queue_order', 'guidance', 'cleanup_workspace',
+  'guidance', 'cleanup_workspace',
 ]);
 const currentGlobalDraftFields = new Set(['projects_root', 'automation_enabled', 'time_defaults', 'artifact_policy']);
 
 function isCurrentEditorPath(path: string): boolean {
-  const [section, field, child] = path.split('.');
-  if (section === 'project') {
-    return field !== undefined && currentProjectDraftFields.has(field) &&
-      (field !== 'queue_order' || child === undefined || child === 'use_board_position');
-  }
+  const [section, field] = path.split('.');
+  if (section === 'project') return field !== undefined && currentProjectDraftFields.has(field);
   return section === 'global' && field !== undefined && currentGlobalDraftFields.has(field);
 }
 function applyProjectDraftValue(target: ProjectConfiguration, path: readonly string[], value: unknown): void {
-  if (path[0] === 'queue_order') {
-    if (path.length === 1) {
-      if (value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { use_board_position?: unknown }).use_board_position === 'boolean') {
-        target.queue_order = { use_board_position: (value as { use_board_position: boolean }).use_board_position };
-      }
-      return;
-    }
-    if (path[1] !== 'use_board_position') return;
-  }
   setPath(target as unknown as Record<string, unknown>, path, value);
 }
 function rebaseDraft(latest: EditorDraft, saved: EditorDraft): EditorDraft {
@@ -484,7 +472,7 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
     }
     const projectChanges: ProjectChanges = {};
     if (!revalidateProjectsRoot && projectId && isConfigurationView(baseline) && draft.project) {
-      for (const key of ['source', 'base_branch', 'delivery_branch', 'implementer_profile_id', 'reviewer_profile_id', 'correction_limit', 'default_delivery_mode', 'automation_enabled', 'queue_order', 'guidance', 'cleanup_workspace'] as const) {
+      for (const key of ['source', 'base_branch', 'delivery_branch', 'implementer_profile_id', 'reviewer_profile_id', 'correction_limit', 'default_delivery_mode', 'automation_enabled', 'guidance', 'cleanup_workspace'] as const) {
         if (!same(baseline.configuration[key], draft.project[key])) Object.assign(projectChanges, { [key]: draft.project[key] });
       }
       const nextMapping = draft.project.github_project;
@@ -712,7 +700,6 @@ export function ProjectConfigurationForm({ projectId, onSaveIssue, onDraftStateC
             <NumberField brief="De 0 a 5 rodadas de correção." label="Limite de correções" value={draft.project.correction_limit} min={0} max={5} onChange={(value) => updateProject((current) => ({ ...current, correction_limit: Math.max(0, Math.min(5, value)) }))} />
             <Checkbox brief="Inicia sozinho as issues que chegam em Ready." label="Automação deste projeto habilitada" checked={draft.project.automation_enabled} onChange={(value) => updateProject((current) => ({ ...current, automation_enabled: value }))} />
             {draft.project.automation_enabled && !draft.global.automation_enabled && <p className="notice" role="status">Automação deste projeto habilitada. Esteira pausada. <a href="#principal/quadro">Abrir o Quadro para ligar a esteira</a>.</p>}
-            <Checkbox label="Usar posição do quadro" checked={draft.project.queue_order.use_board_position} onChange={(value) => updateProject((current) => ({ ...current, queue_order: { ...current.queue_order, use_board_position: value } }))} />
             <div className="form-field field-full"><label htmlFor="project-guidance">Orientações do projeto</label><textarea id="project-guidance" value={draft.project.guidance} aria-describedby="project-guidance-help" onChange={(event) => { const guidance = event.currentTarget.value; updateProject((current) => ({ ...current, guidance })); }} /><small id="project-guidance-help" className="field-guidance muted">Contexto fixo repassado aos agentes deste projeto.</small></div>
           </div>
           {(hasUnavailableProjectProfile || implementerProfiles.length === 0 || reviewerProfiles.length === 0) && <div className="notice field-full" role={hasUnavailableProjectProfile ? 'alert' : 'status'}>

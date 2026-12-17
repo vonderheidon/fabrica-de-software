@@ -1,10 +1,10 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
 import type { BoardCard, BoardColumnKey, BoardView, IssueStatusTarget } from '#contracts';
 import { useAnnounceScreen } from '../../app/presence.js';
 import { buildHash } from '../../app/hash-route.js';
 import { CustomSelect } from '../../app/CustomSelect.js';
 import { useProjects } from '../projects/useProjects.js';
-import { assigneesLabel, badgeOf, canDrag, cardReference, dropTarget, executeLabel, guideActionOf, columnTitles, boardTabs, laneTitles, lanesOfTab, mapFactsLabel, mapTicketTypeLabel, type BoardTab, type GuideCardAction, type LaneKey, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { assigneesLabel, badgeOf, canDrag, canReorder, cardReference, closedOutsideDone, dragKind, dropIndex, dropTarget, itemClosedOffNotice, executeLabel, guideActionOf, columnTitles, boardTabs, laneTitles, lanesOfTab, mapFactsLabel, mapTicketTypeLabel, type BoardTab, type GuideCardAction, type LaneKey, pipelineLabel, rateLimitedUntil, unblockLabel, withPendingDone, withPendingMoves, type PendingMove } from './board-model.js';
 import { useBoard } from './useBoard.js';
 import { usePipelineSwitch } from './usePipelineSwitch.js';
 import { useExecute, type ExecuteTarget } from './useExecute.js';
@@ -20,7 +20,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
   const board = useBoard(projectId, doneExpanded && lanes.includes('done'));
   const pipelineSwitch = usePipelineSwitch(board.reload);
   const execution = useExecute(board.reload);
-  const movement = useMove(board.reload);
+  const movement = useMove(board.reload, board.view);
   const guide = useGuide(projectId);
   const [drag, setDrag] = useState<{ card: BoardCard; from: BoardColumnKey } | null>(null);
   const [over, setOver] = useState<LaneKey | null>(null);
@@ -32,22 +32,26 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
   if (!catalog.page) return <section className="card read-state" role="status"><p>Consultando projetos…</p></section>;
   if (!projects.length) return <section className="card empty" role="status"><h2>Nenhum projeto cadastrado</h2><p>Cadastre um projeto para ver o Quadro. <a href="#principal/projetos">Abrir projetos</a></p></section>;
 
-  const view = board.view;
+  const view = board.view && { ...board.view, columns: withPendingMoves(board.view.columns, movement.moves, board.view.project_id), done: withPendingDone(board.view.columns, board.view.done, movement.moves, board.view.project_id) };
   const blockedUntil = view ? rateLimitedUntil(view.sync) ?? (board.blockedUntilMs !== null && board.blockedUntilMs > Date.now() ? board.blockedUntilMs : null) : board.blockedUntilMs;
   const done = view?.done;
   const dnd: Dnd = {
     drag, over, rateLimited: blockedUntil !== null,
-    busy: issueId => execution.pending.has(issueId) || movement.pending.has(issueId),
-    moving: issueId => movement.pending.has(issueId),
+    busy: issueId => execution.pending.has(issueId) || movement.moving(issueId),
+    moving: movement.moving,
     start: (card, from) => { setDrag({ card, from }); },
     end: () => { setDrag(null); setOver(null); },
     enter: column => setOver(column),
     leave: column => setOver(current => (current === column ? null : current)),
-    drop: column => {
+    // `index`: where the card was dropped among the cards of the column, without the dragged one.
+    drop: (column, index) => {
       const moved = drag; setDrag(null); setOver(null);
-      if (!moved || !view || !moved.card.issue_id || !moved.card.issue_version || dropTarget(column, moved.from) !== 'allowed') return;
-      const to: IssueStatusTarget = column === 'ready' ? 'Ready' : 'Backlog';
-      void movement.run({ projectId: view.project_id, issueId: moved.card.issue_id, issueVersion: moved.card.issue_version, reference: cardReference(moved.card), to });
+      if (!moved || !view || !moved.card.issue_id || !moved.card.issue_version || dropTarget(column, moved.from, dragKind(moved.card)) !== 'allowed') return;
+      const from = moved.from as PendingMove['from'];
+      // Dropped where it already is: nothing to send.
+      if (column === from && index === view.columns[from].findIndex(candidate => candidate.item_id === moved.card.item_id)) return;
+      const to: IssueStatusTarget = column === 'done' ? 'Done' : column === 'ready' ? 'Ready' : 'Backlog';
+      void movement.run({ projectId: view.project_id, issueId: moved.card.issue_id, issueVersion: moved.card.issue_version, reference: cardReference(moved.card), from, to, ...(to === 'Done' ? {} : { position: index }) });
     },
   };
   return <section className="board" aria-labelledby="board-title" aria-busy={board.loading}>
@@ -71,6 +75,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
       </div>}
       {blockedUntil !== null && <div className="notice board-rate" role="status"><b>GitHub bloqueou consultas temporariamente</b><p>Os cards abaixo continuam visíveis para consulta. A sincronização volta às <time dateTime={new Date(blockedUntil).toISOString()}>{unblockLabel(blockedUntil)}</time>.</p></div>}
       {view && <SyncNote sync={view.sync} blocked={blockedUntil !== null} />}
+      {view?.item_closed_workflow === 'off' && <p className="notice board-sync-note" role="status">{itemClosedOffNotice}</p>}
     </div>
     {board.error && !view && <section className="card read-state" role="alert"><h2>Não foi possível carregar o Quadro</h2><p>{board.error}</p><button type="button" onClick={board.reload}>Tentar novamente</button></section>}
     {view && <div className="board-tabs" role="tablist" aria-label="Raias do Quadro">
@@ -85,7 +90,7 @@ export function BoardScreen({ projectId: routeProjectId, tab, onOpenIssue }: { p
         return done?.expanded
           ? <Lane key={lane} laneKey="done" title="Done" cards={done.cards} onOpen={onOpenIssue} projectId={view.project_id} execution={execution} guide={guide} dnd={dnd} pipelineBusy={view.pipeline.busy} action={<button type="button" className="board-link" onClick={() => setDoneExpanded(false)}>Recolher</button>}
             empty={done.loaded ? 'Nenhum card concluído.' : blockedUntil !== null ? `Done indisponível até ${unblockLabel(blockedUntil)}.` : 'Consultando Done…'} status={!done.loaded && blockedUntil === null} />
-          : <section key={lane} className={`board-column board-done${drag ? ' board-drop-no' : ''}`} aria-label="Done recolhida">
+          : <section key={lane} className={`board-column board-done${dropClassOf(dnd, 'done')}`} aria-label="Done recolhida" {...dropHandlersOf(dnd, 'done')}>
             <header className="line"><b>Done</b><button type="button" className="board-link" onClick={() => setDoneExpanded(true)} disabled={blockedUntil !== null}>Mostrar</button></header>
             <p className="muted board-done-note">Recolhida. Mostra as 20 mais recentes sob demanda.</p>
           </section>;
@@ -104,20 +109,34 @@ function SyncNote({ sync, blocked }: { sync: BoardView['sync']; blocked: boolean
 
 type Execution = ReturnType<typeof useExecute>;
 type Guide = ReturnType<typeof useGuide>;
-/** The drag of a card between Backlog and Ready, shared by the columns and the cards. */
+/** The drag of a card between Backlog and Ready, or inside one of them, shared by the columns and the cards. */
 interface Dnd {
   drag: { card: BoardCard; from: BoardColumnKey } | null; over: LaneKey | null; rateLimited: boolean;
   busy: (issueId: string) => boolean; moving: (issueId: string) => boolean;
   start: (card: BoardCard, from: BoardColumnKey) => void; end: () => void;
-  enter: (column: LaneKey) => void; leave: (column: LaneKey) => void; drop: (column: LaneKey) => void;
+  enter: (column: LaneKey) => void; leave: (column: LaneKey) => void; drop: (column: LaneKey, index: number) => void;
+}
+/** What a column is while a card is dragged, from the card being dragged (only the closed issue outside Done goes to Done): the class that outlines it and the handlers that take the drop. */
+function dropClassOf(dnd: Dnd, column: LaneKey): string {
+  const target = dnd.drag ? dropTarget(column, dnd.drag.from, dragKind(dnd.drag.card)) : null;
+  return target === 'allowed' ? ` board-drop-ok${dnd.over === column ? ' board-drop-over' : ''}` : target === 'forbidden' ? ' board-drop-no' : '';
+}
+function dropHandlersOf(dnd: Dnd, column: LaneKey) {
+  const allowed = !!dnd.drag && dropTarget(column, dnd.drag.from, dragKind(dnd.drag.card)) === 'allowed';
+  return {
+    onDragOver: (event: DragEvent<HTMLElement>) => { if (allowed) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; dnd.enter(column); } },
+    onDragLeave: (event: DragEvent<HTMLElement>) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dnd.leave(column); },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      if (!allowed) return;
+      event.preventDefault();
+      // Anywhere in the column's height is a drop: the position comes from the height, against the middle of each card but the dragged one.
+      const middles = [...event.currentTarget.querySelectorAll<HTMLElement>('article.board-card:not(.board-dragged)')].map(element => { const box = element.getBoundingClientRect(); return box.top + box.height / 2; });
+      dnd.drop(column, dropIndex(middles, event.clientY));
+    },
+  };
 }
 function Lane({ laneKey: columnKey, title, marker, cards, action, empty, status, onOpen, projectId, execution, guide, dnd, pipelineBusy }: { laneKey: LaneKey; title: string; marker?: 'triage' | 'maps'; cards: readonly BoardCard[]; action?: ReactNode; empty?: string; status?: boolean; onOpen: (projectId: string, issueId: string, trigger: HTMLElement) => void; projectId: string; execution: Execution; guide: Guide; dnd: Dnd; pipelineBusy: boolean }) {
-  const target = dnd.drag ? dropTarget(columnKey, dnd.drag.from) : null;
-  const dropClass = target === 'allowed' ? ` board-drop-ok${dnd.over === columnKey ? ' board-drop-over' : ''}` : target === 'forbidden' ? ' board-drop-no' : '';
-  return <section className={`board-column${dropClass}`} aria-label={title}
-    onDragOver={event => { if (target === 'allowed') { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; dnd.enter(columnKey); } }}
-    onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dnd.leave(columnKey); }}
-    onDrop={event => { if (target === 'allowed') { event.preventDefault(); dnd.drop(columnKey); } }}>
+  return <section className={`board-column${dropClassOf(dnd, columnKey)}`} aria-label={title} {...dropHandlersOf(dnd, columnKey)}>
     <header className="line"><b>{marker && <span className={`board-lane-marker board-lane-${marker}`} aria-hidden="true" />}{title}</b>{action ?? <span className="muted">{cards.length}</span>}</header>
     {cards.length === 0 && empty && <p className="muted" role={status ? 'status' : undefined}>{empty}</p>}
     {cards.map(card => card.map
@@ -191,9 +210,9 @@ function Card({ card, onOpen, projectId, execution, guide, dnd, pipelineBusy }: 
   const guideAction = guideActionOf(card);
   const label = card.title ?? 'Título indisponível';
   const busy = card.issue_id !== null && dnd.busy(card.issue_id);
-  const draggable = canDrag(card, dnd.rateLimited) && !busy;
+  const draggable = (canDrag(card, dnd.rateLimited) || canReorder(card, dnd.rateLimited)) && !busy;
   return <article className={`board-card board-k-${card.situation.code}${draggable ? ' board-draggable' : ''}${dnd.drag?.card.item_id === card.item_id ? ' board-dragged' : ''}`}
-    draggable={draggable} title={draggable ? 'Arraste entre Backlog e Ready' : undefined} aria-busy={busy || undefined}
+    draggable={draggable} title={draggable ? (closedOutsideDone(card) ? 'Arraste para Done' : 'Arraste para reordenar ou entre Backlog e Ready') : undefined} aria-busy={busy || undefined}
     onDragStart={event => { if (!draggable) return; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', card.issue_id ?? ''); dnd.start(card, card.column ?? 'backlog'); }}
     onDragEnd={dnd.end}>
     <div className="board-card-top">

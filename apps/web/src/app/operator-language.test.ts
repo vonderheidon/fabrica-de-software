@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONTROLLER_EVENT_TYPES, TECHNICAL_EVENT_TYPES } from '#contracts';
 import { diagnosticCopyFor, isKnownOperatorEvent, isPortugueseOperatorText, operatorErrorMessage, operatorEventLabel, operatorFactLabel, operatorState, operatorVisibleFactValue } from './operator-language.js';
 import { fieldGuidanceFor } from '../features/projects/FieldHelp.js';
 
@@ -133,5 +134,58 @@ describe('operator language', () => {
       expect(isPortugueseOperatorText(message), code).toBe(true);
       expect(message, code).not.toBe('A solicitação não pôde ser concluída. Consulte o estado atual antes de tentar novamente.');
     }
+  });
+
+  describe('Histórico: events of the operator commands', () => {
+    it('AC-3: a command that recorded its issue says which one, with the destination of a move', () => {
+      expect(operatorEventLabel('issue.status.moved', { issueNumber: 12, destination: 'Ready' })).toBe('#12 movida para Ready');
+      expect(operatorEventLabel('issue.status.moved', { issueNumber: 12, destination: 'Backlog' })).toBe('#12 movida para Backlog');
+      expect(operatorEventLabel('issue.status.moved', { issueNumber: 12, destination: 'Done' })).toBe('#12 movida para Done');
+      expect(operatorEventLabel('issue.execute.queued', { issueNumber: 12 })).toBe('#12 · Executar: entrou na Fila Ready');
+      expect(operatorEventLabel('issue.execute.started', { issueNumber: 12 })).toBe('#12 · Executar: tentativa iniciada');
+      expect(operatorEventLabel('issue.execute.lost_race', { issueNumber: 12 })).toBe('#12 · Executar: outra pessoa assumiu antes');
+      expect(operatorEventLabel('issue.execute.failed', { issueNumber: 12 })).toBe('#12 · Executar: falhou');
+      expect(operatorEventLabel('issue.status.lost_race', { issueNumber: 12 })).toBe('#12 · Mover: outra pessoa assumiu antes');
+      expect(operatorEventLabel('issue.status.failed', { issueNumber: 12 })).toBe('#12 · Mover: falhou');
+      expect(operatorEventLabel('issue.settings-updated', { issueNumber: 12 })).toBe('#12 · Ajustes da issue salvos');
+    });
+
+    it('AC-7: a reorder says "#12 reordenada em Ready", or generically for an event recorded without the issue', () => {
+      expect(operatorEventLabel('issue.reorder.moved', { issueNumber: 12, destination: 'Ready' })).toBe('#12 reordenada em Ready');
+      expect(operatorEventLabel('issue.reorder.moved', { issueNumber: 12, destination: 'Backlog' })).toBe('#12 reordenada em Backlog');
+      expect(operatorEventLabel('issue.reorder.moved')).toBe('Card reordenado');
+      expect(operatorEventLabel('issue.reorder.failed', { issueNumber: 12 })).toBe('#12 · Reordenar: falhou');
+      expect(operatorEventLabel('issue.reorder.failed')).toBe('Reordenar: falhou');
+    });
+    it('AC-4: the old events, recorded without an issue, say it generically and without a number', () => {
+      expect(operatorEventLabel('issue.status.moved')).toBe('Card movido');
+      expect(operatorEventLabel('issue.execute.queued')).toBe('Executar: na Fila Ready');
+      expect(operatorEventLabel('issue.execute.started')).toBe('Executar: tentativa iniciada');
+      expect(operatorEventLabel('issue.status.failed')).toBe('Mover: falhou');
+      expect(operatorEventLabel('issue.settings-updated')).toBe('Ajustes da issue salvos');
+      for (const type of CONTROLLER_EVENT_TYPES.filter(type => type.startsWith('issue.'))) expect(operatorEventLabel(type), type).not.toMatch(/#\d/);
+    });
+  });
+  it('AC-5: every event type of the Spec table has a text', () => {
+    const texts: Record<string, string> = {
+      'issue.settings-updated': 'Ajustes da issue salvos',
+      'project.flow_setup.completed': 'Configurar fluxo: concluído', 'project.flow_setup.awaiting_choice': 'Configurar fluxo: aguardando escolha', 'project.flow_setup.failed': 'Configurar fluxo: falhou',
+      'project.flow_board.create_board.confirmed': 'Configurar fluxo · Quadro: Criação do quadro Kanban (confirmada)',
+      'project.flow_board.configure_status.running': 'Configurar fluxo · Quadro: Configuração das colunas do Kanban (em andamento)',
+      'project.storage_transition.accepted': 'Mudança da pasta do projeto: solicitada', 'attempt.decision.accepted': 'Decisão do operador registrada',
+      'attempt.blocked': 'Tentativa bloqueada', 'implementation.blocked': 'Implementação bloqueada', 'integration.planned': 'Integração planejada',
+      'attempt.workspace-cleanup-completed': 'Limpeza do ambiente: concluída', 'attempt.workspace-cleanup-pending': 'Limpeza do ambiente: pendente',
+      'workspace.starting': 'Ambiente da tentativa: iniciando',
+    };
+    for (const [type, text] of Object.entries(texts)) expect(operatorEventLabel(type), type).toBe(text);
+  });
+  it('AC-6: every event type the controller records has a text or is technical', () => {
+    const technical: readonly string[] = TECHNICAL_EVENT_TYPES;
+    expect(technical).toContain('board.updated');
+    const missing = CONTROLLER_EVENT_TYPES.filter(type => !technical.includes(type) && !isKnownOperatorEvent(type));
+    expect(missing).toEqual([]);
+    expect(new Set(CONTROLLER_EVENT_TYPES).size).toBe(CONTROLLER_EVENT_TYPES.length);
+    // The guard itself: a type that is neither labeled nor technical is the one it reports.
+    expect(['issue.future.moved'].filter(type => !technical.includes(type) && !isKnownOperatorEvent(type))).toEqual(['issue.future.moved']);
   });
 });

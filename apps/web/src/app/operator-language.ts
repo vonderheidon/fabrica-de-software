@@ -371,6 +371,10 @@ const errorCopy: Readonly<Record<string, string>> = {
   STATUS_UNCHANGED: 'O card já está nessa coluna. Sincronize o Quadro para ver o Status atual.',
   STATUS_NOT_CONFIRMED: 'O GitHub não confirmou o novo Status. Sincronize o Quadro e confira a issue.',
   MOVE_INTERRUPTED: 'O movimento foi interrompido antes de terminar. Confira a issue no GitHub e arraste de novo se for o caso.',
+  REORDER_INTERRUPTED: 'A reordenação foi interrompida antes de terminar. Confira o Quadro e arraste de novo se for o caso.',
+  ISSUE_NOT_REORDERABLE: 'Só os cards de issue de Backlog e de Ready podem ser reordenados. Sincronize o Quadro e confira o card.',
+  POSITION_NOT_CONFIRMED: 'O GitHub não confirmou a nova ordem. Sincronize o Quadro e confira o card.',
+  POSITION_NOT_SENT: 'Não foi possível mudar a posição do card no GitHub.',
   EXECUTE_INTERRUPTED: 'O comando foi interrompido antes de terminar. Confira a issue no GitHub e execute de novo se for o caso.',
   PROJECTS_ROOT_REQUIRED: 'Confirme a pasta dos projetos em Configuração antes de continuar.',
   PROJECTS_ROOT_UNAVAILABLE: 'A pasta dos projetos não está acessível. Confira a montagem de ./projetos e verifique de novo.',
@@ -455,28 +459,70 @@ const eventLabels: Readonly<Record<string, string>> = {
   'project_import.setup.labels_done': 'Cadastro por URL · Setup: rótulos confirmados',
   'project_import.setup.awaiting_choice': 'Cadastro por URL · Setup: aguardando escolha de Project',
   'project_import.setup.board_selected': 'Cadastro por URL · Setup: Project selecionado',
+  'issue.settings-updated': 'Ajustes da issue salvos',
+  'project.flow_setup.completed': 'Configurar fluxo: concluído', 'project.flow_setup.awaiting_choice': 'Configurar fluxo: aguardando escolha',
+  'project.flow_setup.failed': 'Configurar fluxo: falhou',
+  'project.storage_transition.accepted': 'Mudança da pasta do projeto: solicitada',
+  'attempt.decision.accepted': 'Decisão do operador registrada', 'attempt.blocked': 'Tentativa bloqueada',
+  'implementation.blocked': 'Implementação bloqueada', 'integration.planned': 'Integração planejada',
+  'attempt.workspace-cleanup-completed': 'Limpeza do ambiente: concluída', 'attempt.workspace-cleanup-pending': 'Limpeza do ambiente: pendente',
+  'workspace.starting': 'Ambiente da tentativa: iniciando',
 };
+
+const boardOperationLabels: Readonly<Record<string, string>> = {
+  create_board: 'Criação do quadro Kanban', configure_status: 'Configuração das colunas do Kanban',
+  link_repository: 'Vínculo do repositório ao Kanban', configure_view: 'Configuração da visualização Kanban',
+  verify_board: 'Verificação do quadro Kanban',
+};
+const boardStateLabels: Readonly<Record<string, string>> = {
+  accepted: 'solicitada', running: 'em andamento', sent: 'solicitação enviada ao GitHub',
+  confirmed: 'confirmada', failed_known: 'falhou', unknown: 'resultado sem confirmação',
+};
+
+/** What an event says about the card the operator's command acted on; absent in the commands recorded before the Histórico kept the issue. */
+export interface EventCommandContext { issueNumber?: number | undefined; destination?: string | undefined }
+
+const commandResultLabels: Readonly<Record<string, Readonly<Record<string, { subject: string; result: string; generic: string }>>>> = {
+  execute: {
+    started: { subject: 'Executar', result: 'tentativa iniciada', generic: 'Executar: tentativa iniciada' },
+    queued: { subject: 'Executar', result: 'entrou na Fila Ready', generic: 'Executar: na Fila Ready' },
+    lost_race: { subject: 'Executar', result: 'outra pessoa assumiu antes', generic: 'Executar: outra pessoa assumiu antes' },
+    failed: { subject: 'Executar', result: 'falhou', generic: 'Executar: falhou' },
+  },
+  status: {
+    lost_race: { subject: 'Mover', result: 'outra pessoa assumiu antes', generic: 'Mover: outra pessoa assumiu antes' },
+    failed: { subject: 'Mover', result: 'falhou', generic: 'Mover: falhou' },
+  },
+  reorder: {
+    failed: { subject: 'Reordenar', result: 'falhou', generic: 'Reordenar: falhou' },
+  },
+};
+
+/** The text of the event of an operator command on a card: with the issue ("#12 · Executar: …") when the command recorded it, generic otherwise. */
+function commandEventLabel(kind: string, result: string, context: EventCommandContext): string | null {
+  const issue = context.issueNumber;
+  if (kind === 'status' && result === 'moved') return issue === undefined ? 'Card movido' : `#${issue} movida${context.destination ? ` para ${context.destination}` : ''}`;
+  if (kind === 'reorder' && result === 'moved') return issue === undefined ? 'Card reordenado' : `#${issue} reordenada${context.destination ? ` em ${context.destination}` : ''}`;
+  const label = commandResultLabels[kind]?.[result];
+  if (!label) return null;
+  return issue === undefined ? label.generic : `#${issue} · ${label.subject}: ${label.result}`;
+}
 
 export const projectImportStepLabels: Readonly<Record<string, string>> = {
   repository: 'Conferir repositório', reservation: 'Reservar pasta', clone: 'Clonar', verification: 'Verificar', registration: 'Registrar projeto', setup: 'Configurar engenharia',
 };
 
-export function operatorEventLabel(eventType: string): string {
+export function operatorEventLabel(eventType: string, context: EventCommandContext = {}): string {
   const normalized = eventType.toLocaleLowerCase('en');
+  if (normalized === 'issue.settings-updated' && context.issueNumber !== undefined) return `#${context.issueNumber} · ${eventLabels[normalized]!}`;
   if (eventLabels[normalized]) return eventLabels[normalized]!;
+  const command = /^issue\.(execute|status|reorder)\.(\w+)$/.exec(normalized);
+  const commandLabel = command && commandEventLabel(command[1]!, command[2]!, context);
+  if (commandLabel) return commandLabel;
   const board = /^creation\.board\.(create_board|configure_status|link_repository|configure_view|verify_board)\.(accepted|running|sent|confirmed|failed_known|unknown)$/.exec(normalized);
-  if (board) {
-    const operations: Record<string, string> = {
-      create_board: 'Criação do quadro Kanban', configure_status: 'Configuração das colunas do Kanban',
-      link_repository: 'Vínculo do repositório ao Kanban', configure_view: 'Configuração da visualização Kanban',
-      verify_board: 'Verificação do quadro Kanban',
-    };
-    const states: Record<string, string> = {
-      accepted: 'solicitada', running: 'em andamento', sent: 'solicitação enviada ao GitHub',
-      confirmed: 'confirmada', failed_known: 'falhou', unknown: 'resultado sem confirmação',
-    };
-    return `${operations[board[1]!]}: ${states[board[2]!]}`;
-  }
+  if (board) return `${boardOperationLabels[board[1]!]}: ${boardStateLabels[board[2]!]}`;
+  const flowBoard = /^project\.flow_board\.(create_board|configure_status|link_repository|configure_view|verify_board)\.(accepted|running|sent|confirmed|failed_known|unknown)$/.exec(normalized);
+  if (flowBoard) return `Configurar fluxo · Quadro: ${boardOperationLabels[flowBoard[1]!]} (${boardStateLabels[flowBoard[2]!]})`;
   const transition = /^(workspace|publication|effect)\.(\w+)$/.exec(normalized);
   if (transition && operatorState(transition[2]).known) {
     const subjects: Record<string, string> = { workspace: 'Ambiente da tentativa', publication: 'Publicação', effect: 'Ação de entrega' };
@@ -495,18 +541,7 @@ export function operatorEventLabel(eventType: string): string {
   const importStep = /^project_import\.(repository|reservation|clone|verification|registration|setup)\.(not_started|running|confirmed|skipped|failed)$/.exec(normalized);
   if (importStep) return `Cadastro por URL · ${projectImportStepLabels[importStep[1]!]}: ${operatorState(importStep[2]).label}`;
   const importBoard = /^project_import\.board\.(create_board|configure_status|link_repository|configure_view|verify_board)\.(accepted|running|sent|confirmed|failed_known|unknown)$/.exec(normalized);
-  if (importBoard) {
-    const operations: Record<string, string> = {
-      create_board: 'Criação do quadro Kanban', configure_status: 'Configuração das colunas do Kanban',
-      link_repository: 'Vínculo do repositório ao Kanban', configure_view: 'Configuração da visualização Kanban',
-      verify_board: 'Verificação do quadro Kanban',
-    };
-    const states: Record<string, string> = {
-      accepted: 'solicitada', running: 'em andamento', sent: 'solicitação enviada ao GitHub',
-      confirmed: 'confirmada', failed_known: 'falhou', unknown: 'resultado sem confirmação',
-    };
-    return `${operations[importBoard[1]!]}: ${states[importBoard[2]!]}`;
-  }
+  if (importBoard) return `${boardOperationLabels[importBoard[1]!]}: ${boardStateLabels[importBoard[2]!]}`;
   return 'Evento sem descrição disponível';
 }
 
@@ -551,7 +586,8 @@ const commandErrorCopy: Record<'execute' | 'move', Record<string, string>> = {
   execute: { ATTEMPT_ACTIVE: 'Esta issue já tem uma tentativa em andamento. Consulte-a antes de executar de novo.', ISSUE_CHANGED: 'A issue mudou, confira antes de executar.',
     ISSUE_NOT_EXECUTABLE: 'Este card não pode ser executado agora. Confira o selo de situação e sincronize o Quadro.' },
   move: { ATTEMPT_ACTIVE: 'Esta issue tem uma tentativa em andamento. Aguarde o resultado antes de mover o card.', ISSUE_CHANGED: 'A issue mudou, confira antes de mover o card.',
-    ISSUE_NOT_EXECUTABLE: 'Este card não pode ser movido agora. Confira o selo de situação e sincronize o Quadro.' },
+    ISSUE_NOT_EXECUTABLE: 'Este card não pode ser movido agora. Confira o selo de situação e sincronize o Quadro.',
+    ISSUE_NOT_CLOSED: 'Só uma issue fechada pode ser levada para Done. Sincronize o Quadro e confira a issue.' },
 };
 export function commandErrorMessage(command: 'execute' | 'move', code: string): string {
   return commandErrorCopy[command][code] ?? operatorErrorMessage(code, '');

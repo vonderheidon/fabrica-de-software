@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardCard } from '#contracts';
-import { badgeOf, boardTabs, canDrag, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel } from './board-model.js';
+import { badgeOf, boardTabs, canDrag, canReorder, dragKind, dropIndex, dropTarget, lanesOfTab, parseBoardTab, cardReference, executeLabel, guideActionOf, pipelineLabel, rateLimitedUntil, unblockLabel, withPendingDone, withPendingMoves } from './board-model.js';
 
 const person = (login: string) => ({ id: login, login });
 const card = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready', assignees: BoardCard['assignees'] = [], triage: BoardCard['triage'] = null) => ({ column, situation, assignees, triage });
@@ -166,5 +166,134 @@ describe('marcações do fluxo', () => {
     expect(guideActionOf({ ...issue(61, { code: 'spec' }), spec: { closed: 0, total: 2, tickets: [] } })).toBeNull();
     expect(guideActionOf(issue(5, { code: 'available' }))).toBeNull();
     expect(guideActionOf(issue(6, { code: 'human' }))).toBeNull();
+  });
+});
+
+describe('reordering by dragging', () => {
+  const issue = (column: BoardCard['column'], code: string, extra: Partial<BoardCard> = {}) => ({ kind: 'issue', column, situation: { code }, issue_version: 'v', ...extra }) as BoardCard;
+
+  it('AC-1: any issue card of Backlog and Ready reorders, a blocked or a colleague\'s too; In progress, In review, Done and a running card do not; nor while GitHub rate limits', () => {
+    for (const code of ['available', 'queued', 'teammate', 'blocked', 'human', 'last_outcome']) {
+      for (const column of ['backlog', 'ready'] as const) expect(canReorder(issue(column, code), false), `${code} in ${column}`).toBe(true);
+    }
+    for (const column of ['in_progress', 'in_review', 'done'] as const) expect(canReorder(issue(column, 'available'), false), column).toBe(false);
+    expect(canReorder(issue('ready', 'running'), false)).toBe(false);
+    expect(canReorder(issue('ready', 'available', { kind: 'draft' as never }), false)).toBe(false);
+    expect(canReorder(issue('ready', 'available', { issue_version: null }), false)).toBe(false);
+    expect(canReorder(issue('ready', 'queued'), true)).toBe(false);
+  });
+
+  it('AC-1: the card\'s own column accepts the drop to reorder; the other one only when the card can move; the rest stays dimmed', () => {
+    expect(dropTarget('ready', 'ready')).toBe('allowed');
+    expect(dropTarget('backlog', 'ready')).toBe('allowed');
+    expect(dropTarget('backlog', 'ready', 'reorder')).toBe('forbidden');
+    expect(dropTarget('ready', 'ready', 'reorder')).toBe('allowed');
+    expect(dropTarget('ready', 'ready', 'done')).toBe('origin');
+    expect(dropTarget('in_progress', 'ready')).toBe('forbidden');
+    expect(dropTarget('in_progress', 'in_progress')).toBe('origin');
+  });
+
+  it('AC-1: what a dragged card does: Done for the closed one, a move for a card that can run or queue, only a reorder for the rest', () => {
+    const base = { kind: 'issue', column: 'backlog', issue_version: 'v' } as const;
+    expect(dragKind({ ...base, situation: { code: 'closed_outside_done' } })).toBe('done');
+    expect(dragKind({ ...base, situation: { code: 'available' } })).toBe('move');
+    expect(dragKind({ ...base, situation: { code: 'teammate', login: 'ana' } })).toBe('reorder');
+    expect(dragKind({ ...base, situation: { code: 'blocked', blocked_by: [3] } })).toBe('reorder');
+    expect(canReorder({ ...base, situation: { code: 'closed_outside_done' } }, false)).toBe(false);
+  });
+
+  it('AC-1: the drop height decides the place among the other cards, and no height means the end', () => {
+    const middles = [120, 180, 240];
+    expect(dropIndex(middles, 50)).toBe(0);
+    expect(dropIndex(middles, 150)).toBe(1);
+    expect(dropIndex(middles, 200)).toBe(2);
+    expect(dropIndex(middles, 900)).toBe(3);
+    expect(dropIndex([], 10)).toBe(0);
+    expect(dropIndex(middles, undefined)).toBe(3);
+  });
+});
+
+describe('pending moves over the Board', () => {
+  const full = (number: number, column: 'backlog' | 'ready') => ({ item_id: `ITEM_${number}`, issue_id: `I_${number}`, number, column }) as BoardCard;
+  const columns = (backlog: BoardCard[], ready: BoardCard[]) => ({ triage: [], maps: [], backlog, ready, in_progress: [], in_review: [] });
+
+  it('AC-1: moves the card to the end of the destination and out of the origin', () => {
+    const result = withPendingMoves(columns([full(5, 'backlog'), full(6, 'backlog')], [full(30, 'ready')]), [{ projectId: 'p1', issueId: 'I_5', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1');
+    expect(result.backlog.map(item => item.number)).toEqual([6]);
+    expect(result.ready.map(item => item.number)).toEqual([30, 5]);
+    expect(result.ready[1]!.column).toBe('ready');
+  });
+
+  it('places the card at the position the move carries', () => {
+    const result = withPendingMoves(columns([full(5, 'backlog')], [full(30, 'ready'), full(31, 'ready')]), [{ projectId: 'p1', issueId: 'I_5', from: 'backlog', to: 'ready', position: 1, phase: 'checking' }], 'p1');
+    expect(result.ready.map(item => item.number)).toEqual([30, 5, 31]);
+  });
+
+  it('a reorder is a move inside one column: the card leaves its place and takes the one it was dropped at', () => {
+    const board = columns([full(5, 'backlog'), full(6, 'backlog'), full(7, 'backlog')], []);
+    const up = withPendingMoves(board, [{ projectId: 'p1', issueId: 'I_7', from: 'backlog', to: 'backlog', position: 0, phase: 'checking' }], 'p1');
+    expect(up.backlog.map(item => item.number)).toEqual([7, 5, 6]);
+    const down = withPendingMoves(board, [{ projectId: 'p1', issueId: 'I_5', from: 'backlog', to: 'backlog', position: 2, phase: 'checking' }], 'p1');
+    expect(down.backlog.map(item => item.number)).toEqual([6, 7, 5]);
+  });
+
+  it('ignores moves of another project and cards the Board no longer shows in the origin', () => {
+    const board = columns([full(5, 'backlog')], []);
+    expect(withPendingMoves(board, [{ projectId: 'p2', issueId: 'I_5', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1')).toEqual(board);
+    expect(withPendingMoves(board, [{ projectId: 'p1', issueId: 'I_9', from: 'backlog', to: 'ready', phase: 'checking' }], 'p1')).toEqual(board);
+  });
+});
+
+describe('issue fechada fora de Done', () => {
+  const closed = (column: BoardCard['column'] = 'backlog') => ({ kind: 'issue' as const, column, situation: { code: 'closed_outside_done' } as const, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
+
+  it('AC-1: the seal says "Fechada · fora de Done" in every column but Done', () => {
+    for (const column of ['backlog', 'ready', 'in_progress', 'in_review'] as const) expect(badgeOf(closed(column))?.text).toBe('Fechada · fora de Done');
+    expect(badgeOf(card({ code: 'unavailable' }, 'backlog'))?.text).toBe('Indisponível');
+  });
+
+  it('AC-2/AC-3: only the closed card is dragged to Done, and an open card never gets Done as a destination', () => {
+    expect(canDrag(closed(), false)).toBe(true);
+    expect(canDrag(closed(), true)).toBe(false);
+    expect(canDrag({ ...closed(), column: 'done' }, false)).toBe(false);
+    expect(canDrag({ ...closed(), issue_version: null }, false)).toBe(false);
+    expect(dropTarget('done', 'backlog', 'done')).toBe('allowed');
+    for (const column of ['backlog', 'ready', 'in_progress', 'in_review'] as const) expect(dropTarget(column, 'in_progress', 'done')).toBe(column === 'in_progress' ? 'origin' : 'forbidden');
+    expect(dropTarget('done', 'backlog')).toBe('forbidden');
+  });
+
+  it('a pending move to Done takes the card out of its column and puts it first in a loaded Done', () => {
+    const open = { item_id: 'ITEM_12', issue_id: 'I_12', number: 12, column: 'backlog' } as BoardCard;
+    const older = { item_id: 'ITEM_3', issue_id: 'I_3', number: 3, column: 'done' } as BoardCard;
+    const board = { triage: [], maps: [], backlog: [open], ready: [], in_progress: [], in_review: [] };
+    const moves = [{ projectId: 'p1', issueId: 'I_12', from: 'backlog' as const, to: 'done' as const, phase: 'checking' as const }];
+    expect(withPendingMoves(board, moves, 'p1').backlog).toEqual([]);
+    expect(withPendingDone(board, { expanded: true, loaded: true, cards: [older] }, moves, 'p1').cards.map(item => item.number)).toEqual([12, 3]);
+    expect(withPendingDone(board, { expanded: false, loaded: false, cards: [] }, moves, 'p1').cards).toEqual([]);
+  });
+});
+
+describe('card bloqueado na Fila Ready', () => {
+  const blocked = (situation: BoardCard['situation'], column: BoardCard['column'] = 'ready') => ({ kind: 'issue' as const, column, situation, assignees: [], triage: null, issue_version: 'a'.repeat(64) });
+
+  it('AC-4: in the Fila Ready the seal is "Na Fila Ready · aguarda #N", the first two blockers and "+k"; outside it stays "Bloqueada"', () => {
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true }))).toEqual({ text: 'Na Fila Ready · aguarda #7', tone: 'queue' });
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7, 8], queueable: true, in_queue: true }))?.text).toBe('Na Fila Ready · aguarda #7, #8');
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7, 8, 9, 10, 11], queueable: true, in_queue: true }))?.text).toBe('Na Fila Ready · aguarda #7, #8 +3');
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7, 8], queueable: true }, 'backlog'))?.text).toBe('Bloqueada por #7, #8');
+    expect(badgeOf(blocked({ code: 'blocked', blocked_by: [7] }))?.text).toBe('Bloqueada por #7');
+  });
+
+  it('AC-1/AC-2/AC-3: only a blocked card that meets the other conditions of Disponível is dragged, and it never offers Executar nor Iniciar agora', () => {
+    const queueable = blocked({ code: 'blocked', blocked_by: [7], queueable: true }, 'backlog');
+    expect(canDrag(queueable, false)).toBe(true);
+    expect(canDrag(blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true }), false)).toBe(true);
+    expect(canDrag(queueable, true)).toBe(false);
+    expect(canDrag(blocked({ code: 'blocked', blocked_by: [7] }, 'backlog'), false)).toBe(false);
+    expect(canDrag(blocked({ code: 'blocked', blocked_by: [7], queueable: true }, 'in_progress'), false)).toBe(false);
+    for (const input of [queueable, blocked({ code: 'blocked', blocked_by: [7], queueable: true, in_queue: true })]) {
+      expect(executeLabel(input, false)).toBeNull();
+      expect(executeLabel(input, true)).toBeNull();
+    }
   });
 });
