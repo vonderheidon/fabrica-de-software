@@ -33,7 +33,10 @@ export function positionOrderOf(data: Record<string, unknown>, operationId: stri
   try {
     const payload = object(data.updateProjectV2ItemPosition);
     if (payload.clientMutationId !== operationId) return null;
-    const ids = connection(payload.items).nodes.map(node => object(node).id);
+    // The mutation asks its items without pageInfo (GitHub fails the answer otherwise), so the nodes are read as they come.
+    const nodes = object(payload.items).nodes;
+    if (!Array.isArray(nodes)) return null;
+    const ids = nodes.map(node => object(node).id);
     return ids.every((id): id is string => typeof id === 'string' && id.length > 0) ? ids : null;
   } catch { return null; }
 }

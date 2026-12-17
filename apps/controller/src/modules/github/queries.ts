@@ -93,9 +93,12 @@ export const operatorAssignMutation = `mutation FactoryOperatorAssign($input:Add
 export const operatorUnassignMutation = `mutation FactoryOperatorUnassign($input:RemoveAssigneesFromAssignableInput!) {
   removeAssigneesFromAssignable(input:$input) { clientMutationId ${commandAssignable} }
 }`;
-/** The reorder asks back the order of the Project (the first page of its items, in position order): the confirmation of the write and the new positions of the Quadro. */
+/**
+ * The reorder asks back the order of the Project (the first page of its items, in position order): the confirmation of the write and the new positions of the Quadro.
+ * Without `pageInfo`: GitHub fails the whole answer of this mutation ("Something went wrong") when it is asked for, after the position was already written.
+ */
 export const operatorPositionMutation = `mutation FactoryOperatorPosition($input:UpdateProjectV2ItemPositionInput!) {
-  updateProjectV2ItemPosition(input:$input) { clientMutationId items(first:100) { nodes { id } ${page} } }
+  updateProjectV2ItemPosition(input:$input) { clientMutationId items(first:100) { nodes { id } } }
 }`;
 export const operatorStatusMutation = `mutation FactoryOperatorStatus($input:UpdateProjectV2ItemFieldValueInput!) {
   updateProjectV2ItemFieldValue(input:$input) { clientMutationId projectV2Item { id isArchived project { id }
