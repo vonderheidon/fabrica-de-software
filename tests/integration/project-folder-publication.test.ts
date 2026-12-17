@@ -5,6 +5,7 @@ import { publicationFixture, type PublicationFixture } from '../fixtures/publica
 import { toHttpAttemptDetail } from '../../apps/controller/src/http/execution-views.js';
 import { createApp } from '../../apps/controller/src/http/app.js';
 import { readCapturedConfiguration, readPreparationChoices } from '../../apps/controller/src/modules/storage/historical-configuration.js';
+import { openStorage } from '../../apps/controller/src/modules/storage/index.js';
 const fixtures: PublicationFixture[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.close(); });
 async function fixture(mode: 'icr' | 'commit' | 'pr') { const f = await publicationFixture(true, mode, true); fixtures.push(f); return f; }
@@ -84,5 +85,18 @@ describe('publication destination is always the Pasta do projeto', () => {
     const choices = JSON.parse((f.db.prepare('SELECT choices_json FROM preparation_revisions WHERE preparation_id=?').get(preparationId) as { choices_json: string }).choices_json) as { choices: object };
     const stored = { ...choices, choices: { ...choices.choices, publication_target: { format_version: 1, repository_id: f.issue.repository.id, selection: { kind: 'clone', destination: folderOf(f) } } } };
     expect(readPreparationChoices(stored)).not.toHaveProperty('publication_target');
+  });
+
+  it('opens a database whose attempt captures were recorded before the issue labels were read (1.1.0), reading them as no labels', async () => {
+    const f = await fixture('icr');
+    // The capture is immutable: the trigger is lifted only to write the row as 1.1.0 recorded it, then restored as it was.
+    const trigger = f.db.prepare<[], { sql: string }>("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='attempt_capture_immutable'").get()!.sql;
+    f.db.exec('DROP TRIGGER attempt_capture_immutable');
+    f.db.prepare("UPDATE attempts SET capture_json=json_remove(capture_json,'$.issue.labels') WHERE id=?").run(f.attemptId);
+    f.db.exec(trigger);
+    const reopened = openStorage({ dataDirectory: f.directory, busyTimeoutMs: 1000 });
+    try {
+      expect(reopened.getAttemptCapture(f.attemptId).issue).toMatchObject({ id: f.issue.id, labels: [] });
+    } finally { reopened.close(); }
   });
 });

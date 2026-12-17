@@ -1,6 +1,6 @@
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { AttemptCapture, PreparationChoices } from '#contracts';
+import { AttemptCapture, IssueContext, PreparationChoices } from '#contracts';
 import { StorageError } from './errors.js';
 import { effectiveConfigurationJson, preparationChoicesJson, criterionJson,
   readEffectiveConfiguration, storeEffectiveConfiguration, readChoices, storeChoices, readCriterion, storeCriterion,
@@ -9,6 +9,8 @@ import { effectiveConfigurationJson, preparationChoicesJson, criterionJson,
 const storedCapture = Type.Object({ ...AttemptCapture.properties,
   /** Recorded by captures that still carried the per-attempt destination; accepted on read and never written again. */
   v3_delivery: Type.Optional(Type.Unknown()),
+  /** Captures recorded before the issue's labels were read (1.1.0 and earlier) have none: read as no labels, never written back. */
+  issue: Type.Object({ ...IssueContext.properties, labels: Type.Optional(IssueContext.properties.labels) }, { additionalProperties: false }),
   criteria: Type.Array(criterionJson, { minItems: 1, maxItems: 1000 }), configuration: effectiveConfigurationJson,
 }, { additionalProperties: false });
 const storedSnapshot = Type.Object({ formatVersion: Type.Literal(1), choices: preparationChoicesJson }, { additionalProperties: false });
@@ -17,7 +19,7 @@ const storedSnapshot = Type.Object({ formatVersion: Type.Literal(1), choices: pr
 export function readCapturedConfiguration(value: unknown): AttemptCapture {
   if (Value.Check(storedCapture, value)) {
     const { v3_delivery: _removedDestination, ...capture } = value;
-    return { ...capture, criteria: value.criteria.map(readCriterion), configuration: readEffectiveConfiguration(value.configuration) };
+    return { ...capture, issue: { ...value.issue, labels: value.issue.labels ?? [] }, criteria: value.criteria.map(readCriterion), configuration: readEffectiveConfiguration(value.configuration) };
   }
   throw new StorageError('OPERATION_DATA_INVALID');
 }
