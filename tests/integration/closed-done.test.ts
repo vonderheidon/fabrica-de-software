@@ -5,6 +5,7 @@ import { createBoard, type Board, type BoardGitHub } from '../../apps/controller
 import { attemptFixture, complete, type AttemptFixture } from '../fixtures/attempt.js';
 import { boardGitHub } from '../fixtures/board.js';
 import { observationFrom } from '../fixtures/composition.js';
+import { createGuide } from '../../apps/controller/src/modules/guide/index.js';
 
 const resources: AttemptFixture[] = [];
 const boards: Board[] = [];
@@ -110,6 +111,28 @@ describe('issue fechada fora de Done', () => {
     await w.board.refresh(w.f.projectId);
     expect(w.github.listBoardItems.mock.calls.length).toBeGreaterThan(boardReads);
     expect(w.getProjectWorkflows).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-6: o onEnded do Guia, ligado ao Quadro de verdade, relê o Quadro e não o workflow', async () => {
+    const w = await setup([closedInBacklog]);
+    const { storage } = w.f;
+    storage.saveSettings({ operationId: randomUUID(), expectedRevision: storage.getGlobalConfiguration().etag, changes: {},
+      body: { changes: {}, profile_changes: [{ action: 'create', profile: { name: 'Guia', profile_type: 'guide', executor: 'maestri-omp', provider: 'anthropic', model: 'model-guide', effort: 'high', guidance: '' } }] } });
+    const requests: { onEnded: () => void }[] = [];
+    const execution = { openGuideSession: vi.fn(async (request: { onEnded: () => void }) => { requests.push(request); return { sessionId: 's1', terminalName: 't1', action: 'opened' as const }; }) };
+    const guide = createGuide({ storage, execution: execution as never, board: w.board, requireSkills: async () => undefined, logFailure: vi.fn() });
+    await guide.open(w.f.projectId, {});
+    const boardReads = w.github.listBoardItems.mock.calls.length;
+    requests[0]!.onEnded();
+    await vi.waitFor(() => expect(w.github.listBoardItems.mock.calls.length).toBeGreaterThan(boardReads));
+    expect(w.getProjectWorkflows).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-6: "Atualizar painel" (syncAutomated) é pedida pelo operador e lê o workflow dos projetos com a esteira ligada', async () => {
+    const w = await setup([closedInBacklog]);
+    expect(w.getProjectWorkflows).toHaveBeenCalledTimes(1);
+    expect(await w.board.syncAutomated()).toBe(1);
+    expect(w.getProjectWorkflows).toHaveBeenCalledTimes(2);
   });
 
   it('AC-6: uma leitura do workflow que não volta inteira mantém o que o Quadro já sabia', async () => {

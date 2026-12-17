@@ -15,7 +15,8 @@ afterEach(async () => { vi.restoreAllMocks(); for (const resource of resources.s
 
 const ME = 'ACCOUNT_test';
 const STATUS = { ready: 'READY', backlog: 'BACKLOG', done: 'DELIVERED' } as const;
-interface Seed { id: string; number: number; item: string; status: string; assignees: string[]; blockedBy?: number[] }
+/** `position`: the Board position the item reads with (the double puts none unless a seed asks for it). */
+interface Seed { id: string; number: number; item: string; status: string; assignees: string[]; blockedBy?: number[]; position?: number }
 type Mutation = Parameters<NonNullable<BoardGitHub['mutateOperatorCommand']>>[0];
 
 /** The Quadro of the fixture's project over a GitHub double that executes the operator commands on the issues it serves. */
@@ -30,7 +31,7 @@ async function setup(seeds: Seed[], options: { automation?: boolean; publication
       assignees: seed.assignees.map(id => ({ id, login: id === ME ? 'test-user' : id.toLowerCase() })),
       blockers: (seed.blockedBy ?? []).map(number => ({ id: `I_blocker_${number}`, number, url: `https://github.com/o/r/issues/${number}`, title: `Issue ${number}`, state: 'OPEN' as const })),
       memberships: [{ itemId: seed.item, projectId: 'PVT_test', archived: false, statusValues: [{ fieldId: 'FIELD_test', optionId: seed.status, name: 'x' }] }] });
-    items.push({ id: seed.item, archived: false, kind: 'issue', contentId: seed.id, title: `Issue ${seed.number}`, url: `${f.issue.repository.url}/issues/${seed.number}`, executable: true });
+    items.push({ id: seed.item, archived: false, kind: 'issue', contentId: seed.id, title: `Issue ${seed.number}`, url: `${f.issue.repository.url}/issues/${seed.number}`, executable: true, ...(seed.position ? { position: seed.position } : {}) } as ProjectItem);
   }
   vi.mocked(f.github.getIssueContextById).mockImplementation((async (id: string) => complete(structuredClone(issues.get(id)!))) as never);
   vi.mocked(f.github.listProjectItems).mockImplementation(async () => complete(structuredClone(items)));
@@ -829,6 +830,21 @@ describe('Reordenar cards', () => {
     expect(w.card('I_a')).toMatchObject({ situation: { code: 'queued', queue_position: 2 } });
     expect(w.board.nextCandidate()?.issueId).toBe('I_b');
     expect(vi.mocked(w.f.github.listProjectItems).mock.calls.length).toBe(reads);
+  });
+
+  it('AC-5: a project stored with the retired "use board position: false" still orders the Fila Ready by the Board position, not by issue number', async () => {
+    const w = await setup([
+      { id: 'I_hi', number: 90, item: 'ITEM_hi', status: STATUS.ready, assignees: [ME], position: 1 },
+      { id: 'I_lo', number: 12, item: 'ITEM_lo', status: STATUS.ready, assignees: [ME], position: 2 },
+    ], { automation: true });
+    // A revision saved before the option was retired: revisions are immutable, so the guard is lifted only to write the old shape the way it was stored.
+    w.f.db.exec('DROP TRIGGER project_revision_update_immutable');
+    expect(w.f.db.prepare('UPDATE project_revisions SET queue_order_json=? WHERE project_id=?').run(JSON.stringify({ useBoardPosition: false }), w.f.projectId).changes).toBeGreaterThan(0);
+    await w.board.sync(w.f.projectId);
+    expect(numbers(w, 'ready')).toEqual([90, 12]);
+    expect(w.card('I_hi')).toMatchObject({ situation: { code: 'queued', queue_position: 1 } });
+    expect(w.card('I_lo')).toMatchObject({ situation: { code: 'queued', queue_position: 2 } });
+    expect(w.board.nextCandidate()?.issueId).toBe('I_hi');
   });
 
   it('AC-3: a colleague\'s card and a blocked one are reordered without touching the assignment', async () => {

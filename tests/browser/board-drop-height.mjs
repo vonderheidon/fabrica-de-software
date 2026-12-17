@@ -71,6 +71,14 @@ try {
     const release = await drag(page, ready.locator('.board-card').first(), point);
     // AC-3 / AC-4: highlight over the whole target area while hovering below the last card; forbidden columns dimmed over their full height.
     await page.waitForFunction(() => document.querySelector('[aria-label="Backlog"]')?.className.includes('board-drop-over'));
+    // AC-3: the box that is highlighted is the whole drop area: from the column top down to the bottom of the page, past the last card, and it is the only one highlighted.
+    const highlighted = await backlog.boundingBox();
+    assert(highlighted.y + highlighted.height >= H - 1, `a coluna destacada deve ir até o fim da página (${highlighted.y + highlighted.height})`);
+    assert(highlighted.y + highlighted.height >= lastCard.y + lastCard.height + 20, 'a caixa destacada passa do último card');
+    assert(point.y >= highlighted.y && point.y <= highlighted.y + highlighted.height, 'o ponto sob o mouse está dentro da caixa destacada');
+    assert.equal(await page.locator('.board-drop-over').count(), 1, 'só a coluna alvo é destacada');
+    const emptyReview = await column(page, 'In Review').boundingBox();
+    assert(emptyReview.y + emptyReview.height >= H - 1, 'uma coluna vazia também vai até o fim da página');
     const inProgress = await column(page, 'In Progress').boundingBox();
     assert(inProgress.y + inProgress.height >= H - 1, 'a coluna esmaecida deve cobrir a altura toda');
     assert((await column(page, 'In Progress').getAttribute('class')).includes('board-drop-no'));
@@ -80,7 +88,12 @@ try {
   });
   await scenario({ backlog: [], ready: [card(4, 'ready'), card(5, 'ready')] }, async (page, moves) => {
     const backlog = column(page, 'Backlog'); const box = await backlog.boundingBox();
+    assert(box.y + box.height >= H - 1, `a coluna vazia deve ir até o fim da página (${box.y + box.height})`);
     const release = await drag(page, column(page, 'Ready').locator('.board-card').first(), { x: box.x + box.width / 2, y: H - 50 });
+    await page.waitForFunction(() => document.querySelector('[aria-label="Backlog"]')?.className.includes('board-drop-over'));
+    const highlighted = await backlog.boundingBox();
+    assert(highlighted.y + highlighted.height >= H - 1, `a coluna vazia destacada deve ir até o fim da página (${highlighted.y + highlighted.height})`);
+    assert(H - 50 <= highlighted.y + highlighted.height, 'o ponto perto do fim da página está dentro da caixa destacada');
     await release();
     await page.waitForTimeout(300);
     assert.deepEqual(moves, ['Backlog'], 'AC-1: soltar numa coluna vazia move o card');

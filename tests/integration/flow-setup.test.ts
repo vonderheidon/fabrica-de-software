@@ -491,7 +491,9 @@ async function setup(options: {
     scaffoldAuthorization: { kind: 'confirmed_plan' },
     operatorCommandAuthorization: { kind: 'operator_command', registry: createOperatorCommandRegistry(storage) },
   });
-  const client = layered(realGitHub, baseGitHub, githubSetup);
+  // The read of the "Item closed" workflow the Quadro makes only for what the operator asked: counted here, answered as the real client does.
+  const getProjectWorkflows = vi.fn(realGitHub.getProjectWorkflows);
+  const client = layered(realGitHub, baseGitHub, githubSetup, { getProjectWorkflows });
   const inspectOrigin = async (input: { source: { location: string }; baseBranch: string }): Promise<OriginInspection> => ({
     state: 'identified',
     source: { kind: 'local', location: input.source.location },
@@ -517,7 +519,7 @@ async function setup(options: {
     originNotes: [],
   });
   const projectId = registered.resource.id;
-  return { directory, root, projectDir, projectId, app, storage, ghSim, headers: await login(app) };
+  return { directory, root, projectDir, projectId, app, storage, ghSim, getProjectWorkflows, headers: await login(app) };
 }
 
 afterEach(async () => {
@@ -1035,6 +1037,15 @@ describe('Configurar fluxo só aparece quando falta setup', () => {
     return response.json<{ items: Array<{ id: string; flow_setup_pending?: boolean | null }> }>().items.find(item => item.id === f.projectId)?.flow_setup_pending;
   };
   const configure = (f: Awaited<ReturnType<typeof setup>>) => f.app.inject({ method: 'POST', url: `/api/v1/projects/${f.projectId}/flow-setup`, headers: { ...f.headers, 'idempotency-key': randomUUID() }, payload: {} });
+
+  it('AC-6: Configurar fluxo lê o workflow "Item closed" do Project depois de configurar; a listagem de Projetos não lê', async () => {
+    const f = await setup();
+    expect(f.getProjectWorkflows).not.toHaveBeenCalled();
+    expect((await configure(f)).json<{ state: string }>().state).toBe('completed');
+    expect(f.getProjectWorkflows).toHaveBeenCalledTimes(1);
+    await pending(f);
+    expect(f.getProjectWorkflows).toHaveBeenCalledTimes(1);
+  });
 
   it('AC-1: um projeto com os arquivos do setup e o Project configurado não tem setup pendente na lista', async () => {
     const f = await setup();

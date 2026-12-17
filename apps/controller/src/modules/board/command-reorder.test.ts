@@ -178,7 +178,7 @@ describe('reordenar cards em Backlog e Ready', () => {
     expect(f.state.get(3)!.assignees).toEqual([]);
   });
 
-  it('AC-4: In progress, Done e um card que não está na coluna não aceitam reordenação, sem escrita nem operação', async () => {
+  it('AC-4: In progress, um card que não está na coluna e uma issue fora do Quadro aberto não aceitam reordenação, sem escrita nem operação', async () => {
     const f = fixture(standard());
     await expect(f.commands.reorder(f.target(8), 'Ready', 1)).rejects.toMatchObject({ code: 'ISSUE_NOT_REORDERABLE' });
     await expect(f.commands.reorder(f.target(8), 'Backlog', 1)).rejects.toMatchObject({ code: 'ISSUE_NOT_REORDERABLE' });
@@ -186,6 +186,19 @@ describe('reordenar cards em Backlog e Ready', () => {
     await expect(f.commands.reorder({ ...f.target(1), issueId: 'I_done' }, 'Backlog', 1)).rejects.toMatchObject({ code: 'ISSUE_NOT_EXECUTABLE' });
     expect(f.log).toEqual([]);
     expect(f.storage.registerIssueCommand).not.toHaveBeenCalled();
+  });
+
+  it('AC-4: cards reais de In progress, In review e Done recusam a reordenação com ISSUE_NOT_REORDERABLE, sem chamar o GitHub nem registrar operação', async () => {
+    const f = fixture([...standard(), { n: 9, status: 'REVIEW', assignees: [me] }, { n: 10, status: 'DONE', assignees: [me] }]);
+    for (const n of [8, 9, 10]) {
+      for (const to of ['Backlog', 'Ready'] as const) {
+        await expect(f.commands.reorder(f.target(n), to, 1)).rejects.toMatchObject({ code: 'ISSUE_NOT_REORDERABLE', statusCode: 409 });
+      }
+    }
+    expect(f.log).toEqual([]);
+    expect(f.storage.registerIssueCommand).not.toHaveBeenCalled();
+    expect(f.column('backlog')).toEqual([1, 2, 3, 4]);
+    expect(f.column('ready')).toEqual([5, 6, 7]);
   });
 
   it('AC-4: o beforeSend confere só o estado local: um card que saiu da coluna no snapshot depois do registro não é escrito', async () => {
