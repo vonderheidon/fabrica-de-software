@@ -27,6 +27,45 @@ export interface Snapshot {
   stale: boolean;
   /** The "Item closed" workflow of the GitHub Project as the last read the operator asked for (Configurar fluxo, Sincronizar) found it; absent until one was made. Never read by the automatic reads. */
   itemClosedWorkflow?: 'on' | 'off';
+  /** What the Fábrica itself confirmed on GitHub since the snapshot exists (`LocalChanges`); absent until the first one. */
+  local?: LocalChanges;
+}
+
+/**
+ * The cards a command (or an attempt) confirmed on GitHub and applied to the snapshot with no read, stamped with an ever-growing count: `items` by item id,
+ * `order` for the last reorder. A read of the Board that started before a stamp answered with what GitHub showed before that write, so it must not undo it.
+ */
+export interface LocalChanges { count: number; items: Map<string, number>; order: number }
+
+/** Stamps the items (and, with `order`, the order) a local change just confirmed. */
+export function stampLocal(snapshot: Snapshot, itemIds: Iterable<string>, order = false): void {
+  const local = snapshot.local ??= { count: 0, items: new Map(), order: 0 };
+  local.count += 1;
+  for (const id of itemIds) local.items.set(id, local.count);
+  if (order) local.order = local.count;
+}
+
+/**
+ * The cards a read answered, with what was confirmed locally after the read started kept as the snapshot shows it: such a card stays as it is (or stays out of
+ * the open columns, if it went to Done), and after a newer reorder the order and positions are the snapshot's. Untouched cards come from the read.
+ */
+export function keepLocal(snapshot: Snapshot, read: readonly BoardItem[], since: number): BoardItem[] {
+  const local = snapshot.local;
+  if (!local || local.count <= since) return [...read];
+  const current = new Map(snapshot.items.map(item => [item.id, item]));
+  const kept = read.flatMap(item => (local.items.get(item.id) ?? 0) <= since ? [item] : current.has(item.id) ? [current.get(item.id)!] : []);
+  if (local.order <= since) return kept;
+  const rank = new Map(snapshot.items.map((item, index) => [item.id, index]));
+  return [...kept].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
+    .map(item => current.get(item.id)?.position === undefined || item.position === current.get(item.id)!.position ? item : { ...item, position: current.get(item.id)!.position! });
+}
+
+/** Done as a read answered it, with the cards a newer local change took to Done kept in it (the read may not show them there yet). */
+export function keepLocalDone(snapshot: Snapshot, read: readonly BoardItem[], since: number): BoardItem[] {
+  const local = snapshot.local;
+  if (!local || local.count <= since || !snapshot.done) return [...read];
+  const arrived = snapshot.done.filter(item => (local.items.get(item.id) ?? 0) > since && !read.some(entry => entry.id === item.id));
+  return [...arrived, ...read];
 }
 
 /** What the parts of the Board (sync, rotation, cards, view, commands) share. */

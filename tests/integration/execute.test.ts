@@ -1041,3 +1041,38 @@ describe('Histórico dos comandos', () => {
     expect(types(false)).toContain('issue.status.moved');
   });
 });
+
+describe('leitura do Quadro em andamento durante um comando', () => {
+  /** A read of the Board whose answer is what GitHub showed when it was asked, delivered only once `release` is called. */
+  function heldRead(w: Awaited<ReturnType<typeof setup>>) {
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    const listing = vi.mocked(w.github.listBoardItems);
+    const answer = listing.getMockImplementation() as BoardGitHub['listBoardItems'];
+    listing.mockImplementationOnce(async (...args: Parameters<BoardGitHub['listBoardItems']>) => { const asked = await answer(...args); await gate; return asked; });
+    return { reading: w.board.sync(w.f.projectId), release };
+  }
+  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+
+  it('AC-6: a read that started before the move and answers after it keeps the card in Ready and its Fila Ready cycle open', async () => {
+    const w = await setup([{ id: 'I_r', number: 19, item: 'ITEM_r', status: STATUS.backlog, assignees: [] }, { id: 'I_o', number: 20, item: 'ITEM_o', status: STATUS.backlog, assignees: [] }]);
+    const held = heldRead(w); await tick();
+    expect(await w.move('I_r', 'Ready')).toMatchObject({ result: 'moved' });
+    held.release(); await held.reading;
+    expect(w.card('I_r')).toMatchObject({ column: 'ready', situation: { code: 'queued', queue_position: 1 } });
+    expect(w.card('I_r').assignees.map(person => person.id)).toEqual([ME]);
+    expect(w.f.storage.getQueueCycle(ME, w.f.projectId, 'I_r')).toMatchObject({ ready: true, cycleNumber: 1 });
+    // The cards the command did not touch come from the read, and the next read shows GitHub as it is.
+    expect(w.card('I_o').column).toBe('backlog');
+    await w.board.sync(w.f.projectId);
+    expect(w.card('I_r').column).toBe('ready');
+  });
+
+  it('AC-6: a read that started before a reorder and answers after it keeps the new order', async () => {
+    const w = await setup([{ id: 'I_a', number: 1, item: 'ITEM_a', status: STATUS.ready, assignees: [ME], position: 1 }, { id: 'I_b', number: 2, item: 'ITEM_b', status: STATUS.ready, assignees: [ME], position: 2 }]);
+    const held = heldRead(w); await tick();
+    expect(await w.reorder('I_b', 'Ready', 1)).toMatchObject({ result: 'moved' });
+    held.release(); await held.reading;
+    expect(w.board.view(w.f.projectId).columns.ready.map(card => card.issue_id)).toEqual(['I_b', 'I_a']);
+    expect(w.card('I_b').situation).toMatchObject({ code: 'queued', queue_position: 1 });
+  });
+});

@@ -1,6 +1,6 @@
 import type { BoardItem } from '#contracts';
 import type { IssueObservation } from '../github/index.js';
-import { fingerprintOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
+import { fingerprintOf, stampLocal, type BoardContext, type Mapping, type Snapshot } from './context.js';
 import { membershipOf, statusOf } from './issue-facts.js';
 
 const ASSIGNEES_READ = 10;
@@ -30,6 +30,7 @@ export function createLocalUpdates(ctx: BoardContext) {
     const after = rewrite(before, mapping);
     if (fingerprintOf(after) === fingerprintOf(before)) return;
     snapshot.items[index] = after;
+    stampLocal(snapshot, [after.id]);
     announce(projectId, snapshot);
   }
 
@@ -54,13 +55,16 @@ export function createLocalUpdates(ctx: BoardContext) {
         const after = unblocked(id === projectId && mapping && item.contentId === issueId ? own(item, mapping) : item, issueId);
         return fingerprintOf(after) === fingerprintOf(item) ? item : after;
       };
-      let items = snapshot.items.map(rewrite);
+      const before = snapshot.items;
+      let items = before.map(rewrite);
       let done = snapshot.done?.map(rewrite) ?? null;
+      const changed = items.filter((item, index) => item !== before[index]).map(item => item.id);
       // A Done already read follows the card that just got there (the drag of a closed issue to Done): the open columns no longer hold it.
       const arrived = done && mapping && id === projectId ? items.find(item => item.contentId === issueId && item.status?.optionId === mapping.status_option_ids.delivered) : undefined;
       if (arrived && done) { items = items.filter(item => item !== arrived); done = [arrived, ...done]; }
       if (!arrived && items.every((item, index) => item === snapshot.items[index]) && (done?.every((item, index) => item === snapshot.done![index]) ?? true)) continue;
       snapshot.items = items; snapshot.done = done;
+      stampLocal(snapshot, arrived ? [...changed, arrived.id] : changed);
       announce(id, snapshot);
     }
   }
@@ -99,6 +103,7 @@ export function createLocalUpdates(ctx: BoardContext) {
     items = items.map((item, index) => item.position === index + 1 ? item : { ...item, position: index + 1 });
     if (items.every((item, index) => item === snapshot.items[index])) return;
     snapshot.items = items;
+    stampLocal(snapshot, [itemId], true);
     announce(projectId, snapshot);
   }
 

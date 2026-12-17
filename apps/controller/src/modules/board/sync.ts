@@ -4,7 +4,7 @@ import { matchesObservedV3StatusMapping } from '../projects/index.js';
 import { isReadyForAgent, placeOf } from './flow.js';
 import { assess, orderWithinProject } from './situation.js';
 import { createPresence, type Presence } from './presence.js';
-import { fingerprintOf, hasActiveAttempt, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
+import { fingerprintOf, hasActiveAttempt, keepLocal, keepLocalDone, pollingIntervalMs, projectList, ruleOf, type BoardContext, type Mapping, type Snapshot } from './context.js';
 
 const MINIMUM_PAUSED_INTERVAL_MS = 60_000;
 const ADAPTIVE_MAX_INTERVAL_MS = 60_000;
@@ -206,6 +206,8 @@ export function createSync(ctx: BoardContext, tickMs: number) {
     const snapshot = snapshots.get(projectId) ?? { revision: 0, fingerprint: '', items: [], done: null, maps: new Map<string, MapChildren>(), specs: new Map<string, MapChildren>(), hasIssues: null, syncedAtMs: null, state: 'unavailable' as const, retryAtMs: null, mappingValid: false, stale: false };
     snapshots.set(projectId, snapshot);
     if (!mapping) { snapshot.state = 'unavailable'; snapshot.mappingValid = false; awaiting.delete(projectId); return; }
+    // What the Fábrica confirms from here on is newer than this read's answer: `keepLocal` keeps it when the answer is applied.
+    const since = snapshot.local?.count ?? 0;
     const cache = memoryFor(projectId);
     const hasPrevious = snapshot.syncedAtMs !== null && snapshot.mappingValid;
     let items: GitHubQueryResult<BoardItem[]> | null = null;
@@ -228,7 +230,7 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       if (probe.state === 'complete' && probe.data && (!done || (done.state === 'complete' && done.data))) {
         if (probeMatches(snapshot.items, probe.data)) {
           const wasSynced = snapshot.state === 'synced';
-          if (done?.data) { snapshot.done = done.data; if (hasAnyIssue(done.data)) snapshot.hasIssues = true; }
+          if (done?.data) { snapshot.done = keepLocalDone(snapshot, done.data, since); if (hasAnyIssue(done.data)) snapshot.hasIssues = true; }
           snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now(); snapshot.stale = false;
           recordCycles(project, configuration, mapping, snapshot.items, snapshot.items);
           awaiting.delete(projectId);
@@ -317,8 +319,8 @@ export function createSync(ctx: BoardContext, tickMs: number) {
       return;
     }
     const previousItems = snapshot.items;
-    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = items.data ?? []; snapshot.maps = maps; snapshot.specs = specs; }
-    if (done?.data) snapshot.done = done.data;
+    if (items && details?.data) { snapshot.mappingValid = matchesObservedV3StatusMapping(mapping, details.data); snapshot.items = keepLocal(snapshot, items.data ?? [], since); snapshot.maps = maps; snapshot.specs = specs; }
+    if (done?.data) snapshot.done = keepLocalDone(snapshot, done.data, since);
     if (hasIssues || (done?.data && hasAnyIssue(done.data))) snapshot.hasIssues = true;
     else if (hasIssues === false && snapshot.hasIssues === null) snapshot.hasIssues = false;
     snapshot.state = 'synced'; snapshot.retryAtMs = null; snapshot.syncedAtMs = now();
